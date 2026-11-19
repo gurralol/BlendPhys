@@ -30,6 +30,7 @@ set(SRC
   intern/MOD_curve.cc
   intern/MOD_datatransfer.cc
   intern/MOD_decimate.cc
+  intern/MOD_deform_points.cc
   intern/MOD_displace.cc
   intern/MOD_dynamicpaint.cc
   intern/MOD_edgesplit.cc
@@ -96,6 +97,10 @@ set(SRC
   intern/MOD_subsurf.cc
   intern/MOD_surface.cc
   intern/MOD_surfacedeform.cc
+  intern/MOD_tetrahedral_softbody.cc
+  intern/MOD_tetrahedralize.cc
+  intern/MOD_tetrahedralize_conform.cc
+  intern/MOD_tetrahedralize.hh
   intern/MOD_triangulate.cc
   intern/MOD_ui_common.cc
   intern/MOD_util.cc
@@ -143,6 +148,7 @@ set(LIB
   PRIVATE bf::imbuf
   PRIVATE bf::intern::guardedalloc
   PRIVATE bf::extern::xxhash
+  PRIVATE bf::extern::tetgen
   PRIVATE bf::nodes
   PRIVATE bf::render
   PRIVATE bf::windowmanager

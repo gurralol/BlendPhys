@@ -125,6 +125,9 @@ enum ModifierType : int {
   eModifierType_GreasePencilBuild = 84,
   eModifierType_GreasePencilSimplify = 85,
   eModifierType_GreasePencilTexture = 86,
+  eModifierType_Tetrahedralize = 87,
+  eModifierType_TetrahedralSoftbody = 88,
+  eModifierType_DeformPoints = 89,
   NUM_MODIFIER_TYPES,
 };
 
@@ -1928,6 +1931,47 @@ enum TriangulateModifierQuadMethod : int {
 };
 
 /** Triangulate modifier. */
+struct TetrahedralSoftbodyModifierData {
+  ModifierData modifier;
+  float edge_compliance = 0.0002f;
+  float volume_compliance = 0.00002f;
+  float damping = 1.5f;
+  int substeps = 8;
+  int iterations = 8;
+  float floor_height = 0.0f;
+  char pin_vertex_group[/*MAX_VGROUP_NAME*/ 64] = "";
+};
+
+struct DeformPointsBinding {
+  int vertices[4];
+  float weights[4];
+};
+
+struct DeformPointsModifierData {
+  ModifierData modifier;
+  Object *target = nullptr;
+  DeformPointsBinding *bindings = nullptr;
+  uint32_t source_topology[2] = {};
+  uint32_t target_topology[2] = {};
+  int bind_verts_num = 0;
+  int bind_requested = 0;
+};
+
+enum TetrahedralizeMethod : int {
+  MOD_TETRAHEDRALIZE_RADIAL = 0,
+  MOD_TETRAHEDRALIZE_CONFORM = 1,
+};
+
+struct TetrahedralizeModifierData {
+  ModifierData modifier;
+  /** Subdivision level for cages saved before physical target sizing. */
+  int resolution = 0;
+  /** World-space length. Zero retains the saved level until a size is entered. */
+  float target_size = 1.0f;
+  TetrahedralizeMethod method = MOD_TETRAHEDRALIZE_CONFORM;
+  char _pad[4] = {};
+};
+
 struct TriangulateModifierData {
   ModifierData modifier;
 

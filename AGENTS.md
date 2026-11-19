@@ -1,0 +1,15 @@
+# BlendPhys modifiers
+
+Paths below are relative to this checkout. Start with the requested modifier in `source/blender/modifiers/intern/` and its matching test in `tests/python/modeling/modifiers/`.
+
+| Feature | Implementation | Tests or related code |
+| --- | --- | --- |
+| Tetrahedralize | `MOD_tetrahedralize.cc`, `MOD_tetrahedralize.hh`, `MOD_tetrahedralize_conform.cc` | `tetrahedralize_resolution.py`, `tetrahedralize_conform.py` |
+| Tetrahedral Soft Body | `MOD_tetrahedral_softbody.cc` | `tetrahedral_softbody_scale.py`, `tetrahedral_softbody_pins.py` |
+| Deform Points | `MOD_deform_points.cc` | Bind and unbind operators live in `source/blender/editors/object/object_modifier.cc`. |
+
+Search these files directly by path so new, untracked implementations are included. Read the functions or diff hunks relevant to the task. Expand to another subsystem when a symbol, integration change, or failing test leads there.
+
+For settings, look up the modifier by name in `source/blender/makesdna/DNA_modifier_types.h` and `source/blender/makesrna/intern/rna_modifier.cc`. The Physics panel and Add Modifier menu live in `scripts/startup/bl_ui/properties_physics_common.py` and `properties_data_modifier.py`, respectively.
+
+Keep routine searches out of `lib/`, `extern/`, assets, and build output. For TetGen issues, start at the call site in `MOD_tetrahedralize_conform.cc` before following it into `extern/tetgen/`. For builds and tests, capture the relevant failure and a short result summary.

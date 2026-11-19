@@ -604,6 +604,26 @@ add_blender_test(
 # MODIFIERS TESTS
 # ------------------------------------------------------------------------------
 
+add_blender_test(
+  modifier_tetrahedralize_conform
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedralize_conform.py
+)
+
+add_blender_test(
+  modifier_tetrahedralize_resolution
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedralize_resolution.py
+)
+
+add_blender_test(
+  modifier_tetrahedral_softbody_scale
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_scale.py
+)
+
+add_blender_test(
+  modifier_tetrahedral_softbody_pins
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_pins.py
+)
+
 if(TEST_SRC_DIR_EXISTS)
   add_blender_test(
     object_modifier_array

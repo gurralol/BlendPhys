@@ -81,6 +81,8 @@ class PHYSICS_PT_add(PhysicButtonsPanel, Panel):
                 row.prop(obj.collision, "use", text="", icon='HIDE_OFF' if obj.collision.use else 'HIDE_ON')
 
             physics_add(col, context.cloth, "Cloth", 'CLOTH', 'MOD_CLOTH', True)
+            tet_soft_body = next((md for md in obj.modifiers if md.type == 'TETRAHEDRAL_SOFT_BODY'), None)
+            physics_add(col, tet_soft_body, "Tetrahedral Soft Body", 'TETRAHEDRAL_SOFT_BODY', 'MOD_SOFT', True)
             physics_add(col, context.dynamic_paint, "Dynamic Paint", 'DYNAMIC_PAINT', 'MOD_DYNAMICPAINT', True)
 
         col = flow.column()
@@ -349,8 +351,33 @@ def basic_force_field_falloff_ui(self, field):
     row.prop_decorator(field, "distance_max")
 
 
+class PHYSICS_PT_tetrahedral_soft_body(PhysicButtonsPanel, Panel):
+    bl_label = "Tetrahedral Soft Body"
+    COMPAT_ENGINES = PHYSICS_PT_add.COMPAT_ENGINES
+
+    @classmethod
+    def poll(cls, context):
+        return super().poll(context) and any(
+            md.type == 'TETRAHEDRAL_SOFT_BODY' for md in context.object.modifiers
+        )
+
+    def draw(self, context):
+        modifier = next(md for md in context.object.modifiers if md.type == 'TETRAHEDRAL_SOFT_BODY')
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.prop(modifier, "edge_compliance")
+        layout.prop(modifier, "volume_compliance")
+        layout.prop(modifier, "damping")
+        layout.prop(modifier, "substeps")
+        layout.prop(modifier, "iterations")
+        layout.prop(modifier, "floor_height")
+        layout.prop_search(modifier, "pin_vertex_group", context.object, "vertex_groups")
+
+
 classes = (
     PHYSICS_PT_add,
+    PHYSICS_PT_tetrahedral_soft_body,
 )
 
 

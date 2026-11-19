@@ -1894,6 +1894,11 @@ if(DEFINED TARGETDIR_TEXT)
     DIRECTORY ${CMAKE_SOURCE_DIR}/release/license
     DESTINATION "${TARGETDIR_TEXT}"
   )
+  install(
+    FILES ${CMAKE_SOURCE_DIR}/extern/tetgen/LICENSE
+    DESTINATION "${TARGETDIR_TEXT}/license/others"
+    RENAME TetGen.txt
+  )
 endif()
 
 # Create a system extensions directory (users or administrators may populate this).

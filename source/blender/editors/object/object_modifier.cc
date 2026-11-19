@@ -3432,6 +3432,68 @@ void OBJECT_OT_laplaciandeform_bind(wmOperatorType *ot)
 /** \name Surface Deform Bind Operator
  * \{ */
 
+static bool deform_points_bind_poll(bContext *C)
+{
+  return edit_modifier_poll_generic(C, RNA_DeformPointsModifier, 0, true, false);
+}
+
+static wmOperatorStatus deform_points_bind_exec(bContext *C, wmOperator *op)
+{
+  Object *ob = context_active_object(C);
+  auto *md = reinterpret_cast<DeformPointsModifierData *>(
+      edit_modifier_property_get(op, ob, eModifierType_DeformPoints));
+  if (!md) {
+    return OPERATOR_CANCELLED;
+  }
+  if (md->bindings) {
+    BKE_modifier_get_info(eModifierType_DeformPoints)->free_data(&md->modifier);
+  }
+  else {
+    if (!md->target) {
+      BKE_report(op->reports, RPT_ERROR, "Choose a tetrahedral target before binding");
+      return OPERATOR_CANCELLED;
+    }
+    Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
+    auto *evaluated = reinterpret_cast<DeformPointsModifierData *>(
+        BKE_modifier_get_evaluated(depsgraph, ob, &md->modifier));
+    if (!evaluated) {
+      BKE_report(op->reports, RPT_ERROR, "Could not evaluate the Deform Points modifier");
+      return OPERATOR_CANCELLED;
+    }
+    evaluated->bind_requested = 1;
+    object_force_modifier_bind_simple_options(depsgraph, ob, &md->modifier);
+    evaluated->bind_requested = 0;
+    if (!md->bindings) {
+      BKE_report(op->reports,
+                 RPT_ERROR,
+                 evaluated->modifier.error ? evaluated->modifier.error : "Could not bind points");
+      return OPERATOR_CANCELLED;
+    }
+  }
+
+  DEG_id_tag_update(&ob->id, ID_RECALC_GEOMETRY);
+  WM_event_add_notifier(C, NC_OBJECT | ND_MODIFIER, ob);
+  return OPERATOR_FINISHED;
+}
+
+static wmOperatorStatus deform_points_bind_invoke(bContext *C, wmOperator *op, const wmEvent *)
+{
+  return edit_modifier_invoke_properties(C, op) ? deform_points_bind_exec(C, op) :
+                                                  OPERATOR_CANCELLED;
+}
+
+void OBJECT_OT_deform_points_bind(wmOperatorType *ot)
+{
+  ot->name = "Deform Points Bind";
+  ot->description = "Bind or unbind points to the tetrahedral target";
+  ot->idname = "OBJECT_OT_deform_points_bind";
+  ot->poll = deform_points_bind_poll;
+  ot->invoke = deform_points_bind_invoke;
+  ot->exec = deform_points_bind_exec;
+  ot->flag = OPTYPE_REGISTER | OPTYPE_UNDO | OPTYPE_INTERNAL;
+  edit_modifier_properties(ot);
+}
+
 static bool surfacedeform_bind_poll(bContext *C)
 {
   return edit_modifier_poll_generic(C, RNA_SurfaceDeformModifier, 0, true, false);

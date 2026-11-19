@@ -206,6 +206,21 @@ const EnumPropertyItem rna_enum_object_modifier_type_items[] = {
      ICON_MOD_SUBSURF,
      "Subdivision Surface",
      "Split the faces into smaller parts, giving it a smoother appearance"},
+    {eModifierType_TetrahedralSoftbody,
+     "TETRAHEDRAL_SOFT_BODY",
+     ICON_MOD_SOFT,
+     "Tetrahedral Soft Body",
+     "Simulate a tetrahedral volume using XPBD"},
+    {eModifierType_DeformPoints,
+     "DEFORM_POINTS",
+     ICON_MOD_MESHDEFORM,
+     "Deform Points",
+     "Deform a mesh using a tetrahedral target"},
+    {eModifierType_Tetrahedralize,
+     "TETRAHEDRALIZE",
+     ICON_MOD_TRIANGULATE,
+     "Tetrahedralize",
+     "Build a tetrahedral volume from a closed surface mesh"},
     {eModifierType_Triangulate,
      "TRIANGULATE",
      ICON_MOD_TRIANGULATE,
@@ -869,6 +884,7 @@ static const EnumPropertyItem grease_pencil_build_time_mode_items[] = {
 #  include "BKE_object.hh"
 #  include "BKE_ocean.h"
 #  include "BKE_particle.h"
+#  include "BKE_report.hh"
 
 #  include "BLI_sort_utils.h"
 #  include "BLI_string_utils.hh"
@@ -1038,6 +1054,7 @@ RNA_MOD_VGROUP_NAME_SET(Solidify, defgrp_name);
 RNA_MOD_VGROUP_NAME_SET(Solidify, shell_defgrp_name);
 RNA_MOD_VGROUP_NAME_SET(Solidify, rim_defgrp_name);
 RNA_MOD_VGROUP_NAME_SET(SurfaceDeform, defgrp_name);
+RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, pin_vertex_group);
 RNA_MOD_VGROUP_NAME_SET(UVWarp, vgroup_name);
 RNA_MOD_VGROUP_NAME_SET(Warp, defgrp_name);
 RNA_MOD_VGROUP_NAME_SET(Wave, defgrp_name);
@@ -1131,6 +1148,22 @@ RNA_MOD_OBJECT_SET(NormalEdit, target, OB_EMPTY);
 RNA_MOD_OBJECT_SET(Shrinkwrap, target, OB_MESH);
 RNA_MOD_OBJECT_SET(Shrinkwrap, auxTarget, OB_MESH);
 RNA_MOD_OBJECT_SET(SurfaceDeform, target, OB_MESH);
+
+static void rna_DeformPointsModifier_target_set(
+    PointerRNA *ptr, PointerRNA value, ReportList *reports)
+{
+  auto *md = static_cast<DeformPointsModifierData *>(ptr->data);
+  if (md->bindings) {
+    BKE_report(reports, RPT_ERROR, "Unbind Deform Points before changing its target");
+    return;
+  }
+  modifier_object_set(reinterpret_cast<Object *>(ptr->owner_id), &md->target, OB_MESH, value);
+}
+
+static bool rna_DeformPointsModifier_is_bound_get(PointerRNA *ptr)
+{
+  return static_cast<const DeformPointsModifierData *>(ptr->data)->bindings != nullptr;
+}
 RNA_MOD_OBJECT_SET(GreasePencilMirror, object, OB_EMPTY);
 RNA_MOD_OBJECT_SET(GreasePencilTint, object, OB_EMPTY);
 RNA_MOD_OBJECT_SET(GreasePencilLattice, object, OB_LATTICE);
@@ -1368,6 +1401,14 @@ static void rna_ShrinkwrapModifier_face_cull_set(PointerRNA *ptr, int value)
 static bool rna_MeshDeformModifier_is_bound_get(PointerRNA *ptr)
 {
   return ((static_cast<MeshDeformModifierData *>(ptr->data))->bindcagecos != nullptr);
+}
+
+static void rna_TetrahedralizeModifier_resolution_set(PointerRNA *ptr, int value)
+{
+  auto *data = static_cast<TetrahedralizeModifierData *>(ptr->data);
+  data->resolution = value;
+  data->target_size = 0.0f;
+  data->method = MOD_TETRAHEDRALIZE_RADIAL;
 }
 
 static PointerRNA rna_SoftBodyModifier_settings_get(PointerRNA *ptr)
@@ -7026,6 +7067,126 @@ static void rna_def_modifier_skin(BlenderRNA *brna)
   RNA_define_lib_overridable(false);
 }
 
+static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
+{
+  StructRNA *srna = RNA_def_struct(brna, "TetrahedralSoftbodyModifier", "Modifier");
+  RNA_def_struct_ui_text(srna, "Tetrahedral Soft Body Modifier", "Simulate tetrahedral meshes");
+  RNA_def_struct_sdna(srna, "TetrahedralSoftbodyModifierData");
+  RNA_def_struct_ui_icon(srna, ICON_MOD_SOFT);
+
+  PropertyRNA *prop = RNA_def_property(srna, "edge_compliance", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0, 1.0);
+  RNA_def_property_ui_range(prop, 0.0, 0.01, 0.001, 6);
+  /* Keep the stored field and Python identifier for existing BlendPhys files and scripts. */
+  RNA_def_property_ui_text(
+      prop, "Shear Compliance", "Inverse shear modulus in 1/Pa; increase for easier shape changes");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "volume_compliance", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0, 1.0);
+  RNA_def_property_ui_range(prop, 0.0, 0.001, 0.0001, 7);
+  RNA_def_property_ui_text(
+      prop, "Volume Compliance", "Inverse bulk modulus in 1/Pa; decrease to preserve volume");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "damping", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0, 100.0);
+  RNA_def_property_ui_range(prop, 0.0, 10.0, 0.1, 2);
+  RNA_def_property_ui_text(prop, "Damping", "Velocity decay per second");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "substeps", PROP_INT, PROP_NONE);
+  RNA_def_property_range(prop, 1, 32);
+  RNA_def_property_ui_text(prop, "Substeps", "Simulation steps per frame");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "iterations", PROP_INT, PROP_NONE);
+  RNA_def_property_range(prop, 1, 32);
+  RNA_def_property_ui_text(prop, "Iterations", "Constraint passes per substep");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "floor_height", PROP_FLOAT, PROP_DISTANCE);
+  RNA_def_property_ui_text(prop, "Floor Height", "Height of the horizontal floor in world space");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "pin_vertex_group", PROP_STRING, PROP_NONE);
+  RNA_def_property_string_funcs(
+      prop, nullptr, nullptr, "rna_TetrahedralSoftbodyModifier_pin_vertex_group_set");
+  RNA_def_property_ui_text(prop,
+                           "Pin to Target",
+                           "Vertices with positive weight in this group follow their animated "
+                           "positions from earlier in the modifier stack");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+}
+
+static void rna_def_modifier_deform_points(BlenderRNA *brna)
+{
+  StructRNA *srna = RNA_def_struct(brna, "DeformPointsModifier", "Modifier");
+  RNA_def_struct_ui_text(srna, "Deform Points Modifier", "Deform a mesh using a tetrahedral target");
+  RNA_def_struct_sdna(srna, "DeformPointsModifierData");
+  RNA_def_struct_ui_icon(srna, ICON_MOD_MESHDEFORM);
+
+  PropertyRNA *prop = RNA_def_property(srna, "target", PROP_POINTER, PROP_NONE);
+  RNA_def_property_ui_text(prop, "Target", "Mesh object with tetrahedral connectivity");
+  RNA_def_property_pointer_funcs(
+      prop, nullptr, "rna_DeformPointsModifier_target_set", nullptr, "rna_Mesh_object_poll");
+  RNA_def_property_flag(prop, PROP_EDITABLE | PROP_ID_SELF_CHECK);
+  RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
+
+  prop = RNA_def_property(srna, "is_bound", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_funcs(prop, "rna_DeformPointsModifier_is_bound_get", nullptr);
+  RNA_def_property_ui_text(prop, "Bound", "Whether points have been bound to the target");
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+}
+
+static void rna_def_modifier_tetrahedralize(BlenderRNA *brna)
+{
+  StructRNA *srna = RNA_def_struct(brna, "TetrahedralizeModifier", "Modifier");
+  RNA_def_struct_ui_text(srna, "Tetrahedralize Modifier", "Build a tetrahedral volume");
+  RNA_def_struct_sdna(srna, "TetrahedralizeModifierData");
+  RNA_def_struct_ui_icon(srna, ICON_MOD_TRIANGULATE);
+
+  static const EnumPropertyItem methods[] = {
+      {MOD_TETRAHEDRALIZE_CONFORM, "CONFORM", 0, "Conform to Surface",
+       "Generate a constrained Delaunay tetrahedralization of the input surface"},
+      {MOD_TETRAHEDRALIZE_RADIAL, "RADIAL", 0, "Radial (Legacy)",
+       "Generate the original center-based cage for a convex mesh"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  PropertyRNA *method = RNA_def_property(srna, "method", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(method, methods);
+  RNA_def_property_ui_text(method, "Method", "Volume meshing algorithm");
+  RNA_def_property_clear_flag(method, PROP_ANIMATABLE);
+  RNA_def_property_update(method, 0, "rna_Modifier_update");
+
+  PropertyRNA *size = RNA_def_property(srna, "target_size", PROP_FLOAT, PROP_DISTANCE);
+  RNA_def_property_range(size, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(size, 0.0f, 1024.0f, 0.1f, 4);
+  RNA_def_property_ui_text(size,
+                           "Target Size",
+                           "World-space edge length of a regular tetrahedron defining the maximum "
+                           "cell volume in Conform mode. Zero disables this volume limit. "
+                           "In Radial mode, zero uses the saved subdivision level");
+  RNA_def_property_clear_flag(size, PROP_ANIMATABLE);
+  RNA_def_property_update(size, 0, "rna_Modifier_update");
+
+  PropertyRNA *prop = RNA_def_property(srna, "resolution", PROP_INT, PROP_NONE);
+  RNA_def_property_range(prop, 0, 3);
+  RNA_def_property_int_funcs(prop, nullptr, "rna_TetrahedralizeModifier_resolution_set", nullptr);
+  RNA_def_property_flag(prop, PROP_HIDDEN);
+  RNA_def_property_ui_text(prop,
+                           "Resolution",
+                           "Each level doubles the subdivisions along surface edges and toward the center");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+}
+
 static void rna_def_modifier_triangulate(BlenderRNA *brna)
 {
   StructRNA *srna;
@@ -11707,6 +11868,9 @@ void RNA_def_modifier(BlenderRNA *brna)
   rna_def_modifier_skin(brna);
   rna_def_modifier_laplaciansmooth(brna);
   rna_def_modifier_triangulate(brna);
+  rna_def_modifier_tetrahedralize(brna);
+  rna_def_modifier_deform_points(brna);
+  rna_def_modifier_tetrahedral_softbody(brna);
   rna_def_modifier_meshcache(brna);
   rna_def_modifier_laplaciandeform(brna);
   rna_def_modifier_weld(brna);

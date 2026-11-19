@@ -248,6 +248,9 @@ void modifier_type_init(ModifierTypeInfo *types[])
   INIT_TYPE(Skin);
   INIT_TYPE(LaplacianSmooth);
   INIT_TYPE(Triangulate);
+  INIT_TYPE(Tetrahedralize);
+  INIT_TYPE(DeformPoints);
+  INIT_TYPE(TetrahedralSoftbody);
   INIT_TYPE(UVWarp);
   INIT_TYPE(MeshCache);
   INIT_TYPE(LaplacianDeform);

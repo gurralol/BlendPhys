@@ -177,6 +177,7 @@ class OBJECT_MT_modifier_add_generate(ModifierAddMenu, Menu):
             self.operator_modifier_add(layout, 'SUBSURF')
             self.operator_modifier_add(layout, 'TRIANGULATE')
         if ob_type == 'MESH':
+            self.operator_modifier_add(layout, 'TETRAHEDRALIZE')
             self.operator_modifier_add(layout, 'VOLUME_TO_MESH')
         if ob_type in {'MESH', 'CURVE', 'FONT', 'SURFACE'}:
             self.operator_modifier_add(layout, 'WELD')
@@ -209,6 +210,7 @@ class OBJECT_MT_modifier_add_deform(ModifierAddMenu, Menu):
             self.operator_modifier_add(layout, 'CAST')
             self.operator_modifier_add(layout, 'CURVE')
         if ob_type == 'MESH':
+            self.operator_modifier_add(layout, 'DEFORM_POINTS')
             self.operator_modifier_add(layout, 'DISPLACE')
         if ob_type in {'MESH', 'CURVE', 'FONT', 'SURFACE', 'LATTICE'}:
             self.operator_modifier_add(layout, 'HOOK')
@@ -271,6 +273,7 @@ class OBJECT_MT_modifier_add_physics(ModifierAddMenu, Menu):
             self.operator_modifier_add(layout, 'OCEAN')
             self.operator_modifier_add(layout, 'PARTICLE_INSTANCE')
             self.operator_modifier_add(layout, 'PARTICLE_SYSTEM')
+            self.operator_modifier_add(layout, 'TETRAHEDRAL_SOFT_BODY')
         if ob_type in {'MESH', 'CURVE', 'FONT', 'SURFACE', 'LATTICE'}:
             self.operator_modifier_add(layout, 'SOFT_BODY')
         layout.template_modifier_asset_menu_items(catalog_path=self.bl_label)
