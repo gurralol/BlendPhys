@@ -1854,6 +1854,7 @@ enum eRemeshModifierMode : char {
   MOD_REMESH_SHARP_FEATURES = 2,
   /* Voxel remesh */
   MOD_REMESH_VOXEL = 3,
+  MOD_REMESH_UNIFORM_TRIANGLES = 4,
 };
 
 struct RemeshModifierData {
@@ -1877,6 +1878,8 @@ struct RemeshModifierData {
   /* OpenVDB Voxel remesh properties. */
   float voxel_size = 0.1f;
   float adaptivity = 0.0f;
+  float target_edge_length = 0.1f;
+  float feature_angle = DEG2RADF(45.0f);
 };
 
 /** #SkinModifierData.symmetry_axes */

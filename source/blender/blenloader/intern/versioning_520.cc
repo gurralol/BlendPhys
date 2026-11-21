@@ -14,6 +14,7 @@
 #include "DNA_brush_types.h"
 #include "DNA_camera_types.h"
 #include "DNA_curve_types.h"
+#include "DNA_genfile.h"
 #include "DNA_mesh_types.h"
 #include "DNA_modifier_types.h"
 #include "DNA_node_tree_interface_types.h"
@@ -543,8 +544,24 @@ static void version_solid_color_width_height_defaults(Main &bmain)
   }
 }
 
-void blo_do_versions_520(FileData * /*fd*/, Library * /*lib*/, Main *bmain)
+void blo_do_versions_520(FileData *fd, Library * /*lib*/, Main *bmain)
 {
+  /* BlendPhys builds with and without this mode share the upstream subversion. */
+  if (!DNA_struct_member_exists_with_alias(
+          fd->filesdna, "RemeshModifierData", "float", "target_edge_length"))
+  {
+    const RemeshModifierData defaults{};
+    for (Object &object : bmain->objects) {
+      for (ModifierData &md : object.modifiers) {
+        if (md.type == eModifierType_Remesh) {
+          auto &remesh = reinterpret_cast<RemeshModifierData &>(md);
+          remesh.target_edge_length = defaults.target_edge_length;
+          remesh.feature_angle = defaults.feature_angle;
+        }
+      }
+    }
+  }
+
   if (!MAIN_VERSION_FILE_ATLEAST(bmain, 502, 1)) {
     for (Scene &scene : bmain->scenes) {
       scene.r.mode |= R_SAVE_OUTPUT;

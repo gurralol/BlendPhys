@@ -84,6 +84,8 @@ set(SRC
   intern/MOD_particleinstance.cc
   intern/MOD_particlesystem.cc
   intern/MOD_remesh.cc
+  intern/MOD_remesh_uniform.cc
+  intern/MOD_remesh_uniform.hh
   intern/MOD_screw.cc
   intern/MOD_shapekey.cc
   intern/MOD_shrinkwrap.cc

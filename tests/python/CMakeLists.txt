@@ -609,6 +609,13 @@ add_blender_test(
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/deform_points.py
 )
 
+if(WITH_MOD_REMESH)
+  add_blender_test(
+    modifier_remesh_uniform
+    --python ${TEST_PYTHON_DIR}/modeling/modifiers/remesh_uniform.py
+  )
+endif()
+
 add_blender_test(
   modifier_tetrahedralize_conform
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedralize_conform.py

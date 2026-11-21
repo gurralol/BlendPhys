@@ -28,6 +28,7 @@
 #include "RNA_prototypes.hh"
 
 #include "MOD_modifiertypes.hh"
+#include "MOD_remesh_uniform.hh"
 #include "MOD_ui_common.hh"
 
 #include "GEO_randomize.hh"
@@ -130,7 +131,13 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   RemeshModifierData *rmd = (RemeshModifierData *)md;
   Mesh *result;
 
-  if (rmd->mode == MOD_REMESH_VOXEL) {
+  if (rmd->mode == MOD_REMESH_UNIFORM_TRIANGLES) {
+    result = remesh_uniform_triangles(*mesh, *rmd, *ctx);
+    if (!result) {
+      return mesh;
+    }
+  }
+  else if (rmd->mode == MOD_REMESH_VOXEL) {
     /* OpenVDB modes. */
     if (rmd->voxel_size == 0.0f) {
       BKE_modifier_set_error(ctx->object, md, "Zero voxel size cannot be solved");
@@ -170,7 +177,8 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
         mode = DUALCON_SHARP_FEATURES;
         break;
       case MOD_REMESH_VOXEL:
-        /* Should have been processed before as an OpenVDB operation. */
+      case MOD_REMESH_UNIFORM_TRIANGLES:
+        /* These modes are processed above. */
         BLI_assert(false);
         break;
     }
@@ -195,10 +203,14 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
     MEM_delete(output);
   }
 
-  bke::mesh_smooth_set(*result, rmd->flag & MOD_REMESH_SMOOTH_SHADING);
+  bke::mesh_smooth_set(*result,
+                       rmd->flag & MOD_REMESH_SMOOTH_SHADING,
+                       rmd->mode == MOD_REMESH_UNIFORM_TRIANGLES);
 
-  BKE_mesh_copy_parameters_for_eval(result, mesh);
-  bke::mesh_calc_edges(*result, true, false);
+  if (rmd->mode != MOD_REMESH_UNIFORM_TRIANGLES) {
+    BKE_mesh_copy_parameters_for_eval(result, mesh);
+    bke::mesh_calc_edges(*result, true, false);
+  }
 
   geometry::debug_randomize_mesh_order(result);
 
@@ -224,12 +236,15 @@ static void panel_draw(const bContext * /*C*/, Panel *panel)
 
   int mode = RNA_enum_get(ptr, "mode");
 
-  layout.prop(ptr, "mode", ui::ITEM_R_EXPAND, std::nullopt, ICON_NONE);
-
   layout.use_property_split_set(true);
+  layout.prop(ptr, "mode", UI_ITEM_NONE, std::nullopt, ICON_NONE);
 
   ui::Layout &col = layout.column(false);
-  if (mode == MOD_REMESH_VOXEL) {
+  if (mode == MOD_REMESH_UNIFORM_TRIANGLES) {
+    col.prop(ptr, "target_edge_length", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    col.prop(ptr, "feature_angle", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  }
+  else if (mode == MOD_REMESH_VOXEL) {
     col.prop(ptr, "voxel_size", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     col.prop(ptr, "adaptivity", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   }

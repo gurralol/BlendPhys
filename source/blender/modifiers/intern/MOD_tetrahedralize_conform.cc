@@ -30,6 +30,8 @@ namespace blender::tetrahedralize {
 
 /* TetGen's exact predicate initialization writes process-global filter constants. */
 static std::mutex mesher_mutex;
+static constexpr char constraint_failure[] =
+    "Could not recover the surface constraints. Check for intersecting or degenerate faces";
 
 static void set_facets(tetgenio &input, const Span<int3> triangles, const Span<int> markers)
 {
@@ -70,9 +72,7 @@ static const char *generate(tetgenio &input, tetgenio &output, const double max_
     ::tetrahedralize(&options, &input, &output);
   }
   catch (int code) {
-    return code == 1 ? "Insufficient memory for constrained Delaunay meshing" :
-                       "Could not recover the surface constraints. Check for intersecting or "
-                       "degenerate faces";
+    return code == 1 ? "Insufficient memory for constrained Delaunay meshing" : constraint_failure;
   }
   if (output.numberoftetrahedra <= 0 || output.numberofcorners != 4 || !output.tetrahedronlist ||
       !output.neighborlist || !output.trifacemarkerlist || output.numberoftrifaces <= 0 ||
@@ -334,21 +334,49 @@ static Mesh *build_mesh(const Mesh &src,
     if (fraction < 0.0) {
       std::swap(tri[1], tri[2]);
     }
-    covered[source] += std::abs(fraction);
+    const double3 grad_y = math::cross(v, normal) / nn;
+    const double3 grad_z = math::cross(normal, u) / nn;
+    const double3 grad_x = -grad_y - grad_z;
     double3 bary[3];
     for (int k = 0; k < 3; k++) {
       const double3 delta = double3(positions[tri[k]]) - a;
       const double y = math::dot(math::cross(delta, v), normal) / nn;
       const double z = math::dot(math::cross(u, delta), normal) / nn;
       bary[k] = double3(1.0 - y - z, y, z);
-      if (math::reduce_min(bary[k]) < -1e-5 ||
+      /* TetGen constructs boundary samples in double. A single rounding to Blender's float
+       * coordinates can put an edge sample outside a skinny facet's barycentric tolerance.
+       * Propagate that coordinate error through the actual
+       * barycentric gradients. The input vertices themselves were kept exactly. */
+      const double3 roundoff = tri[k] < src.verts_num ?
+                                   double3(0.0) :
+                                   math::abs(double3(positions[tri[k]])) * double(FLT_EPSILON);
+      const double3 bary_error(math::dot(math::abs(grad_x), roundoff),
+                               math::dot(math::abs(grad_y), roundoff),
+                               math::dot(math::abs(grad_z), roundoff));
+      if (math::reduce_min(bary[k] + bary_error) < -1e-5 ||
           std::abs(math::dot(delta, normal)) >
-              1e-5 * std::sqrt(nn) * std::max(math::length(u), math::length(v)))
+              math::dot(math::abs(normal), roundoff) +
+                  1e-5 * std::sqrt(nn) * std::max(math::length(u), math::length(v)))
       {
         error = "A boundary triangle could not be represented on its input facet";
         return nullptr;
       }
+      /* Represent an edge sample on that edge for the coverage and attribute checks. Use
+       * these coordinates only for the certificate, keeping the certified volume untouched. */
+      for (int axis = 0; axis < 3; axis++) {
+        if (std::abs(bary[k][axis]) <= bary_error[axis]) {
+          bary[k][axis] = 0.0;
+        }
+      }
+      const double sum = math::reduce_add(bary[k]);
+      if (!(sum > 0.0)) {
+        error = "A boundary triangle is too thin to resolve at Blender coordinate precision";
+        return nullptr;
+      }
+      bary[k] /= sum;
     }
+    covered[source] += std::abs((bary[1].y - bary[0].y) * (bary[2].z - bary[0].z) -
+                                (bary[1].z - bary[0].z) * (bary[2].y - bary[0].y));
     for (int k = 0; k < 3; k++) {
       const int next = (k + 1) % 3;
       const int edge = edges.index_of_try(OrderedEdge(tri[k], tri[next]));
@@ -514,7 +542,7 @@ Mesh *conform_mesh(const Mesh &surface,
     return float3(origin +
                   grid * double3(std::round(delta.x), std::round(delta.y), std::round(delta.z)));
   };
-  auto result = std::make_unique<tetgenio>();
+  std::unique_ptr<tetgenio> result;
   Array<float3> local;
   Array<double3> world;
   /* Refine at unit extent. At centimeter scale, roundoff in Steiner point construction
@@ -524,11 +552,11 @@ Mesh *conform_mesh(const Mesh &surface,
     coordinate /= construction_extent;
   }
   const double relative_volume = max_volume / std::pow(construction_extent, 3);
-  {
-    std::lock_guard lock(mesher_mutex);
-    error = generate(input, *result, relative_volume);
+  auto recover_volume = [&](const double initial_volume) {
+    result = std::make_unique<tetgenio>();
+    error = generate(input, *result, initial_volume);
     if (error) {
-      return nullptr;
+      return false;
     }
     /* A float rounding can break a cospherical tie. If needed, rebuild the CDT on the
      * representable vertices using the recovered boundary subfaces as constraints. */
@@ -545,7 +573,7 @@ Mesh *conform_mesh(const Mesh &surface,
       }
       error = compact_points(*result, local, surface.verts_num);
       if (error) {
-        return nullptr;
+        return false;
       }
       world.reinitialize(local.size());
       for (const int i : local.index_range()) {
@@ -553,13 +581,13 @@ Mesh *conform_mesh(const Mesh &surface,
       }
       const Vector<int> bad_cells = cells_to_recover(*result, world, local, max_volume);
       if (bad_cells.is_empty()) {
-        break;
+        return true;
       }
       if (attempt >= 6 || result->numberoftetrahedra + 3 * bad_cells.size() > max_cells) {
         error =
             "Could not satisfy the size and constrained Delaunay checks at Blender coordinate "
             "precision";
-        return nullptr;
+        return false;
       }
       recovered_input_positions = Vector<float3>(local.as_span());
       if (sheared) {
@@ -569,7 +597,7 @@ Mesh *conform_mesh(const Mesh &surface,
       }
       /* If the rounded vertices alone don't resolve a near-degenerate configuration, insert
        * representable interior samples in the affected cells before recovering their facets. */
-      if (attempt > 0) {
+      if (attempt > 0 || (initial_volume == 0.0 && max_volume > 0.0)) {
         for (const int cell : bad_cells) {
           double3 center(0);
           for (const int vert : Span<int>(result->tetrahedronlist + 4 * cell, 4)) {
@@ -594,6 +622,17 @@ Mesh *conform_mesh(const Mesh &surface,
       result = std::make_unique<tetgenio>();
       error = generate(rounded, *result, 0.0);
       if (error) {
+        return false;
+      }
+    }
+  };
+  {
+    std::lock_guard lock(mesher_mutex);
+    if (!recover_volume(relative_volume)) {
+      /* Quality refinement can fail on a thin feature even when a valid CDT of the original
+       * facets exists. Start from that CDT and refine oversized cells with the same size and
+       * empty-sphere checks. Keep the original failure for memory and budget limits. */
+      if (relative_volume == 0.0 || error != constraint_failure || !recover_volume(0.0)) {
         return nullptr;
       }
     }

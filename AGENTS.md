@@ -4,6 +4,7 @@ Paths below are relative to this checkout. Start with the requested modifier in 
 
 | Feature | Implementation | Tests or related code |
 | --- | --- | --- |
+| Remesh (Uniform Triangles) | `MOD_remesh.cc`, `MOD_remesh_uniform.cc` | `remesh_uniform.py` |
 | Tetrahedralize | `MOD_tetrahedralize.cc`, `MOD_tetrahedralize.hh`, `MOD_tetrahedralize_conform.cc` | `tetrahedralize_resolution.py`, `tetrahedralize_conform.py` |
 | Tetrahedral Soft Body | `MOD_tetrahedral_softbody.cc`, `MOD_tetrahedral_collision.cc` | `tetrahedral_softbody_scale.py`, `tetrahedral_softbody_pins.py`, `tetrahedral_softbody_collisions.py` |
 | Deform Points | `MOD_deform_points.cc` | Bind and unbind operators live in `source/blender/editors/object/object_modifier.cc`. |
