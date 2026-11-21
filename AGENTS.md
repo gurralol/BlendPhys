@@ -5,7 +5,7 @@ Paths below are relative to this checkout. Start with the requested modifier in 
 | Feature | Implementation | Tests or related code |
 | --- | --- | --- |
 | Tetrahedralize | `MOD_tetrahedralize.cc`, `MOD_tetrahedralize.hh`, `MOD_tetrahedralize_conform.cc` | `tetrahedralize_resolution.py`, `tetrahedralize_conform.py` |
-| Tetrahedral Soft Body | `MOD_tetrahedral_softbody.cc` | `tetrahedral_softbody_scale.py`, `tetrahedral_softbody_pins.py` |
+| Tetrahedral Soft Body | `MOD_tetrahedral_softbody.cc`, `MOD_tetrahedral_collision.cc` | `tetrahedral_softbody_scale.py`, `tetrahedral_softbody_pins.py`, `tetrahedral_softbody_collisions.py` |
 | Deform Points | `MOD_deform_points.cc` | Bind and unbind operators live in `source/blender/editors/object/object_modifier.cc`. |
 
 Search these files directly by path so new, untracked implementations are included. Read the functions or diff hunks relevant to the task. Expand to another subsystem when a symbol, integration change, or failing test leads there.

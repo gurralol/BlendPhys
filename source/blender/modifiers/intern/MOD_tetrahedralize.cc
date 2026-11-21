@@ -17,6 +17,7 @@
 #include "BLI_set.hh"
 #include "BLI_vector.hh"
 
+#include "BKE_attribute_filters.hh"
 #include "BKE_attribute_storage.hh"
 #include "BKE_customdata.hh"
 #include "BKE_lib_id.hh"
@@ -27,6 +28,8 @@
 #include "DEG_depsgraph_build.hh"
 #include "DNA_object_types.h"
 #include "DNA_screen_types.h"
+#include "GEO_join_geometries.hh"
+#include "GEO_mesh_copy_selection.hh"
 #include "GEO_mesh_triangulate.hh"
 #include "MOD_tetrahedralize.hh"
 #include "MOD_ui_common.hh"
@@ -40,88 +43,7 @@ namespace blender {
 
 using tetrahedralize::max_cells;
 
-std::optional<Vector<tetrahedralize::Cell>> tetrahedralize::read_cells(const Mesh &mesh)
-{
-  const bke::AttributeAccessor attributes = mesh.attributes();
-  if (attributes.contains(cell_ab_attribute) || attributes.contains(cell_cd_attribute)) {
-    const VArray<int2> ab = *attributes.lookup<int2>(cell_ab_attribute, bke::AttrDomain::Edge);
-    const VArray<int2> cd = *attributes.lookup<int2>(cell_cd_attribute, bke::AttrDomain::Edge);
-    if (!ab || !cd) {
-      return std::nullopt;
-    }
-    Vector<Cell> cells;
-    for (const int i : IndexRange(mesh.edges_num)) {
-      const int2 first = ab[i], last = cd[i];
-      if (first == int2(-1) && last == int2(-1)) {
-        continue;
-      }
-      const Cell cell{first.x, first.y, last.x, last.y};
-      for (int j = 0; j < 4; j++) {
-        if (!IndexRange(mesh.verts_num).contains(cell[j]) ||
-            std::find(cell.begin(), cell.begin() + j, cell[j]) != cell.begin() + j)
-        {
-          return std::nullopt;
-        }
-      }
-      if (cells.size() >= max_cells) {
-        return std::nullopt;
-      }
-      cells.append(cell);
-    }
-    if (cells.is_empty()) {
-      return std::nullopt;
-    }
-    return cells;
-  }
-  const VArray<int> centers = *attributes.lookup<int>(center_attribute, bke::AttrDomain::Face);
-  if (!centers || mesh.faces_num == 0) {
-    return std::nullopt;
-  }
-  const VArray<int> inner = *attributes.lookup<int>(inner_attribute, bke::AttrDomain::Point);
-  const Span<int> corners = mesh.corner_verts();
-  const OffsetIndices faces = mesh.faces();
-  const IndexRange vertices(mesh.verts_num);
-  Vector<Cell> cells;
-  cells.reserve(faces.size());
-  for (const int face : faces.index_range()) {
-    const Span<int> tri = corners.slice(faces[face]);
-    const int center = centers[face];
-    if (tri.size() != 3 || !vertices.contains(center) || tri.contains(center)) {
-      return std::nullopt;
-    }
-    int3 layer(tri[0], tri[1], tri[2]);
-    if (inner) {
-      std::array<int, 3> order = {0, 1, 2};
-      /* All prisms incident on a radial quad must choose the same diagonal. Use
-       * the surface vertex order, independent of either incident triangle's winding. */
-      std::sort(order.begin(), order.end(), [&](int a, int b) { return layer[a] < layer[b]; });
-      for (int depth = 0;; depth++) {
-        const int3 next(inner[layer[0]], inner[layer[1]], inner[layer[2]]);
-        if (next == int3(center)) {
-          break;
-        }
-        /* A valid chain visits a different point on each shell. Also bound expansion
-         * when reading connectivity from an applied or edited mesh. */
-        if (depth >= mesh.verts_num || cells.size() + 3 >= max_cells) {
-          return std::nullopt;
-        }
-        for (const int i : order) {
-          if (!vertices.contains(next[i]) || next[i] == center || next[i] == layer[0] ||
-              next[i] == layer[1] || next[i] == layer[2])
-          {
-            return std::nullopt;
-          }
-          cells.append({next[i], layer[0], layer[1], layer[2]});
-          layer[i] = next[i];
-        }
-      }
-    }
-    cells.append({center, layer[0], layer[1], layer[2]});
-  }
-  return cells;
-}
-
-static bool is_closed_surface(const Mesh &mesh)
+static bool find_closed_surfaces(const Mesh &mesh, Array<int> &face_islands, int &islands_num)
 {
   if (mesh.verts_num < 4 || mesh.faces_num < 4) {
     return false;
@@ -130,7 +52,6 @@ static bool is_closed_surface(const Mesh &mesh)
   Array<int2> edge_faces(mesh.edges_num);
   Array<int> edge_use(mesh.edges_num, 0);
   Array<int> edge_winding(mesh.edges_num, 0);
-  Array<bool> vertex_used(mesh.verts_num, false);
   const Span<int> corner_verts = mesh.corner_verts();
   const Span<int> corner_edges = mesh.corner_edges();
 
@@ -142,7 +63,6 @@ static bool is_closed_surface(const Mesh &mesh)
       const int first = corner_verts[corner];
       const int second = corner_verts[face[(i + 1) % face.size()]];
       const int edge = corner_edges[corner];
-      vertex_used[first] = true;
       if (edge_use[edge] == 2 || first == second) {
         return false;
       }
@@ -156,26 +76,43 @@ static bool is_closed_surface(const Mesh &mesh)
       return false;
     }
   }
-  for (const bool used : vertex_used) {
-    if (!used) {
-      return false;
+  face_islands.reinitialize(mesh.faces_num);
+  face_islands.fill(-1);
+  Array<int> vertex_islands(mesh.verts_num, -1);
+  Vector<int> pending;
+  islands_num = 0;
+  for (const int seed : faces.index_range()) {
+    if (face_islands[seed] != -1) {
+      continue;
     }
-  }
-  Array<bool> visited(mesh.faces_num, false);
-  Vector<int> pending = {0};
-  visited[0] = true;
-  for (int i = 0; i < pending.size(); i++) {
-    const int face = pending[i];
-    for (const int edge : corner_edges.slice(faces[face])) {
-      const int2 neighbors = edge_faces[edge];
-      const int neighbor = neighbors.x == face ? neighbors.y : neighbors.x;
-      if (!visited[neighbor]) {
-        visited[neighbor] = true;
-        pending.append(neighbor);
+    face_islands[seed] = islands_num;
+    pending.append(seed);
+    while (!pending.is_empty()) {
+      const int face = pending.pop_last();
+      for (const int corner : faces[face]) {
+        int &vertex_island = vertex_islands[corner_verts[corner]];
+        if (vertex_island != -1 && vertex_island != islands_num) {
+          return false;
+        }
+        vertex_island = islands_num;
+        const int2 neighbors = edge_faces[corner_edges[corner]];
+        const int neighbor = neighbors.x == face ? neighbors.y : neighbors.x;
+        if (face_islands[neighbor] == -1) {
+          face_islands[neighbor] = islands_num;
+          pending.append(neighbor);
+        }
       }
     }
+    islands_num++;
   }
-  return pending.size() == mesh.faces_num;
+  return !vertex_islands.as_span().contains(-1);
+}
+
+static bool is_closed_surface(const Mesh &mesh)
+{
+  Array<int> face_islands;
+  int islands_num;
+  return find_closed_surfaces(mesh, face_islands, islands_num) && islands_num == 1;
 }
 
 static bool supports_center_fan(const Mesh &mesh, const double3 &center)
@@ -314,27 +251,18 @@ static bool add_interior_edges(Mesh &mesh)
   return true;
 }
 
-static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh *mesh)
+/* Returns an owned mesh on success. */
+static Mesh *tetrahedralize_island(ModifierData *md,
+                                   const ModifierEvalContext *ctx,
+                                   const Mesh *mesh)
 {
   const auto *data = reinterpret_cast<const TetrahedralizeModifierData *>(md);
   const int64_t triangles = int64_t(mesh->corners_num) - 2LL * mesh->faces_num;
-  if (!is_closed_surface(*mesh) || mesh->attributes().contains(tetrahedralize::center_attribute) ||
-      mesh->attributes().contains(tetrahedralize::inner_attribute) ||
-      mesh->attributes().contains(tetrahedralize::cell_ab_attribute) ||
-      mesh->attributes().contains(tetrahedralize::cell_cd_attribute))
-  {
-    BKE_modifier_set_error(
-        ctx->object,
-        md,
-        "Expected one closed, consistently wound surface without existing tetrahedra");
-    return mesh;
-  }
-
   double3 center(0.0);
   for (const float3 &position : mesh->vert_positions()) {
     if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) {
       BKE_modifier_set_error(ctx->object, md, "Vertex coordinates must be finite");
-      return mesh;
+      return nullptr;
     }
     center += double3(position);
   }
@@ -350,14 +278,13 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   const Mesh &boundary = triangulated ? **triangulated : *mesh;
   if (data->method == MOD_TETRAHEDRALIZE_CONFORM) {
     const char *error = nullptr;
-    Mesh *conform = tetrahedralize::conform_mesh(
-        boundary, *ctx->object, data->target_size, error);
+    Mesh *conform = tetrahedralize::conform_mesh(boundary, *ctx->object, data->target_size, error);
     if (triangulated) {
       BKE_id_free(nullptr, *triangulated);
     }
     if (!conform) {
       BKE_modifier_set_error(ctx->object, md, "%s", error);
-      return mesh;
+      return nullptr;
     }
     return conform;
   }
@@ -367,9 +294,7 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
                                                 ctx->object->object_to_world(),
                                                 data->target_size) :
                             1 << std::clamp(data->resolution, 0, 3);
-  if (divisions == 0 ||
-      (divisions > 1 && triangles * divisions * divisions * (3 * divisions - 2) > max_cells))
-  {
+  if (divisions == 0 || triangles * divisions * divisions * (3 * divisions - 2) > max_cells) {
     if (triangulated) {
       BKE_id_free(nullptr, *triangulated);
     }
@@ -377,7 +302,7 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
                            md,
                            "More than one million tetrahedra requested. Increase Target Size or "
                            "simplify the mesh");
-    return mesh;
+    return nullptr;
   }
   if ((triangulated && !is_closed_surface(boundary)) ||
       !supports_center_fan(boundary, double3(center_position)))
@@ -386,7 +311,7 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
       BKE_id_free(nullptr, *triangulated);
     }
     BKE_modifier_set_error(ctx->object, md, "Expected a convex mesh with outward-facing normals");
-    return mesh;
+    return nullptr;
   }
 
   Mesh *result;
@@ -401,7 +326,7 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
     if (result->faces_num != triangles * divisions * divisions || !is_closed_surface(*result)) {
       BKE_id_free(nullptr, result);
       BKE_modifier_set_error(ctx->object, md, "Could not subdivide the tetrahedral boundary");
-      return mesh;
+      return nullptr;
     }
   }
   const int surface_verts = result->verts_num;
@@ -442,16 +367,85 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   if (!centers) {
     BKE_id_free(nullptr, result);
     BKE_modifier_set_error(ctx->object, md, "Could not store tetrahedral connectivity");
-    return mesh;
+    return nullptr;
   }
   centers.span.fill(center_index);
   centers.finish();
   if (divisions > 1 && !add_interior_edges(*result)) {
     BKE_id_free(nullptr, result);
     BKE_modifier_set_error(ctx->object, md, "Refinement produced a degenerate tetrahedron");
-    return mesh;
+    return nullptr;
   }
   result->tag_topology_changed();
+  return result;
+}
+
+static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh *mesh)
+{
+  Array<int> face_islands;
+  int islands_num;
+  const auto attributes = mesh->attributes();
+  if (attributes.contains(tetrahedralize::center_attribute) ||
+      attributes.contains(tetrahedralize::inner_attribute) ||
+      attributes.contains(tetrahedralize::cell_ab_attribute) ||
+      attributes.contains(tetrahedralize::cell_cd_attribute) ||
+      !find_closed_surfaces(*mesh, face_islands, islands_num))
+  {
+    BKE_modifier_set_error(
+        ctx->object,
+        md,
+        "Expected closed, consistently wound surfaces without existing tetrahedra");
+    return mesh;
+  }
+  if (islands_num == 1) {
+    Mesh *result = tetrahedralize_island(md, ctx, mesh);
+    return result ? result : mesh;
+  }
+
+  IndexMaskMemory memory;
+  Array<IndexMask> face_masks(islands_num);
+  IndexMask::from_groups<int>(
+      IndexMask(mesh->faces_num),
+      memory,
+      [&](const int face) { return face_islands[face]; },
+      face_masks);
+  Array<bool> selected(mesh->faces_num, false);
+  Vector<bke::GeometrySet> pieces;
+  Vector<tetrahedralize::Cell> cells;
+  int vertex_offset = 0;
+  const auto &filter = bke::AttributeFilter::default_filter();
+  for (const IndexMask &faces : face_masks) {
+    index_mask::masked_fill(selected.as_mutable_span(), true, faces);
+    Mesh *island = *geometry::mesh_copy_selection(
+        *mesh, VArray<bool>::from_span(selected), bke::AttrDomain::Face, filter);
+    index_mask::masked_fill(selected.as_mutable_span(), false, faces);
+    Mesh *volume = tetrahedralize_island(md, ctx, island);
+    BKE_id_free(nullptr, island);
+    if (!volume) {
+      return mesh;
+    }
+    pieces.append(bke::GeometrySet::from_mesh(volume));
+    if (!tetrahedralize::append_cells(*volume, vertex_offset, false, cells) ||
+        cells.size() > max_cells)
+    {
+      BKE_modifier_set_error(ctx->object,
+                             md,
+                             "More than one million tetrahedra requested across surface islands. "
+                             "Increase Target Size or simplify the mesh");
+      return mesh;
+    }
+    vertex_offset += volume->verts_num;
+  }
+  /* Geometry join concatenates the mesh domains. Write the cell references in that numbering. */
+  bke::GeometrySet joined = geometry::join_geometries(
+      pieces,
+      bke::attribute_filter_with_skip_ref(filter,
+                                          {tetrahedralize::cell_ab_attribute,
+                                           tetrahedralize::cell_cd_attribute,
+                                           tetrahedralize::center_attribute,
+                                           tetrahedralize::inner_attribute}));
+  Mesh *result = joined.get_component_for_write<bke::MeshComponent>().release();
+  tetrahedralize::write_cells(*result, cells);
   return result;
 }
 

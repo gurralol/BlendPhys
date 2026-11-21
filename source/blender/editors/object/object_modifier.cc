@@ -3450,7 +3450,7 @@ static wmOperatorStatus deform_points_bind_exec(bContext *C, wmOperator *op)
   }
   else {
     if (!md->target) {
-      BKE_report(op->reports, RPT_ERROR, "Choose a tetrahedral target before binding");
+      BKE_report(op->reports, RPT_ERROR, "Choose a target mesh before binding");
       return OPERATOR_CANCELLED;
     }
     Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
@@ -3485,7 +3485,7 @@ static wmOperatorStatus deform_points_bind_invoke(bContext *C, wmOperator *op, c
 void OBJECT_OT_deform_points_bind(wmOperatorType *ot)
 {
   ot->name = "Deform Points Bind";
-  ot->description = "Bind or unbind points to the tetrahedral target";
+  ot->description = "Bind or unbind points to the target mesh";
   ot->idname = "OBJECT_OT_deform_points_bind";
   ot->poll = deform_points_bind_poll;
   ot->invoke = deform_points_bind_invoke;

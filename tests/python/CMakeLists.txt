@@ -605,8 +605,18 @@ add_blender_test(
 # ------------------------------------------------------------------------------
 
 add_blender_test(
+  modifier_deform_points
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/deform_points.py
+)
+
+add_blender_test(
   modifier_tetrahedralize_conform
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedralize_conform.py
+)
+
+add_blender_test(
+  modifier_tetrahedralize_islands
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedralize_islands.py
 )
 
 add_blender_test(
@@ -620,8 +630,28 @@ add_blender_test(
 )
 
 add_blender_test(
+  modifier_tetrahedral_softbody_framerate
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_framerate.py
+)
+
+add_blender_test(
   modifier_tetrahedral_softbody_pins
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_pins.py
+)
+
+add_blender_test(
+  modifier_tetrahedral_softbody_property_weights
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_property_weights.py
+)
+
+add_blender_test(
+  modifier_tetrahedral_softbody_collisions
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_collisions.py
+)
+
+add_blender_test(
+  modifier_tetrahedral_softbody_cache
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_cache.py
 )
 
 if(TEST_SRC_DIR_EXISTS)

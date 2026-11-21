@@ -390,17 +390,7 @@ static Mesh *build_mesh(const Mesh &src,
   }
   offsets.last() = mesh->corners_num;
   copy_surface_attributes(src, source_faces, source_edges, *mesh);
-  auto attrs = mesh->attributes_for_write();
-  auto ab = attrs.lookup_or_add_for_write_span<int2>(cell_ab_attribute, bke::AttrDomain::Edge);
-  auto cd = attrs.lookup_or_add_for_write_span<int2>(cell_cd_attribute, bke::AttrDomain::Edge);
-  for (const int i : cells.index_range()) {
-    ab.span[i] = int2(cells[i][0], cells[i][1]);
-    cd.span[i] = int2(cells[i][2], cells[i][3]);
-  }
-  ab.span.drop_front(cells.size()).fill(int2(-1));
-  cd.span.drop_front(cells.size()).fill(int2(-1));
-  ab.finish();
-  cd.finish();
+  write_cells(*mesh, cells);
   mesh->tag_topology_changed();
   return mesh;
 }

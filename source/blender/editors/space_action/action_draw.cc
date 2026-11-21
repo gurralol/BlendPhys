@@ -524,6 +524,7 @@ static bool timeline_cache_is_hidden_by_setting(const SpaceAction *saction, cons
 {
   switch (pid->type) {
     case PTCACHE_TYPE_SOFTBODY:
+    case PTCACHE_TYPE_TETRAHEDRAL_SOFTBODY:
       if ((saction->cache_display & TIME_CACHE_SOFTBODY) == 0) {
         return true;
       }
@@ -562,6 +563,7 @@ static void timeline_cache_color_get(PTCacheID *pid, float color[4])
 {
   switch (pid->type) {
     case PTCACHE_TYPE_SOFTBODY:
+    case PTCACHE_TYPE_TETRAHEDRAL_SOFTBODY:
       color[0] = 1.0;
       color[1] = 0.4;
       color[2] = 0.02;

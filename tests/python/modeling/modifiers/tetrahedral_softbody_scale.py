@@ -4,6 +4,9 @@
 
 """Drop a centimeter-sized cube on the built-in floor through the normal modifier stack."""
 
+import os
+import tempfile
+
 import bpy
 import numpy as np
 
@@ -22,7 +25,7 @@ def signed_volumes(points, cells):
     return np.einsum("ij,ij->i", b - a, np.cross(c - a, d - a)) / 6
 
 
-def drop(side, divisions, *, meters_per_unit=1.0, shear_compliance=None, volume_compliance=None,
+def drop(side, divisions, *, meters_per_unit=1.0, density=None, shear_compliance=None, volume_compliance=None,
          mirrored=False, live_stack=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -47,6 +50,8 @@ def drop(side, divisions, *, meters_per_unit=1.0, shear_compliance=None, volume_
     obj.location.z = (floor + 1.5 * side) / meters_per_unit
     body = obj.modifiers.new("Soft Body", 'TETRAHEDRAL_SOFT_BODY')
     body.floor_height = floor / meters_per_unit
+    if density is not None:
+        body.density = density
     if shear_compliance is not None:
         body.edge_compliance = shear_compliance
     if volume_compliance is not None:
@@ -113,6 +118,42 @@ def drop(side, divisions, *, meters_per_unit=1.0, shear_compliance=None, volume_
     return np.array(heights), np.array(volume_ratios)
 
 
+def check_floor_controls():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps = 60
+    # Give the falling cube horizontal motion before impact, then keep pulling it sideways.
+    scene.gravity = (1.0, 0.0, -9.81)
+    bpy.ops.mesh.primitive_cube_add(size=0.01, location=(0, 0, 0.015))
+    obj = bpy.context.object
+    volume = obj.modifiers.new("Conform", 'TETRAHEDRALIZE')
+    volume.target_size = 0.005
+    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    assert body.use_floor and abs(body.floor_friction - 0.3) < 1e-6 and body.density == 1000.0
+    scene.frame_set(20)
+    gripping = world_points(obj, 1.0)
+
+    # Editing contact settings at the same frame must also invalidate the cached simulation.
+    body.floor_friction = 0.0
+    sliding = world_points(obj, 1.0)
+    assert abs(sliding[:, 2].min()) < 1e-7 and abs(gripping[:, 2].min()) < 1e-7
+    assert sliding[:, 0].mean() - gripping[:, 0].mean() > 0.01
+    body.use_floor = False
+    falling = world_points(obj, 1.0)
+    assert falling[:, 2].max() < -0.1
+    body.density = 1500.0
+    with tempfile.TemporaryDirectory() as temp:
+        path = os.path.join(temp, "floor.blend")
+        name = obj.name
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        obj = bpy.data.objects[name]
+        body = obj.modifiers["Simulation"]
+        assert not body.use_floor and body.floor_friction == 0.0 and body.density == 1500.0
+        # Uniform free fall is independent of density.
+        np.testing.assert_allclose(world_points(obj, 1.0), falling, atol=1e-7)
+
+
 coarse, coarse_volume = drop(0.05, 2)
 fine, fine_volume = drop(0.05, 4)
 assert abs(coarse.min() - fine.min()) < 0.05
@@ -124,7 +165,10 @@ soft, _ = drop(0.05, 2, shear_compliance=0.0008)
 assert soft.min() < coarse.min() - 0.02
 _, compressible = drop(0.05, 2, volume_compliance=0.0001)
 assert compressible.min() < coarse_volume.min() - 0.01
+heavy, _ = drop(0.05, 2, density=2000)
+assert heavy.min() < coarse.min() - 0.01
 drop(0.01, 2)
 drop(0.01, 2, live_stack=True)
 drop(0.02, 2, mirrored=True)
 drop(0.10, 2)
+check_floor_controls()

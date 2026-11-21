@@ -1,0 +1,148 @@
+# SPDX-FileCopyrightText: 2026 Blender Authors
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+"""Compare painted material properties to uniform-material reference simulations."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import bpy
+import numpy as np
+
+
+def positions(obj):
+    mesh = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    return np.array([tuple(v.co) for v in mesh.vertices])
+
+
+def make_body():
+    # Three identical disconnected tetrahedra hang from their top faces. Gravity also
+    # pulls sideways, so the free vertex loads both the shear and volume constraints.
+    vertices = []
+    faces = []
+    for i in range(3):
+        vertices.extend(((i, 0, 0), (i + 0.125, 0, 0), (i, 0.125, 0), (i, 0, -0.125)))
+        faces.append((4 * i, 4 * i + 1, 4 * i + 2))
+    mesh = bpy.data.meshes.new("Cells")
+    mesh.from_pydata(vertices, [], faces)
+    centers = mesh.attributes.new(".blendphys_tet_center", 'INT', 'FACE')
+    centers.data.foreach_set("value", [3, 7, 11])
+    obj = bpy.data.objects.new("Material Test", mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    pins = obj.vertex_groups.new(name="Top Faces")
+    pins.add([v for face in faces for v in face], 1.0, 'REPLACE')
+    paint = obj.vertex_groups.new(name="Material")
+    paint.add([3], 0.0, 'REPLACE')
+    paint.add([7], 0.5, 'REPLACE')
+    paint.add([8, 9, 10, 11], 1.0, 'REPLACE')
+    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    body.pin_vertex_group = pins.name
+    body.use_floor = False
+    body.use_collision = False
+    return obj, body, paint
+
+
+def check_channel(obj, body, paint, base_prop, group_prop, full_prop, full, cell_property):
+    base = getattr(body, base_prop)
+    assert getattr(body, group_prop) == ""
+    setattr(body, full_prop, full)
+    # On the middle cell only one corner has weight 0.5. Compliance uses the
+    # four-corner average. Density and damping act directly on the free corner.
+    factor = 0.125 if cell_property else 0.5
+    references = []
+    for value in (base, base + factor * (full - base), full):
+        setattr(body, base_prop, value)
+        references.append(positions(obj))
+    assert np.max(abs(references[0][3] - references[2][3])) > 1e-5, base_prop
+    setattr(body, base_prop, base)
+    setattr(body, group_prop, paint.name)
+    painted = positions(obj)
+    for i, reference in enumerate(references):
+        cell = slice(4 * i, 4 * i + 4)
+        np.testing.assert_allclose(painted[cell], reference[cell], atol=2e-7, rtol=0)
+
+    # Repaint the middle cell at the already evaluated frame, then clear the selector.
+    paint.add([4, 5, 6, 7], 1.0, 'REPLACE')
+    np.testing.assert_allclose(positions(obj)[4:8], references[2][4:8], atol=2e-7, rtol=0)
+    setattr(body, group_prop, "")
+    np.testing.assert_allclose(positions(obj), references[0], atol=2e-7, rtol=0)
+    paint.remove([4, 5, 6])
+    paint.add([7], 0.5, 'REPLACE')
+
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+assert hasattr(bpy.types, "PHYSICS_PT_tetrahedral_soft_body_property_weights")
+bpy.context.scene.gravity = (4, 0, -9.81)
+obj, body, paint = make_body()
+bpy.context.scene.frame_set(4)
+channels = (
+    ("density", "vertex_group_density", "density_max", 250.0, False),
+    ("edge_compliance", "vertex_group_shear", "shear_compliance_max", 0.001, True),
+    ("volume_compliance", "vertex_group_volume", "volume_compliance_max", 0.0003, True),
+    ("damping", "vertex_group_damping", "damping_max", 40.0, False),
+)
+for channel in channels:
+    check_channel(obj, body, paint, *channel)
+
+# Repainting past the end of an editable cache also updates the held final pose.
+body.point_cache.frame_end = 6
+body.vertex_group_density = paint.name
+bpy.context.scene.frame_set(6)
+before = positions(obj)
+bpy.context.scene.frame_set(8)
+np.testing.assert_array_equal(positions(obj), before)
+paint.add([7], 1.0, 'REPLACE')
+after = positions(obj)
+assert np.max(abs(after - before)) > 1e-5
+bpy.context.scene.frame_set(1)
+bpy.context.scene.frame_set(6)
+np.testing.assert_allclose(positions(obj), after, atol=2e-7, rtol=0)
+
+# All four selectors and their endpoints survive a save, and replay the painted material.
+for _, group, _, _, _ in channels:
+    setattr(body, group, paint.name)
+bpy.context.scene.frame_set(4, subframe=0.3)
+expected = positions(obj)
+with TemporaryDirectory() as temp:
+    path = str(Path(temp) / "paint.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    obj = bpy.data.objects["Material Test"]
+    body = obj.modifiers["Simulation"]
+    for _, group, value, full, _ in channels:
+        assert getattr(body, group) == "Material"
+        assert np.isclose(getattr(body, value), full)
+    bpy.context.scene.frame_set(1)
+    bpy.context.scene.frame_set(4, subframe=0.3)
+    np.testing.assert_allclose(positions(obj), expected, atol=2e-7, rtol=0)
+
+# Painted surface weights on a live Conform modifier should have the same effect as
+# applying Conform first. No pin or collision group requests the deform data here.
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add(size=0.02)
+applied = bpy.context.object
+paint = applied.vertex_groups.new(name="Upper Half")
+paint.add([v.index for v in applied.data.vertices if v.co.z > 0], 1.0, 'REPLACE')
+volume = applied.modifiers.new("Conform", 'TETRAHEDRALIZE')
+volume.target_size = 0.008
+live = applied.copy()
+live.data = applied.data.copy()
+bpy.context.scene.collection.objects.link(live)
+bpy.ops.object.modifier_apply(modifier=volume.name)
+assert len(applied.data.vertices) > 8
+for obj in (applied, live):
+    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_floor = False
+    body.use_collision = False
+    body.vertex_group_damping = "Upper Half"
+    body.damping_max = 60.0
+bpy.context.scene.frame_set(5, subframe=0.3)
+painted = positions(live)
+np.testing.assert_allclose(painted, positions(applied), atol=1e-7)
+live.modifiers["Simulation"].vertex_group_damping = ""
+uniform = positions(live)
+assert np.max(abs(uniform - painted)) > 0.001
+live.modifiers["Simulation"].vertex_group_damping = "Upper Half"
+live.vertex_groups.remove(live.vertex_groups["Upper Half"])
+np.testing.assert_allclose(positions(live), uniform, atol=1e-7)

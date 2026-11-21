@@ -22,12 +22,14 @@
 #include "DNA_collection_types.h"
 #include "DNA_object_force_types.h"
 #include "DNA_object_types.h"
+#include "DNA_scene_types.h"
 
 #include "DEG_depsgraph_build.hh"
 #include "DEG_depsgraph_physics.hh"
 #include "DEG_depsgraph_query.hh"
 
 #include "depsgraph.hh"
+#include "builder/deg_builder_relations.h"
 
 namespace blender {
 
@@ -114,12 +116,23 @@ void DEG_add_collision_relations(DepsNodeHandle *handle,
                                  Collection *collection,
                                  uint modifier_type,
                                  DEG_CollobjFilterFunction filter_function,
-                                 const char *name)
+                                 const char *name,
+                                 const bool use_point_cache)
 {
+  const auto add_relation = use_point_cache ? DEG_add_object_pointcache_relation :
+                                              DEG_add_object_relation;
   Depsgraph *depsgraph = DEG_get_graph_from_handle(handle);
   deg::Depsgraph *deg_graph = reinterpret_cast<deg::Depsgraph *>(depsgraph);
   ListBaseT<CollisionRelation> *relations = build_collision_relations(
       deg_graph, collection, modifier_type);
+
+  /* A solver with a private cache also needs to evaluate when the set of colliders changes
+   * while paused. A newly added or removed collider has no previous geometry link to flush. */
+  if (!use_point_cache) {
+    auto *node = reinterpret_cast<deg::DepsNodeHandle *>(handle);
+    const deg::ComponentKey hierarchy(&deg_graph->scene->id, deg::NodeType::HIERARCHY);
+    node->builder->add_node_handle_relation(hierarchy, node, "Collision Membership");
+  }
 
   /* Expand tag objects, matching: #BKE_object_modifier_update_subframe behavior. */
 
@@ -163,27 +176,27 @@ void DEG_add_collision_relations(DepsNodeHandle *handle,
           true,
           OBJECT_MODIFIER_UPDATE_SUBFRAME_RECURSION_DEFAULT,
           modifier_type,
-          [&handle, &name, &object_component_map](Object *ob, const bool update_mesh) {
+          [&](Object *ob, const bool update_mesh) {
             CollisionComponentFlag &update_flag = object_component_map->lookup_or_add_default(ob);
             {
               constexpr CollisionComponentFlag test_flag = CollisionComponentFlag::Transform;
               if (!flag_is_set(update_flag, test_flag)) {
                 update_flag |= test_flag;
-                DEG_add_object_pointcache_relation(handle, ob, DEG_OB_COMP_TRANSFORM, name);
+                add_relation(handle, ob, DEG_OB_COMP_TRANSFORM, name);
               }
             }
             if (update_mesh) {
               constexpr CollisionComponentFlag test_flag = CollisionComponentFlag::Geometry;
               if (!flag_is_set(update_flag, test_flag)) {
                 update_flag |= test_flag;
-                DEG_add_object_pointcache_relation(handle, ob, DEG_OB_COMP_GEOMETRY, name);
+                add_relation(handle, ob, DEG_OB_COMP_GEOMETRY, name);
               }
             }
             if (ob->type == OB_ARMATURE) {
               constexpr CollisionComponentFlag test_flag = CollisionComponentFlag::EvalPose;
               if (!flag_is_set(update_flag, test_flag)) {
                 update_flag |= test_flag;
-                DEG_add_object_pointcache_relation(handle, ob, DEG_OB_COMP_EVAL_POSE, name);
+                add_relation(handle, ob, DEG_OB_COMP_EVAL_POSE, name);
               }
             }
           });
@@ -191,8 +204,8 @@ void DEG_add_collision_relations(DepsNodeHandle *handle,
       continue;
     }
 
-    DEG_add_object_pointcache_relation(handle, ob1, DEG_OB_COMP_TRANSFORM, name);
-    DEG_add_object_pointcache_relation(handle, ob1, DEG_OB_COMP_GEOMETRY, name);
+    add_relation(handle, ob1, DEG_OB_COMP_TRANSFORM, name);
+    add_relation(handle, ob1, DEG_OB_COMP_GEOMETRY, name);
   }
 
   if (use_recursive_parents) {

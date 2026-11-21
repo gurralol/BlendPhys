@@ -215,7 +215,7 @@ const EnumPropertyItem rna_enum_object_modifier_type_items[] = {
      "DEFORM_POINTS",
      ICON_MOD_MESHDEFORM,
      "Deform Points",
-     "Deform a mesh using a tetrahedral target"},
+     "Make points follow another mesh, using its tetrahedral volume when available"},
     {eModifierType_Tetrahedralize,
      "TETRAHEDRALIZE",
      ICON_MOD_TRIANGULATE,
@@ -1054,7 +1054,14 @@ RNA_MOD_VGROUP_NAME_SET(Solidify, defgrp_name);
 RNA_MOD_VGROUP_NAME_SET(Solidify, shell_defgrp_name);
 RNA_MOD_VGROUP_NAME_SET(Solidify, rim_defgrp_name);
 RNA_MOD_VGROUP_NAME_SET(SurfaceDeform, defgrp_name);
+RNA_MOD_VGROUP_NAME_SET(DeformPoints, defgrp_name);
 RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, pin_vertex_group);
+RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_density);
+RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_shear);
+RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_volume);
+RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_damping);
+RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_object_collisions);
+RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_self_collisions);
 RNA_MOD_VGROUP_NAME_SET(UVWarp, vgroup_name);
 RNA_MOD_VGROUP_NAME_SET(Warp, defgrp_name);
 RNA_MOD_VGROUP_NAME_SET(Wave, defgrp_name);
@@ -7074,44 +7081,102 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
   RNA_def_struct_sdna(srna, "TetrahedralSoftbodyModifierData");
   RNA_def_struct_ui_icon(srna, ICON_MOD_SOFT);
 
-  PropertyRNA *prop = RNA_def_property(srna, "edge_compliance", PROP_FLOAT, PROP_NONE);
-  RNA_def_property_range(prop, 0.0, 1.0);
-  RNA_def_property_ui_range(prop, 0.0, 0.01, 0.001, 6);
-  /* Keep the stored field and Python identifier for existing BlendPhys files and scripts. */
-  RNA_def_property_ui_text(
-      prop, "Shear Compliance", "Inverse shear modulus in 1/Pa; increase for easier shape changes");
-  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
-  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+  PropertyRNA *prop = RNA_def_property(srna, "point_cache", PROP_POINTER, PROP_NONE);
+  RNA_def_property_flag(prop, PROP_NEVER_NULL);
+  RNA_def_property_ui_text(prop, "Point Cache", "");
 
-  prop = RNA_def_property(srna, "volume_compliance", PROP_FLOAT, PROP_NONE);
-  RNA_def_property_range(prop, 0.0, 1.0);
-  RNA_def_property_ui_range(prop, 0.0, 0.001, 0.0001, 7);
-  RNA_def_property_ui_text(
-      prop, "Volume Compliance", "Inverse bulk modulus in 1/Pa; decrease to preserve volume");
-  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
-  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+  /* Both ends of a painted range use the same units, limits and precision. */
+  for (const bool weighted : {false, true}) {
+    prop = RNA_def_property(srna, weighted ? "density_max" : "density", PROP_FLOAT, PROP_NONE);
+    RNA_def_property_range(prop, 0.001f, FLT_MAX);
+    RNA_def_property_ui_range(prop, 1.0f, 10000.0f, 1.0f, 3);
+    RNA_def_property_ui_text(prop,
+                             weighted ? "Density at Weight 1" : "Density",
+                             "Mass per unit of undeformed volume in kg/m³");
+    RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+    RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
-  prop = RNA_def_property(srna, "damping", PROP_FLOAT, PROP_NONE);
-  RNA_def_property_range(prop, 0.0, 100.0);
-  RNA_def_property_ui_range(prop, 0.0, 10.0, 0.1, 2);
-  RNA_def_property_ui_text(prop, "Damping", "Velocity decay per second");
-  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
-  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+    prop = RNA_def_property(
+        srna, weighted ? "shear_compliance_max" : "edge_compliance", PROP_FLOAT, PROP_NONE);
+    RNA_def_property_range(prop, 0.0, 1.0);
+    RNA_def_property_ui_range(prop, 0.0, 0.01, 0.001, 6);
+    /* Keep the stored field and Python identifier for existing BlendPhys files and scripts. */
+    RNA_def_property_ui_text(prop,
+                             weighted ? "Shear Compliance at Weight 1" : "Shear Compliance",
+                             "Inverse shear modulus in 1/Pa; increase for easier shape changes");
+    RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+    RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+    prop = RNA_def_property(
+        srna, weighted ? "volume_compliance_max" : "volume_compliance", PROP_FLOAT, PROP_NONE);
+    RNA_def_property_range(prop, 0.0, 1.0);
+    RNA_def_property_ui_range(prop, 0.0, 0.001, 0.0001, 7);
+    RNA_def_property_ui_text(prop,
+                             weighted ? "Volume Compliance at Weight 1" : "Volume Compliance",
+                             "Inverse bulk modulus in 1/Pa; decrease to preserve volume");
+    RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+    RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+    prop = RNA_def_property(srna, weighted ? "damping_max" : "damping", PROP_FLOAT, PROP_NONE);
+    RNA_def_property_range(prop, 0.0, 100.0);
+    RNA_def_property_ui_range(prop, 0.0, 10.0, 0.1, 2);
+    RNA_def_property_ui_text(
+        prop, weighted ? "Damping at Weight 1" : "Damping", "Velocity decay per second");
+    RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+    RNA_def_property_update(prop, 0, "rna_Modifier_update");
+  }
+
+  const auto weight_group = [&](const char *identifier, const char *name, const char *setter) {
+    PropertyRNA *group = RNA_def_property(srna, identifier, PROP_STRING, PROP_NONE);
+    RNA_def_property_string_funcs(group, nullptr, nullptr, setter);
+    RNA_def_property_ui_text(group,
+                             name,
+                             "Blend from the base physical property at weight zero to the "
+                             "specified value at weight one");
+    RNA_def_property_update(group, 0, "rna_Modifier_update");
+  };
+  weight_group("vertex_group_density",
+               "Density Group",
+               "rna_TetrahedralSoftbodyModifier_vertex_group_density_set");
+  weight_group("vertex_group_shear",
+               "Shear Group",
+               "rna_TetrahedralSoftbodyModifier_vertex_group_shear_set");
+  weight_group("vertex_group_volume",
+               "Volume Group",
+               "rna_TetrahedralSoftbodyModifier_vertex_group_volume_set");
+  weight_group("vertex_group_damping",
+               "Damping Group",
+               "rna_TetrahedralSoftbodyModifier_vertex_group_damping_set");
 
   prop = RNA_def_property(srna, "substeps", PROP_INT, PROP_NONE);
   RNA_def_property_range(prop, 1, 32);
-  RNA_def_property_ui_text(prop, "Substeps", "Simulation steps per frame");
+  RNA_def_property_ui_text(
+      prop, "Substeps", "Simulation steps per 1/60 second, independent of scene frame rate");
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
   prop = RNA_def_property(srna, "iterations", PROP_INT, PROP_NONE);
   RNA_def_property_range(prop, 1, 32);
-  RNA_def_property_ui_text(prop, "Iterations", "Constraint passes per substep");
+  RNA_def_property_ui_text(prop, "Solver Iterations", "Constraint passes per substep");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "use_floor", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_default(prop, true);
+  RNA_def_property_ui_text(prop, "Use Floor", "Collide with the built-in horizontal floor");
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
   prop = RNA_def_property(srna, "floor_height", PROP_FLOAT, PROP_DISTANCE);
   RNA_def_property_ui_text(prop, "Floor Height", "Height of the horizontal floor in world space");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "floor_friction", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 2.0f, 0.1f, 3);
+  RNA_def_property_ui_text(
+      prop, "Floor Friction", "Friction coefficient of the floor (zero allows free sliding)");
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
@@ -7123,21 +7188,114 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
                            "Vertices with positive weight in this group follow their animated "
                            "positions from earlier in the modifier stack");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "collision_quality", PROP_INT, PROP_NONE);
+  RNA_def_property_range(prop, 1, 32);
+  RNA_def_property_ui_text(prop, "Quality", "Number of contact solver passes per substep");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "use_collision", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_default(prop, true);
+  RNA_def_property_ui_text(
+      prop, "Object Collisions", "Collide with objects that have Collision physics enabled");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
+
+  prop = RNA_def_property(srna, "distance_min", PROP_FLOAT, PROP_DISTANCE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 1.0f, 0.001f, 5);
+  RNA_def_property_ui_text(
+      prop, "Distance", "Surface clearance added to the collider's outer thickness");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "impulse_clamp", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 100.0f);
+  RNA_def_property_ui_text(
+      prop,
+      "Impulse Clamping",
+      "Maximum contact velocity correction per pass in m/s (zero is unlimited)");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "vertex_group_object_collisions", PROP_STRING, PROP_NONE);
+  RNA_def_property_string_funcs(
+      prop,
+      nullptr,
+      nullptr,
+      "rna_TetrahedralSoftbodyModifier_vertex_group_object_collisions_set");
+  RNA_def_property_ui_text(
+      prop,
+      "Vertex Group",
+      "Exclude surface triangles with all three vertices in this group from object collisions");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "collision_collection", PROP_POINTER, PROP_NONE);
+  RNA_def_property_flag(prop, PROP_EDITABLE);
+  RNA_def_property_ui_text(
+      prop, "Collision Collection", "Limit object collisions to this collection");
+  RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
+
+  prop = RNA_def_property(srna, "use_self_collision", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_ui_text(prop,
+                           "Self Collisions",
+                           "Collide distinct parts of the tetrahedral surface with each other");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "self_distance_min", PROP_FLOAT, PROP_DISTANCE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 0.1f, 0.001f, 5);
+  RNA_def_property_ui_text(
+      prop, "Distance", "Minimum separation between self-contacting surfaces");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "self_friction", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 80.0f);
+  RNA_def_property_ui_text(prop, "Friction", "Resistance to sliding at self contacts");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "self_impulse_clamp", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 100.0f);
+  RNA_def_property_ui_text(
+      prop,
+      "Impulse Clamping",
+      "Maximum self-contact velocity correction per pass in m/s (zero is unlimited)");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "vertex_group_self_collisions", PROP_STRING, PROP_NONE);
+  RNA_def_property_string_funcs(
+      prop, nullptr, nullptr, "rna_TetrahedralSoftbodyModifier_vertex_group_self_collisions_set");
+  RNA_def_property_ui_text(
+      prop,
+      "Vertex Group",
+      "Exclude surface triangles with all three vertices in this group from self collisions");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
 }
 
 static void rna_def_modifier_deform_points(BlenderRNA *brna)
 {
   StructRNA *srna = RNA_def_struct(brna, "DeformPointsModifier", "Modifier");
-  RNA_def_struct_ui_text(srna, "Deform Points Modifier", "Deform a mesh using a tetrahedral target");
+  RNA_def_struct_ui_text(
+      srna, "Deform Points Modifier", "Make points follow another mesh");
   RNA_def_struct_sdna(srna, "DeformPointsModifierData");
   RNA_def_struct_ui_icon(srna, ICON_MOD_MESHDEFORM);
 
   PropertyRNA *prop = RNA_def_property(srna, "target", PROP_POINTER, PROP_NONE);
-  RNA_def_property_ui_text(prop, "Target", "Mesh object with tetrahedral connectivity");
+  RNA_def_property_ui_text(
+      prop, "Target", "Mesh to follow, using its tetrahedral volume or nearest mesh geometry");
   RNA_def_property_pointer_funcs(
       prop, nullptr, "rna_DeformPointsModifier_target_set", nullptr, "rna_Mesh_object_poll");
   RNA_def_property_flag(prop, PROP_EDITABLE | PROP_ID_SELF_CHECK);
   RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
+
+  prop = RNA_def_property(srna, "vertex_group", PROP_STRING, PROP_NONE);
+  RNA_def_property_string_sdna(prop, nullptr, "defgrp_name");
+  RNA_def_property_string_funcs(
+      prop, nullptr, nullptr, "rna_DeformPointsModifier_defgrp_name_set");
+  RNA_def_property_ui_text(
+      prop,
+      "Vertex Group",
+      "Source vertex weights that control how strongly points follow the target");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
   prop = RNA_def_property(srna, "is_bound", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_funcs(prop, "rna_DeformPointsModifier_is_bound_get", nullptr);

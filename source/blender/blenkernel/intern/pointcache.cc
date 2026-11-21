@@ -100,6 +100,15 @@ namespace blender {
 
 static CLG_LogRef LOG = {"physics.pointcache"};
 
+/* Older cache formats reserve frame zero for metadata. Tetrahedral caches store geometry
+ * there as well, so zero cannot also indicate a missing sample. */
+static constexpr int PTCACHE_FRAME_NONE = INT_MIN;
+
+static bool ptcache_is_sample_frame(const PTCacheID *pid, const int frame)
+{
+  return frame != 0 || pid->type == PTCACHE_TYPE_TETRAHEDRAL_SOFTBODY;
+}
+
 static int ptcache_data_size[] = {
     sizeof(uint),     /* BPHYS_DATA_INDEX */
     sizeof(float[3]), /* BPHYS_DATA_LOCATION */
@@ -1031,6 +1040,58 @@ void BKE_ptcache_id_from_cloth(PTCacheID *pid, Object *ob, ClothModifierData *cl
   pid->file_type = PTCACHE_FILE_PTCACHE;
 }
 
+void BKE_ptcache_id_from_tetrahedral_softbody(PTCacheID *pid,
+                                              Object *ob,
+                                              TetrahedralSoftbodyModifierData *body,
+                                              TetrahedralSoftbodyCacheFrame *frame)
+{
+  *pid = {};
+  pid->owner_id = &ob->id;
+  pid->type = PTCACHE_TYPE_TETRAHEDRAL_SOFTBODY;
+  pid->cache = body->point_cache;
+  pid->stack_index = pid->cache->index;
+  pid->cache_ptr = &body->point_cache;
+  pid->ptcaches = &body->ptcaches;
+  pid->default_step = pid->max_step = 1;
+  pid->file_type = PTCACHE_FILE_PTCACHE;
+  pid->write_header = ptcache_basic_header_write;
+  pid->read_header = ptcache_basic_header_read;
+  pid->data_types = (1 << BPHYS_DATA_LOCATION);
+  pid->calldata = frame;
+  pid->totpoint = pid->totwrite = [](void *userdata, int /*cfra*/) {
+    const auto *frame = static_cast<TetrahedralSoftbodyCacheFrame *>(userdata);
+    return frame ? int(frame->positions.size()) : 0;
+  };
+  pid->write_point = [](int index, void *userdata, void **data, int /*cfra*/) {
+    const auto &frame = *static_cast<TetrahedralSoftbodyCacheFrame *>(userdata);
+    PTCACHE_DATA_FROM(data, BPHYS_DATA_LOCATION, frame.positions[index]);
+    return 1;
+  };
+  pid->error = [](const ID * /*id*/, void *userdata, const char *message) {
+    static_cast<TetrahedralSoftbodyCacheFrame *>(userdata)->error = message;
+  };
+  pid->read_point = [](int index, void *userdata, void **data, float /*cfra*/, const float *) {
+    auto &frame = *static_cast<TetrahedralSoftbodyCacheFrame *>(userdata);
+    if (data[BPHYS_DATA_LOCATION]) {
+      PTCACHE_DATA_TO(data, BPHYS_DATA_LOCATION, 0, frame.positions[index]);
+      frame.has_positions = true;
+    }
+  };
+  pid->interpolate_point = [](int index,
+                              void *userdata,
+                              void **data,
+                              float cfra,
+                              float first,
+                              float last,
+                              const float *) {
+    auto &frame = *static_cast<TetrahedralSoftbodyCacheFrame *>(userdata);
+    if (const float *next = static_cast<const float *>(data[BPHYS_DATA_LOCATION])) {
+      interp_v3_v3v3(frame.positions[index], frame.positions[index], next,
+                     (cfra - first) / (last - first));
+    }
+  };
+}
+
 void BKE_ptcache_id_from_smoke(PTCacheID *pid, Object *ob, FluidModifierData *fmd)
 {
   FluidDomainSettings *fds = fmd->domain;
@@ -1198,6 +1259,13 @@ static bool foreach_object_modifier_ptcache(Object *object, PointCacheIdFn callb
         return false;
       }
     }
+    else if (md->type == eModifierType_TetrahedralSoftbody) {
+      BKE_ptcache_id_from_tetrahedral_softbody(
+          &pid, object, reinterpret_cast<TetrahedralSoftbodyModifierData *>(md));
+      if (!callback(pid, md)) {
+        return false;
+      }
+    }
     else if (md->type == eModifierType_Fluid) {
       FluidModifierData *fmd = reinterpret_cast<FluidModifierData *>(md);
       if (fmd->type & MOD_FLUID_TYPE_DOMAIN) {
@@ -1329,7 +1397,7 @@ static int ptcache_frame_from_filename(const char *filename, const char *ext)
     return atoi(num);
   }
 
-  return -1;
+  return PTCACHE_FRAME_NONE;
 }
 
 /* Takes an Object ID and returns a unique name
@@ -1851,7 +1919,7 @@ static int ptcache_old_elemsize(PTCacheID *pid)
   return 0;
 }
 
-static void ptcache_find_frames_around(PTCacheID *pid, uint frame, int *r_fra1, int *r_fra2)
+static void ptcache_find_frames_around(PTCacheID *pid, int frame, int *r_fra1, int *r_fra2)
 {
   if (pid->cache->flag & PTCACHE_DISK_CACHE) {
     int cfra1 = frame, cfra2 = frame + 1;
@@ -1861,7 +1929,7 @@ static void ptcache_find_frames_around(PTCacheID *pid, uint frame, int *r_fra1, 
     }
 
     if (cfra1 < pid->cache->startframe) {
-      cfra1 = 0;
+      cfra1 = PTCACHE_FRAME_NONE;
     }
 
     while (cfra2 <= pid->cache->endframe && !BKE_ptcache_id_exist(pid, cfra2)) {
@@ -1869,11 +1937,11 @@ static void ptcache_find_frames_around(PTCacheID *pid, uint frame, int *r_fra1, 
     }
 
     if (cfra2 > pid->cache->endframe) {
-      cfra2 = 0;
+      cfra2 = PTCACHE_FRAME_NONE;
     }
 
-    if (cfra1 && !cfra2) {
-      *r_fra1 = 0;
+    if (cfra1 != PTCACHE_FRAME_NONE && cfra2 == PTCACHE_FRAME_NONE) {
+      *r_fra1 = PTCACHE_FRAME_NONE;
       *r_fra2 = cfra1;
     }
     else {
@@ -1885,21 +1953,21 @@ static void ptcache_find_frames_around(PTCacheID *pid, uint frame, int *r_fra1, 
     PTCacheMem *pm = static_cast<PTCacheMem *>(pid->cache->mem_cache.first);
     PTCacheMem *pm2 = static_cast<PTCacheMem *>(pid->cache->mem_cache.last);
 
-    while (pm->next && pm->next->frame <= frame) {
+    while (pm->next && int(pm->next->frame) <= frame) {
       pm = pm->next;
     }
 
-    if (pm2->frame < frame) {
+    if (int(pm2->frame) < frame) {
       pm2 = nullptr;
     }
     else {
-      while (pm2->prev && pm2->prev->frame > frame) {
+      while (pm2->prev && int(pm2->prev->frame) > frame) {
         pm2 = pm2->prev;
       }
     }
 
     if (!pm2) {
-      *r_fra1 = 0;
+      *r_fra1 = PTCACHE_FRAME_NONE;
       *r_fra2 = pm->frame;
     }
     else {
@@ -2182,13 +2250,13 @@ static int ptcache_read(PTCacheID *pid, int cfra)
         index = static_cast<int *>(cur[BPHYS_DATA_INDEX]);
       }
 
-      pid->read_point(*index, pid->calldata, cur, float(pm->frame), nullptr);
+      pid->read_point(*index, pid->calldata, cur, float(int(pm->frame)), nullptr);
 
       BKE_ptcache_mem_pointers_incr(cur);
     }
 
     if (pid->read_extra_data && pm->extradata.first) {
-      pid->read_extra_data(pid->calldata, pm, float(pm->frame));
+      pid->read_extra_data(pid->calldata, pm, float(int(pm->frame)));
     }
 
     /* clean up temporary memory cache */
@@ -2265,7 +2333,8 @@ static int ptcache_interpolate(PTCacheID *pid, float cfra, int cfra1, int cfra2)
 
 int BKE_ptcache_read(PTCacheID *pid, float cfra, bool no_extrapolate_old)
 {
-  int cfrai = int(floor(cfra)), cfra1 = 0, cfra2 = 0;
+  const int cfrai = int(floor(cfra));
+  int cfra1 = PTCACHE_FRAME_NONE, cfra2 = PTCACHE_FRAME_NONE;
   int ret = 0;
 
   /* nothing to read to */
@@ -2279,36 +2348,42 @@ int BKE_ptcache_read(PTCacheID *pid, float cfra, bool no_extrapolate_old)
   }
 
   /* first check if we have the actual frame cached */
-  if (cfra == float(cfrai) && BKE_ptcache_id_exist(pid, cfrai)) {
+  if (cfra == float(cfrai) && ptcache_is_sample_frame(pid, cfrai) && BKE_ptcache_id_exist(pid, cfrai)) {
     cfra1 = cfrai;
   }
 
   /* no exact cache frame found so try to find cached frames around cfra */
-  if (cfra1 == 0) {
+  if (cfra1 == PTCACHE_FRAME_NONE) {
     ptcache_find_frames_around(pid, cfrai, &cfra1, &cfra2);
+    if (!ptcache_is_sample_frame(pid, cfra1)) {
+      cfra1 = PTCACHE_FRAME_NONE;
+    }
+    if (!ptcache_is_sample_frame(pid, cfra2)) {
+      cfra2 = PTCACHE_FRAME_NONE;
+    }
   }
 
-  if (cfra1 == 0 && cfra2 == 0) {
+  if (cfra1 == PTCACHE_FRAME_NONE && cfra2 == PTCACHE_FRAME_NONE) {
     return 0;
   }
 
   /* don't read old cache if already simulated past cached frame */
   if (no_extrapolate_old) {
-    if (cfra1 == 0 && cfra2 && cfra2 <= pid->cache->simframe) {
+    if (cfra1 == PTCACHE_FRAME_NONE && cfra2 <= pid->cache->simframe) {
       return 0;
     }
-    if (cfra1 && cfra1 == cfra2) {
+    if (cfra1 == cfra2) {
       return 0;
     }
   }
   else {
     /* avoid calling interpolate between the same frame values */
-    if (cfra1 && cfra1 == cfra2) {
-      cfra1 = 0;
+    if (cfra1 == cfra2) {
+      cfra1 = PTCACHE_FRAME_NONE;
     }
   }
 
-  if (cfra1) {
+  if (cfra1 != PTCACHE_FRAME_NONE) {
     if (pid->read_stream) {
       if (!ptcache_read_stream(pid, cfra1)) {
         return 0;
@@ -2319,14 +2394,14 @@ int BKE_ptcache_read(PTCacheID *pid, float cfra, bool no_extrapolate_old)
     }
   }
 
-  if (cfra2) {
+  if (cfra2 != PTCACHE_FRAME_NONE) {
     if (pid->read_stream) {
       if (!ptcache_read_stream(pid, cfra2)) {
         return 0;
       }
     }
     else if (pid->read_point) {
-      if (cfra1 && cfra2 && pid->interpolate_point) {
+      if (cfra1 != PTCACHE_FRAME_NONE && pid->interpolate_point) {
         ptcache_interpolate(pid, cfra, cfra1, cfra2);
       }
       else {
@@ -2335,15 +2410,14 @@ int BKE_ptcache_read(PTCacheID *pid, float cfra, bool no_extrapolate_old)
     }
   }
 
-  if (cfra1) {
-    ret = (cfra2 ? PTCACHE_READ_INTERPOLATED : PTCACHE_READ_EXACT);
+  if (cfra1 != PTCACHE_FRAME_NONE) {
+    ret = (cfra2 != PTCACHE_FRAME_NONE ? PTCACHE_READ_INTERPOLATED : PTCACHE_READ_EXACT);
   }
-  else if (cfra2) {
+  else if (cfra2 != PTCACHE_FRAME_NONE) {
     ret = PTCACHE_READ_OLD;
     pid->cache->simframe = cfra2;
   }
 
-  cfrai = int(cfra);
   /* clear invalid cache frames so that better stuff can be simulated */
   if (pid->cache->flag & PTCACHE_OUTDATED) {
     BKE_ptcache_id_clear(pid, PTCACHE_CLEAR_AFTER, cfrai);
@@ -2406,7 +2480,7 @@ static int ptcache_write(PTCacheID *pid, int cfra, int overwrite)
   pm = MEM_new<PTCacheMem>("Pointcache mem");
 
   pm->totpoint = pid->totwrite(pid->calldata, cfra);
-  pm->data_types = cfra ? pid->data_types : pid->info_types;
+  pm->data_types = ptcache_is_sample_frame(pid, cfra) ? pid->data_types : pid->info_types;
 
   if (!ptcache_data_alloc(pm, true)) {
     ptcache_mem_clear(pm);
@@ -2479,7 +2553,7 @@ static int ptcache_write_needed(PTCacheID *pid, int cfra, int *overwrite)
   int ofra = 0, efra = cache->endframe;
 
   /* always start from scratch on the first frame */
-  if (cfra && cfra == cache->startframe) {
+  if (cfra == cache->startframe && ptcache_is_sample_frame(pid, cfra)) {
     BKE_ptcache_id_clear(pid, PTCACHE_CLEAR_ALL, cfra);
     cache->flag &= ~PTCACHE_REDO_NEEDED;
     return 1;
@@ -2504,7 +2578,7 @@ static int ptcache_write_needed(PTCacheID *pid, int cfra, int *overwrite)
   else {
     PTCacheMem *pm = static_cast<PTCacheMem *>(cache->mem_cache.last);
     /* don't write info file in memory */
-    if (cfra == 0) {
+    if (!ptcache_is_sample_frame(pid, cfra)) {
       return 0;
     }
 
@@ -2539,7 +2613,8 @@ int BKE_ptcache_write(PTCacheID *pid, uint cfra)
   int totpoint = pid->totpoint(pid->calldata, cfra);
   int overwrite = 0, error = 0;
 
-  if (totpoint == 0 || (cfra ? pid->data_types == 0 : pid->info_types == 0)) {
+  const bool is_sample = ptcache_is_sample_frame(pid, cfra);
+  if (totpoint == 0 || (is_sample ? pid->data_types == 0 : pid->info_types == 0)) {
     return 0;
   }
 
@@ -2559,13 +2634,13 @@ int BKE_ptcache_write(PTCacheID *pid, uint cfra)
     cache->last_exact = cfra;
     cache->flag &= ~PTCACHE_FRAMES_SKIPPED;
   }
-  /* Don't mark skipped when writing info file (frame 0) */
-  else if (cfra) {
+  /* Don't mark skipped when writing metadata. */
+  else if (is_sample) {
     cache->flag |= PTCACHE_FRAMES_SKIPPED;
   }
 
   /* Update timeline cache display */
-  if (cfra && cache->cached_frames) {
+  if (is_sample && cache->cached_frames) {
     cache->cached_frames[cfra - cache->startframe] = 1;
   }
 
@@ -2579,10 +2654,11 @@ int BKE_ptcache_write(PTCacheID *pid, uint cfra)
 
 /* Clears & resets. */
 
-void BKE_ptcache_id_clear(PTCacheID *pid, int mode, uint cfra)
+void BKE_ptcache_id_clear(PTCacheID *pid, int mode, uint frame_number)
 {
   uint len; /* store the length of the string */
-  uint sta, end;
+  const int cfra = int(frame_number);
+  int sta, end;
 
   /* mode is same as fopen's modes */
   DIR *dir;
@@ -2646,7 +2722,7 @@ void BKE_ptcache_id_clear(PTCacheID *pid, int mode, uint cfra)
                 /* read the number of the file */
                 const int frame = ptcache_frame_from_filename(de->d_name, ext);
 
-                if (frame != -1) {
+                if (frame != PTCACHE_FRAME_NONE) {
                   if ((mode == PTCACHE_CLEAR_BEFORE && frame < cfra) ||
                       (mode == PTCACHE_CLEAR_AFTER && frame > cfra))
                   {
@@ -2685,12 +2761,13 @@ void BKE_ptcache_id_clear(PTCacheID *pid, int mode, uint cfra)
         }
         else {
           while (pm) {
-            if ((mode == PTCACHE_CLEAR_BEFORE && pm->frame < cfra) ||
-                (mode == PTCACHE_CLEAR_AFTER && pm->frame > cfra))
+            const int frame = int(pm->frame);
+            if ((mode == PTCACHE_CLEAR_BEFORE && frame < cfra) ||
+                (mode == PTCACHE_CLEAR_AFTER && frame > cfra))
             {
               link = pm;
-              if (pid->cache->cached_frames && pm->frame >= sta && pm->frame <= end) {
-                pid->cache->cached_frames[pm->frame - sta] = 0;
+              if (pid->cache->cached_frames && frame >= sta && frame <= end) {
+                pid->cache->cached_frames[frame - sta] = 0;
               }
               ptcache_mem_clear(pm);
               pm = pm->next;
@@ -2806,8 +2883,8 @@ void BKE_ptcache_id_time(
   }
 
   if (cache->cached_frames == nullptr && cache->endframe > cache->startframe) {
-    uint sta = cache->startframe;
-    uint end = cache->endframe;
+    const int sta = cache->startframe;
+    const int end = cache->endframe;
 
     cache->cached_frames_len = cache->endframe - cache->startframe + 1;
     cache->cached_frames = MEM_new_array_zeroed<char>(cache->cached_frames_len,
@@ -2839,7 +2916,7 @@ void BKE_ptcache_id_time(
             /* read the number of the file */
             const int frame = ptcache_frame_from_filename(de->d_name, ext);
 
-            if ((frame != -1) && (frame >= sta && frame <= end)) {
+            if (frame >= sta && frame <= end) {
               cache->cached_frames[frame - sta] = 1;
             }
           }
@@ -2851,8 +2928,9 @@ void BKE_ptcache_id_time(
       PTCacheMem *pm = static_cast<PTCacheMem *>(pid->cache->mem_cache.first);
 
       while (pm) {
-        if (pm->frame >= sta && pm->frame <= end) {
-          cache->cached_frames[pm->frame - sta] = 1;
+        const int frame = int(pm->frame);
+        if (frame >= sta && frame <= end) {
+          cache->cached_frames[frame - sta] = 1;
         }
         pm = pm->next;
       }
@@ -2960,6 +3038,11 @@ int BKE_ptcache_object_reset(Scene *scene, Object *ob, int mode)
   for (ModifierData &md : ob->modifiers) {
     if (md.type == eModifierType_Cloth) {
       BKE_ptcache_id_from_cloth(&pid, ob, reinterpret_cast<ClothModifierData *>(&md));
+      reset |= BKE_ptcache_id_reset(scene, &pid, mode);
+    }
+    if (md.type == eModifierType_TetrahedralSoftbody) {
+      BKE_ptcache_id_from_tetrahedral_softbody(
+          &pid, ob, reinterpret_cast<TetrahedralSoftbodyModifierData *>(&md));
       reset |= BKE_ptcache_id_reset(scene, &pid, mode);
     }
     if (md.type == eModifierType_DynamicPaint) {
@@ -3158,6 +3241,7 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
   PTCacheID *pid = &baker->pid;
   PointCache *cache = nullptr;
   float frameleno = scene->r.framelen;
+  const float original_subframe = scene->r.subframe;
   int cfrao = scene->r.cfra;
   int startframe = MAXFRAME, endframe = baker->anim_init ? scene->r.sfra : scene->r.cfra;
   int bake = baker->bake;
@@ -3207,7 +3291,7 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
         BKE_ptcache_id_clear(pid, PTCACHE_CLEAR_ALL, 0);
       }
 
-      startframe = std::max(cache->last_exact, cache->startframe);
+      startframe = bake ? cache->startframe : std::max(cache->last_exact, cache->startframe);
 
       if (bake) {
         endframe = cache->endframe;
@@ -3273,6 +3357,8 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
 
   scene->r.cfra = startframe;
   scene->r.framelen = 1.0;
+  /* Cache samples and their animated inputs are evaluated on whole frames. */
+  scene->r.subframe = 0.0f;
 
   /* bake */
 
@@ -3408,8 +3494,9 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
 
   scene->r.framelen = frameleno;
   scene->r.cfra = cfrao;
+  scene->r.subframe = original_subframe;
 
-  if (bake) { /* already on cfra unless baking */
+  if (bake || original_subframe != 0.0f) {
     BKE_scene_graph_update_for_newframe(depsgraph);
   }
 
@@ -3558,7 +3645,7 @@ void BKE_ptcache_disk_cache_rename(PTCacheID *pid, const char *name_src, const c
         /* read the number of the file */
         const int frame = ptcache_frame_from_filename(de->d_name, ext);
 
-        if (frame != -1) {
+        if (frame != PTCACHE_FRAME_NONE) {
           BLI_path_join(old_path_full, sizeof(old_path_full), path, de->d_name);
           ptcache_filepath(pid, new_path_full, frame, true, true);
           BLI_rename_overwrite(old_path_full, new_path_full);
@@ -3615,8 +3702,8 @@ void BKE_ptcache_load_external(PTCacheID *pid)
         /* read the number of the file */
         const int frame = ptcache_frame_from_filename(de->d_name, ext);
 
-        if (frame != -1) {
-          if (frame) {
+        if (frame != PTCACHE_FRAME_NONE) {
+          if (ptcache_is_sample_frame(pid, frame)) {
             start = std::min(start, frame);
             end = std::max(end, frame);
           }

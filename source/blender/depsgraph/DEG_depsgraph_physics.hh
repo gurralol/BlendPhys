@@ -49,7 +49,8 @@ void DEG_add_collision_relations(DepsNodeHandle *handle,
                                  Collection *collection,
                                  unsigned int modifier_type,
                                  DEG_CollobjFilterFunction filter_function,
-                                 const char *name);
+                                 const char *name,
+                                 bool use_point_cache = true);
 void DEG_add_forcefield_relations(DepsNodeHandle *handle,
                                   Object *object,
                                   EffectorWeights *eff,

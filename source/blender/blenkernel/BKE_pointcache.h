@@ -9,6 +9,8 @@
  */
 
 #include "BLI_function_ref.hh"
+#include "BLI_math_vector_types.hh"
+#include "BLI_span.hh"
 
 #include "DNA_boid_types.h" /* for #BoidData */
 #include "DNA_listBase.h"
@@ -49,6 +51,7 @@ namespace blender {
 #define PTCACHE_TYPE_SMOKE_HIGHRES 4
 #define PTCACHE_TYPE_DYNAMICPAINT 5
 #define PTCACHE_TYPE_RIGIDBODY 6
+#define PTCACHE_TYPE_TETRAHEDRAL_SOFTBODY 7
 
 /* high bits reserved for flags that need to be stored in file */
 #define PTCACHE_TYPEFLAG_COMPRESS (1 << 16)
@@ -79,6 +82,7 @@ struct PTCacheMem;
 struct RigidBodyWorld;
 struct Scene;
 struct SoftBody;
+struct TetrahedralSoftbodyModifierData;
 struct ViewLayer;
 
 /* temp structure for read/write */
@@ -270,6 +274,16 @@ void BKE_ptcache_make_particle_key(struct ParticleKey *key, int index, void **da
 void BKE_ptcache_id_from_softbody(PTCacheID *pid, struct Object *ob, struct SoftBody *sb);
 void BKE_ptcache_id_from_particles(PTCacheID *pid, struct Object *ob, struct ParticleSystem *psys);
 void BKE_ptcache_id_from_cloth(PTCacheID *pid, struct Object *ob, struct ClothModifierData *clmd);
+/* Evaluated object-space vertices. Only attached to the ID while reading or writing a frame. */
+struct TetrahedralSoftbodyCacheFrame {
+  MutableSpan<float3> positions;
+  const char *error = nullptr;
+  bool has_positions = false;
+};
+void BKE_ptcache_id_from_tetrahedral_softbody(PTCacheID *pid,
+                                              Object *ob,
+                                              TetrahedralSoftbodyModifierData *body,
+                                              TetrahedralSoftbodyCacheFrame *frame = nullptr);
 /**
  * The fluid modifier does not actually use this anymore, but some parts of Blender expect that it
  * still has a point cache currently. For example, the fluid modifier uses

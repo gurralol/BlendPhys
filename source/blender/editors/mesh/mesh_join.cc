@@ -43,6 +43,8 @@
 #include "DEG_depsgraph_build.hh"
 #include "DEG_depsgraph_query.hh"
 
+#include "GEO_mesh_tetrahedra.hh"
+
 #include "ED_geometry.hh"
 #include "ED_mesh.hh"
 #include "ED_object.hh"
@@ -321,6 +323,7 @@ static bool try_join_single_value_attribute(const Span<const Object *> objects_t
 
 static void join_generic_attributes(const Span<const Object *> objects_to_join,
                                     const VectorSet<std::string> &all_vertex_group_names,
+                                    const bool skip_tetrahedra,
                                     const OffsetIndices<int> vert_ranges,
                                     const OffsetIndices<int> edge_ranges,
                                     const OffsetIndices<int> face_ranges,
@@ -342,7 +345,9 @@ static void join_generic_attributes(const Span<const Object *> objects_to_join,
     for (const int i : objects_to_join.index_range()) {
       const Mesh &mesh = *id_cast<const Mesh *>(objects_to_join[i]->data);
       mesh.attributes().foreach_attribute([&](const bke::AttributeIter &attr) {
-        if (skip_names.contains(attr.name) || all_vertex_group_names.contains(attr.name)) {
+        if (skip_names.contains(attr.name) || all_vertex_group_names.contains(attr.name) ||
+            (skip_tetrahedra && tetrahedralize::is_connectivity_attribute(attr.name)))
+        {
           return;
         }
         attr_info.add(attr.name, {attr.domain, attr.data_type});
@@ -411,6 +416,31 @@ static void join_generic_attributes(const Span<const Object *> objects_to_join,
     }
     dst.finish();
   }
+}
+
+/* Cell attributes contain mesh-local vertex indices. Decode each source before joining so
+ * radial cages and explicit cell tables can share one destination table. */
+static std::optional<Vector<tetrahedralize::Cell>> join_tetrahedra(
+    const Span<const Object *> objects,
+    const OffsetIndices<int> vert_ranges,
+    const float4x4 &world_to_dst)
+{
+  Vector<tetrahedralize::Cell> cells;
+  for (const int i : objects.index_range()) {
+    const Mesh &mesh = *id_cast<const Mesh *>(objects[i]->data);
+    const auto attrs = mesh.attributes();
+    if (!attrs.contains(tetrahedralize::cell_ab_attribute) &&
+        !attrs.contains(tetrahedralize::center_attribute))
+    {
+      continue;
+    }
+    const bool flip = math::is_negative(world_to_dst * objects[i]->object_to_world());
+    if (!tetrahedralize::append_cells(mesh, vert_ranges[i].start(), flip, cells)) {
+      /* Preserve the original attributes when a source table cannot be interpreted. */
+      return std::nullopt;
+    }
+  }
+  return cells;
 }
 
 static VectorSet<Material *> join_materials(const Span<const Object *> objects_to_join,
@@ -695,13 +725,20 @@ wmOperatorStatus join_objects_exec(bContext *C, wmOperator *op)
   VectorSet<std::string> vertex_group_names = join_vertex_groups(
       objects_to_join, vert_ranges, *dst_mesh);
 
+  const auto cells = join_tetrahedra(objects_to_join, vert_ranges, world_to_active_object);
+  const bool has_cells = cells && !cells->is_empty();
   join_generic_attributes(objects_to_join,
                           vertex_group_names,
+                          has_cells,
                           vert_ranges,
                           edge_ranges,
                           face_ranges,
                           corner_ranges,
                           *dst_mesh);
+
+  if (has_cells) {
+    tetrahedralize::write_cells(*dst_mesh, *cells);
+  }
 
   /* Copy multires data to the out-of-main mesh. */
   if (get_multires_modifier(scene, active_object, true)) {

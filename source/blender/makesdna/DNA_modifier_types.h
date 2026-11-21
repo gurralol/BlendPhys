@@ -1930,7 +1930,7 @@ enum TriangulateModifierQuadMethod : int {
   MOD_TRIANGULATE_QUAD_LONGEDGE = 4,
 };
 
-/** Triangulate modifier. */
+/** Tetrahedral soft body modifier. */
 struct TetrahedralSoftbodyModifierData {
   ModifierData modifier;
   float edge_compliance = 0.0002f;
@@ -1940,6 +1940,33 @@ struct TetrahedralSoftbodyModifierData {
   int iterations = 8;
   float floor_height = 0.0f;
   char pin_vertex_group[/*MAX_VGROUP_NAME*/ 64] = "";
+  float density = 1000.0f;
+  float floor_friction = 0.3f;
+  char use_floor = 1;
+  char use_collision = 1;
+  char use_self_collision = 0;
+  char _pad[1] = {};
+  int collision_quality = 2;
+  float distance_min = 0.015f;
+  float impulse_clamp = 0.0f;
+  float self_distance_min = 0.015f;
+  float self_friction = 5.0f;
+  float self_impulse_clamp = 0.0f;
+  char _pad1[4] = {};
+  char vertex_group_object_collisions[/*MAX_VGROUP_NAME*/ 64] = "";
+  char vertex_group_self_collisions[/*MAX_VGROUP_NAME*/ 64] = "";
+  struct Collection *collision_collection = nullptr;
+  struct PointCache *point_cache = nullptr;
+  struct ListBaseT<PointCache> ptcaches = {nullptr, nullptr};
+  char vertex_group_density[/*MAX_VGROUP_NAME*/ 64] = "";
+  char vertex_group_shear[/*MAX_VGROUP_NAME*/ 64] = "";
+  char vertex_group_volume[/*MAX_VGROUP_NAME*/ 64] = "";
+  char vertex_group_damping[/*MAX_VGROUP_NAME*/ 64] = "";
+  /** Material values at vertex group weight one. */
+  float density_max = 1000.0f;
+  float shear_compliance_max = 0.0002f;
+  float volume_compliance_max = 0.00002f;
+  float damping_max = 1.5f;
 };
 
 struct DeformPointsBinding {
@@ -1955,6 +1982,7 @@ struct DeformPointsModifierData {
   uint32_t target_topology[2] = {};
   int bind_verts_num = 0;
   int bind_requested = 0;
+  char defgrp_name[/*MAX_VGROUP_NAME*/ 64] = "";
 };
 
 enum TetrahedralizeMethod : int {

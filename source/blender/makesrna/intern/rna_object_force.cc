@@ -225,6 +225,13 @@ static std::optional<std::string> rna_PointCache_path(const PointerRNA *ptr)
         }
         break;
       }
+      case eModifierType_TetrahedralSoftbody: {
+        auto *body = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
+        if (body->point_cache == cache) {
+          return fmt::format("modifiers[\"{}\"].point_cache", name_esc);
+        }
+        break;
+      }
       default: {
         return fmt::format("modifiers[\"{}\"].point_cache", name_esc);
       }

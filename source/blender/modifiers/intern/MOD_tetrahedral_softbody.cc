@@ -14,23 +14,30 @@
 #include <optional>
 
 #include "BLI_array.hh"
+#include "BLI_listbase.h"
 #include "BLI_math_matrix.h"
 #include "BLI_math_matrix.hh"
 #include "BLI_math_vector.hh"
 
 #include "BKE_deform.hh"
+#include "BKE_lib_id.hh"
+#include "BKE_lib_query.hh"
 #include "BKE_mesh.hh"
 #include "BKE_modifier.hh"
+#include "BKE_pointcache.h"
 #include "BKE_unit.hh"
+#include "BLO_read_write.hh"
 #include "BLT_translation.hh"
 #include "DEG_depsgraph_build.hh"
+#include "DEG_depsgraph_physics.hh"
 #include "DEG_depsgraph_query.hh"
 #include "DNA_meshdata_types.h"
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_screen_types.h"
+#include "GEO_mesh_tetrahedra.hh"
 #include "MEM_guardedalloc.h"
-#include "MOD_tetrahedralize.hh"
+#include "MOD_tetrahedral_collision.hh"
 #include "MOD_ui_common.hh"
 #include "RNA_prototypes.hh"
 #include "RNA_types.hh"
@@ -39,14 +46,69 @@
 
 namespace blender {
 
+namespace contact = tetrahedral_collision;
+
+struct MaterialProperty {
+  double base;
+  Array<double> per_vertex;
+
+  double operator[](const int vertex) const
+  {
+    return per_vertex.is_empty() ? base : per_vertex[vertex];
+  }
+
+  double cell_mean(const std::array<int, 4> &vertices) const
+  {
+    if (per_vertex.is_empty()) {
+      return base;
+    }
+    const auto [a, b, c, d] = vertices;
+    return (per_vertex[a] + per_vertex[b] + per_vertex[c] + per_vertex[d]) * 0.25;
+  }
+
+  bool operator==(const MaterialProperty &) const = default;
+};
+
+static MaterialProperty material_property(const Mesh &mesh,
+                                          const char *group_name,
+                                          const double base,
+                                          const double full_weight)
+{
+  MaterialProperty result{base, {}};
+  if (!group_name[0] || base == full_weight) {
+    return result;
+  }
+  const int group = BKE_id_defgroup_name_index(&mesh.id, group_name);
+  if (group >= 0) {
+    const Span<MDeformVert> vertices = mesh.deform_verts();
+    result.per_vertex.reinitialize(vertices.size());
+    for (const int i : vertices.index_range()) {
+      const double weight = std::clamp(BKE_defvert_find_weight(&vertices[i], group), 0.0f, 1.0f);
+      result.per_vertex[i] = std::lerp(base, full_weight, weight);
+    }
+  }
+  return result;
+}
+
+static MaterialProperty damping_factors(const MaterialProperty &damping, const double dt)
+{
+  MaterialProperty decay{std::exp(-damping.base * dt), Array<double>(damping.per_vertex.size())};
+  for (const int i : decay.per_vertex.index_range()) {
+    decay.per_vertex[i] = std::exp(-damping.per_vertex[i] * dt);
+  }
+  return decay;
+}
+
 struct TetSoftbodySettings {
-  double frame_seconds;
-  double shear_compliance;
-  double volume_compliance;
-  double damping;
+  double step_seconds;
+  MaterialProperty density;
+  MaterialProperty shear_compliance;
+  MaterialProperty volume_compliance;
+  MaterialProperty damping;
   double floor_height;
+  double floor_friction;
+  bool use_floor;
   double3 gravity;
-  int substeps;
   int iterations;
   int start_frame;
 
@@ -56,7 +118,8 @@ struct TetSoftbodySettings {
 struct TetSoftbodyConstraint {
   std::array<int, 4> vertices;
   double inverse_rest_determinant;
-  double inverse_rest_volume;
+  double shear_compliance;
+  double volume_compliance;
   double3x3 rest_inverse;
   double shear_lambda = 0.0;
   double volume_lambda = 0.0;
@@ -69,9 +132,17 @@ struct TetSoftbodyRuntime {
   Array<double3> previous;
   Array<double3> velocities;
   Array<double> inverse_masses;
+  MaterialProperty substep_decay;
   Vector<int> pins;
+  contact::Surface surface;
   Array<TetSoftbodyConstraint> tetrahedra;
+  double steps_per_frame;
   int frame = 0;
+
+  double step_at_frame(const double sample_frame) const
+  {
+    return (sample_frame - settings.start_frame) * steps_per_frame;
+  }
 
   void reset()
   {
@@ -81,12 +152,34 @@ struct TetSoftbodyRuntime {
   }
 };
 
+struct FrameInputs {
+  Array<double3> pins;
+  contact::Colliders colliders;
+  contact::Settings collision;
+  bool operator==(const FrameInputs &) const = default;
+};
+
 struct TetSoftbodyCache {
+  /* Runtime history belongs to one editable cache slot. */
+  const PointCache *slot;
   TetSoftbodyRuntime sim;
-  /* Only store whole frames where the target pose changed. Replaying these inputs on a
-   * backward seek is cheaper than caching the entire simulated mesh. */
-  std::map<int, Array<double3>> pin_history;
+  /* Only retain inputs when they change. Static colliders share one immutable surface. */
+  std::map<int, FrameInputs> history;
   int history_end;
+
+  const FrameInputs &inputs_at(const int frame) const
+  {
+    return std::prev(history.upper_bound(frame))->second;
+  }
+
+  contact::Colliders colliders_at(const double frame) const
+  {
+    const int whole = int(std::floor(frame));
+    const contact::Colliders &from = inputs_at(whole).colliders;
+    return frame == whole ?
+               from :
+               contact::interpolate(from, inputs_at(whole + 1).colliders, frame - whole);
+  }
 };
 
 static double3x3 edge_matrix(const Span<double3> positions, const std::array<int, 4> &vertices)
@@ -97,26 +190,33 @@ static double3x3 edge_matrix(const Span<double3> positions, const std::array<int
 
 static bool initialize_constraints(TetSoftbodyRuntime &sim)
 {
-  /* World positions are in meters. Lump a uniform density (kg/m^3) onto the four vertices. */
-  constexpr double density = 1000.0;
+  /* World positions are in meters. Lump the nodal densities (kg/m^3) onto the four vertices. */
   sim.inverse_masses.fill(0.0);
-  double orientation = 0.0;
+  /* Disconnected islands can have opposite winding after a reflection. Check winding
+   * wherever cells share a vertex, which also detects an inverted cell within an island. */
+  Array<int8_t> vertex_orientation(sim.rest.size(), 0);
   for (TetSoftbodyConstraint &tet : sim.tetrahedra) {
     const double3x3 edges = edge_matrix(sim.rest, tet.vertices);
     const double3 bc = math::cross(edges[1], edges[2]);
     const double det = math::dot(edges[0], bc);
     const double volume = std::abs(det) / 6.0;
-    if (!(volume > 0.0) || !std::isfinite(1.0 / volume) || det * orientation < 0.0) {
+    if (!(volume > 0.0) || !std::isfinite(1.0 / volume)) {
       return false;
     }
-    orientation = std::copysign(1.0, det);
+    const int8_t orientation = det < 0.0 ? -1 : 1;
     tet.inverse_rest_determinant = 1.0 / det;
-    tet.inverse_rest_volume = 1.0 / volume;
+    /* Sample the linearly interpolated compliances at the rest centroid. */
+    tet.shear_compliance = 2.0 * sim.settings.shear_compliance.cell_mean(tet.vertices) / volume;
+    tet.volume_compliance = sim.settings.volume_compliance.cell_mean(tet.vertices) / volume;
     tet.rest_inverse = math::transpose(double3x3(
                            bc, math::cross(edges[2], edges[0]), math::cross(edges[0], edges[1]))) *
                        tet.inverse_rest_determinant;
     for (const int vertex : tet.vertices) {
-      sim.inverse_masses[vertex] += density * volume / 4.0;
+      if (vertex_orientation[vertex] == -orientation) {
+        return false;
+      }
+      vertex_orientation[vertex] = orientation;
+      sim.inverse_masses[vertex] += sim.settings.density[vertex] * volume / 4.0;
     }
   }
   for (double &mass : sim.inverse_masses) {
@@ -156,8 +256,7 @@ static void project_constraint(TetSoftbodyRuntime &sim,
 
 static void solve_material(TetSoftbodyRuntime &sim,
                            TetSoftbodyConstraint &tet,
-                           const double shear_alpha,
-                           const double volume_alpha)
+                           const double inverse_dt_squared)
 {
   /* Green strain E = (F^T F - I)/2. The shear energy is G V0 ||dev(E)||^2.
    * With C = ||dev(F^T F)|| this gives an XPBD compliance of 2 / (G V0). */
@@ -178,7 +277,7 @@ static void solve_material(TetSoftbodyRuntime &sim,
                        tet.vertices,
                        gradient,
                        shear,
-                       shear_alpha * tet.inverse_rest_volume,
+                       tet.shear_compliance * inverse_dt_squared,
                        tet.shear_lambda);
   }
 
@@ -194,19 +293,20 @@ static void solve_material(TetSoftbodyRuntime &sim,
                      tet.vertices,
                      gradient,
                      volume_ratio - 1.0,
-                     volume_alpha * tet.inverse_rest_volume,
+                     tet.volume_compliance * inverse_dt_squared,
                      tet.volume_lambda);
 }
 
 static void advance_substep(TetSoftbodyRuntime &sim,
                             const double dt,
-                            const Span<double3> targets,
-                            const double target_fraction)
+                            const Span<double3> from_targets,
+                            const FrameInputs &inputs,
+                            const double target_fraction,
+                            const contact::Frame &colliders)
 {
   const TetSoftbodySettings &settings = sim.settings;
-  const double shear_alpha = 2.0 * settings.shear_compliance / (dt * dt);
-  const double volume_alpha = settings.volume_compliance / (dt * dt);
-  const double decay = std::exp(-settings.damping * dt);
+  const contact::Settings &collision = inputs.collision;
+  const double inverse_dt_squared = 1.0 / (dt * dt);
   sim.previous.as_mutable_span().copy_from(sim.positions);
   for (const int vertex : sim.positions.index_range()) {
     if (sim.inverse_masses[vertex] == 0.0) {
@@ -215,18 +315,30 @@ static void advance_substep(TetSoftbodyRuntime &sim,
     sim.velocities[vertex] += settings.gravity * dt;
     sim.positions[vertex] += sim.velocities[vertex] * dt;
   }
-  for (const int i : targets.index_range()) {
-    double3 &position = sim.positions[sim.pins[i]];
-    position = math::interpolate(position, targets[i], target_fraction);
+  for (const int i : inputs.pins.index_range()) {
+    sim.positions[sim.pins[i]] = math::interpolate(
+        from_targets[i], inputs.pins[i], target_fraction);
   }
   for (TetSoftbodyConstraint &tet : sim.tetrahedra) {
     tet.shear_lambda = 0.0;
     tet.volume_lambda = 0.0;
   }
 
-  for ([[maybe_unused]] const int iteration : IndexRange(settings.iterations)) {
-    for (TetSoftbodyConstraint &tet : sim.tetrahedra) {
-      solve_material(sim, tet, shear_alpha, volume_alpha);
+  const int quality = colliders.has_contacts(sim.surface) ? collision.quality : 0;
+  const int passes = std::max(settings.iterations, quality);
+  for (const int i : IndexRange(passes)) {
+    /* Interleave material and contact passes, and finish both on the last pass. */
+    if ((i + 1) * settings.iterations / passes != i * settings.iterations / passes) {
+      for (TetSoftbodyConstraint &tet : sim.tetrahedra) {
+        solve_material(sim, tet, inverse_dt_squared);
+      }
+    }
+    if ((i + 1) * quality / passes != i * quality / passes) {
+      colliders.solve(
+          sim.surface, collision, sim.rest, sim.previous, sim.inverse_masses, sim.positions, dt);
+    }
+    if (!settings.use_floor) {
+      continue;
     }
     for (const int vertex : sim.positions.index_range()) {
       if (sim.inverse_masses[vertex] == 0.0) {
@@ -244,42 +356,72 @@ static void advance_substep(TetSoftbodyRuntime &sim,
       const double2 slip = position.xy() - sim.previous[vertex].xy();
       const double distance = math::length(slip);
       if (distance > 0.0) {
-        const double2 correction = slip * std::min(1.0, 0.3 * penetration / distance);
+        const double2 correction = slip *
+                                   std::min(1.0, settings.floor_friction * penetration / distance);
         position.x -= correction.x;
         position.y -= correction.y;
       }
     }
   }
 
+  std::optional<MaterialProperty> partial_decay;
+  const MaterialProperty &decay = dt == settings.step_seconds ?
+                                      sim.substep_decay :
+                                      partial_decay.emplace(damping_factors(settings.damping, dt));
   for (const int vertex : sim.positions.index_range()) {
     const double3 &position = sim.positions[vertex];
     double3 velocity = (position - sim.previous[vertex]) / dt;
-    if (position.z == settings.floor_height) {
+    if (settings.use_floor && position.z == settings.floor_height) {
       /* Inelastic contact. The stored strain provides the rebound. */
       velocity.z = 0.0;
     }
-    sim.velocities[vertex] = velocity * decay;
+    sim.velocities[vertex] = velocity * decay[vertex];
   }
 }
 
-static void advance(TetSoftbodyRuntime &sim, const double fraction, const Span<double3> targets)
+static void advance(TetSoftbodyRuntime &sim,
+                    const TetSoftbodyCache &cache,
+                    const double time,
+                    const FrameInputs &inputs,
+                    const bool sample_remainder = false)
 {
   if (sim.pins.size() == sim.positions.size()) {
-    /* A fully kinematic mesh has no degrees of freedom to solve. */
-    for (const int i : targets.index_range()) {
-      sim.positions[sim.pins[i]] = targets[i];
-    }
+    /* All output vertices already follow the evaluated input mesh. */
     return;
   }
-  const double dt = sim.settings.frame_seconds / sim.settings.substeps;
-  const double steps = fraction * sim.settings.substeps;
-  const int full_steps = int(steps);
-  for (const int i : IndexRange(full_steps)) {
-    /* Move through equal increments, reaching the evaluated target on the last substep. */
-    advance_substep(sim, dt, targets, 1.0 / (steps - i));
+  /* The persistent state lives on a fixed grid measured from the cache start. A frame may
+   * contain zero, one or several ticks. Only an output sample may take a final short step. */
+  const double start = sim.step_at_frame(sim.frame);
+  const double end = sim.step_at_frame(time);
+  const double stop = sample_remainder ? end : std::floor(end);
+  double step = std::floor(start);
+  if (step >= stop) {
+    return;
   }
-  if (steps > full_steps) {
-    advance_substep(sim, (steps - full_steps) * dt, targets, 1.0);
+  const FrameInputs &from = cache.inputs_at(sim.frame);
+  contact::Frame colliders(from.colliders, inputs.colliders);
+  const auto fraction_at = [&](const double tick) {
+    return end == start ? 1.0 : std::clamp((tick - start) / (end - start), 0.0, 1.0);
+  };
+  while (step < stop) {
+    const double next = std::min(step + 1.0, stop);
+    const double factor = fraction_at(next);
+    const double dt = (next - step) * sim.settings.step_seconds;
+    if (step < start && !inputs.colliders.empty()) {
+      /* A tick can straddle scene frames. Sweep from the pose at its actual start. */
+      const double frame = sim.settings.start_frame + step / sim.steps_per_frame;
+      const contact::Colliders previous = cache.colliders_at(frame);
+      const contact::Colliders current = contact::interpolate(
+          from.colliders, inputs.colliders, factor);
+      contact::Frame crossing(previous, current);
+      crossing.set_substep(0.0, 1.0);
+      advance_substep(sim, dt, from.pins, inputs, factor, crossing);
+    }
+    else {
+      colliders.set_substep(fraction_at(step), factor);
+      advance_substep(sim, dt, from.pins, inputs, factor, colliders);
+    }
+    step = next;
   }
 }
 
@@ -292,43 +434,117 @@ static Array<double3> gather_pins(const Span<double3> positions, const Span<int>
   return result;
 }
 
-static void advance_to_frame(TetSoftbodyCache &cache,
-                             const double time,
-                             const Span<double3> targets)
+/* A static collider may be moved, added or removed while paused after impact. Replaying just
+ * the last frame would leave a body that already fell through the old empty space there.
+ * Preserve animated collider samples and pin poses when replacing a static input. */
+static void update_static_colliders(TetSoftbodyCache &cache,
+                                    const int frame,
+                                    const contact::Colliders &edited)
+{
+  const contact::Colliders before = cache.inputs_at(frame).colliders;
+  const auto end = cache.history.upper_bound(frame);
+  const auto replace = [&](const unsigned int id,
+                           const std::shared_ptr<const contact::Collider> &pose) {
+    const auto original = before.find(id);
+    for (auto it = cache.history.begin(); it != end; ++it) {
+      const auto &colliders = it->second.colliders;
+      const auto sample = colliders.find(id);
+      if ((sample == colliders.end()) != (original == before.end()) ||
+          (sample != colliders.end() && sample->second != original->second))
+      {
+        return;
+      }
+    }
+    for (auto it = cache.history.begin(); it != end; ++it) {
+      if (pose) {
+        it->second.colliders[id] = pose;
+      }
+      else {
+        it->second.colliders.erase(id);
+      }
+    }
+  };
+  for (const auto &[id, pose] : edited) {
+    const auto original = before.find(id);
+    if (original == before.end() || original->second != pose) {
+      replace(id, pose);
+    }
+  }
+  for (const auto &[id, pose] : before) {
+    if (!edited.contains(id)) {
+      replace(id, nullptr);
+    }
+  }
+}
+
+static void advance_to_frame(TetSoftbodyCache &cache, const double time, const FrameInputs &inputs)
 {
   TetSoftbodyRuntime &sim = cache.sim;
   const int whole_frame = int(std::floor(time));
-  /* A rig can also be edited without leaving the current frame. Re-solve that last frame
-   * against the new targets, retaining the material rest shape and the preceding motion. */
-  if (!targets.is_empty() && time == whole_frame && whole_frame <= cache.history_end) {
-    const auto after = cache.pin_history.upper_bound(whole_frame);
-    if (std::prev(after)->second.as_span() != targets) {
-      cache.pin_history.erase(cache.pin_history.lower_bound(whole_frame), cache.pin_history.end());
-      cache.history_end = whole_frame - 1;
+  /* Re-solve after a rig or collider edit at a previously evaluated frame. */
+  if (time == whole_frame && whole_frame <= cache.history_end &&
+      !(cache.inputs_at(whole_frame) == inputs))
+  {
+    const contact::Settings previous = cache.inputs_at(whole_frame).collision;
+    if (previous != inputs.collision) {
+      /* Replaying after a static property edit should also reproduce the earlier impact.
+       * A channel with recorded animation retains its earlier samples. */
+      const auto end = cache.history.upper_bound(whole_frame);
+      const auto update_channel = [&](auto member) {
+        if (previous.*member == inputs.collision.*member ||
+            !std::all_of(cache.history.begin(),
+                         end,
+                         [&](const auto &entry) {
+                           return entry.second.collision.*member == previous.*member;
+                         }))
+        {
+          return;
+        }
+        for (auto it = cache.history.begin(); it != end; ++it) {
+          it->second.collision.*member = inputs.collision.*member;
+        }
+      };
+      update_channel(&contact::Settings::quality);
+      update_channel(&contact::Settings::distance);
+      update_channel(&contact::Settings::impulse_clamp);
+      update_channel(&contact::Settings::self_distance);
+      update_channel(&contact::Settings::self_friction);
+      update_channel(&contact::Settings::self_impulse_clamp);
+      sim.reset();
+    }
+    if (cache.inputs_at(whole_frame).colliders != inputs.colliders) {
+      update_static_colliders(cache, whole_frame, inputs.colliders);
+      sim.reset();
+    }
+    cache.history.erase(cache.history.lower_bound(whole_frame), cache.history.end());
+    cache.history_end = std::max(sim.settings.start_frame, whole_frame - 1);
+    if (whole_frame == sim.settings.start_frame) {
+      cache.history.emplace(whole_frame, inputs);
     }
   }
   if (whole_frame < sim.frame || sim.frame > cache.history_end) {
     sim.reset();
   }
   while (sim.frame < std::min(whole_frame, cache.history_end)) {
-    const auto sample = cache.pin_history.find(++sim.frame);
-    const Span<double3> pose = sample == cache.pin_history.end() ? Span<double3>() :
-                                                                   sample->second.as_span();
-    advance(sim, 1.0, pose);
+    advance(sim, cache, sim.frame + 1, cache.inputs_at(sim.frame + 1));
+    sim.frame++;
   }
   while (sim.frame < whole_frame) {
     /* The depsgraph supplies one pose per evaluation. Interpolate across any skipped frames. */
-    Array<double3> next = gather_pins(sim.positions, sim.pins);
-    if (next.as_span() != targets) {
+    const FrameInputs &from = cache.inputs_at(sim.frame);
+    if (!(from == inputs)) {
       const double factor = 1.0 / (time - sim.frame);
-      for (const int i : next.index_range()) {
-        next[i] = math::interpolate(next[i], targets[i], factor);
+      FrameInputs next{inputs.pins,
+                       contact::interpolate(from.colliders, inputs.colliders, factor),
+                       inputs.collision};
+      for (const int i : next.pins.index_range()) {
+        next.pins[i] = math::interpolate(from.pins[i], inputs.pins[i], factor);
       }
-      advance(sim, 1.0, next);
-      cache.pin_history.emplace(sim.frame + 1, std::move(next));
+      advance(sim, cache, sim.frame + 1, next);
+      cache.history.emplace(sim.frame + 1, std::move(next));
     }
     else {
-      advance(sim, 1.0, {});
+      advance(sim, cache, sim.frame + 1, from);
     }
     sim.frame++;
     cache.history_end = sim.frame;
@@ -340,22 +556,97 @@ static void free_runtime_data(void *runtime)
   MEM_delete(static_cast<TetSoftbodyCache *>(runtime));
 }
 
-static void free_data(ModifierData *md)
+static void clear_runtime(ModifierData *md)
 {
   free_runtime_data(md->runtime);
   md->runtime = nullptr;
+}
+
+static void free_data(ModifierData *md)
+{
+  auto *data = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
+  clear_runtime(md);
+  if (!(md->flag & eModifierFlag_SharedCaches)) {
+    BKE_ptcache_free_list(&data->ptcaches);
+  }
+  data->ptcaches.clear_no_delete();
+  data->point_cache = nullptr;
 }
 
 static void init_data(ModifierData *md)
 {
   auto *data = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
   INIT_DEFAULT_STRUCT_AFTER(data, modifier);
+  data->point_cache = BKE_ptcache_add(&data->ptcaches);
+}
+
+static void copy_data(const ModifierData *md, ModifierData *target, const int flag)
+{
+  const auto *source = reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md);
+  auto *copy = reinterpret_cast<TetrahedralSoftbodyModifierData *>(target);
+  BKE_modifier_copydata_generic(md, target, flag);
+  if (flag & LIB_ID_COPY_SET_COPIED_ON_WRITE) {
+    target->flag |= eModifierFlag_SharedCaches;
+  }
+  else {
+    target->flag &= ~eModifierFlag_SharedCaches;
+    const int active = BLI_findindex(&source->ptcaches, source->point_cache);
+    BKE_ptcache_copy_list(&copy->ptcaches, &source->ptcaches, flag);
+    copy->point_cache = static_cast<PointCache *>(BLI_findlink(&copy->ptcaches, active));
+  }
+}
+
+static void blend_write(BlendWriter *writer, const ID * /*owner*/, const ModifierData *md)
+{
+  const auto *data = reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md);
+  writer->write_struct(data);
+  BKE_ptcache_blend_write(writer, &const_cast<TetrahedralSoftbodyModifierData *>(data)->ptcaches);
+}
+
+static void blend_read(BlendDataReader *reader, ModifierData *md)
+{
+  auto *data = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
+  if (data->ptcaches.first) {
+    BKE_ptcache_blend_read_data(reader, &data->ptcaches, &data->point_cache, false);
+  }
+  else {
+    /* Files from before the modifier used Blender's point cache. */
+    data->point_cache = BKE_ptcache_add(&data->ptcaches);
+  }
+  /* Older BlendPhys files have zeroes for all three new fields. Density is always positive
+   * in files that store these settings, even when friction is zero or the floor is off. */
+  if (data->density == 0.0f) {
+    const TetrahedralSoftbodyModifierData defaults{};
+    data->density = defaults.density;
+    data->floor_friction = defaults.floor_friction;
+    data->use_floor = defaults.use_floor;
+  }
+  /* Quality is positive in every file with scene collision settings. Retain floor-only
+   * playback in older scenes, including those that already contain Cloth colliders. */
+  if (data->collision_quality == 0) {
+    const TetrahedralSoftbodyModifierData defaults{};
+    data->collision_quality = defaults.collision_quality;
+    data->distance_min = defaults.distance_min;
+    data->self_distance_min = defaults.self_distance_min;
+    data->self_friction = defaults.self_friction;
+    data->use_collision = false;
+  }
+  /* Density at full weight is positive in every file with property weights. */
+  if (data->density_max == 0.0f) {
+    data->density_max = data->density;
+    data->shear_compliance_max = data->edge_compliance;
+    data->volume_compliance_max = data->volume_compliance;
+    data->damping_max = data->damping;
+  }
 }
 
 static void required_data_mask(ModifierData *md, CustomData_MeshMasks *mask)
 {
   const auto *data = reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md);
-  if (data->pin_vertex_group[0]) {
+  if (data->pin_vertex_group[0] || data->vertex_group_object_collisions[0] ||
+      data->vertex_group_self_collisions[0] || data->vertex_group_density[0] ||
+      data->vertex_group_shear[0] || data->vertex_group_volume[0] || data->vertex_group_damping[0])
+  {
     mask->vmask |= CD_MASK_MDEFORMVERT;
   }
 }
@@ -365,19 +656,62 @@ static void deform_verts(ModifierData *md,
                          Mesh *mesh,
                          MutableSpan<float3> positions)
 {
-  const auto *data = reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md);
-  const Scene &scene = *DEG_get_evaluated_scene(ctx->depsgraph);
+  auto *data = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
+  Scene &scene = *DEG_get_evaluated_scene(ctx->depsgraph);
   if (!mesh || positions.size() != mesh->verts_num) {
     BKE_modifier_set_error(ctx->object, md, "Place Tetrahedralize above this modifier");
-    free_data(md);
+    clear_runtime(md);
     return;
   }
 
+  PointCache &point_cache = *data->point_cache;
+  const float scene_time = DEG_get_ctime(ctx->depsgraph);
+  TetrahedralSoftbodyCacheFrame frame{positions};
+  PTCacheID pid;
+  BKE_ptcache_id_from_tetrahedral_softbody(&pid, ctx->object, data, &frame);
+  int start, end;
+  BKE_ptcache_id_time(&pid, &scene, scene_time, &start, &end, nullptr);
+  if (scene_time < start || end < start) {
+    return;
+  }
+  const double time = std::min(scene_time, float(end));
+  const int whole_frame = int(std::floor(time));
+  /* Preserve the timestep used to tune centimeter-scale contact at 60 fps. */
+  const int steps_per_second = 60 * std::clamp(data->substeps, 1, 32);
+  const double steps_per_frame = steps_per_second * double(scene.r.frs_sec_base) / scene.r.frs_sec;
+  auto *cache = static_cast<TetSoftbodyCache *>(md->runtime);
+  const bool timing_changed = cache && cache->sim.steps_per_frame != steps_per_frame;
+  const bool baked = point_cache.flag & PTCACHE_BAKED;
+  if (baked || (scene_time > end && !timing_changed && !(point_cache.flag & PTCACHE_OUTDATED) &&
+                BKE_ptcache_id_exist(&pid, end)))
+  {
+    /* Replay the final evaluated local positions, including animated pins. No solver state,
+     * rest mesh or collider sampling is needed, even on the first evaluation after loading. */
+    Array<float3> cached(positions.size());
+    frame.positions = cached;
+    if (BKE_ptcache_read(&pid, time, false) && frame.has_positions && !frame.error) {
+      positions.copy_from(cached);
+    }
+    else {
+      BKE_modifier_set_error(
+          ctx->object, md, "%s", frame.error ? frame.error : "Cannot read the cached tetrahedral mesh");
+    }
+    if (baked) {
+      clear_runtime(md);
+    }
+    return;
+  }
+
+  if (cache && (cache->slot != &point_cache ||
+                ((point_cache.flag & PTCACHE_BAKING) && time == start))) {
+    clear_runtime(md);
+    cache = nullptr;
+  }
   const float4x4 &object_to_world = ctx->object->object_to_world();
   float4x4 world_to_object;
   if (!invert_m4_m4(world_to_object.ptr(), object_to_world.ptr())) {
     BKE_modifier_set_error(ctx->object, md, "The object transform must be invertible");
-    free_data(md);
+    clear_runtime(md);
     return;
   }
 
@@ -386,21 +720,25 @@ static void deform_verts(ModifierData *md,
                               double3(scene.physics_settings.gravity) :
                               double3(0);
   TetSoftbodySettings settings{
-      double(scene.r.frs_sec_base) / scene.r.frs_sec,
-      data->edge_compliance,
-      data->volume_compliance,
-      data->damping,
+      1.0 / steps_per_second,
+      material_property(*mesh, data->vertex_group_density, data->density, data->density_max),
+      material_property(
+          *mesh, data->vertex_group_shear, data->edge_compliance, data->shear_compliance_max),
+      material_property(
+          *mesh, data->vertex_group_volume, data->volume_compliance, data->volume_compliance_max),
+      material_property(*mesh, data->vertex_group_damping, data->damping, data->damping_max),
       data->floor_height * meters_per_unit,
+      data->floor_friction,
+      data->use_floor != 0,
       gravity * meters_per_unit,
-      std::clamp(data->substeps, 1, 32),
       std::clamp(data->iterations, 1, 32),
-      scene.r.sfra,
+      start,
   };
 
   const auto cells = tetrahedralize::read_cells(*mesh);
   if (!cells) {
     BKE_modifier_set_error(ctx->object, md, "Invalid tetrahedral connectivity");
-    free_data(md);
+    clear_runtime(md);
     return;
   }
 
@@ -422,14 +760,25 @@ static void deform_verts(ModifierData *md,
       }
     }
   }
-  const double time = std::max(double(settings.start_frame),
-                               double(DEG_get_ctime(ctx->depsgraph)));
-  auto *cache = static_cast<TetSoftbodyCache *>(md->runtime);
   TetSoftbodyRuntime *sim = cache ? &cache->sim : nullptr;
+  contact::Surface surface = contact::surface_from_mesh(*mesh, *data);
+  const contact::Colliders empty;
+  const contact::Colliders &known = cache && int(time) >= cache->sim.settings.start_frame ?
+                                        cache->inputs_at(int(time)).colliders :
+                                        empty;
+  const FrameInputs inputs{gather_pins(input, pins),
+                           contact::sample_colliders(*ctx, *data, meters_per_unit, known),
+                           {std::clamp(data->collision_quality, 1, 32),
+                            data->distance_min * meters_per_unit,
+                            data->impulse_clamp,
+                            data->self_distance_min * meters_per_unit,
+                            data->self_friction * 0.01,
+                            data->self_impulse_clamp}};
   /* With a target group the upstream pose is animated input. Capture the material reference
    * at the start of the run and allow editing that pose at the start frame. */
+  const bool can_write = DEG_is_active(ctx->depsgraph);
   if (!sim || !(sim->settings == settings) || sim->rest.size() != input.size() ||
-      pins.as_span() != sim->pins.as_span() ||
+      !(sim->surface == surface) || pins.as_span() != sim->pins.as_span() ||
       ((group < 0 || time == settings.start_frame) && input.as_span() != sim->rest.as_span()) ||
       !std::equal(cells->begin(),
                   cells->end(),
@@ -439,13 +788,20 @@ static void deform_verts(ModifierData *md,
                     return a == b.vertices;
                   }))
   {
-    free_data(md);
+    if (can_write && (sim || time == start || (point_cache.flag & PTCACHE_OUTDATED))) {
+      BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
+    }
+    clear_runtime(md);
     cache = MEM_new<TetSoftbodyCache>(__func__);
+    cache->slot = &point_cache;
     md->runtime = cache;
     sim = &cache->sim;
-    sim->settings = settings;
+    sim->settings = std::move(settings);
+    sim->steps_per_frame = steps_per_frame;
+    sim->substep_decay = damping_factors(sim->settings.damping, sim->settings.step_seconds);
     sim->rest = input;
     sim->pins = std::move(pins);
+    sim->surface = std::move(surface);
     sim->tetrahedra.reinitialize(cells->size());
     for (const int i : cells->index_range()) {
       sim->tetrahedra[i].vertices = (*cells)[i];
@@ -456,34 +812,64 @@ static void deform_verts(ModifierData *md,
     sim->inverse_masses.reinitialize(positions.size());
     if (!initialize_constraints(*sim)) {
       BKE_modifier_set_error(ctx->object, md, "Expected a non-degenerate tetrahedral volume");
-      free_data(md);
+      clear_runtime(md);
       return;
     }
     sim->reset();
     cache->history_end = sim->frame;
-    if (!sim->pins.is_empty()) {
-      cache->pin_history.emplace(sim->frame, gather_pins(input, sim->pins));
+    cache->history.emplace(sim->frame, inputs);
+  }
+  else if (timing_changed) {
+    /* Replay the recorded pin and collider poses at the new rate, using the original rest mesh. */
+    sim->steps_per_frame = steps_per_frame;
+    sim->reset();
+    if (can_write) {
+      BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
+    }
+  }
+  else if (time == whole_frame && whole_frame <= cache->history_end) {
+    const FrameInputs &saved = cache->inputs_at(whole_frame);
+    if (saved == inputs) {
+      if (!(point_cache.flag & PTCACHE_REDO_NEEDED) && BKE_ptcache_id_exist(&pid, whole_frame) &&
+          BKE_ptcache_read(&pid, time, false) == PTCACHE_READ_EXACT && frame.has_positions &&
+          !frame.error)
+      {
+        return;
+      }
+    }
+    else if (can_write) {
+      if (saved.colliders != inputs.colliders || saved.collision != inputs.collision) {
+        BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
+      }
+      else {
+        BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_AFTER, whole_frame - 1);
+        point_cache.last_exact = std::min(point_cache.last_exact, whole_frame - 1);
+      }
     }
   }
 
-  const Array<double3> targets = gather_pins(input, sim->pins);
-  advance_to_frame(*cache, time, targets);
+  advance_to_frame(*cache, time, inputs);
 
-  const double fraction = time - sim->frame;
-  std::optional<TetSoftbodyRuntime> partial;
-  if (fraction > 0.0) {
-    partial.emplace(*sim);
-    advance(*partial, fraction, targets);
+  const double sample_step = sim->step_at_frame(time);
+  Array<double3> sampled_positions;
+  if (sample_step > std::floor(sim->step_at_frame(sim->frame))) {
+    /* Only the positions and velocities carry over into the next tick. Keep the sampled
+     * positions for output and restore the solver to its last completed tick. */
+    sampled_positions = sim->positions;
+    Array<double3> saved_velocities = sim->velocities;
+    advance(*sim, *cache, time, inputs, true);
+    std::swap(sim->positions, sampled_positions);
+    sim->velocities = std::move(saved_velocities);
   }
 
-  const Array<double3> &output = partial ? partial->positions : sim->positions;
+  const Array<double3> &output = sampled_positions.is_empty() ? sim->positions : sampled_positions;
   const double4x4 world_to_local(world_to_object);
   for (const int i : positions.index_range()) {
     input[i] = math::transform_point(world_to_local, output[i] / meters_per_unit);
     const float3 local(input[i]);
     if (!std::isfinite(local.x) || !std::isfinite(local.y) || !std::isfinite(local.z)) {
       BKE_modifier_set_error(ctx->object, md, "The tetrahedral simulation diverged");
-      free_data(md);
+      clear_runtime(md);
       return;
     }
   }
@@ -492,6 +878,17 @@ static void deform_verts(ModifierData *md,
       positions[i] = float3(input[i]);
     }
   }
+  if (can_write && time == whole_frame) {
+    /* A fresh solver can replace an existing frame after a file load or Delete Bake.
+     * Discard its old continuation before appending to the native point cache. */
+    if ((point_cache.flag & PTCACHE_OUTDATED) || BKE_ptcache_id_exist(&pid, whole_frame)) {
+      BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_AFTER, whole_frame - 1);
+      point_cache.last_exact = std::min(point_cache.last_exact, whole_frame - 1);
+      point_cache.flag &= ~PTCACHE_OUTDATED;
+    }
+    BKE_ptcache_validate(&point_cache, whole_frame);
+    BKE_ptcache_write(&pid, whole_frame);
+  }
 }
 
 static bool depends_on_time(Scene * /*scene*/, ModifierData * /*md*/)
@@ -499,9 +896,25 @@ static bool depends_on_time(Scene * /*scene*/, ModifierData * /*md*/)
   return true;
 }
 
-static void update_depsgraph(ModifierData * /*md*/, const ModifierUpdateDepsgraphContext *ctx)
+static void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ctx)
 {
+  const auto *data = reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md);
+  if (data->use_collision) {
+    DEG_add_collision_relations(ctx->node,
+                                ctx->object,
+                                data->collision_collection,
+                                eModifierType_Collision,
+                                nullptr,
+                                "Tetrahedral Soft Body Collision",
+                                false);
+  }
   DEG_add_depends_on_transform_relation(ctx->node, "Tetrahedral Soft Body");
+}
+
+static void foreach_ID_link(ModifierData *md, Object *object, IDWalkFunc walk, void *user_data)
+{
+  auto *data = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
+  walk(user_data, object, reinterpret_cast<ID **>(&data->collision_collection), IDWALK_CB_NOP);
 }
 
 static void panel_draw(const bContext * /*C*/, Panel *panel)
@@ -524,10 +937,11 @@ ModifierTypeInfo modifierType_TetrahedralSoftbody = {
     /*struct_size*/ sizeof(TetrahedralSoftbodyModifierData),
     /*srna*/ &RNA_TetrahedralSoftbodyModifier,
     /*type*/ ModifierTypeType::OnlyDeform,
-    /*flags*/ eModifierTypeFlag_AcceptsMesh | eModifierTypeFlag_Single,
+    /*flags*/ eModifierTypeFlag_AcceptsMesh | eModifierTypeFlag_Single |
+        eModifierTypeFlag_UsesPointCache,
     /*icon*/ ICON_MOD_SOFT,
 
-    /*copy_data*/ BKE_modifier_copydata_generic,
+    /*copy_data*/ copy_data,
     /*deform_verts*/ deform_verts,
     /*deform_matrices*/ nullptr,
     /*deform_verts_EM*/ nullptr,
@@ -541,12 +955,12 @@ ModifierTypeInfo modifierType_TetrahedralSoftbody = {
     /*update_depsgraph*/ update_depsgraph,
     /*depends_on_time*/ depends_on_time,
     /*depends_on_normals*/ nullptr,
-    /*foreach_ID_link*/ nullptr,
+    /*foreach_ID_link*/ foreach_ID_link,
     /*foreach_tex_link*/ nullptr,
     /*free_runtime_data*/ free_runtime_data,
     /*panel_register*/ panel_register,
-    /*blend_write*/ nullptr,
-    /*blend_read*/ nullptr,
+    /*blend_write*/ blend_write,
+    /*blend_read*/ blend_read,
     /*foreach_cache*/ nullptr,
     /*foreach_working_space_color*/ nullptr,
 };

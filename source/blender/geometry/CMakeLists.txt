@@ -39,6 +39,7 @@ set(SRC
   intern/mesh_primitive_uv_sphere.cc
   intern/mesh_selection.cc
   intern/mesh_split_edges.cc
+  intern/mesh_tetrahedra.cc
   intern/mesh_to_curve_convert.cc
   intern/mesh_to_volume.cc
   intern/mesh_triangulate.cc
@@ -86,6 +87,7 @@ set(SRC
   GEO_mesh_primitive_uv_sphere.hh
   GEO_mesh_selection.hh
   GEO_mesh_split_edges.hh
+  GEO_mesh_tetrahedra.hh
   GEO_mesh_to_curve.hh
   GEO_mesh_to_volume.hh
   GEO_mesh_triangulate.hh

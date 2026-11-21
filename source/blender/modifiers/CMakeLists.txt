@@ -98,6 +98,8 @@ set(SRC
   intern/MOD_surface.cc
   intern/MOD_surfacedeform.cc
   intern/MOD_tetrahedral_softbody.cc
+  intern/MOD_tetrahedral_collision.cc
+  intern/MOD_tetrahedral_collision.hh
   intern/MOD_tetrahedralize.cc
   intern/MOD_tetrahedralize_conform.cc
   intern/MOD_tetrahedralize.hh

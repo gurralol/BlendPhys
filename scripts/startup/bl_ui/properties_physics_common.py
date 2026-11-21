@@ -52,6 +52,10 @@ def physics_add_special(layout, data, name, addop, removeop, typeicon):
         row.operator(addop, text=name, text_ctxt=i18n_contexts.default, icon=typeicon)
 
 
+def tetrahedral_soft_body_modifier(obj):
+    return next((md for md in obj.modifiers if md.type == 'TETRAHEDRAL_SOFT_BODY'), None)
+
+
 class PHYSICS_PT_add(PhysicButtonsPanel, Panel):
     bl_label = ""
     bl_options = {'HIDE_HEADER'}
@@ -81,7 +85,7 @@ class PHYSICS_PT_add(PhysicButtonsPanel, Panel):
                 row.prop(obj.collision, "use", text="", icon='HIDE_OFF' if obj.collision.use else 'HIDE_ON')
 
             physics_add(col, context.cloth, "Cloth", 'CLOTH', 'MOD_CLOTH', True)
-            tet_soft_body = next((md for md in obj.modifiers if md.type == 'TETRAHEDRAL_SOFT_BODY'), None)
+            tet_soft_body = tetrahedral_soft_body_modifier(obj)
             physics_add(col, tet_soft_body, "Tetrahedral Soft Body", 'TETRAHEDRAL_SOFT_BODY', 'MOD_SOFT', True)
             physics_add(col, context.dynamic_paint, "Dynamic Paint", 'DYNAMIC_PAINT', 'MOD_DYNAMICPAINT', True)
 
@@ -163,7 +167,7 @@ def point_cache_ui(self, cache, enabled, cachetype):
             col.prop(cache, "frame_start", text="Simulation Start")
             col.prop(cache, "frame_end")
 
-        if cachetype not in {'CLOTH', 'DYNAMIC_PAINT', 'RIGID_BODY'}:
+        if cachetype not in {'CLOTH', 'TETRAHEDRAL_SOFT_BODY', 'DYNAMIC_PAINT', 'RIGID_BODY'}:
             col.prop(cache, "frame_step")
 
         cache_info = cache.info
@@ -351,33 +355,178 @@ def basic_force_field_falloff_ui(self, field):
     row.prop_decorator(field, "distance_max")
 
 
-class PHYSICS_PT_tetrahedral_soft_body(PhysicButtonsPanel, Panel):
-    bl_label = "Tetrahedral Soft Body"
+class TetrahedralSoftBodyPanel(PhysicButtonsPanel):
     COMPAT_ENGINES = PHYSICS_PT_add.COMPAT_ENGINES
 
     @classmethod
     def poll(cls, context):
-        return super().poll(context) and any(
-            md.type == 'TETRAHEDRAL_SOFT_BODY' for md in context.object.modifiers
-        )
+        return super().poll(context) and tetrahedral_soft_body_modifier(context.object) is not None
+
+
+class PHYSICS_PT_tetrahedral_soft_body(TetrahedralSoftBodyPanel, Panel):
+    bl_label = "Tetrahedral Soft Body"
 
     def draw(self, context):
-        modifier = next(md for md in context.object.modifiers if md.type == 'TETRAHEDRAL_SOFT_BODY')
+        modifier = tetrahedral_soft_body_modifier(context.object)
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
+        layout.active = not modifier.point_cache.is_baked
+        layout.prop(modifier, "substeps")
+        layout.prop(modifier, "iterations")
+
+
+class PHYSICS_PT_tetrahedral_soft_body_physical_properties(TetrahedralSoftBodyPanel, Panel):
+    bl_label = "Physical Properties"
+    bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
+
+    def draw(self, context):
+        modifier = tetrahedral_soft_body_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.active = not modifier.point_cache.is_baked
+        layout.prop(modifier, "density", text="Density (kg/m³)")
         layout.prop(modifier, "edge_compliance")
         layout.prop(modifier, "volume_compliance")
         layout.prop(modifier, "damping")
-        layout.prop(modifier, "substeps")
-        layout.prop(modifier, "iterations")
-        layout.prop(modifier, "floor_height")
+
+
+class PHYSICS_PT_tetrahedral_soft_body_property_weights(TetrahedralSoftBodyPanel, Panel):
+    bl_label = "Property Weights"
+    bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        modifier = tetrahedral_soft_body_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.active = not modifier.point_cache.is_baked
+
+        flow = layout.grid_flow(row_major=True, columns=0, even_columns=True, even_rows=False, align=True)
+        for group, value in (
+                ("vertex_group_density", "density_max"),
+                ("vertex_group_shear", "shear_compliance_max"),
+                ("vertex_group_volume", "volume_compliance_max"),
+                ("vertex_group_damping", "damping_max"),
+        ):
+            col = flow.column()
+            col.prop_search(modifier, group, context.object, "vertex_groups")
+            row = col.row()
+            row.active = bool(getattr(modifier, group))
+            row.prop(modifier, value, text="At Weight 1")
+            col.separator()
+
+
+class PHYSICS_PT_tetrahedral_soft_body_cache(TetrahedralSoftBodyPanel, Panel):
+    bl_label = "Cache"
+    bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        cache = tetrahedral_soft_body_modifier(context.object).point_cache
+        point_cache_ui(self, cache, not cache.is_baked, 'TETRAHEDRAL_SOFT_BODY')
+
+
+class PHYSICS_PT_tetrahedral_soft_body_shape(TetrahedralSoftBodyPanel, Panel):
+    bl_label = "Shape"
+    bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        modifier = tetrahedral_soft_body_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.active = not modifier.point_cache.is_baked
         layout.prop_search(modifier, "pin_vertex_group", context.object, "vertex_groups")
+
+
+class PHYSICS_PT_tetrahedral_soft_body_collisions(TetrahedralSoftBodyPanel, Panel):
+    bl_label = "Collisions"
+    bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        modifier = tetrahedral_soft_body_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.active = not modifier.point_cache.is_baked and (modifier.use_collision or modifier.use_self_collision)
+        layout.prop(modifier, "collision_quality")
+
+
+class PHYSICS_PT_tetrahedral_soft_body_object_collision(TetrahedralSoftBodyPanel, Panel):
+    bl_label = "Object Collisions"
+    bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body_collisions"
+
+    def draw_header(self, context):
+        modifier = tetrahedral_soft_body_modifier(context.object)
+        self.layout.active = not modifier.point_cache.is_baked
+        self.layout.prop(modifier, "use_collision", text="")
+
+    def draw(self, context):
+        modifier = tetrahedral_soft_body_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.active = not modifier.point_cache.is_baked and modifier.use_collision
+        layout.prop(modifier, "distance_min")
+        layout.prop(modifier, "impulse_clamp")
+        layout.prop_search(modifier, "vertex_group_object_collisions", context.object, "vertex_groups")
+        layout.prop(modifier, "collision_collection")
+
+
+class PHYSICS_PT_tetrahedral_soft_body_self_collision(TetrahedralSoftBodyPanel, Panel):
+    bl_label = "Self Collisions"
+    bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body_collisions"
+
+    def draw_header(self, context):
+        modifier = tetrahedral_soft_body_modifier(context.object)
+        self.layout.active = not modifier.point_cache.is_baked
+        self.layout.prop(modifier, "use_self_collision", text="")
+
+    def draw(self, context):
+        modifier = tetrahedral_soft_body_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.active = not modifier.point_cache.is_baked and modifier.use_self_collision
+        layout.prop(modifier, "self_friction")
+        layout.prop(modifier, "self_distance_min")
+        layout.prop(modifier, "self_impulse_clamp")
+        layout.prop_search(modifier, "vertex_group_self_collisions", context.object, "vertex_groups")
+
+
+class PHYSICS_PT_tetrahedral_soft_body_floor(TetrahedralSoftBodyPanel, Panel):
+    bl_label = "Built-in Floor"
+    bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body_collisions"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw_header(self, context):
+        modifier = tetrahedral_soft_body_modifier(context.object)
+        self.layout.active = not modifier.point_cache.is_baked
+        self.layout.prop(modifier, "use_floor", text="")
+
+    def draw(self, context):
+        modifier = tetrahedral_soft_body_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.active = not modifier.point_cache.is_baked and modifier.use_floor
+        layout.prop(modifier, "floor_height")
+        layout.prop(modifier, "floor_friction")
 
 
 classes = (
     PHYSICS_PT_add,
     PHYSICS_PT_tetrahedral_soft_body,
+    PHYSICS_PT_tetrahedral_soft_body_physical_properties,
+    PHYSICS_PT_tetrahedral_soft_body_property_weights,
+    PHYSICS_PT_tetrahedral_soft_body_cache,
+    PHYSICS_PT_tetrahedral_soft_body_shape,
+    PHYSICS_PT_tetrahedral_soft_body_collisions,
+    PHYSICS_PT_tetrahedral_soft_body_object_collision,
+    PHYSICS_PT_tetrahedral_soft_body_self_collision,
+    PHYSICS_PT_tetrahedral_soft_body_floor,
 )
 
 
