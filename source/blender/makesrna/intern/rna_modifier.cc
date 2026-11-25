@@ -6743,7 +6743,11 @@ static void rna_def_modifier_remesh(BlenderRNA *brna)
   RNA_def_property_ui_range(prop, 0.0001f, 2.0f, 0.1f, 4);
   RNA_def_property_ui_scale_type(prop, PROP_SCALE_LOG);
   RNA_def_property_ui_text(
-      prop, "Target Edge Length", "Desired triangle edge length in object space");
+      prop,
+      "Minimum Size",
+      "Remove shorter edges and triangles smaller in area than an equilateral "
+      "triangle of this size, where the surface permits. Zero disables the "
+      "minimum. A minimum above Base Size also raises the target edge length");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
   prop = RNA_def_property(srna, "feature_angle", PROP_FLOAT, PROP_ANGLE);
@@ -6854,6 +6858,12 @@ static void rna_def_modifier_ocean(BlenderRNA *brna)
       prop,
       "Generate Normals",
       "Output normals for bump mapping - disabling can speed up performance if it's not needed");
+  RNA_def_property_ui_text(prop, "Base Size", "Desired triangle edge length in object space");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "min_edge_length", PROP_FLOAT, PROP_DISTANCE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 2.0f, 0.1f, 4);
   RNA_def_property_update(prop, 0, "rna_OceanModifier_init_update");
 
   prop = RNA_def_property(srna, "use_foam", PROP_BOOLEAN, PROP_NONE);

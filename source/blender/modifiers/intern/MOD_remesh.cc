@@ -242,6 +242,7 @@ static void panel_draw(const bContext * /*C*/, Panel *panel)
   ui::Layout &col = layout.column(false);
   if (mode == MOD_REMESH_UNIFORM_TRIANGLES) {
     col.prop(ptr, "target_edge_length", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    col.prop(ptr, "min_edge_length", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     col.prop(ptr, "feature_angle", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   }
   else if (mode == MOD_REMESH_VOXEL) {

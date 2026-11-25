@@ -5,11 +5,11 @@
 """Surface repair, isotropic sizing and Remesh -> Tetrahedralize integration."""
 
 from collections import defaultdict
-from math import isclose, pi, sqrt
+from math import cos, isclose, pi, sin, sqrt, tau
 from statistics import median
 
 import bpy
-from mathutils import Vector
+from mathutils import Quaternion, Vector
 
 
 def evaluated(obj):
@@ -31,6 +31,23 @@ def remesh(obj, target):
     mod.target_edge_length = target
     mod.use_smooth_shade = True
     return mod
+
+
+def edge_lengths(mesh):
+    return [(mesh.vertices[a].co - mesh.vertices[b].co).length for a, b in (e.vertices for e in mesh.edges)]
+
+
+def triangle_sizes(mesh):
+    """Measure the shortest side and the side of an equal-area equilateral triangle."""
+    lengths = edge_lengths(mesh)
+    return [min(sqrt(4 * face.area / sqrt(3)),
+                *(lengths[mesh.loops[i].edge_index] for i in face.loop_indices))
+            for face in mesh.polygons]
+
+
+def triangle_quality(mesh, face, lengths):
+    """Normalized area for the given edge lengths, one for an equilateral triangle."""
+    return 4 * sqrt(3) * face.area / sum(lengths[mesh.loops[i].edge_index] ** 2 for i in face.loop_indices)
 
 
 def check_shell(mesh):
@@ -114,28 +131,97 @@ for size in (0.5, 0.25):
     counts.append(len(mesh.polygons))
 assert 3.0 < counts[1] / counts[0] < 5.2, counts
 
-mod.target_edge_length = 0.5
-cell_count = conform(obj, 8.0, 1e-5)
+# With Base Size fixed, a minimum should remove the smallest elements on the repaired lid
+# and sides while leaving the original corners and enclosed volume in place.
+assert mod.min_edge_length == 0.0
+floor = 0.2
+assert min(triangle_sizes(evaluated(obj))) < floor
+mod.min_edge_length = floor
+mesh = evaluated(obj)
+sizes = triangle_sizes(mesh)
+assert min(sizes) >= floor * (1.0 - 1e-6), min(sizes)
+assert max(edge_lengths(mesh)) < 1.55 * mod.target_edge_length
+assert isclose(check_shell(mesh), 8.0, rel_tol=2e-5)
+assert set(cube).issubset({tuple(v.co) for v in mesh.vertices})
+conform(obj, 8.0, 2e-5)
 radial = obj.modifiers.new("Radial volume", 'TETRAHEDRALIZE')
 radial.method = 'RADIAL'
 radial.target_size = 0.0
 assert ".blendphys_tet_center" in evaluated(obj).attributes
 obj.modifiers.remove(radial)
+mod.min_edge_length = 0.0
+assert len(evaluated(obj).polygons) == counts[-1]
+
+mod.target_edge_length = 0.5
+cell_count = conform(obj, 8.0, 1e-5)
 print("Damaged box: triangle counts", counts, "conforming tetrahedra", cell_count)
+
+# A hand-filled 40-sided hole and an automatically filled hole share a finely sampled wall.
+# Check the center of each cap separately so a dense rim cannot hide a few long diagonals.
+n = 40
+rings = 7
+rim = [(cos(tau * i / n), sin(tau * i / n)) for i in range(n)]
+barrel = make_object("40-sided fill", [(x, y, j / (rings - 1)) for j in range(rings) for x, y in rim],
+                     [(j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i)
+                      for j in range(rings - 1) for i in range(n)] +
+                     [tuple((rings - 1) * n + i for i in range(n))])
+cap_surface = remesh(barrel, 0.6)
+for minimum in (0.0, 0.1):
+    cap_surface.min_edge_length = minimum
+    mesh = evaluated(barrel)
+    volume = check_shell(mesh)
+    assert isclose(volume, n * sin(tau / n) / 2, rel_tol=2e-5), volume
+    assert ".remesh_cap_id" not in mesh.attributes
+    if minimum:
+        assert min(triangle_sizes(mesh)) >= minimum * (1.0 - 1e-6)
+    wall = [f for f in mesh.polygons if abs(f.normal.z) < 0.5]
+    lengths = edge_lengths(mesh)
+    wall_edge = median(lengths[mesh.loops[i].edge_index] for f in wall for i in f.loop_indices)
+    for z in (0.0, 1.0):
+        center = [f for f in mesh.polygons if abs(f.center.z - z) < 1e-6 and f.center.xy.length < 0.75]
+        cap_edges = [lengths[mesh.loops[i].edge_index] for f in center for i in f.loop_indices]
+        assert center, z
+        assert 0.75 < median(cap_edges) / wall_edge < 1.4, (z, median(cap_edges), wall_edge)
+        assert max(cap_edges) < 1.8 * wall_edge, (z, max(cap_edges), wall_edge)
+        quality = [triangle_quality(mesh, f, lengths) for f in center]
+        assert sum(q > 0.8 for q in quality) >= 0.9 * len(center)
+conform(barrel, volume, 2e-5)
+
+# An uneven, concave rim tilted off the coordinate planes also needs movable interior samples.
+tilt = Quaternion(Vector((1, 2, 3)).normalized(), 0.7)
+for v in barrel.data.vertices:
+    i = v.index % n
+    radius = 1 + 0.26 * cos(3 * tau * i / n)
+    v.co = tilt @ Vector((rim[i][0] * radius, rim[i][1] * radius,
+                          v.co.z * (1 + 0.06 * sin(3 * tau * i / n))))
+barrel.data.update()
+cap_surface.target_edge_length = 0.52
+cap_surface.min_edge_length = 0.0
+mesh = evaluated(barrel)
+untilt = tilt.inverted()
+center = [f for f in mesh.polygons if (untilt @ f.center).z > 0.9 and (untilt @ f.center).xy.length < 0.65]
+lengths = edge_lengths(mesh)
+assert center
+assert max(lengths[mesh.loops[i].edge_index] for f in center for i in f.loop_indices) < 0.32
+assert median(triangle_quality(mesh, f, lengths) for f in center) > 0.9
+conform(barrel, check_shell(mesh), 3e-5, target=0.32)
 
 # A marked edge inside a planar face is also a constraint, independent of the angle setting.
 marked = make_object("Marked diagonal", cube, [*sides, (4, 5, 6), (4, 6, 7)])
 sharp = marked.data.attributes.new("sharp_edge", 'BOOLEAN', 'EDGE')
 for item in sharp.data:
     item.value = True
-remesh(marked, 0.4).feature_angle = pi
-mesh = evaluated(marked)
-diagonal = 0.0
-for e, flag in zip(mesh.edges, mesh.attributes["sharp_edge"].data):
-    a, b = (mesh.vertices[i].co for i in e.vertices)
-    if flag.value and a.z == b.z == 1.0 and a.x == a.y and b.x == b.y:
-        diagonal += (a - b).length
-assert isclose(diagonal, sqrt(8), rel_tol=1e-6), diagonal
+marked_surface = remesh(marked, 0.4)
+marked_surface.feature_angle = pi
+for minimum in (0.0, 0.28):
+    marked_surface.min_edge_length = minimum
+    mesh = evaluated(marked)
+    diagonal = 0.0
+    for e, flag in zip(mesh.edges, mesh.attributes["sharp_edge"].data):
+        a, b = (mesh.vertices[i].co for i in e.vertices)
+        if flag.value and a.z == b.z == 1.0 and a.x == a.y and b.x == b.y:
+            diagonal += (a - b).length
+    assert isclose(diagonal, sqrt(8), rel_tol=1e-6), diagonal
 
 # The missing concave lid must follow the notch. Closing it with a convex hull changes the volume.
 outline = [(0, 0), (2, 0), (2, 1), (1, 1), (1, 2), (0, 2)]
@@ -163,7 +249,7 @@ if bpy.app.build_options.openvdb:
     box_faces = [*sides, top]
     crossing = make_object("Intersecting boxes", cube + [Vector(p) + offset for p in cube],
                            box_faces + [tuple(i + 8 for i in f) for f in box_faces])
-    remesh(crossing, 0.35)
+    remesh(crossing, 0.35).min_edge_length = 0.15
     volume = check_shell(evaluated(crossing))
     assert isclose(volume, 13.375, rel_tol=0.06), volume
     conform(crossing, volume, 2e-5)
@@ -171,18 +257,39 @@ if bpy.app.build_options.openvdb:
     # Non-manifold eye sockets and nearby sheets can collide during relaxation.
     bpy.ops.mesh.primitive_monkey_add()
     suzanne = bpy.context.object
-    remesh(suzanne, 0.14)
+    surface = remesh(suzanne, 0.14)
     volume = check_shell(evaluated(suzanne))
     assert 1.5 < volume < 2.6, volume
     conform(suzanne, volume, 5e-5, target=0.3)
+    floor = 0.07
+    small_before = sum(size < floor for size in triangle_sizes(evaluated(suzanne)))
+    surface.min_edge_length = floor
+    mesh = evaluated(suzanne)
+    sizes = triangle_sizes(mesh)
+    small_after = sum(size < floor * (1.0 - 1e-6) for size in sizes)
+    assert small_before > 100 and small_after < 0.1 * small_before, (small_before, small_after)
+    assert isclose(check_shell(mesh), volume, rel_tol=0.05)
+    conform(suzanne, check_shell(mesh), 5e-5)
+    print("Suzanne triangles below 0.07 at Base Size 0.14:", small_before, "->", small_after)
 
 # Centimeter-scale islands, with two missing faces on each, must stay separate.
 small = [Vector(p) * 0.005 for p in cube]
 islands = make_object("Two open centimeter boxes", small + [p + Vector((0.018, 0, 0)) for p in small],
                       sides[1:] + [tuple(i + 8 for i in face) for face in sides[1:]])
-remesh(islands, 0.003)
+small_surface = remesh(islands, 0.003)
+small_surface.min_edge_length = 0.0018
 assert isclose(check_shell(evaluated(islands)), 2e-6, rel_tol=1e-4)
+assert min(triangle_sizes(evaluated(islands))) >= 0.0018 * (1.0 - 1e-5)
 conform(islands, 2e-6, 1e-4)
+
+# An island smaller than the requested minimum still has to enclose a volume.
+tet_points = [(0, 0, 0), (0.01, 0, 0), (0, 0.01, 0), (0, 0, 0.01)]
+tiny = make_object("Tiny tetrahedron", tet_points, [(0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)])
+small_mod = remesh(tiny, 0.025)
+small_mod.min_edge_length = 0.03
+mesh = evaluated(tiny)
+assert len(mesh.polygons) == 4 and isclose(check_shell(mesh), 1e-6 / 6, rel_tol=1e-5)
+assert isclose(small_mod.target_edge_length, 0.025, rel_tol=1e-6)
 
 # Invalid sizing must leave the input usable and reevaluate when corrected.
 for bad in (0, 1e-12):

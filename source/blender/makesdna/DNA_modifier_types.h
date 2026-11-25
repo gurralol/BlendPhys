@@ -1880,6 +1880,8 @@ struct RemeshModifierData {
   float adaptivity = 0.0f;
   float target_edge_length = 0.1f;
   float feature_angle = DEG2RADF(45.0f);
+  float min_edge_length = 0.0f;
+  char _pad1[4] = {};
 };
 
 /** #SkinModifierData.symmetry_axes */
