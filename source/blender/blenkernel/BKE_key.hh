@@ -31,6 +31,9 @@ struct Object;
 
 void BKE_key_free_nolib(Key *key);
 Key *BKE_key_add(Main *bmain, ID *id);
+KeyFolder &BKE_key_folder_add(Key &key, const char *name);
+void BKE_key_folder_rename(Key &key, KeyFolder &folder, const char *name);
+void BKE_key_folder_remove(Key &key, KeyFolder &folder);
 /**
  * Sort shape keys after a change.
  * This assumes that at most one key was moved,

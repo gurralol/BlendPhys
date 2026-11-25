@@ -63,6 +63,15 @@ ENUM_OPERATORS(KeyBlockFlag)
 #define KEYELEM_ELEM_LEN_BEZTRIPLE 4
 #define KEYELEM_FLOAT_LEN_BEZTRIPLE (KEYELEM_ELEM_LEN_BEZTRIPLE * KEYELEM_ELEM_SIZE_CURVE)
 
+/** Display-only grouping, independent of the order of #Key::block. */
+struct KeyFolder {
+  struct KeyFolder *next = nullptr, *prev = nullptr;
+  char name[/*MAX_NAME*/ 64] = "";
+  int identifier = 0;
+  char is_collapsed = 0;
+  char _pad[3] = {};
+};
+
 /**
  * The struct that holds the data for an individual Shape Key. Depending on which object owns the
  * `Key`, the contained data type can vary (see `void *data;`).
@@ -103,6 +112,9 @@ struct KeyBlock {
   /** Ranges, for RNA and UI only to clamp 'curval'. */
   float slidermin = 0;
   float slidermax = 0;
+  /** Zero for keys displayed at the root. */
+  int folder_id = 0;
+  char _pad2[4] = {};
 };
 
 struct Key {
@@ -152,6 +164,7 @@ struct Key {
    * current free UID for key-blocks.
    */
   int uidgen = 0;
+  ListBaseT<KeyFolder> folders = {nullptr, nullptr};
 };
 
 }  // namespace blender

@@ -10,9 +10,11 @@
 
 #include "BKE_context.hh"
 #include "BKE_key.hh"
+#include "BKE_library.hh"
 #include "BKE_object.hh"
 
 #include "BLI_listbase.h"
+#include "BLI_map.hh"
 #include "BLT_translation.hh"
 
 #include "UI_interface_layout.hh"
@@ -29,6 +31,7 @@
 #include "WM_api.hh"
 #include "WM_types.hh"
 
+#include "ED_object.hh"
 #include "ED_undo.hh"
 
 namespace blender::ed::object::shapekey {
@@ -38,10 +41,7 @@ class ShapeKeyTreeView : public ui::AbstractTreeView {
   Object &object_;
 
  public:
-  ShapeKeyTreeView(Object &ob) : object_(ob)
-  {
-    is_flat_ = true;
-  };
+  ShapeKeyTreeView(Object &ob) : object_(ob) {}
 
   void build_tree() override;
 };
@@ -70,75 +70,87 @@ class ShapeKeyDragController : public ui::AbstractViewItemDragController {
 
   void *create_drag_data() const override
   {
-    int selected_count = [&]() -> int {
-      int count = 0;
-      for (KeyBlock &kb : drag_key_.key->block) {
-        count += (kb.flag & KEYBLOCK_SEL) != 0;
-      }
-      return count;
-    }();
-
-    /* Allocate one extra element, to use it as null-delimiter. */
-    KeyBlock **selected_keys_ = MEM_new_array_zeroed<KeyBlock *>(selected_count + 1,
-                                                                 "Selected Key Blocks");
-
-    selected_count = 0;
-    for (const auto [index, kb] : drag_key_.key->block.enumerate()) {
-      if (index == 0) {
-        /* Prevent basis shape key from dragging. */
-        continue;
-      }
-
-      if (kb.flag & KEYBLOCK_SEL) {
-        selected_keys_[selected_count] = &kb;
-        selected_count++;
+    Vector<KeyBlock *> keys;
+    if (shape_key_is_selected(*drag_key_.object, *drag_key_.kb, drag_key_.index)) {
+      for (const auto [index, kb] : drag_key_.key->block.enumerate()) {
+        if (index != 0 && shape_key_is_selected(*drag_key_.object, kb, index)) {
+          keys.append(&kb);
+        }
       }
     }
-    BLI_assert_msg(selected_keys_[selected_count] == nullptr,
-                   "Expected last element to be null (null-delimiter)");
-    return selected_keys_;
+    else {
+      keys.append(drag_key_.kb);
+    }
+    keys.append(nullptr);
+    KeyBlock **data = MEM_new_array_uninitialized<KeyBlock *>(keys.size(), __func__);
+    MutableSpan<KeyBlock *>(data, keys.size()).copy_from(keys);
+    return data;
   }
 };
 
 class ShapeKeyDropTarget : public ui::TreeViewItemDropTarget {
  private:
-  KeyBlock &drop_kb_;
-  int drop_index_;
+  Object &object_;
+  Key &key_;
+  KeyBlock *drop_kb_;
+  KeyFolder *folder_;
+
+  bool changes_folder(const wmDrag &drag) const
+  {
+    if (!drop_kb_) {
+      return true;
+    }
+    for (auto **kb = static_cast<KeyBlock **>(drag.poin); *kb; kb++) {
+      if ((*kb)->folder_id != drop_kb_->folder_id) {
+        return true;
+      }
+    }
+    return false;
+  }
 
  public:
   ShapeKeyDropTarget(ui::AbstractTreeViewItem &item,
-                     ui::DropBehavior behavior,
-                     KeyBlock &drop_kb,
-                     int index)
-      : TreeViewItemDropTarget(item, behavior), drop_kb_(drop_kb), drop_index_(index)
+                     Object &object,
+                     Key &key,
+                     KeyBlock *drop_kb,
+                     KeyFolder *folder)
+      : TreeViewItemDropTarget(item,
+                               drop_kb ? ui::DropBehavior::Reorder : ui::DropBehavior::Insert),
+        object_(object),
+        key_(key),
+        drop_kb_(drop_kb),
+        folder_(folder)
   {
   }
 
   bool can_drop(const wmDrag &drag, const char ** /*r_disabled_hint*/) const override
   {
-    if (drag.type != WM_DRAG_SHAPE_KEY) {
+    if (drag.type != WM_DRAG_SHAPE_KEY || !ID_IS_EDITABLE(&object_) ||
+        ID_IS_OVERRIDE_LIBRARY(&object_) || !ID_IS_EDITABLE(object_.data) ||
+        ID_IS_OVERRIDE_LIBRARY(object_.data))
+    {
       return false;
     }
 
     const KeyBlock **drag_shapekey = static_cast<const KeyBlock **>(drag.poin);
-    if (!drag_shapekey || !drag_shapekey[0]) {
-      return false;
-    }
-
-    return true;
+    return drag_shapekey && drag_shapekey[0] && BLI_findindex(&key_.block, drag_shapekey[0]) >= 0;
   }
 
   std::string drop_tooltip(const ui::DragInfo &drag_info) const override
   {
     const StringRef drag_name = TIP_("Selected Keys");
-    const StringRef drop_name = drop_kb_.name;
+    if (changes_folder(drag_info.drag_data)) {
+      return folder_ ? fmt::format(fmt::runtime(TIP_("Move selected keys to {}")), folder_->name) :
+                       TIP_("Move selected keys to the top level");
+    }
+    const StringRef drop_name = drop_kb_->name;
 
     switch (drag_info.drop_location) {
       case ui::DropLocation::Into:
         BLI_assert_unreachable();
         break;
       case ui::DropLocation::Before:
-        if (drop_index_ == 0) {
+        if (drop_kb_ == key_.block.first) {
           return TIP_("Cannot move above basis shape key");
         }
         return fmt::format(fmt::runtime(TIP_("Move {} above {}")), drag_name, drop_name);
@@ -154,12 +166,20 @@ class ShapeKeyDropTarget : public ui::TreeViewItemDropTarget {
 
   bool on_drop(bContext *C, const ui::DragInfo &drag_info) const override
   {
-    Object *ob = CTX_data_active_object(C);
-    Key *key = BKE_key_from_object(ob);
-    const KeyBlock **drag_shapekey = static_cast<const KeyBlock **>(drag_info.drag_data.poin);
+    KeyBlock **drag_shapekey = static_cast<KeyBlock **>(drag_info.drag_data.poin);
+    if (changes_folder(drag_info.drag_data)) {
+      const int folder_id = folder_ ? folder_->identifier : 0;
+      for (KeyBlock **kb = drag_shapekey; *kb; kb++) {
+        (*kb)->folder_id = folder_id;
+      }
+      DEG_id_tag_update(&key_.id, ID_RECALC_SYNC_TO_EVAL);
+      WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, &object_);
+      ED_undo_push(C, "Move Shape Keys to Folder");
+      return true;
+    }
 
-    const int first_drag_index = BLI_findindex(&key->block, drag_shapekey[0]);
-    int drop_index = BLI_findindex(&key->block, &drop_kb_);
+    const int first_drag_index = BLI_findindex(&key_.block, drag_shapekey[0]);
+    int drop_index = BLI_findindex(&key_.block, drop_kb_);
     switch (drag_info.drop_location) {
       case ui::DropLocation::Into:
         BLI_assert_unreachable();
@@ -175,8 +195,8 @@ class ShapeKeyDropTarget : public ui::TreeViewItemDropTarget {
         break;
     }
 
-    for (int8_t i = 0; drag_shapekey[i] != nullptr; i++) {
-      const int drag_index = BLI_findindex(&key->block, drag_shapekey[i]);
+    for (int i = 0; drag_shapekey[i] != nullptr; i++) {
+      const int drag_index = BLI_findindex(&key_.block, drag_shapekey[i]);
       if (drag_index == -1) {
         continue;
       }
@@ -184,11 +204,11 @@ class ShapeKeyDropTarget : public ui::TreeViewItemDropTarget {
         /* Place subsequent items directly after the previously moved item. */
         drop_index += int(drag_index > drop_index);
       }
-      BKE_keyblock_move(ob, drag_index, drop_index);
+      BKE_keyblock_move(&object_, drag_index, drop_index);
     }
 
-    DEG_id_tag_update(ob->data, ID_RECALC_GEOMETRY);
-    WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, ob);
+    DEG_id_tag_update(object_.data, ID_RECALC_GEOMETRY);
+    WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, &object_);
     ED_undo_push(C, "Drop Active Shape Key");
 
     return true;
@@ -198,9 +218,11 @@ class ShapeKeyDropTarget : public ui::TreeViewItemDropTarget {
 class ShapeKeyItem : public ui::AbstractTreeViewItem {
  private:
   ShapeKey shape_key_;
+  KeyFolder *folder_;
 
  public:
-  ShapeKeyItem(Object *object, Key *key, KeyBlock *kb, int index)
+  ShapeKeyItem(Object *object, Key *key, KeyBlock *kb, int index, KeyFolder *folder)
+      : folder_(folder)
   {
     label_ = kb->name;
     shape_key_.object = object;
@@ -236,7 +258,15 @@ class ShapeKeyItem : public ui::AbstractTreeViewItem {
 
   std::optional<bool> should_be_active() const override
   {
-    return shape_key_.object->shapenr == shape_key_.index + 1;
+    /* Activating a tree item opens its parents. Keep the active key editable when hidden. */
+    return shape_key_.object->shapenr == shape_key_.index + 1 &&
+           !(parent_ && parent_->is_collapsed());
+  }
+
+  bool matches_single(const AbstractTreeViewItem &other) const override
+  {
+    const auto *item = dynamic_cast<const ShapeKeyItem *>(&other);
+    return item && shape_key_.kb == item->shape_key_.kb;
   }
 
   void on_activate(bContext &C) override
@@ -257,6 +287,10 @@ class ShapeKeyItem : public ui::AbstractTreeViewItem {
 
   void set_selected(const bool select) override
   {
+    /* Range selection walks the whole tree, including children hidden by a folder. */
+    if (select && parent_ && parent_->is_collapsed()) {
+      return;
+    }
     AbstractViewItem::set_selected(select);
     SET_FLAG_FROM_TEST(shape_key_.kb->flag, select, KEYBLOCK_SEL);
   }
@@ -303,6 +337,9 @@ class ShapeKeyItem : public ui::AbstractTreeViewItem {
 
   std::unique_ptr<ui::AbstractViewItemDragController> create_drag_controller() const override
   {
+    if (shape_key_.index == 0) {
+      return nullptr;
+    }
     return std::make_unique<ShapeKeyDragController>(
         static_cast<ShapeKeyTreeView &>(get_tree_view()), shape_key_);
   }
@@ -310,7 +347,70 @@ class ShapeKeyItem : public ui::AbstractTreeViewItem {
   std::unique_ptr<ui::TreeViewItemDropTarget> create_drop_target() override
   {
     return std::make_unique<ShapeKeyDropTarget>(
-        *this, ui::DropBehavior::Reorder, *shape_key_.kb, shape_key_.index);
+        *this, *shape_key_.object, *shape_key_.key, shape_key_.kb, folder_);
+  }
+};
+
+class ShapeKeyFolderItem : public ui::AbstractTreeViewItem {
+ private:
+  Object &object_;
+  Key &key_;
+  KeyFolder &folder_;
+
+ public:
+  ShapeKeyFolderItem(Object &object, Key &key, KeyFolder &folder)
+      : object_(object), key_(key), folder_(folder)
+  {
+    label_ = folder.name;
+    disable_activatable();
+    is_flat_ = true;
+  }
+
+  void add_key(KeyBlock &kb, const int index)
+  {
+    add_tree_item<ShapeKeyItem>(&object_, &key_, &kb, index, &folder_);
+  }
+
+  bool matches_single(const AbstractTreeViewItem &other) const override
+  {
+    const auto *item = dynamic_cast<const ShapeKeyFolderItem *>(&other);
+    return item && &folder_ == &item->folder_;
+  }
+
+  void build_row(ui::Layout &row) override
+  {
+    PointerRNA ptr = RNA_pointer_create_discrete(&key_.id, RNA_ShapeKeyFolder, &folder_);
+    row.prop(&ptr, "name", ui::ITEM_R_NO_BG, "", ICON_FILE_FOLDER);
+    ui::Layout &controls = row.row(true);
+    controls.alignment_set(ui::LayoutAlign::Right);
+    controls.label(fmt::format("({})", children_.size()), ICON_NONE);
+    PointerRNA props = controls.op("OBJECT_OT_shape_key_folder_remove", "", ICON_X);
+    RNA_int_set(&props, "folder_id", folder_.identifier);
+  }
+
+  std::optional<bool> should_be_collapsed() const override
+  {
+    if (!ID_IS_EDITABLE(&key_) || ID_IS_OVERRIDE_LIBRARY(&key_)) {
+      return std::nullopt;
+    }
+    return folder_.is_collapsed;
+  }
+
+  void on_collapse_change(bContext &C, const bool is_collapsed) override
+  {
+    if (!ID_IS_EDITABLE(&key_) || ID_IS_OVERRIDE_LIBRARY(&key_)) {
+      return;
+    }
+    /* Searching can temporarily expand parents. Only store the user's disclosure choice. */
+    folder_.is_collapsed = is_collapsed;
+    DEG_id_tag_update(&key_.id, ID_RECALC_SYNC_TO_EVAL);
+    WM_event_add_notifier(&C, NC_OBJECT | ND_DRAW, &object_);
+    ED_undo_push(&C, "Toggle Shape Key Folder");
+  }
+
+  std::unique_ptr<ui::TreeViewItemDropTarget> create_drop_target() override
+  {
+    return std::make_unique<ShapeKeyDropTarget>(*this, object_, key_, nullptr, &folder_);
   }
 };
 
@@ -321,14 +421,35 @@ void ShapeKeyTreeView::build_tree()
     return;
   }
 
+  is_flat_ = key->folders.is_empty();
+  /* Keep the reference key at the top, then folders, then the remaining ungrouped keys. */
+  if (KeyBlock *basis = static_cast<KeyBlock *>(key->block.first)) {
+    add_tree_item<ShapeKeyItem>(&object_, key, basis, 0, nullptr);
+  }
+  Map<int, ShapeKeyFolderItem *> folders;
+  for (KeyFolder &folder : key->folders) {
+    ShapeKeyFolderItem &item = add_tree_item<ShapeKeyFolderItem>(object_, *key, folder);
+    if (!folder.is_collapsed) {
+      item.uncollapse_by_default();
+    }
+    folders.add(folder.identifier, &item);
+  }
   for (const auto [index, kb] : key->block.enumerate()) {
-    this->add_tree_item<ShapeKeyItem>(&object_, key, &kb, index);
+    if (index == 0) {
+      continue;
+    }
+    if (ShapeKeyFolderItem *parent = folders.lookup_default(kb.folder_id, nullptr)) {
+      parent->add_key(kb, index);
+    }
+    else {
+      add_tree_item<ShapeKeyItem>(&object_, key, &kb, index, nullptr);
+    }
   }
 }
 
 void template_tree(ui::Layout *layout, bContext *C)
 {
-  Object *ob = CTX_data_active_object(C);
+  Object *ob = context_active_object(C);
   if (ob == nullptr) {
     return;
   }

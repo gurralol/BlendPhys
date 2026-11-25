@@ -4755,6 +4755,7 @@ bool BKE_object_shapekey_remove(Main *bmain, Object *ob, KeyBlock *kb)
     key->refkey = static_cast<KeyBlock *>(key->block.first);
 
     if (key->refkey) {
+      key->refkey->folder_id = 0;
       /* apply new basis key on original data */
       switch (ob->type) {
         case OB_MESH: {

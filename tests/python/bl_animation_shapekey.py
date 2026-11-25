@@ -13,6 +13,7 @@ import unittest
 import bpy
 import pathlib
 import sys
+import tempfile
 
 
 class ObjectShapekeyTest(unittest.TestCase):
@@ -160,6 +161,86 @@ class ShapekeySelectionTest(unittest.TestCase):
         self.assertEqual(selected_keys[0].name, "one")
         self.assertEqual(selected_keys[1].name, "two")
         self.assertEqual(selected_keys[2].name, "three")
+
+
+class ShapekeyFolderTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_homefile(use_factory_startup=True)
+        self.cube = bpy.context.object
+        for name in ("Basis", "Blink", "Smile", "Squint"):
+            self.cube.shape_key_add(name=name, from_mix=False)
+        self.keys = self.cube.data.shape_keys
+        self.cube.active_shape_key_index = 1
+        for key in self.keys.key_blocks:
+            key.select = key.name in {"Basis", "Blink", "Squint"}
+
+    def test_folder_round_trip(self):
+        cube = self.cube
+        keys = self.keys
+        squint = keys.key_blocks["Squint"]
+        squint.relative_key = keys.key_blocks["Blink"]
+        squint.data[0].co.x += 2.0
+        squint.driver_add("value").driver.expression = "0.25"
+        keys.key_blocks["Smile"].value = 0.0
+        keys.key_blocks["Smile"].keyframe_insert("value", frame=1)
+        keys.key_blocks["Smile"].value = 0.75
+        keys.key_blocks["Smile"].keyframe_insert("value", frame=10)
+        bpy.context.scene.frame_set(1)
+        expected_order = keys.key_blocks.keys()
+        expected_x = cube.data.vertices[0].co.x + 0.5
+
+        bpy.ops.object.shape_key_folder_add(name="Eyes")
+        folder = keys.folders["Eyes"]
+        folder.is_collapsed = True
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(pathlib.Path(tmp) / "folders.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+
+            cube = bpy.context.object
+            keys = cube.data.shape_keys
+            folder = keys.folders["Eyes"]
+            self.assertTrue(folder.is_collapsed)
+            self.assertEqual(keys.key_blocks.keys(), expected_order)
+            self.assertEqual([k.folder_id for k in keys.key_blocks],
+                             [0, folder.identifier, 0, folder.identifier])
+            self.assertEqual(cube.active_shape_key.name, "Blink")
+            self.assertEqual(keys.key_blocks["Squint"].relative_key.name, "Blink")
+            self.assertAlmostEqual(keys.key_blocks["Smile"].value, 0.0)
+            bpy.context.scene.frame_set(10)
+            cube_eval = cube.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            self.assertAlmostEqual(cube_eval.data.vertices[0].co.x, expected_x)
+            self.assertAlmostEqual(cube_eval.data.shape_keys.key_blocks["Smile"].value, 0.75)
+
+            # A mesh copy owns its folder list independently.
+            copied_keys = cube.data.copy().shape_keys
+            copied_keys.folders[0].name = "Copy"
+            self.assertEqual(folder.name, "Eyes")
+            self.assertEqual(copied_keys.key_blocks["Squint"].folder_id, folder.identifier)
+            bpy.ops.object.shape_key_folder_remove(folder_id=folder.identifier)
+            self.assertEqual(keys.key_blocks.keys(), expected_order)
+            self.assertEqual(len(keys.folders), 0)
+            self.assertTrue(all(key.folder_id == 0 for key in keys.key_blocks))
+            self.assertEqual(copied_keys.folders[0].name, "Copy")
+
+    def test_reassign_absolute_keys(self):
+        keys = self.keys
+        keys.use_relative = False
+        original_frames = [(key.name, key.frame) for key in keys.key_blocks]
+        bpy.ops.object.shape_key_folder_add(name="Face")
+        first = keys.folders[0]
+        bpy.ops.object.shape_key_folder_add(name="Face")
+        second = keys.folders[1]
+        self.assertNotEqual(first.name, second.name)
+        self.assertNotEqual(first.identifier, second.identifier)
+        self.assertEqual(keys.key_blocks["Squint"].folder_id, second.identifier)
+        keys.key_blocks["Squint"].select = False
+        bpy.ops.object.shape_key_folder_assign(folder_id=first.identifier)
+        self.assertEqual(keys.key_blocks["Blink"].folder_id, first.identifier)
+        bpy.ops.object.shape_key_folder_assign(folder_id=0)
+        self.assertEqual(keys.key_blocks["Blink"].folder_id, 0)
+        self.assertEqual(keys.key_blocks["Squint"].folder_id, second.identifier)
+        self.assertEqual([(key.name, key.frame) for key in keys.key_blocks], original_frames)
 
 
 def main():

@@ -225,6 +225,9 @@ void operatortypes_object()
   link_to_collection_menu_register();
 
   WM_operatortype_append(OBJECT_OT_shape_key_add);
+  WM_operatortype_append(OBJECT_OT_shape_key_folder_add);
+  WM_operatortype_append(OBJECT_OT_shape_key_folder_assign);
+  WM_operatortype_append(OBJECT_OT_shape_key_folder_remove);
   WM_operatortype_append(OBJECT_OT_shape_key_copy);
   WM_operatortype_append(OBJECT_OT_shape_key_remove);
   WM_operatortype_append(OBJECT_OT_shape_key_clear);

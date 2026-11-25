@@ -332,6 +332,122 @@ static bool shape_key_move_poll(bContext *C)
 /** \} */
 
 /* -------------------------------------------------------------------- */
+/** \name Shape Key Folder Operators
+ * \{ */
+
+static bool shape_key_folder_selection_poll(bContext *C)
+{
+  if (!shape_key_exists_poll(C)) {
+    return false;
+  }
+  Object *ob = context_object(C);
+  for (const auto [index, kb] : BKE_key_from_object(ob)->block.enumerate()) {
+    if (index != 0 && shape_key_is_selected(*ob, kb, index)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void shape_key_folder_assign_selected(Object &ob, Key &key, const int folder_id)
+{
+  for (const auto [index, kb] : key.block.enumerate()) {
+    if (index != 0 && shape_key_is_selected(ob, kb, index)) {
+      kb.folder_id = folder_id;
+    }
+  }
+}
+
+static wmOperatorStatus shape_key_folder_add_exec(bContext *C, wmOperator *op)
+{
+  Object *ob = context_object(C);
+  Key &key = *BKE_key_from_object(ob);
+  char name[sizeof(KeyFolder::name)];
+  RNA_string_get(op->ptr, "name", name);
+  KeyFolder &folder = BKE_key_folder_add(key, name);
+  shape_key_folder_assign_selected(*ob, key, folder.identifier);
+  DEG_id_tag_update(&key.id, ID_RECALC_SYNC_TO_EVAL);
+  WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, ob);
+  return OPERATOR_FINISHED;
+}
+
+void OBJECT_OT_shape_key_folder_add(wmOperatorType *ot)
+{
+  ot->name = "New Folder from Selection";
+  ot->idname = "OBJECT_OT_shape_key_folder_add";
+  ot->description = "Group the selected shape keys in a new folder";
+  ot->poll = shape_key_folder_selection_poll;
+  ot->invoke = WM_operator_props_popup_confirm;
+  ot->exec = shape_key_folder_add_exec;
+  ot->flag = OPTYPE_REGISTER | OPTYPE_UNDO;
+  RNA_def_string(ot->srna, "name", "Folder", sizeof(KeyFolder::name), "Name", "Folder name");
+}
+
+static KeyFolder *shape_key_folder_find(Key &key, const int identifier)
+{
+  for (KeyFolder &folder : key.folders) {
+    if (folder.identifier == identifier) {
+      return &folder;
+    }
+  }
+  return nullptr;
+}
+
+static wmOperatorStatus shape_key_folder_assign_exec(bContext *C, wmOperator *op)
+{
+  Object *ob = context_object(C);
+  Key &key = *BKE_key_from_object(ob);
+  const int id = RNA_int_get(op->ptr, "folder_id");
+  if (id && !shape_key_folder_find(key, id)) {
+    return OPERATOR_CANCELLED;
+  }
+  shape_key_folder_assign_selected(*ob, key, id);
+  DEG_id_tag_update(&key.id, ID_RECALC_SYNC_TO_EVAL);
+  WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, ob);
+  return OPERATOR_FINISHED;
+}
+
+void OBJECT_OT_shape_key_folder_assign(wmOperatorType *ot)
+{
+  ot->name = "Move Shape Keys to Folder";
+  ot->idname = "OBJECT_OT_shape_key_folder_assign";
+  ot->description = "Change the display folder of the selected shape keys";
+  ot->poll = shape_key_folder_selection_poll;
+  ot->exec = shape_key_folder_assign_exec;
+  ot->flag = OPTYPE_UNDO | OPTYPE_INTERNAL;
+  RNA_def_int(
+      ot->srna, "folder_id", 0, 0, INT_MAX, "Folder", "Zero for the top level", 0, INT_MAX);
+}
+
+static wmOperatorStatus shape_key_folder_remove_exec(bContext *C, wmOperator *op)
+{
+  Object *ob = context_object(C);
+  Key &key = *BKE_key_from_object(ob);
+  const int id = RNA_int_get(op->ptr, "folder_id");
+  KeyFolder *folder = shape_key_folder_find(key, id);
+  if (!folder) {
+    return OPERATOR_CANCELLED;
+  }
+  BKE_key_folder_remove(key, *folder);
+  DEG_id_tag_update(&key.id, ID_RECALC_SYNC_TO_EVAL);
+  WM_event_add_notifier(C, NC_OBJECT | ND_DRAW, ob);
+  return OPERATOR_FINISHED;
+}
+
+void OBJECT_OT_shape_key_folder_remove(wmOperatorType *ot)
+{
+  ot->name = "Remove Folder";
+  ot->idname = "OBJECT_OT_shape_key_folder_remove";
+  ot->description = "Remove the folder and return its shape keys to the top level";
+  ot->poll = shape_key_exists_poll;
+  ot->exec = shape_key_folder_remove_exec;
+  ot->flag = OPTYPE_UNDO | OPTYPE_INTERNAL;
+  RNA_def_int(ot->srna, "folder_id", 0, 0, INT_MAX, "Folder", "Folder identifier", 0, INT_MAX);
+}
+
+/** \} */
+
+/* -------------------------------------------------------------------- */
 /** \name Shape Key Add Operator
  * \{ */
 

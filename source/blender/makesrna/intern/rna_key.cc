@@ -88,6 +88,12 @@ static void rna_ShapeKey_name_set(PointerRNA *ptr, const char *value)
   BKE_keyblock_rename(key, kb, value);
 }
 
+static void rna_ShapeKeyFolder_name_set(PointerRNA *ptr, const char *value)
+{
+  BKE_key_folder_rename(
+      *rna_ShapeKey_find_key(ptr->owner_id), *static_cast<KeyFolder *>(ptr->data), value);
+}
+
 static float rna_ShapeKey_frame_get(PointerRNA *ptr)
 {
   KeyBlock *kb = static_cast<KeyBlock *>(ptr->data);
@@ -969,6 +975,11 @@ static void rna_def_keyblock(BlenderRNA *brna)
   RNA_def_property_boolean_sdna(prop, nullptr, "flag", KEYBLOCK_SEL);
   RNA_def_property_ui_text(prop, "Select", "Shape key selection state");
 
+  prop = RNA_def_property(srna, "folder_id", PROP_INT, PROP_UNSIGNED);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(
+      prop, "Folder", "Identifier of the folder, or zero for an ungrouped key");
+
   /* keys need to be sorted to edit this */
   prop = RNA_def_property(srna, "frame", PROP_FLOAT, PROP_TIME);
   RNA_def_property_clear_flag(prop, PROP_EDITABLE);
@@ -1106,6 +1117,29 @@ static void rna_def_keyblock(BlenderRNA *brna)
   RNA_def_property_dynamic_array_funcs(parm, "rna_KeyBlock_normals_loop_len");
 }
 
+static void rna_def_shape_key_folder(BlenderRNA *brna)
+{
+  StructRNA *srna = RNA_def_struct(brna, "ShapeKeyFolder", nullptr);
+  RNA_def_struct_sdna(srna, "KeyFolder");
+  RNA_def_struct_ui_text(srna, "Shape Key Folder", "Display group for shape keys");
+  RNA_def_struct_ui_icon(srna, ICON_FILE_FOLDER);
+
+  PropertyRNA *prop = RNA_def_property(srna, "name", PROP_STRING, PROP_NONE);
+  RNA_def_property_string_funcs(prop, nullptr, nullptr, "rna_ShapeKeyFolder_name_set");
+  RNA_def_struct_name_property(srna, prop);
+  RNA_def_property_ui_text(prop, "Name", "Name of the folder");
+  RNA_def_property_update(prop, NC_OBJECT | ND_DRAW, nullptr);
+
+  prop = RNA_def_property(srna, "identifier", PROP_INT, PROP_UNSIGNED);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Identifier", "Identifier used by keys in this folder");
+
+  prop = RNA_def_property(srna, "is_collapsed", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Collapsed", "Hide the folder's keys in the Shape Keys panel");
+  RNA_def_property_update(prop, NC_OBJECT | ND_DRAW, nullptr);
+}
+
 static void rna_def_key(BlenderRNA *brna)
 {
   StructRNA *srna;
@@ -1137,6 +1171,11 @@ static void rna_def_key(BlenderRNA *brna)
                                     "rna_KeyBlock_lookup_string",
                                     nullptr);
 
+  prop = RNA_def_property(srna, "folders", PROP_COLLECTION, PROP_NONE);
+  RNA_def_property_collection_sdna(prop, nullptr, "folders", nullptr);
+  RNA_def_property_struct_type(prop, "ShapeKeyFolder");
+  RNA_def_property_ui_text(prop, "Folders", "Display groups for shape keys");
+
   rna_def_animdata_common(srna);
 
   prop = RNA_def_property(srna, "user", PROP_POINTER, PROP_NONE);
@@ -1165,6 +1204,7 @@ static void rna_def_key(BlenderRNA *brna)
 void RNA_def_key(BlenderRNA *brna)
 {
   rna_def_key(brna);
+  rna_def_shape_key_folder(brna);
   rna_def_keyblock(brna);
   rna_def_keydata(brna);
 }

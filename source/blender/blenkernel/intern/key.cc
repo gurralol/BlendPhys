@@ -69,6 +69,7 @@ static void shapekey_copy_data(Main * /*bmain*/,
   Key *key_dst = id_cast<Key *>(id_dst);
   const Key *key_src = id_cast<const Key *>(id_src);
   BLI_duplicatelist(&key_dst->block, &key_src->block);
+  BLI_duplicatelist(&key_dst->folders, &key_src->folders);
 
   KeyBlock *kb_dst, *kb_src;
   for (kb_src = static_cast<KeyBlock *>(key_src->block.first),
@@ -87,13 +88,7 @@ static void shapekey_copy_data(Main * /*bmain*/,
 
 static void shapekey_free_data(ID *id)
 {
-  Key *key = id_cast<Key *>(id);
-  while (KeyBlock *kb = static_cast<KeyBlock *>(BLI_pophead(&key->block))) {
-    if (kb->data) {
-      MEM_delete_void(kb->data);
-    }
-    MEM_delete(kb);
-  }
+  BKE_key_free_nolib(id_cast<Key *>(id));
 }
 
 static void shapekey_foreach_id(ID *id, LibraryForeachIDData *data)
@@ -124,6 +119,7 @@ static void shapekey_blend_write(BlendWriter *writer, ID *id, const void *id_add
   BKE_id_blend_write(writer, &key->id);
 
   /* Direct data. */
+  writer->write_struct_list(&key->folders);
   for (KeyBlock &kb : key->block) {
     KeyBlock tmp_kb = kb;
     /* Do not store actual geometry data in case this is a library override ID. */
@@ -147,6 +143,7 @@ static void shapekey_blend_read_data(BlendDataReader *reader, ID *id)
 {
   Key *key = id_cast<Key *>(id);
   BLO_read_struct_list(reader, KeyBlock, &(key->block));
+  BLO_read_struct_list(reader, KeyFolder, &key->folders);
 
   BLO_read_struct(reader, KeyBlock, &key->refkey);
 
@@ -214,6 +211,7 @@ struct WeightsArrayCache {
 
 void BKE_key_free_nolib(Key *key)
 {
+  BLI_freelistN(&key->folders);
   while (KeyBlock *kb = static_cast<KeyBlock *>(BLI_pophead(&key->block))) {
     if (kb->data) {
       MEM_delete_void(kb->data);
@@ -300,6 +298,9 @@ void BKE_key_sort(Key *key)
 
   /* New rule; first key is refkey, this to match drawing channels... */
   key->refkey = static_cast<KeyBlock *>(key->block.first);
+  if (key->refkey) {
+    key->refkey->folder_id = 0;
+  }
 }
 
 /**************** do the key ****************/
@@ -1315,6 +1316,33 @@ Key *BKE_key_from_object(Object *ob)
   return nullptr;
 }
 
+void BKE_key_folder_rename(Key &key, KeyFolder &folder, const char *name)
+{
+  STRNCPY_UTF8(folder.name, name);
+  BLI_uniquename(
+      &key.folders, &folder, DATA_("Folder"), '.', offsetof(KeyFolder, name), sizeof(folder.name));
+}
+
+KeyFolder &BKE_key_folder_add(Key &key, const char *name)
+{
+  KeyFolder *folder = MEM_new<KeyFolder>(__func__);
+  const KeyFolder *last = static_cast<const KeyFolder *>(key.folders.last);
+  folder->identifier = last ? last->identifier + 1 : 1;
+  BLI_addtail(&key.folders, folder);
+  BKE_key_folder_rename(key, *folder, name);
+  return *folder;
+}
+
+void BKE_key_folder_remove(Key &key, KeyFolder &folder)
+{
+  for (KeyBlock &kb : key.block) {
+    if (kb.folder_id == folder.identifier) {
+      kb.folder_id = 0;
+    }
+  }
+  BLI_freelinkN(&key.folders, &folder);
+}
+
 KeyBlock *BKE_keyblock_add(Key *key, const char *name)
 {
   float curpos = -0.1;
@@ -1370,6 +1398,7 @@ KeyBlock *BKE_keyblock_duplicate(Key *key, KeyBlock *kb_src)
   BLI_insertlinkafter(&key->block, kb_src, kb_dst);
   BKE_keyblock_copy_settings(kb_dst, kb_src);
   kb_dst->flag = kb_src->flag;
+  kb_dst->folder_id = kb_src->folder_id;
   return kb_dst;
 }
 
@@ -1848,6 +1877,7 @@ bool BKE_keyblock_move(Object *ob, int org_index, int new_index)
 
   /* First key is always refkey, matches interface and BKE_key_sort. */
   key->refkey = static_cast<KeyBlock *>(key->block.first);
+  key->refkey->folder_id = 0;
 
   return true;
 }

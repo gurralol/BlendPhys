@@ -85,6 +85,18 @@ class MESH_MT_shape_key_context_menu(Menu):
         props.apply_mix = False
 
 
+class MESH_MT_shape_key_move_to_folder(Menu):
+    bl_label = "Move to Folder"
+
+    def draw(self, context):
+        layout = self.layout
+        layout.operator("object.shape_key_folder_assign", text="Top Level").folder_id = 0
+        layout.separator()
+        for folder in context.object.data.shape_keys.folders:
+            layout.operator("object.shape_key_folder_assign", text=folder.name,
+                            translate=False, icon='FILE_FOLDER').folder_id = folder.identifier
+
+
 class MESH_MT_shape_key_tree_context_menu(Menu):
     bl_label = "Shape Key context menu"
 
@@ -96,6 +108,10 @@ class MESH_MT_shape_key_tree_context_menu(Menu):
         layout.separator()
         layout.operator("object.shape_key_move", icon='TRIA_UP_BAR', text="Move After Basis").type = 'TOP'
         layout.operator("object.shape_key_move", icon='TRIA_DOWN_BAR', text="Move to Last").type = 'BOTTOM'
+        layout.separator()
+        layout.operator_context = 'INVOKE_DEFAULT'
+        layout.operator("object.shape_key_folder_add", icon='NEWFOLDER')
+        layout.menu("MESH_MT_shape_key_move_to_folder", icon='FILE_FOLDER')
 
 
 class MESH_MT_color_attribute_context_menu(Menu):
@@ -332,6 +348,7 @@ class DATA_PT_shape_keys(MeshButtonsPanel, Panel):
 
         col.operator("object.shape_key_add", icon='ADD', text="").from_mix = False
         col.operator("object.shape_key_remove", icon='REMOVE', text="").all = False
+        col.operator("object.shape_key_folder_add", icon='NEWFOLDER', text="")
 
         col.separator()
 
@@ -720,6 +737,7 @@ class DATA_PT_vertex_colors(MeshButtonsPanel, Panel):
 classes = (
     MESH_MT_vertex_group_context_menu,
     MESH_MT_shape_key_context_menu,
+    MESH_MT_shape_key_move_to_folder,
     MESH_MT_shape_key_tree_context_menu,
     MESH_MT_color_attribute_context_menu,
     MESH_MT_attribute_context_menu,
