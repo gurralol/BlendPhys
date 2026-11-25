@@ -2,6 +2,8 @@
 
 Paths below are relative to this checkout. Start with the requested modifier in `source/blender/modifiers/intern/` and its matching test in `tests/python/modeling/modifiers/`.
 
+For the unified character physics work, follow `PHYSICS_PLAN.md`: one commit per step, and tick the step's checkbox in the same commit.
+
 | Feature | Implementation | Tests or related code |
 | --- | --- | --- |
 | Remesh (Uniform Triangles) | `MOD_remesh.cc`, `MOD_remesh_uniform.cc` | `remesh_uniform.py` |

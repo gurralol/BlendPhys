@@ -1,0 +1,158 @@
+# Unified character physics plan
+
+## Goal
+
+One physics system in BlendPhys that brings characters to life on top of their animation,
+with every part able to affect every other part.
+
+- **Flesh:** tetrahedral soft bodies.
+- **Clothes:** cloth, including layers and stiff pieces like belts and holsters.
+- **Accessories:** necklaces and cords as strands, plus a few rigid bodies (guns, pendants, buckles).
+- **Jiggle bones:** per-bone settings, blended with the keyframes.
+- **Force fields:** wind and the other Blender fields.
+- **Attachments between any two pieces:** clothing stitched together, clothing pinned to flesh,
+  a rigid body glued to a strand, anything pinned to a bone or to animated geometry.
+  Each attachment has a strength, and it pulls both ways.
+
+Everything shares one base: a single XPBD solver that steps all of it together, so every
+contact and attachment pushes both ways, including between characters. Skeletons follow the
+keyframes and the physics adds the secondary motion. Floors and props stay ordinary
+Collision objects that push but don't get pushed.
+
+**Not the goal:** many rigid bodies, stacking, ragdolls, or characters knocking each other
+over. Bullet is not used.
+
+## Working rules
+
+- **Branch:** work in this checkout on `blendphys`. Never push to `origin` (upstream Blender).
+- **One commit per step**, made once the step builds and its tests pass. Start the message
+  with `Physics:` and the step number, for example `Physics: 1.1 Apply force fields to soft bodies`.
+  Tick the step's checkbox in this file in the same commit.
+- **Tag the end of each phase** (`physics-p0`, `physics-p1`, ...) so there is a known-good
+  point to return to.
+- **If something breaks:** find the last good commit with `git -C blender log --oneline`,
+  then `git -C blender revert <commit>` to undo a step while keeping history, or check out a
+  tag to inspect an older state.
+- **Every step keeps the existing tests passing:**
+  `ctest -C Release -R "modifier_tetrahedral"` from the build directory, plus the step's new tests.
+- **Build only the touched projects**, never ALL_BUILD unless needed.
+
+## Rebuild costs (measured in this build)
+
+| Change | Rebuild |
+| --- | --- |
+| Core solver code in its own library | 1–2.5 min (a few files + relink) |
+| Modifier `.cc` | 1–1.5 min |
+| Depsgraph operation codes (`deg_node_operation.hh`) | 1–2 min + relink |
+| Constraint settings (`DNA_constraint_types.h`, 56 files) | ~8–10 min with bf_rna |
+| Modifier settings (`DNA_modifier_types.h`, 270 files) | ~10 min with bf_rna |
+| New RNA property (`RNA_prototypes.hh`, 378 files) | ~10 min; batch new properties |
+| Scene settings (`DNA_scene_types.h`, 1,495 files) | ~35 min; avoid |
+| Object or pose channel settings (1,800+ files) | ~45 min; avoid |
+| Full build | ~2 h |
+
+Settings go in modifier and constraint structs, never in scene, object or pose channel structs.
+
+## Phase 0: Baseline
+
+- [x] **0.1** Commit the existing uncommitted work so the tree is clean before physics work starts.
+  Done as seven topic commits (branding, EEVEE panoramic cameras, shape key folders, sculpt
+  tetrahedral interiors, Remesh Minimum Size, Tetrahedralize sliver repair, soft body pin
+  groups and skin).
+- [x] **0.2** Build and run all tetrahedral tests. Record any failures here as the starting point.
+  Baseline 2026-11-25: all 10 `modifier_tetrahedral*` tests pass (55 s).
+- [x] **0.3** Commit this plan. Tag `physics-p0`.
+
+## Phase 1: Force fields in the soft body
+
+- [ ] **1.1** Apply the scene's force fields to soft body vertices every substep
+  (`BKE_effectors_create` / `BKE_effectors_apply`, as cloth does), with all fields at full
+  strength so no new settings are needed. Add force field dependency relations, and include
+  the fields in the frame history so replay stays correct.
+  *Done when:* a new `tetrahedral_softbody_fields.py` shows wind pushing a body, and a scene
+  with no fields gives the same result as before.
+
+## Phase 2: Extract the shared core
+
+- [ ] **2.1** Move the solver state, substep loop, material and skin constraints, contacts
+  and frame history out of `MOD_tetrahedral_softbody.cc` and `MOD_tetrahedral_collision.cc`
+  into a core library under `source/blender/simulation/`, as plain C++ with no DNA. The
+  modifier becomes a thin adapter.
+- [ ] **2.2** Introduce the world, body and constraint structure: a world holds bodies, each
+  body type adds its constraints, and corrections can be summed per body (needed later for
+  rigid bodies).
+  *Done when:* every existing tetrahedral test passes with unchanged results.
+
+## Phase 3: Cloth in the core (one object)
+
+- [ ] **3.1** Give triangles that belong to no tetrahedron a mass from their area, plus stretch
+  and bending constraints, so a cloth sheet can live in the same object as a soft body.
+- [ ] **3.2** Contact between separate pieces uses the full contact gap. The rest-pose gap cap
+  applies only within one piece.
+- [ ] **3.3** Cloth settings (mass per area, stretch and bending stiffness, thickness) in the
+  modifier struct, added in one batch.
+  *Done when:* a sheet drapes over a soft pad in one object, cloth settles on the floor, and a
+  heavy cloth visibly dents the pad.
+
+## Phase 4: Shared world (several objects)
+
+- [ ] **4.1** Risk check first: a Physics World modifier on a host object and a Physics Body
+  modifier on members, which only passes base meshes through the world and back. Confirm there
+  are no dependency cycles, edits update, and scrubbing works.
+- [ ] **4.2** Soft bodies and cloth as members, with two-way contact between members.
+- [ ] **4.3** World-level frame history and cache: replay after edits, and baking.
+- [ ] **4.4** Driver objects: pins and immovable body parts read hidden armature-deformed
+  copies of the body, plus an operator that creates the driver.
+- [ ] **4.5** Force fields at world level. Collision objects act as the one-way environment.
+  *Done when:* two characters' flesh press into each other both ways, cloth on a character
+  follows its driver, and replay after scrubbing matches.
+
+## Phase 5: Attachments
+
+- [ ] **5.1** Point-to-point and point-to-surface attachments between any members (cloth to
+  cloth, cloth to flesh), with a strength, and a bind operator that stores the bindings.
+- [ ] **5.2** Pins to bones and animated geometry, reworked as attachments to targets that
+  can't move.
+  *Done when:* a collar stitched to a shirt stays on, a tight waistband squeezes the flesh, and
+  strength behaves smoothly from loose to rigid.
+
+## Phase 6: Strands
+
+- [ ] **6.1** A strand body type for necklaces and cords: stretch, bending and a thickness
+  (twist later).
+- [ ] **6.2** Contact between thick strand edges and triangles, and between strands.
+- [ ] **6.3** Strand attachments (clasps, cord ends).
+  *Done when:* a necklace rests on a moving neck without passing through, and a cord hangs and
+  swings.
+
+## Phase 7: Rigid bodies and joints, through jiggle bones
+
+- [ ] **7.1** Rigid body core: position and rotation, inertia, corrections summed per body.
+- [ ] **7.2** Joints (ball and hinge, with angle limits) and the follow-the-animation spring.
+- [ ] **7.3** A Jiggle bone constraint (settings and influence) solved by a jiggle solver step
+  for each armature, like IK. Bone capsules collide with the rig's other bones and one-way with
+  Collision objects. Includes a frame history.
+  *Done when:* a bone chain swings and settles, full follow strength matches the keyframes,
+  influence fades smoothly, and scrubbing replays.
+
+## Phase 8: Rigid bodies and jiggle bones in the world
+
+- [ ] **8.1** Rigid body members (gun, pendant, buckle) with two-way contact against flesh,
+  cloth and strands, and mesh contact between rigid bodies.
+- [ ] **8.2** Attachments involving rigid bodies (a pendant glued to a strand, a holster clip).
+- [ ] **8.3** Jiggle bones as world members, using a control rig and deform rig split, with
+  flesh attached to the simulated bones.
+  *Done when:* a gun settles in its holster and rattles when the character runs, a pendant
+  drags the necklace down, and a rigid body hitting flesh swings the jiggle bone inside it.
+
+## Phase 9: Characters together, and hardening
+
+- [ ] **9.1** Several characters in one world, with contact across characters.
+- [ ] **9.2** Pinch handling: contacts give up softly when animated parts crush flesh or cloth.
+- [ ] **9.3** Performance (threading, reusing collision trees), UI polish, presets and docs.
+  *Done when:* a test scene with two dressed characters hugging plays back stably.
+
+## Later (optional)
+
+Split each object's evaluation into a before-physics and after-physics part inside Blender's
+core, so driver objects and the control/deform rig split are no longer needed.
