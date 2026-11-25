@@ -24,6 +24,7 @@
 #include "DNA_windowmanager_types.h"
 #include "DNA_xr_types.h"
 
+#include "BLI_listbase.h"
 #include "BLI_listbase_iterator.hh"
 #include "BLI_string.h"
 #include "BLI_string_utf8.h"
@@ -546,6 +547,21 @@ static void version_solid_color_width_height_defaults(Main &bmain)
 
 void blo_do_versions_520(FileData *fd, Library * /*lib*/, Main *bmain)
 {
+  if (!DNA_struct_member_exists_with_alias(
+          fd->filesdna, "TetrahedralSoftbodyModifierData", "ListBase", "pin_groups"))
+  {
+    for (Object &object : bmain->objects) {
+      for (ModifierData &md : object.modifiers) {
+        if (md.type == eModifierType_TetrahedralSoftbody) {
+          auto &body = reinterpret_cast<TetrahedralSoftbodyModifierData &>(md);
+          auto *pin = MEM_new<TetrahedralSoftbodyPinGroup>(__func__);
+          STRNCPY(pin->vertex_group, body.pin_vertex_group);
+          BLI_addtail(&body.pin_groups, pin);
+        }
+      }
+    }
+  }
+
   /* BlendPhys builds with and without this mode share the upstream subversion. */
   if (!DNA_struct_member_exists_with_alias(
           fd->filesdna, "RemeshModifierData", "float", "target_edge_length"))
@@ -557,6 +573,21 @@ void blo_do_versions_520(FileData *fd, Library * /*lib*/, Main *bmain)
           auto &remesh = reinterpret_cast<RemeshModifierData &>(md);
           remesh.target_edge_length = defaults.target_edge_length;
           remesh.feature_angle = defaults.feature_angle;
+        }
+      }
+    }
+  }
+
+  if (!DNA_struct_member_exists_with_alias(
+          fd->filesdna, "TetrahedralSoftbodyModifierData", "float", "skin_stretch_compliance"))
+  {
+    const TetrahedralSoftbodyModifierData defaults{};
+    for (Object &object : bmain->objects) {
+      for (ModifierData &md : object.modifiers) {
+        if (md.type == eModifierType_TetrahedralSoftbody) {
+          auto &body = reinterpret_cast<TetrahedralSoftbodyModifierData &>(md);
+          body.skin_stretch_compliance = defaults.skin_stretch_compliance;
+          body.skin_bending_compliance = defaults.skin_bending_compliance;
         }
       }
     }

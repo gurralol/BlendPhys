@@ -11,13 +11,16 @@
 #include <cmath>
 #include <iterator>
 #include <map>
+#include <numbers>
 #include <optional>
 
 #include "BLI_array.hh"
 #include "BLI_listbase.h"
+#include "BLI_map.hh"
 #include "BLI_math_matrix.h"
 #include "BLI_math_matrix.hh"
 #include "BLI_math_vector.hh"
+#include "BLI_ordered_edge.hh"
 
 #include "BKE_deform.hh"
 #include "BKE_lib_id.hh"
@@ -125,6 +128,29 @@ struct TetSoftbodyConstraint {
   double volume_lambda = 0.0;
 };
 
+struct SkinSettings {
+  double stretch_compliance;
+  double bending_compliance;
+
+  bool operator==(const SkinSettings &) const = default;
+};
+
+struct SkinTriangle {
+  std::array<int, 3> vertices;
+  /** Nonzero entries of the inverse rest edge matrix in a local tangent frame. */
+  double inv_x, inv_xy, inv_y;
+  double compliance;
+  double lambda = 0.0;
+};
+
+struct SkinHinge {
+  /** Shared edge followed by the two opposite vertices. */
+  std::array<int, 4> vertices;
+  double rest_angle;
+  double compliance;
+  double lambda = 0.0;
+};
+
 struct TetSoftbodyRuntime {
   TetSoftbodySettings settings;
   Array<double3> rest;
@@ -132,10 +158,15 @@ struct TetSoftbodyRuntime {
   Array<double3> previous;
   Array<double3> velocities;
   Array<double> inverse_masses;
+  Array<double> unpinned_inverse_masses;
   MaterialProperty substep_decay;
   Vector<int> pins;
   contact::Surface surface;
   Array<TetSoftbodyConstraint> tetrahedra;
+  std::optional<SkinSettings> skin;
+  Vector<SkinTriangle> skin_triangles;
+  Vector<SkinHinge> skin_hinges;
+  Vector<int> cells_touching_skin;
   double steps_per_frame;
   int frame = 0;
 
@@ -154,6 +185,7 @@ struct TetSoftbodyRuntime {
 
 struct FrameInputs {
   Array<double3> pins;
+  Array<double> pin_strengths;
   contact::Colliders colliders;
   contact::Settings collision;
   bool operator==(const FrameInputs &) const = default;
@@ -225,23 +257,20 @@ static bool initialize_constraints(TetSoftbodyRuntime &sim)
     }
     mass = 1.0 / mass;
   }
-  for (const int vertex : sim.pins) {
-    sim.inverse_masses[vertex] = 0.0;
-  }
+  sim.unpinned_inverse_masses = sim.inverse_masses;
   return true;
 }
 
+template<size_t Size>
 static void project_constraint(TetSoftbodyRuntime &sim,
-                               const std::array<int, 4> &vertices,
-                               const double3x3 &gradient,
+                               const std::array<int, Size> &vertices,
+                               const std::array<double3, Size> &gradients,
                                const double value,
                                const double alpha,
                                double &lambda)
 {
-  const std::array<double3, 4> gradients = {
-      -gradient[0] - gradient[1] - gradient[2], gradient[0], gradient[1], gradient[2]};
   double denominator = alpha;
-  for (const int i : IndexRange(4)) {
+  for (const int i : IndexRange(Size)) {
     denominator += sim.inverse_masses[vertices[i]] * math::length_squared(gradients[i]);
   }
   if (denominator == 0.0) {
@@ -249,9 +278,14 @@ static void project_constraint(TetSoftbodyRuntime &sim,
   }
   const double step = -(value + alpha * lambda) / denominator;
   lambda += step;
-  for (const int i : IndexRange(4)) {
+  for (const int i : IndexRange(Size)) {
     sim.positions[vertices[i]] += gradients[i] * (step * sim.inverse_masses[vertices[i]]);
   }
+}
+
+static std::array<double3, 4> tet_gradients(const double3x3 &gradient)
+{
+  return {-gradient[0] - gradient[1] - gradient[2], gradient[0], gradient[1], gradient[2]};
 }
 
 static void solve_material(TetSoftbodyRuntime &sim,
@@ -275,7 +309,7 @@ static void solve_material(TetSoftbodyRuntime &sim,
                                (2.0 / shear);
     project_constraint(sim,
                        tet.vertices,
-                       gradient,
+                       tet_gradients(gradient),
                        shear,
                        tet.shear_compliance * inverse_dt_squared,
                        tet.shear_lambda);
@@ -291,15 +325,171 @@ static void solve_material(TetSoftbodyRuntime &sim,
   const double volume_ratio = math::dot(edges[0], gradient[0]);
   project_constraint(sim,
                      tet.vertices,
-                     gradient,
+                     tet_gradients(gradient),
                      volume_ratio - 1.0,
                      tet.volume_compliance * inverse_dt_squared,
                      tet.volume_lambda);
 }
 
+static double hinge_angle(const double3 &edge_direction, const double3 &n1, const double3 &n2)
+{
+  return std::atan2(math::dot(edge_direction, math::cross(n1, n2)), math::dot(n1, n2));
+}
+
+static void set_skin(TetSoftbodyRuntime &sim, const std::optional<SkinSettings> &settings)
+{
+  sim.skin = settings;
+  sim.skin_triangles.clear_and_shrink();
+  sim.skin_hinges.clear_and_shrink();
+  sim.cells_touching_skin.clear_and_shrink();
+  if (!settings) {
+    return;
+  }
+  /* A face shared by two cells is internal. Compute the material boundary once from the
+   * cell table, independently of displayed faces and collision exclusions. */
+  using Face = std::array<int, 3>;
+  Vector<Face> faces;
+  faces.reserve(4 * sim.tetrahedra.size());
+  for (const TetSoftbodyConstraint &tet : sim.tetrahedra) {
+    for (const int i : IndexRange(4)) {
+      Face face = {tet.vertices[i], tet.vertices[(i + 1) % 4], tet.vertices[(i + 2) % 4]};
+      std::sort(face.begin(), face.end());
+      faces.append(face);
+    }
+  }
+  std::sort(faces.begin(), faces.end());
+  Map<OrderedEdge, int2> opposite_vertices;
+  Array<bool> movable_skin_vertex(sim.rest.size(), false);
+  for (auto first = faces.begin(); first != faces.end();) {
+    const Face &face = *first++;
+    if (first != faces.end() && *first == face) {
+      first = std::find_if(first, faces.end(), [&](const Face &other) { return other != face; });
+      continue;
+    }
+    const auto [a, b, c] = face;
+    const double3 ab = sim.rest[b] - sim.rest[a];
+    const double3 ac = sim.rest[c] - sim.rest[a];
+    const double length = math::length(ab);
+    const double twice_area = math::length(math::cross(ab, ac));
+    sim.skin_triangles.append({face,
+                               1.0 / length,
+                               -math::dot(ab, ac) / (length * twice_area),
+                               length / twice_area,
+                               2.0 * settings->stretch_compliance / twice_area});
+    for (const int i : IndexRange(3)) {
+      movable_skin_vertex[face[i]] = sim.inverse_masses[face[i]] > 0.0;
+      const OrderedEdge edge(face[i], face[(i + 1) % 3]);
+      int2 &pair = opposite_vertices.lookup_or_add(edge, int2(-1));
+      const int opposite = face[(i + 2) % 3];
+      if (pair.x == -1) {
+        pair.x = opposite;
+      }
+      else {
+        /* More than two incident boundary triangles do not define a unique hinge. */
+        pair.y = pair.y == -1 ? opposite : -2;
+      }
+    }
+  }
+  for (const int i : sim.tetrahedra.index_range()) {
+    const auto &vertices = sim.tetrahedra[i].vertices;
+    if (std::any_of(
+            vertices.begin(), vertices.end(), [&](int v) { return movable_skin_vertex[v]; }))
+    {
+      sim.cells_touching_skin.append(i);
+    }
+  }
+  for (const auto item : opposite_vertices.items()) {
+    const int c = item.value.x, d = item.value.y;
+    if (d < 0) {
+      continue;
+    }
+    const auto [a, b] = item.key;
+    const double3 e = sim.rest[b] - sim.rest[a];
+    const double3 n1 = math::cross(e, sim.rest[c] - sim.rest[a]);
+    const double3 n2 = math::cross(sim.rest[d] - sim.rest[a], e);
+    const double length = math::length(e);
+    /* Discrete shell bending weight 3 L^2 / (A1 + A2), evaluated in the rest pose. */
+    const double inverse_weight = (math::length(n1) + math::length(n2)) / (6.0 * length * length);
+    sim.skin_hinges.append({{a, b, c, d},
+                            hinge_angle(e / length, n1, n2),
+                            settings->bending_compliance * inverse_weight});
+  }
+}
+
+static void solve_skin_stretch(TetSoftbodyRuntime &sim, SkinTriangle &tri, const double inv_dt2)
+{
+  const auto [a, b, c] = tri.vertices;
+  const double3 ab = sim.positions[b] - sim.positions[a];
+  const double3 ac = sim.positions[c] - sim.positions[a];
+  const double3 u = ab * tri.inv_x;
+  const double3 v = ab * tri.inv_xy + ac * tri.inv_y;
+  /* Frobenius norm of the in-plane Green strain. Its rest-area-weighted squared energy
+   * penalizes stretch and shear equally in every orientation of the tangent frame. */
+  const double xx = 0.5 * (math::dot(u, u) - 1.0);
+  const double yy = 0.5 * (math::dot(v, v) - 1.0);
+  const double xy = 0.5 * math::dot(u, v);
+  const double strain = std::sqrt(xx * xx + yy * yy + 2.0 * xy * xy);
+  if (strain <= 1e-12) {
+    return;
+  }
+  const double3 du = (xx * u + xy * v) / strain;
+  const double3 dv = (xy * u + yy * v) / strain;
+  const double3 gb = du * tri.inv_x + dv * tri.inv_xy;
+  const double3 gc = dv * tri.inv_y;
+  project_constraint(
+      sim, tri.vertices, {-gb - gc, gb, gc}, strain, tri.compliance * inv_dt2, tri.lambda);
+}
+
+static void solve_skin_bending(TetSoftbodyRuntime &sim, SkinHinge &hinge, const double inv_dt2)
+{
+  const auto [a, b, c, d] = hinge.vertices;
+  const double3 e = sim.positions[b] - sim.positions[a];
+  const double3 ac = sim.positions[c] - sim.positions[a];
+  const double3 ad = sim.positions[d] - sim.positions[a];
+  const double3 n1 = math::cross(e, ac);
+  const double3 n2 = math::cross(ad, e);
+  const double l2 = math::length_squared(e);
+  const double n1_sq = math::length_squared(n1), n2_sq = math::length_squared(n2);
+  if (l2 == 0.0 || n1_sq == 0.0 || n2_sq == 0.0) {
+    return;
+  }
+  const double length = std::sqrt(l2);
+  const double angle = hinge_angle(e / length, n1, n2);
+  const double delta = std::remainder(angle - hinge.rest_angle, 2.0 * std::numbers::pi);
+  const double3 gc = n1 * (-length / n1_sq);
+  const double3 gd = n2 * (-length / n2_sq);
+  const double3 gb = -(math::dot(ac, e) * gc + math::dot(ad, e) * gd) / l2;
+  project_constraint(sim,
+                     hinge.vertices,
+                     {-gb - gc - gd, gb, gc, gd},
+                     delta,
+                     hinge.compliance * inv_dt2,
+                     hinge.lambda);
+}
+
+/* A membrane can pull neighboring surface vertices across a very soft cell during contact.
+ * The elastic bulk constraint is compliant even at zero volume. Give severely compressed
+ * cells a unilateral orientation constraint, retaining their ordinary material everywhere else. */
+static void preserve_cell_orientation(TetSoftbodyRuntime &sim, const TetSoftbodyConstraint &tet)
+{
+  const double3x3 edges = edge_matrix(sim.positions, tet.vertices);
+  const double3 gb = math::cross(edges[1], edges[2]) * tet.inverse_rest_determinant;
+  const double ratio = math::dot(edges[0], gb);
+  constexpr double min_ratio = 0.05;
+  if (ratio >= min_ratio) {
+    return;
+  }
+  const double3 gc = math::cross(edges[2], edges[0]) * tet.inverse_rest_determinant;
+  const double3 gd = math::cross(edges[0], edges[1]) * tet.inverse_rest_determinant;
+  double lambda = 0.0;
+  project_constraint(
+      sim, tet.vertices, {-gb - gc - gd, gb, gc, gd}, ratio - min_ratio, 0.0, lambda);
+}
+
 static void advance_substep(TetSoftbodyRuntime &sim,
                             const double dt,
                             const Span<double3> from_targets,
+                            const Span<double> from_strengths,
                             const FrameInputs &inputs,
                             const double target_fraction,
                             const contact::Frame &colliders)
@@ -307,6 +497,15 @@ static void advance_substep(TetSoftbodyRuntime &sim,
   const TetSoftbodySettings &settings = sim.settings;
   const contact::Settings &collision = inputs.collision;
   const double inverse_dt_squared = 1.0 / (dt * dt);
+  Array<double> strengths(sim.pins.size());
+  Array<double3> targets(sim.pins.size());
+  Array<double3> pin_lambdas(sim.pins.size(), double3(0));
+  for (const int i : sim.pins.index_range()) {
+    strengths[i] = std::lerp(from_strengths[i], inputs.pin_strengths[i], target_fraction);
+    targets[i] = math::interpolate(from_targets[i], inputs.pins[i], target_fraction);
+    const int vertex = sim.pins[i];
+    sim.inverse_masses[vertex] = strengths[i] >= 1.0 ? 0.0 : sim.unpinned_inverse_masses[vertex];
+  }
   sim.previous.as_mutable_span().copy_from(sim.positions);
   for (const int vertex : sim.positions.index_range()) {
     if (sim.inverse_masses[vertex] == 0.0) {
@@ -316,12 +515,19 @@ static void advance_substep(TetSoftbodyRuntime &sim,
     sim.positions[vertex] += sim.velocities[vertex] * dt;
   }
   for (const int i : inputs.pins.index_range()) {
-    sim.positions[sim.pins[i]] = math::interpolate(
-        from_targets[i], inputs.pins[i], target_fraction);
+    if (strengths[i] >= 1.0) {
+      sim.positions[sim.pins[i]] = targets[i];
+    }
   }
   for (TetSoftbodyConstraint &tet : sim.tetrahedra) {
     tet.shear_lambda = 0.0;
     tet.volume_lambda = 0.0;
+  }
+  for (SkinTriangle &triangle : sim.skin_triangles) {
+    triangle.lambda = 0.0;
+  }
+  for (SkinHinge &hinge : sim.skin_hinges) {
+    hinge.lambda = 0.0;
   }
 
   const int quality = colliders.has_contacts(sim.surface) ? collision.quality : 0;
@@ -329,13 +535,41 @@ static void advance_substep(TetSoftbodyRuntime &sim,
   for (const int i : IndexRange(passes)) {
     /* Interleave material and contact passes, and finish both on the last pass. */
     if ((i + 1) * settings.iterations / passes != i * settings.iterations / passes) {
+      for (SkinTriangle &triangle : sim.skin_triangles) {
+        solve_skin_stretch(sim, triangle, inverse_dt_squared);
+      }
+      for (SkinHinge &hinge : sim.skin_hinges) {
+        solve_skin_bending(sim, hinge, inverse_dt_squared);
+      }
+      /* Let the volume respond to surface corrections before projecting contacts. */
       for (TetSoftbodyConstraint &tet : sim.tetrahedra) {
         solve_material(sim, tet, inverse_dt_squared);
+      }
+      for (const int pin : sim.pins.index_range()) {
+        const double strength = strengths[pin];
+        if (strength <= 0.0 || strength >= 1.0) {
+          continue;
+        }
+        const int vertex = sim.pins[pin];
+        const double weight = sim.inverse_masses[vertex];
+        /* A normalized XPBD attachment: at 60 Hz, strength is the correction fraction
+         * of an isolated particle. Compliance keeps it independent of solver iterations
+         * and the substep duration. The endpoints are exactly free and kinematic. */
+        const double alpha = weight * (1.0 - strength) / strength *
+                             (inverse_dt_squared / (60.0 * 60.0));
+        const double3 correction = -(sim.positions[vertex] - targets[pin] +
+                                     alpha * pin_lambdas[pin]) /
+                                   (weight + alpha);
+        pin_lambdas[pin] += correction;
+        sim.positions[vertex] += weight * correction;
       }
     }
     if ((i + 1) * quality / passes != i * quality / passes) {
       colliders.solve(
           sim.surface, collision, sim.rest, sim.previous, sim.inverse_masses, sim.positions, dt);
+    }
+    for (const int cell : sim.cells_touching_skin) {
+      preserve_cell_orientation(sim, sim.tetrahedra[cell]);
     }
     if (!settings.use_floor) {
       continue;
@@ -385,10 +619,6 @@ static void advance(TetSoftbodyRuntime &sim,
                     const FrameInputs &inputs,
                     const bool sample_remainder = false)
 {
-  if (sim.pins.size() == sim.positions.size()) {
-    /* All output vertices already follow the evaluated input mesh. */
-    return;
-  }
   /* The persistent state lives on a fixed grid measured from the cache start. A frame may
    * contain zero, one or several ticks. Only an output sample may take a final short step. */
   const double start = sim.step_at_frame(sim.frame);
@@ -415,11 +645,11 @@ static void advance(TetSoftbodyRuntime &sim,
           from.colliders, inputs.colliders, factor);
       contact::Frame crossing(previous, current);
       crossing.set_substep(0.0, 1.0);
-      advance_substep(sim, dt, from.pins, inputs, factor, crossing);
+      advance_substep(sim, dt, from.pins, from.pin_strengths, inputs, factor, crossing);
     }
     else {
       colliders.set_substep(fraction_at(step), factor);
-      advance_substep(sim, dt, from.pins, inputs, factor, colliders);
+      advance_substep(sim, dt, from.pins, from.pin_strengths, inputs, factor, colliders);
     }
     step = next;
   }
@@ -486,17 +716,33 @@ static void advance_to_frame(TetSoftbodyCache &cache, const double time, const F
       !(cache.inputs_at(whole_frame) == inputs))
   {
     const contact::Settings previous = cache.inputs_at(whole_frame).collision;
+    const Array<double> previous_strengths = cache.inputs_at(whole_frame).pin_strengths;
+    if (previous_strengths != inputs.pin_strengths) {
+      /* Treat an edited constant strength as a new setup, while preserving recorded fades
+       * on other vertices. Normal animated playback simply appends a new frame below. */
+      const auto end = cache.history.upper_bound(whole_frame);
+      for (const int pin : previous_strengths.index_range()) {
+        if (previous_strengths[pin] != inputs.pin_strengths[pin] &&
+            std::all_of(cache.history.begin(), end, [&](const auto &entry) {
+              return entry.second.pin_strengths[pin] == previous_strengths[pin];
+            }))
+        {
+          for (auto it = cache.history.begin(); it != end; ++it) {
+            it->second.pin_strengths[pin] = inputs.pin_strengths[pin];
+          }
+        }
+      }
+      sim.reset();
+    }
     if (previous != inputs.collision) {
       /* Replaying after a static property edit should also reproduce the earlier impact.
        * A channel with recorded animation retains its earlier samples. */
       const auto end = cache.history.upper_bound(whole_frame);
       const auto update_channel = [&](auto member) {
         if (previous.*member == inputs.collision.*member ||
-            !std::all_of(cache.history.begin(),
-                         end,
-                         [&](const auto &entry) {
-                           return entry.second.collision.*member == previous.*member;
-                         }))
+            !std::all_of(cache.history.begin(), end, [&](const auto &entry) {
+              return entry.second.collision.*member == previous.*member;
+            }))
         {
           return;
         }
@@ -535,10 +781,12 @@ static void advance_to_frame(TetSoftbodyCache &cache, const double time, const F
     if (!(from == inputs)) {
       const double factor = 1.0 / (time - sim.frame);
       FrameInputs next{inputs.pins,
+                       inputs.pin_strengths,
                        contact::interpolate(from.colliders, inputs.colliders, factor),
                        inputs.collision};
       for (const int i : next.pins.index_range()) {
         next.pins[i] = math::interpolate(from.pins[i], inputs.pins[i], factor);
+        next.pin_strengths[i] = std::lerp(from.pin_strengths[i], inputs.pin_strengths[i], factor);
       }
       advance(sim, cache, sim.frame + 1, next);
       cache.history.emplace(sim.frame + 1, std::move(next));
@@ -566,6 +814,7 @@ static void free_data(ModifierData *md)
 {
   auto *data = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
   clear_runtime(md);
+  data->pin_groups.free_no_destruct();
   if (!(md->flag & eModifierFlag_SharedCaches)) {
     BKE_ptcache_free_list(&data->ptcaches);
   }
@@ -577,6 +826,7 @@ static void init_data(ModifierData *md)
 {
   auto *data = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
   INIT_DEFAULT_STRUCT_AFTER(data, modifier);
+  BLI_addtail(&data->pin_groups, MEM_new<TetrahedralSoftbodyPinGroup>(__func__));
   data->point_cache = BKE_ptcache_add(&data->ptcaches);
 }
 
@@ -585,6 +835,7 @@ static void copy_data(const ModifierData *md, ModifierData *target, const int fl
   const auto *source = reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md);
   auto *copy = reinterpret_cast<TetrahedralSoftbodyModifierData *>(target);
   BKE_modifier_copydata_generic(md, target, flag);
+  BLI_duplicatelist(&copy->pin_groups, &source->pin_groups);
   if (flag & LIB_ID_COPY_SET_COPIED_ON_WRITE) {
     target->flag |= eModifierFlag_SharedCaches;
   }
@@ -600,12 +851,14 @@ static void blend_write(BlendWriter *writer, const ID * /*owner*/, const Modifie
 {
   const auto *data = reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md);
   writer->write_struct(data);
+  writer->write_struct_list(&data->pin_groups);
   BKE_ptcache_blend_write(writer, &const_cast<TetrahedralSoftbodyModifierData *>(data)->ptcaches);
 }
 
 static void blend_read(BlendDataReader *reader, ModifierData *md)
 {
   auto *data = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
+  BLO_read_struct_list(reader, TetrahedralSoftbodyPinGroup, &data->pin_groups);
   if (data->ptcaches.first) {
     BKE_ptcache_blend_read_data(reader, &data->ptcaches, &data->point_cache, false);
   }
@@ -643,7 +896,11 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
 static void required_data_mask(ModifierData *md, CustomData_MeshMasks *mask)
 {
   const auto *data = reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md);
-  if (data->pin_vertex_group[0] || data->vertex_group_object_collisions[0] ||
+  const bool has_pin_group = std::any_of(
+      data->pin_groups.begin(),
+      data->pin_groups.end(),
+      [](const TetrahedralSoftbodyPinGroup &pin) { return pin.vertex_group[0] != '\0'; });
+  if (has_pin_group || data->vertex_group_object_collisions[0] ||
       data->vertex_group_self_collisions[0] || data->vertex_group_density[0] ||
       data->vertex_group_shear[0] || data->vertex_group_volume[0] || data->vertex_group_damping[0])
   {
@@ -681,9 +938,14 @@ static void deform_verts(ModifierData *md,
   const double steps_per_frame = steps_per_second * double(scene.r.frs_sec_base) / scene.r.frs_sec;
   auto *cache = static_cast<TetSoftbodyCache *>(md->runtime);
   const bool timing_changed = cache && cache->sim.steps_per_frame != steps_per_frame;
+  std::optional<SkinSettings> skin;
+  if (data->use_skin) {
+    skin = SkinSettings{data->skin_stretch_compliance, data->skin_bending_compliance};
+  }
+  const bool skin_changed = cache && cache->sim.skin != skin;
   const bool baked = point_cache.flag & PTCACHE_BAKED;
-  if (baked || (scene_time > end && !timing_changed && !(point_cache.flag & PTCACHE_OUTDATED) &&
-                BKE_ptcache_id_exist(&pid, end)))
+  if (baked || (scene_time > end && !timing_changed && !skin_changed &&
+                !(point_cache.flag & PTCACHE_OUTDATED) && BKE_ptcache_id_exist(&pid, end)))
   {
     /* Replay the final evaluated local positions, including animated pins. No solver state,
      * rest mesh or collider sampling is needed, even on the first evaluation after loading. */
@@ -749,16 +1011,33 @@ static void deform_verts(ModifierData *md,
   }
 
   Vector<int> pins;
-  const int group = data->pin_vertex_group[0] ?
-                        BKE_id_defgroup_name_index(&mesh->id, data->pin_vertex_group) :
-                        -1;
-  if (group >= 0) {
-    const Span<MDeformVert> weights = mesh->deform_verts();
+  Array<double> strengths(positions.size(), -1.0);
+  const Span<MDeformVert> weights = mesh->deform_verts();
+  bool has_target_group = false;
+  for (const TetrahedralSoftbodyPinGroup &pin : data->pin_groups) {
+    const int group = pin.vertex_group[0] ?
+                          BKE_id_defgroup_name_index(&mesh->id, pin.vertex_group) :
+                          -1;
+    if (group < 0) {
+      continue;
+    }
+    has_target_group = true;
     for (const int i : weights.index_range()) {
       if (BKE_defvert_find_weight(&weights[i], group) > 0.0f) {
-        pins.append(i);
+        strengths[i] = std::max(strengths[i], double(std::clamp(pin.strength, 0.0f, 1.0f)));
       }
     }
+  }
+  for (const int i : strengths.index_range()) {
+    if (strengths[i] >= 0.0) {
+      /* Retain candidates even at zero strength: release and reattachment must not reset
+       * the rest state or erase the body's velocity. Overlapping groups use the maximum. */
+      pins.append(i);
+    }
+  }
+  Array<double> pin_strengths(pins.size());
+  for (const int i : pins.index_range()) {
+    pin_strengths[i] = strengths[pins[i]];
   }
   TetSoftbodyRuntime *sim = cache ? &cache->sim : nullptr;
   contact::Surface surface = contact::surface_from_mesh(*mesh, *data);
@@ -767,6 +1046,7 @@ static void deform_verts(ModifierData *md,
                                         cache->inputs_at(int(time)).colliders :
                                         empty;
   const FrameInputs inputs{gather_pins(input, pins),
+                           std::move(pin_strengths),
                            contact::sample_colliders(*ctx, *data, meters_per_unit, known),
                            {std::clamp(data->collision_quality, 1, 32),
                             data->distance_min * meters_per_unit,
@@ -779,7 +1059,8 @@ static void deform_verts(ModifierData *md,
   const bool can_write = DEG_is_active(ctx->depsgraph);
   if (!sim || !(sim->settings == settings) || sim->rest.size() != input.size() ||
       !(sim->surface == surface) || pins.as_span() != sim->pins.as_span() ||
-      ((group < 0 || time == settings.start_frame) && input.as_span() != sim->rest.as_span()) ||
+      ((!has_target_group || time == settings.start_frame) &&
+       input.as_span() != sim->rest.as_span()) ||
       !std::equal(cells->begin(),
                   cells->end(),
                   sim->tetrahedra.begin(),
@@ -815,12 +1096,16 @@ static void deform_verts(ModifierData *md,
       clear_runtime(md);
       return;
     }
+    set_skin(*sim, skin);
     sim->reset();
     cache->history_end = sim->frame;
     cache->history.emplace(sim->frame, inputs);
   }
-  else if (timing_changed) {
-    /* Replay the recorded pin and collider poses at the new rate, using the original rest mesh. */
+  else if (timing_changed || skin_changed) {
+    /* Keep the original rest mesh and replay the recorded pin and collider trajectories. */
+    if (skin_changed) {
+      set_skin(*sim, skin);
+    }
     sim->steps_per_frame = steps_per_frame;
     sim->reset();
     if (can_write) {
@@ -838,7 +1123,9 @@ static void deform_verts(ModifierData *md,
       }
     }
     else if (can_write) {
-      if (saved.colliders != inputs.colliders || saved.collision != inputs.collision) {
+      if (saved.colliders != inputs.colliders || saved.collision != inputs.collision ||
+          saved.pin_strengths != inputs.pin_strengths)
+      {
         BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
       }
       else {
@@ -874,7 +1161,7 @@ static void deform_verts(ModifierData *md,
     }
   }
   for (const int i : positions.index_range()) {
-    if (sim->inverse_masses[i] != 0.0) {
+    if (strengths[i] < 1.0) {
       positions[i] = float3(input[i]);
     }
   }

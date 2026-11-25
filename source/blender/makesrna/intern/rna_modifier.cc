@@ -863,10 +863,13 @@ static const EnumPropertyItem grease_pencil_build_time_mode_items[] = {
 #  include "DNA_mesh_types.h"
 #  include "DNA_object_force_types.h"
 #  include "DNA_particle_types.h"
+#  include "DNA_pointcache_types.h"
 
 #  include "BLI_listbase.h"
 #  include "BLI_string.h"
 #  include "BLI_string_utf8.h"
+
+#  include "ANIM_action_iterators.hh"
 
 #  include "BKE_bake_geometry_nodes_modifier.hh"
 #  include "BKE_cachefile.hh"
@@ -1055,7 +1058,6 @@ RNA_MOD_VGROUP_NAME_SET(Solidify, shell_defgrp_name);
 RNA_MOD_VGROUP_NAME_SET(Solidify, rim_defgrp_name);
 RNA_MOD_VGROUP_NAME_SET(SurfaceDeform, defgrp_name);
 RNA_MOD_VGROUP_NAME_SET(DeformPoints, defgrp_name);
-RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, pin_vertex_group);
 RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_density);
 RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_shear);
 RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_volume);
@@ -1079,6 +1081,116 @@ RNA_MOD_VGROUP_NAME_SET(GreasePencilWeightAngle, target_vgname);
 RNA_MOD_VGROUP_NAME_SET(GreasePencilWeightProximity, target_vgname);
 RNA_MOD_VGROUP_NAME_SET(GreasePencilLineart, vgname);
 RNA_MOD_VGROUP_NAME_SET(GreasePencilBuild, target_vgname);
+
+static TetrahedralSoftbodyPinGroup *rna_TetrahedralSoftbody_pin_new(
+    ID *id, TetrahedralSoftbodyModifierData *data, ReportList *reports, const char *name)
+{
+  if (data->point_cache->flag & PTCACHE_BAKED) {
+    BKE_report(reports, RPT_ERROR, "Delete the bake before adding pin groups");
+    return nullptr;
+  }
+  auto *pin = MEM_new<TetrahedralSoftbodyPinGroup>(__func__);
+  STRNCPY_UTF8(pin->name, name[0] ? name : "Pin");
+  BLI_addtail(&data->pin_groups, pin);
+  BLI_uniquename(&data->pin_groups,
+                 pin,
+                 "Pin",
+                 '.',
+                 offsetof(TetrahedralSoftbodyPinGroup, name),
+                 sizeof(pin->name));
+  DEG_id_tag_update(id, ID_RECALC_GEOMETRY);
+  WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, id);
+  return pin;
+}
+
+static std::optional<std::string> rna_TetrahedralSoftbodyPinGroup_path(const PointerRNA *ptr)
+{
+  const auto *object = reinterpret_cast<const Object *>(ptr->owner_id);
+  const auto *pin = static_cast<const TetrahedralSoftbodyPinGroup *>(ptr->data);
+  for (const ModifierData &md : object->modifiers) {
+    if (md.type != eModifierType_TetrahedralSoftbody) {
+      continue;
+    }
+    const auto &body = reinterpret_cast<const TetrahedralSoftbodyModifierData &>(md);
+    if (BLI_findindex(&body.pin_groups, pin) >= 0) {
+      char modifier_name[sizeof(md.name) * 2];
+      char pin_name[sizeof(pin->name) * 2];
+      BLI_str_escape(modifier_name, md.name, sizeof(modifier_name));
+      BLI_str_escape(pin_name, pin->name, sizeof(pin_name));
+      return fmt::format("modifiers[\"{}\"].pin_groups[\"{}\"]", modifier_name, pin_name);
+    }
+  }
+  return std::nullopt;
+}
+
+static void rna_TetrahedralSoftbody_pin_remove(ID *id,
+                                               TetrahedralSoftbodyModifierData *data,
+                                               Main *bmain,
+                                               ReportList *reports,
+                                               PointerRNA *pin_ptr)
+{
+  auto *pin = static_cast<TetrahedralSoftbodyPinGroup *>(pin_ptr->data);
+  if (data->point_cache->flag & PTCACHE_BAKED) {
+    BKE_report(reports, RPT_ERROR, "Delete the bake before removing pin groups");
+    return;
+  }
+  if (BLI_findindex(&data->pin_groups, pin) < 0) {
+    BKE_report(reports, RPT_ERROR, "Pin group does not belong to this modifier");
+    return;
+  }
+  const std::optional<std::string> path = rna_TetrahedralSoftbodyPinGroup_path(pin_ptr);
+  if (path && BKE_animdata_fix_paths_remove(id, path->c_str())) {
+    /* Action evaluation uses a separate copy. Tag the affected actions as well as their
+     * owner so a replacement entry cannot pick up a removed curve from that copy. */
+    animrig::foreach_action_slot_use_with_references(
+        *id, [](ID &, bAction *&action, animrig::slot_handle_t &, char *) {
+          if (action) {
+            DEG_id_tag_update(&action->id, ID_RECALC_ANIMATION);
+          }
+          return true;
+        });
+    DEG_relations_tag_update(bmain);
+    WM_main_add_notifier(NC_ANIMATION | ND_KEYFRAME | NA_REMOVED, id);
+  }
+  BLI_remlink(&data->pin_groups, pin);
+  MEM_delete(pin);
+  pin_ptr->invalidate();
+  DEG_id_tag_update(id, ID_RECALC_GEOMETRY | ID_RECALC_ANIMATION);
+  WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, id);
+}
+
+static void rna_TetrahedralSoftbodyPinGroup_vertex_group_set(PointerRNA *ptr, const char *value)
+{
+  auto *pin = static_cast<TetrahedralSoftbodyPinGroup *>(ptr->data);
+  rna_object_vgroup_name_set(ptr, value, pin->vertex_group, sizeof(pin->vertex_group));
+}
+
+/* Retain the original Python property as an alias for the first entry. */
+static void rna_TetrahedralSoftbodyModifier_pin_vertex_group_get(PointerRNA *ptr, char *value)
+{
+  const auto *data = static_cast<TetrahedralSoftbodyModifierData *>(ptr->data);
+  const auto *pin = static_cast<TetrahedralSoftbodyPinGroup *>(data->pin_groups.first);
+  BLI_strncpy(value, pin ? pin->vertex_group : "", sizeof(data->pin_vertex_group));
+}
+
+static int rna_TetrahedralSoftbodyModifier_pin_vertex_group_length(PointerRNA *ptr)
+{
+  const auto *data = static_cast<TetrahedralSoftbodyModifierData *>(ptr->data);
+  const auto *pin = static_cast<TetrahedralSoftbodyPinGroup *>(data->pin_groups.first);
+  return pin ? strlen(pin->vertex_group) : 0;
+}
+
+static void rna_TetrahedralSoftbodyModifier_pin_vertex_group_set(PointerRNA *ptr,
+                                                                 const char *value)
+{
+  auto *data = static_cast<TetrahedralSoftbodyModifierData *>(ptr->data);
+  auto *pin = static_cast<TetrahedralSoftbodyPinGroup *>(data->pin_groups.first);
+  if (!pin) {
+    pin = MEM_new<TetrahedralSoftbodyPinGroup>(__func__);
+    BLI_addtail(&data->pin_groups, pin);
+  }
+  rna_object_vgroup_name_set(ptr, value, pin->vertex_group, sizeof(pin->vertex_group));
+}
 
 static void rna_ExplodeModifier_vgroup_get(PointerRNA *ptr, char *value)
 {
@@ -6742,6 +6854,12 @@ static void rna_def_modifier_remesh(BlenderRNA *brna)
   RNA_def_property_range(prop, 0.0f, FLT_MAX);
   RNA_def_property_ui_range(prop, 0.0001f, 2.0f, 0.1f, 4);
   RNA_def_property_ui_scale_type(prop, PROP_SCALE_LOG);
+  RNA_def_property_ui_text(prop, "Base Size", "Desired triangle edge length in object space");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "min_edge_length", PROP_FLOAT, PROP_DISTANCE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 2.0f, 0.1f, 4);
   RNA_def_property_ui_text(
       prop,
       "Minimum Size",
@@ -6858,12 +6976,6 @@ static void rna_def_modifier_ocean(BlenderRNA *brna)
       prop,
       "Generate Normals",
       "Output normals for bump mapping - disabling can speed up performance if it's not needed");
-  RNA_def_property_ui_text(prop, "Base Size", "Desired triangle edge length in object space");
-  RNA_def_property_update(prop, 0, "rna_Modifier_update");
-
-  prop = RNA_def_property(srna, "min_edge_length", PROP_FLOAT, PROP_DISTANCE);
-  RNA_def_property_range(prop, 0.0f, FLT_MAX);
-  RNA_def_property_ui_range(prop, 0.0f, 2.0f, 0.1f, 4);
   RNA_def_property_update(prop, 0, "rna_OceanModifier_init_update");
 
   prop = RNA_def_property(srna, "use_foam", PROP_BOOLEAN, PROP_NONE);
@@ -7103,6 +7215,55 @@ static void rna_def_modifier_skin(BlenderRNA *brna)
   RNA_define_lib_overridable(false);
 }
 
+static void rna_def_tetrahedral_softbody_pin_groups(BlenderRNA *brna)
+{
+  StructRNA *srna = RNA_def_struct(brna, "TetrahedralSoftbodyPinGroup", nullptr);
+  RNA_def_struct_sdna(srna, "TetrahedralSoftbodyPinGroup");
+  RNA_def_struct_ui_text(srna, "Pin Group", "Animated attachment to the upstream mesh");
+  RNA_def_struct_path_func(srna, "rna_TetrahedralSoftbodyPinGroup_path");
+
+  PropertyRNA *prop = RNA_def_property(srna, "name", PROP_STRING, PROP_NONE);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+  RNA_def_struct_name_property(srna, prop);
+  RNA_def_property_ui_text(prop, "Name", "Stable identifier for this pin group's animation");
+
+  prop = RNA_def_property(srna, "vertex_group", PROP_STRING, PROP_NONE);
+  RNA_def_property_string_funcs(
+      prop, nullptr, nullptr, "rna_TetrahedralSoftbodyPinGroup_vertex_group_set");
+  RNA_def_property_ui_text(prop,
+                           "Vertex Group",
+                           "Vertices with positive weight follow their animated positions from "
+                           "earlier in the modifier stack");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "strength", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0, 1.0);
+  RNA_def_property_ui_text(prop,
+                           "Strength",
+                           "Attachment strength: zero releases the vertices, one pins them "
+                           "exactly to the target; overlapping groups use the strongest value");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  srna = RNA_def_struct(brna, "TetrahedralSoftbodyPinGroups", nullptr);
+  RNA_def_struct_sdna(srna, "TetrahedralSoftbodyModifierData");
+  RNA_def_struct_ui_text(srna, "Pin Groups", "Independent soft body attachments");
+
+  FunctionRNA *func = RNA_def_function(srna, "new", "rna_TetrahedralSoftbody_pin_new");
+  RNA_def_function_flag(func, FUNC_USE_SELF_ID | FUNC_USE_REPORTS);
+  RNA_def_function_ui_description(func, "Add an independently animated pin group");
+  RNA_def_string(func, "name", "Pin", 64, "Name", "Stable name for the new pin group");
+  PropertyRNA *parm = RNA_def_pointer(
+      func, "pin", "TetrahedralSoftbodyPinGroup", "", "New pin group");
+  RNA_def_function_return(func, parm);
+
+  func = RNA_def_function(srna, "remove", "rna_TetrahedralSoftbody_pin_remove");
+  RNA_def_function_flag(func, FUNC_USE_SELF_ID | FUNC_USE_MAIN | FUNC_USE_REPORTS);
+  RNA_def_function_ui_description(func, "Remove a pin group and its animation");
+  parm = RNA_def_pointer(func, "pin", "TetrahedralSoftbodyPinGroup", "", "Pin group to remove");
+  RNA_def_parameter_flags(parm, PROP_NEVER_NULL, PARM_REQUIRED | PARM_RNAPTR);
+  RNA_def_parameter_clear_flags(parm, PROP_THICK_WRAP, ParameterFlag(0));
+}
+
 static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
 {
   StructRNA *srna = RNA_def_struct(brna, "TetrahedralSoftbodyModifier", "Modifier");
@@ -7177,6 +7338,30 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
                "Damping Group",
                "rna_TetrahedralSoftbodyModifier_vertex_group_damping_set");
 
+  prop = RNA_def_property(srna, "use_skin", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_ui_text(
+      prop, "Use Skin", "Simulate an elastic skin attached to the tetrahedral surface");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "skin_stretch_compliance", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 1.0f, 0.01f, 5);
+  RNA_def_property_ui_text(
+      prop, "Stretch Compliance", "Increase to let the skin stretch and shear more easily (m/N)");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "skin_bending_compliance", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 1000000.0f, 100.0f, 2);
+  RNA_def_property_ui_text(prop,
+                           "Bending Compliance",
+                           "Increase to let the skin fold more easily around its rest curvature "
+                           "(inverse newton-meters)");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
   prop = RNA_def_property(srna, "substeps", PROP_INT, PROP_NONE);
   RNA_def_property_range(prop, 1, 32);
   RNA_def_property_ui_text(
@@ -7210,13 +7395,21 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
   prop = RNA_def_property(srna, "pin_vertex_group", PROP_STRING, PROP_NONE);
-  RNA_def_property_string_funcs(
-      prop, nullptr, nullptr, "rna_TetrahedralSoftbodyModifier_pin_vertex_group_set");
+  RNA_def_property_string_funcs(prop,
+                                "rna_TetrahedralSoftbodyModifier_pin_vertex_group_get",
+                                "rna_TetrahedralSoftbodyModifier_pin_vertex_group_length",
+                                "rna_TetrahedralSoftbodyModifier_pin_vertex_group_set");
   RNA_def_property_ui_text(prop,
                            "Pin to Target",
                            "Vertices with positive weight in this group follow their animated "
                            "positions from earlier in the modifier stack");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "pin_groups", PROP_COLLECTION, PROP_NONE);
+  RNA_def_property_collection_sdna(prop, nullptr, "pin_groups", nullptr);
+  RNA_def_property_struct_type(prop, "TetrahedralSoftbodyPinGroup");
+  RNA_def_property_srna(prop, "TetrahedralSoftbodyPinGroups");
+  RNA_def_property_ui_text(prop, "Pin Groups", "Independently animated pin groups");
 
   prop = RNA_def_property(srna, "collision_quality", PROP_INT, PROP_NONE);
   RNA_def_property_range(prop, 1, 32);
@@ -12057,6 +12250,7 @@ void RNA_def_modifier(BlenderRNA *brna)
   rna_def_modifier_triangulate(brna);
   rna_def_modifier_tetrahedralize(brna);
   rna_def_modifier_deform_points(brna);
+  rna_def_tetrahedral_softbody_pin_groups(brna);
   rna_def_modifier_tetrahedral_softbody(brna);
   rna_def_modifier_meshcache(brna);
   rna_def_modifier_laplaciandeform(brna);

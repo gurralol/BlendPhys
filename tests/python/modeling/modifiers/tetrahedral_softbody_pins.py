@@ -124,3 +124,177 @@ simulated = points(cube)
 np.testing.assert_array_equal(simulated[mask], rest[mask])
 assert simulated[mask, 2].min() < body.floor_height
 assert simulated[~mask, 2].min() >= body.floor_height - 1e-8
+
+
+# Two disconnected islands distinguish permanent attachment from an independently
+# animated attachment without their material constraints pulling on each other.
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.render.fps = 60
+islands = []
+for x in (-0.02, 0.02):
+    bpy.ops.mesh.primitive_cube_add(size=0.01, location=(x, 0, 0.1))
+    islands.append(bpy.context.object)
+for obj in islands:
+    obj.select_set(True)
+bpy.context.view_layer.objects.active = islands[0]
+bpy.ops.object.join()
+cube = bpy.context.object
+volume = cube.modifiers.new("Conform", 'TETRAHEDRALIZE')
+volume.target_size = 0.005
+bpy.ops.object.modifier_apply(modifier=volume.name)
+rest = points(cube)
+left = rest[:, 0] < 0
+right = ~left
+permanent = cube.vertex_groups.new(name="Permanent")
+permanent.add(np.flatnonzero(left).tolist(), 0.25, 'REPLACE')
+temporary = cube.vertex_groups.new(name="Temporary")
+temporary.add(np.flatnonzero(right).tolist(), 1.0, 'REPLACE')
+reference = cube.copy()
+scene.collection.objects.link(reference)
+body = cube.modifiers.new('Simulation "Pins"', 'TETRAHEDRAL_SOFT_BODY')
+body.use_floor = False
+body.use_collision = False
+body.point_cache.frame_end = 26
+assert len(body.pin_groups) == 1
+first = body.pin_groups[0]
+assert first.strength == 1.0 and first.vertex_group == ""
+first.vertex_group = permanent.name
+assert body.pin_vertex_group == permanent.name
+second = body.pin_groups.new(name='Fade "and" Release')
+second.vertex_group = temporary.name
+assert first.name != second.name
+assert cube.path_resolve(second.path_from_id()) == second
+assert second.bl_rna.properties['strength'].is_animatable
+
+for frame in range(1, 27):
+    second.strength = 0.0 if frame <= 5 or frame >= 17 else min((frame - 5) / 7, 1.0)
+    second.keyframe_insert(data_path="strength", frame=frame)
+    cube.location.x = -0.02 + (frame - 1) * 0.001
+    cube.keyframe_insert(data_path="location", frame=frame)
+# The reference shares the same object action, but has no simulation modifier.
+reference.animation_data_create()
+reference.animation_data.action = cube.animation_data.action
+reference.animation_data.action_slot = cube.animation_data.action_slot
+
+# An overlapping released group must never weaken the permanent attachment.
+overlap = body.pin_groups.new()
+overlap.vertex_group = permanent.name
+overlap.strength = 0.0
+states = {}
+for frame in range(1, 27):
+    scene.frame_set(frame)
+    simulated, target = points(cube), points(reference)
+    assert np.isfinite(simulated).all()
+    np.testing.assert_array_equal(simulated[left], target[left])
+    states[frame] = simulated
+    if frame == 5:
+        assert (target[right, 2] - simulated[right, 2]).mean() > 0.01
+    if 12 <= frame <= 16:
+        np.testing.assert_array_equal(simulated[right], target[right])
+    if frame == 26:
+        assert (target[right, 2] - simulated[right, 2]).mean() > 0.05
+        # Releasing a moving attachment retains its velocity.
+        assert (simulated[right, 0] - states[17][right, 0]).mean() > 0.003
+
+for frame in (10, 4, 21, 16, 26):
+    scene.frame_set(frame)
+    np.testing.assert_allclose(points(cube), states[frame], atol=1e-8)
+scene.frame_set(14, subframe=0.5)
+np.testing.assert_array_equal(points(cube), points(reference))
+scene.frame_set(26)
+np.testing.assert_allclose(points(cube), states[26], atol=1e-8)
+
+with bpy.context.temp_override(point_cache=body.point_cache):
+    assert bpy.ops.ptcache.bake(bake=True) == {'FINISHED'}
+assert body.point_cache.is_baked
+for frame in (26, 5, 14, 19):
+    scene.frame_set(frame)
+    np.testing.assert_allclose(points(cube), states[frame], atol=1e-8)
+with bpy.context.temp_override(point_cache=body.point_cache):
+    assert bpy.ops.ptcache.free_bake() == {'FINISHED'}
+
+# Removing an earlier entry must leave the other entry's name-based animation intact.
+path = second.path_from_id()
+body.pin_groups.remove(first)
+assert body.pin_groups[0].path_from_id() == path
+scene.frame_set(8)
+assert abs(body.pin_groups[0].strength - 3 / 7) < 1e-6
+assert cube.path_resolve(path) == body.pin_groups[0]
+duplicate = cube.copy()
+scene.collection.objects.link(duplicate)
+duplicate.modifiers[body.name].pin_groups[0].strength = 0.9
+assert abs(body.pin_groups[0].strength - 3 / 7) < 1e-6
+bpy.data.objects.remove(duplicate, do_unlink=True)
+
+# Exercise the UI operators and persist the remaining group and its F-curves.
+count = len(body.pin_groups)
+assert bpy.ops.object.tetrahedral_softbody_pin_add() == {'FINISHED'}
+assert len(body.pin_groups) == count + 1
+assert bpy.ops.object.tetrahedral_softbody_pin_remove(index=count) == {'FINISHED'}
+with tempfile.TemporaryDirectory() as temp:
+    filename = os.path.join(temp, "animated_pins.blend")
+    object_name, modifier_name = cube.name, body.name
+    bpy.ops.wm.save_as_mainfile(filepath=filename)
+    bpy.ops.wm.open_mainfile(filepath=filename)
+    cube = bpy.data.objects[object_name]
+    body = cube.modifiers[modifier_name]
+    assert len(body.pin_groups) == count
+    assert body.pin_groups[0].vertex_group == "Temporary"
+    scene = bpy.context.scene
+    scene.frame_set(8)
+    assert abs(body.pin_groups[0].strength - 3 / 7) < 1e-6
+    assert cube.path_resolve(path) == body.pin_groups[0]
+    removed_name = body.pin_groups[0].name
+    body.pin_groups.remove(body.pin_groups[0])
+    replacement = body.pin_groups.new(name=removed_name)
+    replacement.strength = 0.37
+    scene.frame_set(12)
+    assert abs(replacement.strength - 0.37) < 1e-6
+    for pin in list(body.pin_groups):
+        body.pin_groups.remove(pin)
+    bpy.ops.wm.save_as_mainfile(filepath=filename)
+    bpy.ops.wm.open_mainfile(filepath=filename)
+    assert len(bpy.data.objects[object_name].modifiers[modifier_name].pin_groups) == 0
+
+# Intermediate strengths must have a real, ordered effect, and changing a constant
+# strength while paused must replay from the original rest state.
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.render.fps = 60
+samples = []
+for strength in (0.0, 0.2, 0.6, 1.0):
+    bpy.ops.mesh.primitive_cube_add(size=0.01, location=(strength, 0, 0.1))
+    obj = bpy.context.object
+    volume = obj.modifiers.new("Conform", 'TETRAHEDRALIZE')
+    volume.target_size = 0.005
+    bpy.ops.object.modifier_apply(modifier=volume.name)
+    group = obj.vertex_groups.new(name="All")
+    group.add(list(range(len(obj.data.vertices))), 1.0, 'REPLACE')
+    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_floor = False
+    body.use_collision = False
+    body.pin_groups[0].vertex_group = group.name
+    body.pin_groups[0].strength = strength
+    samples.append((obj, body))
+full_pin_rest = points(samples[-1][0])
+for frame in range(1, 10):
+    scene.frame_set(frame)
+    heights = [points(obj)[:, 2].mean() for obj, _ in samples]
+assert all(b - a > 1e-6 for a, b in zip(heights, heights[1:])), heights
+np.testing.assert_array_equal(points(samples[-1][0]), full_pin_rest)
+samples[1][1].pin_groups[0].strength = 0.0
+np.testing.assert_allclose(points(samples[1][0])[:, 2], points(samples[0][0])[:, 2], atol=1e-8)
+scene.frame_set(4)
+np.testing.assert_allclose(points(samples[1][0])[:, 2], points(samples[0][0])[:, 2], atol=1e-8)
+
+trajectories = []
+for fps in (30, 60, 120):
+    scene.render.fps = fps
+    for frame in range(1, fps // 10 + 2):
+        scene.frame_set(frame)
+    trajectories.append(points(samples[2][0]))
+for trajectory in trajectories[1:]:
+    np.testing.assert_allclose(trajectory, trajectories[0], atol=1e-8)
+
+print("Multiple animated pin groups: collection, fades, release, overlap, replay and persistence passed")

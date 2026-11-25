@@ -392,6 +392,26 @@ class PHYSICS_PT_tetrahedral_soft_body_physical_properties(TetrahedralSoftBodyPa
         layout.prop(modifier, "damping")
 
 
+class PHYSICS_PT_tetrahedral_soft_body_skin(TetrahedralSoftBodyPanel, Panel):
+    bl_label = "Use Skin"
+    bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw_header(self, context):
+        modifier = tetrahedral_soft_body_modifier(context.object)
+        self.layout.active = not modifier.point_cache.is_baked
+        self.layout.prop(modifier, "use_skin", text="")
+
+    def draw(self, context):
+        modifier = tetrahedral_soft_body_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.active = modifier.use_skin and not modifier.point_cache.is_baked
+        layout.prop(modifier, "skin_stretch_compliance")
+        layout.prop(modifier, "skin_bending_compliance")
+
+
 class PHYSICS_PT_tetrahedral_soft_body_property_weights(TetrahedralSoftBodyPanel, Panel):
     bl_label = "Property Weights"
     bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
@@ -440,7 +460,16 @@ class PHYSICS_PT_tetrahedral_soft_body_shape(TetrahedralSoftBodyPanel, Panel):
         layout.use_property_split = True
         layout.use_property_decorate = False
         layout.active = not modifier.point_cache.is_baked
-        layout.prop_search(modifier, "pin_vertex_group", context.object, "vertex_groups")
+        for index, pin in enumerate(modifier.pin_groups):
+            box = layout.box()
+            row = box.row()
+            row.label(text=pin.name, icon='GROUP_VERTEX')
+            row.operator("object.tetrahedral_softbody_pin_remove", text="", icon='X').index = index
+            box.prop_search(pin, "vertex_group", context.object, "vertex_groups")
+            row = box.row()
+            row.use_property_decorate = True
+            row.prop(pin, "strength", slider=True)
+        layout.operator("object.tetrahedral_softbody_pin_add", icon='ADD')
 
 
 class PHYSICS_PT_tetrahedral_soft_body_collisions(TetrahedralSoftBodyPanel, Panel):
@@ -520,6 +549,7 @@ classes = (
     PHYSICS_PT_add,
     PHYSICS_PT_tetrahedral_soft_body,
     PHYSICS_PT_tetrahedral_soft_body_physical_properties,
+    PHYSICS_PT_tetrahedral_soft_body_skin,
     PHYSICS_PT_tetrahedral_soft_body_property_weights,
     PHYSICS_PT_tetrahedral_soft_body_cache,
     PHYSICS_PT_tetrahedral_soft_body_shape,

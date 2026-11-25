@@ -1935,6 +1935,15 @@ enum TriangulateModifierQuadMethod : int {
   MOD_TRIANGULATE_QUAD_LONGEDGE = 4,
 };
 
+/** Independently animated attachment to the evaluated upstream mesh. */
+struct TetrahedralSoftbodyPinGroup {
+  TetrahedralSoftbodyPinGroup *next = nullptr, *prev = nullptr;
+  char name[64] = "Pin";
+  char vertex_group[/*MAX_VGROUP_NAME*/ 64] = "";
+  float strength = 1.0f;
+  char _pad[4] = {};
+};
+
 /** Tetrahedral soft body modifier. */
 struct TetrahedralSoftbodyModifierData {
   ModifierData modifier;
@@ -1944,13 +1953,14 @@ struct TetrahedralSoftbodyModifierData {
   int substeps = 8;
   int iterations = 8;
   float floor_height = 0.0f;
+  /** Legacy single group, migrated to pin_groups when reading older files. */
   char pin_vertex_group[/*MAX_VGROUP_NAME*/ 64] = "";
   float density = 1000.0f;
   float floor_friction = 0.3f;
   char use_floor = 1;
   char use_collision = 1;
   char use_self_collision = 0;
-  char _pad[1] = {};
+  char use_skin = 0;
   int collision_quality = 2;
   float distance_min = 0.015f;
   float impulse_clamp = 0.0f;
@@ -1972,6 +1982,10 @@ struct TetrahedralSoftbodyModifierData {
   float shear_compliance_max = 0.0002f;
   float volume_compliance_max = 0.00002f;
   float damping_max = 1.5f;
+  /** Inverse membrane modulus (m/N) and inverse bending rigidity (1/(N m)). */
+  float skin_stretch_compliance = 0.02f;
+  float skin_bending_compliance = 100000.0f;
+  struct ListBaseT<TetrahedralSoftbodyPinGroup> pin_groups = {nullptr, nullptr};
 };
 
 struct DeformPointsBinding {

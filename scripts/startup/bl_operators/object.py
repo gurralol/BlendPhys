@@ -973,6 +973,46 @@ class DupliOffsetFromObject(Operator):
         return {'FINISHED'}
 
 
+class OBJECT_OT_tetrahedral_softbody_pin_add(Operator):
+    """Add an independently animated soft body pin group"""
+    bl_idname = "object.tetrahedral_softbody_pin_add"
+    bl_label = "Add Pin Group"
+    bl_options = {'UNDO', 'REGISTER'}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.object
+        return obj is not None and obj.is_editable and any(
+            mod.type == 'TETRAHEDRAL_SOFT_BODY' and not mod.point_cache.is_baked
+            for mod in obj.modifiers
+        )
+
+    def execute(self, context):
+        modifier = next(mod for mod in context.object.modifiers if mod.type == 'TETRAHEDRAL_SOFT_BODY')
+        modifier.pin_groups.new()
+        return {'FINISHED'}
+
+
+class OBJECT_OT_tetrahedral_softbody_pin_remove(Operator):
+    """Remove this soft body pin group and its animation"""
+    bl_idname = "object.tetrahedral_softbody_pin_remove"
+    bl_label = "Remove Pin Group"
+    bl_options = {'UNDO', 'REGISTER'}
+
+    index: IntProperty(options={'HIDDEN'})
+
+    @classmethod
+    def poll(cls, context):
+        return OBJECT_OT_tetrahedral_softbody_pin_add.poll(context)
+
+    def execute(self, context):
+        modifier = next(mod for mod in context.object.modifiers if mod.type == 'TETRAHEDRAL_SOFT_BODY')
+        if not 0 <= self.index < len(modifier.pin_groups):
+            return {'CANCELLED'}
+        modifier.pin_groups.remove(modifier.pin_groups[self.index])
+        return {'FINISHED'}
+
+
 class OBJECT_OT_assign_property_defaults(Operator):
     """Assign the current values of custom properties as their defaults, """ \
         """for use as part of the rest pose state in NLA track mixing"""
@@ -1033,4 +1073,6 @@ classes = (
     TransformsToDeltas,
     TransformsToDeltasAnim,
     OBJECT_OT_assign_property_defaults,
+    OBJECT_OT_tetrahedral_softbody_pin_add,
+    OBJECT_OT_tetrahedral_softbody_pin_remove,
 )
