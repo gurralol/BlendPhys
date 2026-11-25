@@ -25,10 +25,14 @@ BEGIN
       VALUE "FileVersion", BLEN_VER_RC_STR
       VALUE "ProductVersion", BLEN_VER_RC_STR
       VALUE "CompanyName", "Blender Foundation"
-      VALUE "FileDescription", "Blender"
+      VALUE "FileDescription", "BlendPhys"
       VALUE "LegalCopyright", "GPLv3 (Blender Foundation)"
-      VALUE "OriginalFilename", "blender.exe"
-      VALUE "ProductName", "Blender"
+#ifdef BLENDER_LAUNCHER
+      VALUE "OriginalFilename", "blender-launcher.exe"
+#else
+      VALUE "OriginalFilename", "BlendPhys.exe"
+#endif
+      VALUE "ProductName", "BlendPhys"
     END
   END
   BLOCK "VarFileInfo"

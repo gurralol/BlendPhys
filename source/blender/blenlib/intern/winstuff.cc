@@ -187,26 +187,23 @@ bool BLI_windows_register_blend_extension(const bool all_users)
 
   HKEY root = 0;
   char blender_path[MAX_PATH];
-  char *blender_app;
   HKEY hkey = 0;
   LONG lresult;
   DWORD dwd = 0;
   const char *prog_id = BLENDER_WIN_APPID;
   const char *friendly_name = BLENDER_WIN_APPID_FRIENDLY_NAME;
 
-  GetModuleFileName(0, blender_path, sizeof(blender_path));
-
-  /* Prevent overflow when we add -launcher to the executable name. */
-  if (strlen(blender_path) > (sizeof(blender_path) - 10)) {
+  const DWORD length = GetModuleFileNameA(nullptr, blender_path, sizeof(blender_path));
+  if (!length || length == sizeof(blender_path) ||
+      _stricmp(PathFindFileNameA(blender_path), "BlendPhys.exe") != 0)
+  {
     return false;
   }
 
   /* Replace the actual app name with the wrapper. */
-  blender_app = strstr(blender_path, "blender.exe");
-  if (!blender_app) {
+  if (!PathRemoveFileSpecA(blender_path) || !PathAppendA(blender_path, "blender-launcher.exe")) {
     return false;
   }
-  strcpy(blender_app, "blender-launcher.exe");
 
   if (!open_registry_hive(all_users, &root)) {
     return false;

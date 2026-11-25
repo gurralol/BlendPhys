@@ -343,6 +343,7 @@ else()
     target_link_libraries(blender PRIVATE blender_cpu_check)
   endif()
   if(WIN32)
+    set_target_properties(blender PROPERTIES OUTPUT_NAME BlendPhys)
     add_executable(blender-launcher WIN32
       blender_launcher_win32.c
       ${CMAKE_SOURCE_DIR}/release/windows/icons/winblender.rc
@@ -352,7 +353,7 @@ else()
         ${CMAKE_BINARY_DIR}/blender.exe.manifest
       )
     endif()
-    target_compile_definitions(blender-launcher PRIVATE -D_UNICODE -DUNICODE)
+    target_compile_definitions(blender-launcher PRIVATE -D_UNICODE -DUNICODE -DBLENDER_LAUNCHER)
     target_link_libraries(blender-launcher Pathcch.lib)
   endif()
 endif()
@@ -1040,6 +1041,7 @@ elseif(WIN32)
     install(
       FILES ${CMAKE_BINARY_DIR}/blender.exe.manifest
       DESTINATION "."
+      RENAME BlendPhys.exe.manifest
     )
     install(
       FILES ${CMAKE_BINARY_DIR}/blender.exe.manifest
@@ -2097,7 +2099,7 @@ endif()
 # Setup launcher
 
 if(WIN32 AND NOT WITH_PYTHON_MODULE)
-  set(BLENDER_BIN "blender.exe")
+  set(BLENDER_BIN "$<TARGET_FILE_NAME:blender>")
   install(
     TARGETS blender blender-launcher
     COMPONENT Blender

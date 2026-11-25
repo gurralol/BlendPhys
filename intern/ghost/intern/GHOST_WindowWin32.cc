@@ -36,6 +36,7 @@
 #include <propvarutil.h>
 #include <shellapi.h>
 #include <shellscalingapi.h>
+#include <shlwapi.h>
 #include <string.h>
 #include <windowsx.h>
 
@@ -1227,13 +1228,15 @@ void GHOST_WindowWin32::endIME()
 void GHOST_WindowWin32::registerWindowAppUserModelProperties()
 {
   IPropertyStore *pstore;
-  char blender_path[MAX_PATH];
-  wchar_t shell_command[MAX_PATH];
-
-  /* Find the current executable, and see if it's blender.exe if not bail out. */
-  GetModuleFileName(0, blender_path, sizeof(blender_path));
-  char *blender_app = strstr(blender_path, "blender.exe");
-  if (!blender_app) {
+  wchar_t launcher_path[MAX_PATH];
+  const DWORD length = GetModuleFileNameW(nullptr, launcher_path, MAX_PATH);
+  if (!length || length == MAX_PATH ||
+      _wcsicmp(PathFindFileNameW(launcher_path), L"BlendPhys.exe") != 0)
+  {
+    return;
+  }
+  /* Pinned taskbar shortcuts use the launcher to avoid flashing a console. */
+  if (!PathRemoveFileSpecW(launcher_path) || !PathAppendW(launcher_path, L"blender-launcher.exe")) {
     return;
   }
 
@@ -1242,16 +1245,13 @@ void GHOST_WindowWin32::registerWindowAppUserModelProperties()
     return;
   }
 
-  /* Set the launcher as the shell command so the console window will not flash.
-   * when people pin blender to the taskbar. */
-  strcpy(blender_app, "blender-launcher.exe");
-  wsprintfW(shell_command, L"\"%S\"", blender_path);
+  const std::wstring shell_command = std::wstring(L"\"") + launcher_path + L"\"";
   UTF16_ENCODE(BLENDER_WIN_APPID);
   UTF16_ENCODE(BLENDER_WIN_APPID_FRIENDLY_NAME);
   PROPVARIANT propvar;
   hr = InitPropVariantFromString(BLENDER_WIN_APPID_16, &propvar);
   hr = pstore->SetValue(PKEY_AppUserModel_ID, propvar);
-  hr = InitPropVariantFromString(shell_command, &propvar);
+  hr = InitPropVariantFromString(shell_command.c_str(), &propvar);
   hr = pstore->SetValue(PKEY_AppUserModel_RelaunchCommand, propvar);
   hr = InitPropVariantFromString(BLENDER_WIN_APPID_FRIENDLY_NAME_16, &propvar);
   hr = pstore->SetValue(PKEY_AppUserModel_RelaunchDisplayNameResource, propvar);

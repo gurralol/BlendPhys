@@ -44,7 +44,7 @@ def url_from_blender() -> str:
     if os_type == "Darwin":  # macOS appears as Darwin.
         blender_bin = script_directory.joinpath("../../../../../../MacOS/Blender")
     elif os_type == "Windows":
-        blender_bin = script_directory.joinpath("../../../../../Blender.exe")
+        blender_bin = script_directory.joinpath("../../../../../BlendPhys.exe")
     else:  # Linux and other Unix systems.
         blender_bin = script_directory.joinpath("../../../../../blender")
 

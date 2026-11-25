@@ -172,8 +172,10 @@ class TestEnvironment:
         self.blender_executable = executable_path
         self.blender_executable_environment = environment
 
-    def _blender_executable_name(self) -> pathlib.Path:
+    def _blender_executable_name(self, directory: pathlib.Path) -> pathlib.Path:
         if platform.system() == "Windows":
+            if (directory / 'BlendPhys.exe').is_file():
+                return pathlib.Path('BlendPhys.exe')
             return pathlib.Path('blender.exe')
         elif platform.system() == "Darwin":
             return pathlib.Path('Blender.app') / 'Contents' / 'MacOS' / 'Blender'
@@ -196,10 +198,10 @@ class TestEnvironment:
     def _blender_executable_from_path(self, executable: pathlib.Path) -> pathlib.Path:
         if executable.is_dir():
             # Directory
-            executable = executable / self._blender_executable_name()
+            executable = executable / self._blender_executable_name(executable)
         elif not executable.is_file() and executable.name == 'blender':
             # Executable path without proper path on Windows or macOS.
-            executable = executable.parent / self._blender_executable_name()
+            executable = executable.parent / self._blender_executable_name(executable.parent)
 
         if executable.is_file() and self._has_install_files(executable):
             return executable
