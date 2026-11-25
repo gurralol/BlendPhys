@@ -96,6 +96,7 @@
 #include "sculpt_intern.hh"
 #include "sculpt_islands.hh"
 #include "sculpt_pose.hh"
+#include "sculpt_tetrahedral.hh"
 #include "sculpt_undo.hh"
 
 #include "RNA_access.hh"
@@ -5046,6 +5047,7 @@ bool stroke_get_location_bvh(bContext *C,
 }
 
 struct SculptPaintStroke final : public PaintStroke {
+  TetrahedralSculptDeform tet_deform_;
   Main *bmain_;
   Sculpt *sculpt_;
   Base *base_;
@@ -5811,6 +5813,12 @@ bool SculptPaintStroke::test_start(wmOperator *op, const float mval[2])
     cursor_geometry_info_update(*this->depsgraph, *paint, sculpt_, this->vc, base_, mval, false);
 
     stroke_undo_begin(*this->scene, this->brush, *this->paint_mode_settings_, *this->object, op);
+    if (bke::object::pbvh_get(ob)->type() == bke::pbvh::Type::Mesh &&
+        !brush_type_is_paint(brush->sculpt_brush_type) &&
+        !ELEM(brush->sculpt_brush_type, SCULPT_BRUSH_TYPE_MASK, SCULPT_BRUSH_TYPE_DRAW_FACE_SETS))
+    {
+      tet_deform_.begin(*this->depsgraph, ob);
+    }
 
     return true;
   }
@@ -5948,6 +5956,7 @@ void SculptPaintStroke::update_step(wmOperator * /*op*/, PointerRNA *itemptr)
 
   /* Hack to fix noise texture tearing mesh. */
   sculpt_fix_noise_tear(sd, ob);
+  tet_deform_.update(depsgraph, ob);
 
   ss.cache->first_time = false;
   copy_v3_v3(ss.cache->last_location, ss.cache->location);
@@ -5989,6 +5998,9 @@ void SculptPaintStroke::done(bool is_cancel, bool stroke_started)
   if (!ss.cache) {
     brush_exit_tex(sd);
     return;
+  }
+  if (is_cancel) {
+    tet_deform_.restore(*this->depsgraph, ob);
   }
   bke::PaintRuntime *paint_runtime = sd.paint.runtime;
   Brush *brush = BKE_paint_brush(&sd.paint);

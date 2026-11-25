@@ -57,6 +57,9 @@ void push_nodes(const Depsgraph &depsgraph,
                 const IndexMask &node_mask,
                 undo::Type type);
 
+/** Include additional mesh vertices that belong to no PBVH leaf in the position step. */
+void push_loose_vert_positions(const Object &object, Span<int> verts);
+
 /**
  * Pushes an undo step using the operator name. This is necessary for
  * redo panels to work; operators that do not support that may use

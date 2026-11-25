@@ -220,6 +220,7 @@ struct StepData {
     int verts_num;
     /* The number of face corners in the entire mesh. */
     int corners_num;
+    bool has_loose_vert_positions;
   } mesh;
 
   struct {
@@ -1110,7 +1111,8 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
     return;
   }
 
-  const bool tag_update = ID_REAL_USERS(object.data) > 1 ||
+  const bool tag_update = step_data.mesh.has_loose_vert_positions ||
+                          ID_REAL_USERS(object.data) > 1 ||
                           !BKE_sculptsession_use_pbvh_draw(&object, rv3d) || ss.shapekey_active ||
                           ss.deform_modifiers_active;
 
@@ -1472,6 +1474,23 @@ static void store_positions_mesh(const Depsgraph &depsgraph, const Object &objec
     gather_data_mesh(
         orig_positions, unode.vert_indices.as_span(), unode.orig_position.as_mutable_span());
   }
+}
+
+void push_loose_vert_positions(const Object &object, const Span<int> verts)
+{
+  StepData *step = get_step_data();
+  BLI_assert(step->type == Type::Position);
+  step->mesh.has_loose_vert_positions = true;
+  const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+  const KeyBlock *key = object.runtime->sculpt_session->shapekey_active;
+  const Span<float3> positions = key ? Span(static_cast<const float3 *>(key->data), key->totelem) :
+                                       mesh.vert_positions();
+  auto node = std::make_unique<Node>();
+  node->vert_indices = verts;
+  node->unique_verts_num = verts.size();
+  node->position.reinitialize(verts.size());
+  gather_data_mesh(positions, verts, node->position.as_mutable_span());
+  step->nodes.append(std::move(node));
 }
 
 static void store_positions_grids(const SubdivCCG &subdiv_ccg, Node &unode)

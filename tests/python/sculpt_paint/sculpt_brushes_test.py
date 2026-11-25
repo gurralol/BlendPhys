@@ -572,6 +572,85 @@ class MeshBrushTests(unittest.TestCase):
         self._check_stroke(BackendType.MULTIRES, AttributeType.POSITION)
 
 
+class TetrahedralBrushTests(unittest.TestCase):
+    def _check_grab(self, method, brush_name):
+        from bpy_extras.view3d_utils import location_3d_to_region_2d
+        from mathutils import Vector
+
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.mesh.primitive_cube_add()
+        obj = bpy.context.object
+        modifier = obj.modifiers.new("Volume", 'TETRAHEDRALIZE')
+        modifier.method = method
+        modifier.target_size = 0.6
+        bpy.ops.object.modifier_apply(modifier=modifier.name)
+        mesh = obj.data
+        # An unrelated loose point can share the same space as the cage center.
+        mesh.vertices.add(1)
+        loose = len(mesh.vertices) - 1
+        mesh.vertices[loose].co = (0, 0, 0)
+        surface = {v for face in mesh.polygons for v in face.vertices}
+        interior = sorted(set(range(loose)) - surface)
+        self.assertGreater(len(interior), 1)
+        pinned = interior.pop(0)
+        core = min(interior, key=lambda v: mesh.vertices[v].co.length_squared)
+        mask = mesh.attributes.new(".sculpt_mask", 'FLOAT', 'POINT')
+        mask.data[pinned].value = 1.0
+        mesh.use_mirror_x = False
+
+        def positions():
+            return [v.co.copy() for v in bpy.context.object.data.vertices]
+
+        original = positions()
+        override = bpy.context.copy()
+        set_view3d_context_override(override)
+        with bpy.context.temp_override(area=override["area"], region=override["region"]):
+            bpy.ops.view3d.view_axis(type='FRONT')
+            bpy.ops.view3d.view_selected()
+            bpy.ops.ed.undo_push(message="Original cage")
+            bpy.ops.sculpt.sculptmode_toggle()
+            # Background Python operators leave their undo step for the caller to finalize.
+            bpy.ops.ed.undo_push(message="Enter sculpt mode")
+            result = bpy.ops.brush.asset_activate(
+                asset_library_type='ESSENTIALS',
+                relative_asset_identifier=f"brushes/essentials_brushes-mesh_sculpt.blend/Brush/{brush_name}")
+            self.assertEqual(result, {'FINISHED'})
+            sculpt = bpy.context.tool_settings.sculpt
+            sculpt.unified_paint_settings.use_unified_size = False
+            sculpt.brush.use_locked_size = 'SCENE'
+            sculpt.brush.unprojected_size = 2.0
+            start = location_3d_to_region_2d(
+                bpy.context.region, bpy.context.region_data, Vector((0.15, -1, 0.2)))
+            stroke = [dict(name="drag", location=(0, 0, 0), mouse=(0, 0),
+                           size=1, x_tilt=0, y_tilt=0, mouse_event=(start.x + dx, start.y),
+                           pressure=1.0, time=i * 0.02, is_start=(i == 0))
+                      for i, dx in enumerate((0, 3, 8, 16))]
+            backtrack = stroke + list(reversed(stroke[:-1]))
+            bpy.ops.sculpt.brush_stroke(stroke=backtrack, override_location=True)
+            bpy.ops.ed.undo_push(message="Return to stroke start")
+            before_drag = positions()
+            self.assertLess(max((a - b).length for a, b in zip(before_drag, original)), 1e-6)
+            bpy.ops.sculpt.brush_stroke(stroke=stroke, override_location=True)
+            bpy.ops.ed.undo_push(message="Grab cage")
+            moved = positions()
+            self.assertGreater(max((moved[v] - original[v]).length for v in surface), 1e-4)
+            self.assertGreater((moved[core] - original[core]).length, 1e-4)
+            cage = bpy.context.object.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            self.assertEqual(cage.data.vertices[core].co, moved[core])
+            self.assertEqual(moved[pinned], original[pinned])
+            self.assertEqual(moved[loose], original[loose])
+            bpy.ops.ed.undo()
+            self.assertEqual(positions(), before_drag)
+            bpy.ops.ed.redo()
+            self.assertEqual(positions(), moved)
+
+    def test_interior_follows_grab(self):
+        for method in ("RADIAL", "CONFORM"):
+            for brush_name in ("Grab", "Elastic Grab"):
+                with self.subTest(method=method, brush=brush_name):
+                    self._check_grab(method, brush_name)
+
+
 def main():
     global args
     import argparse

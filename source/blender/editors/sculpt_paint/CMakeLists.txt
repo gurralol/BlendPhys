@@ -112,6 +112,7 @@ set(SRC
   mesh/sculpt_pose.cc
   mesh/sculpt_project.cc
   mesh/sculpt_smooth.cc
+  mesh/sculpt_tetrahedral.cc
   mesh/sculpt_transform.cc
   mesh/sculpt_trim.cc
   mesh/sculpt_undo.cc
@@ -144,6 +145,7 @@ set(SRC
   mesh/sculpt_islands.hh
   mesh/sculpt_pose.hh
   mesh/sculpt_smooth.hh
+  mesh/sculpt_tetrahedral.hh
   mesh/sculpt_undo.hh
   mesh/vw_paint_intern.hh
 
@@ -201,6 +203,7 @@ set(LIB
   PRIVATE bf::nodes
   PRIVATE bf::render
   PRIVATE bf::windowmanager
+  PRIVATE bf::dependencies::eigen
   PRIVATE bf::dependencies::zstd
   PRIVATE bf::dependencies::optional::potrace
 )
