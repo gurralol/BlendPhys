@@ -9,24 +9,29 @@
  */
 
 #include "draw_math_geom_lib.glsl"
+#include "eevee_camera_lib.bsl.hh"
 #include "eevee_colorspace_lib.bsl.hh"
 #include "eevee_cryptomatte.bsl.hh"
 #include "eevee_reverse_z_lib.bsl.hh"
 #include "eevee_uniform.bsl.hh"
 #include "eevee_velocity.bsl.hh"
 #include "gpu_shader_fullscreen_lib.glsl"
+#include "gpu_shader_math_constants_lib.glsl"
 #include "gpu_shader_math_safe_lib.glsl"
 #include "gpu_shader_math_vector_lib.glsl"
 #include "gpu_shader_math_vector_safe_lib.glsl"
 
 namespace eevee::film {
 
-/* Return scene linear Z depth from the camera or radial depth for panoramic cameras. */
-float depth_convert_to_scene(const ViewMatrices view, float depth)
+/**
+ * Return scene linear Z depth from the camera or radial depth for panoramic cameras.
+ * \a uv is the screen position of the sample inside the view render target.
+ */
+float depth_convert_to_scene(const ViewMatrices view, bool is_panoramic, float2 uv, float depth)
 {
-  if (false /* Panoramic. */) {
-    /* TODO */
-    return 1.0f;
+  if (is_panoramic) {
+    /* Cube-face views share the camera origin. */
+    return length(view.point_screen_to_view(float3(uv, depth)));
   }
   return -view.depth_screen_to_view(depth);
 }
@@ -146,6 +151,161 @@ struct Film {
   [[resource_table]] srt_t<Uniform> uniforms;
 
   /* -------------------------------------------------------------------- */
+  /** \name Panoramic Projection
+   *
+   * Panoramic cameras are rendered as up to 6 perspective cube-face views, each accumulated into
+   * the film separately. The direction of a film pixel is projected into the current view to find
+   * the nearest render texels. Their filter weights are computed by projecting them back onto the
+   * film. Film pixels outside of the current view keep their history.
+   * \{ */
+
+  bool is_panoramic_camera()
+  {
+    [[resource_table]] const Uniform &uni = this->uniforms;
+    return is_panoramic(uni.uniform_buf.camera.type);
+  }
+
+  /**
+   * Position of the film pixel center inside the current view render target, in render pixels.
+   * Returns false if the current view does not cover this film pixel.
+   */
+  /**
+   * World space direction seen by the film pixel center.
+   * Returns false if the pixel is outside of the projection (e.g. outside of a fisheye circle).
+   */
+  bool panoramic_film_direction(int2 texel_film, float3 &r_V)
+  {
+    [[resource_table]] const Uniform &uni = this->uniforms;
+    const CameraData cam = uni.uniform_buf.camera;
+
+    float2 uv_film = (float2(texel_film) + 0.5f) * uni.uniform_buf.film.extent_inv;
+    float3 vV = eevee::camera::view_from_uv(cam, uv_film);
+    if (all(equal(vV, float3(0.0f))) || any(isnan(vV))) {
+      return false;
+    }
+    r_V = transform_direction(cam.viewinv, vV);
+    return true;
+  }
+
+  bool panoramic_render_coord(int2 texel_film, float2 &r_render_co)
+  {
+    [[resource_table]] const draw::View &views = this->views_;
+    const ViewMatrices view = views.get(0);
+
+    float3 V;
+    if (!panoramic_film_direction(texel_film, V)) {
+      return false;
+    }
+    /* All views share the camera origin. A direction projects like any point along it. */
+    float4 hs_P = view.winmat * float4(transform_direction(view.viewmat, V), 1.0f);
+    if (hs_P.w <= 0.0f) {
+      return false;
+    }
+    float2 render_extent = float2(textureSize(depth_tx, 0).xy);
+    r_render_co = ((hs_P.xy / hs_P.w) * 0.5f + 0.5f) * render_extent;
+    return all(greaterThanEqual(r_render_co, float2(0.0f))) &&
+           all(lessThan(r_render_co, render_extent));
+  }
+
+  FilmSample panoramic_sample_get(int sample_n, int2 texel_film)
+  {
+    [[resource_table]] const Uniform &uni = this->uniforms;
+    [[resource_table]] const draw::View &views = this->views_;
+
+    FilmSample film_sample;
+    film_sample.texel = int2(0);
+    film_sample.weight = 0.0f;
+    film_sample.weight_sum_inv = 0.0f;
+
+    float2 render_co;
+    if (!panoramic_render_coord(texel_film, render_co)) {
+      return film_sample;
+    }
+
+    /* Visit the 3x3 neighborhood of the nearest texel. Sample 0 is the nearest texel. */
+    int2 render_extent = textureSize(depth_tx, 0).xy;
+    int neighbor = (sample_n + 4) % 9;
+    int2 texel = int2(floor(render_co)) + int2(neighbor % 3, neighbor / 3) - 1;
+    if (any(lessThan(texel, int2(0))) || any(greaterThanEqual(texel, render_extent))) {
+      return film_sample;
+    }
+    film_sample.texel = texel;
+
+    const ViewMatrices view = views.get(0);
+
+    /* Cross-fade between overlapping views to hide the differences of screen-space effects. A
+     * view has full weight inside its primary region (where it is the closest face, at unit
+     * tangent) and fades out towards its border. */
+    float face_side = 1.0f / view.winmat[0][0];
+    float2 ndc = render_co / float2(render_extent) * 2.0f - 1.0f;
+    float face_tangent = max(abs(ndc.x), abs(ndc.y)) * face_side;
+    float face_weight = 1.0f - smoothstep(1.0f, face_side, face_tangent);
+
+    if (samples_len == 1) {
+      /* No filtering. */
+      film_sample.weight = max(face_weight, 1e-8f);
+      return film_sample;
+    }
+
+    /* Find where the render sample lands on the film. The view matrices include the jitter. */
+    const CameraData cam = uni.uniform_buf.camera;
+    float2 uv_render = (float2(texel) + 0.5f) / float2(render_extent);
+    float3 V = transform_direction(view.viewinv,
+                                   eevee::camera::view_from_uv(view.wininv, uv_render));
+    float3 vV = transform_direction(cam.viewmat, V);
+    float2 film_co = eevee::camera::uv_from_view(cam, vV) * float2(uni.uniform_buf.film.extent);
+    float2 offset = film_co - (float2(texel_film) + 0.5f);
+
+    if (cam.type == CAMERA_PANO_EQUIRECT || cam.type == CAMERA_PANO_CYLINDRICAL) {
+      /* Samples across the border of a 360 degree panorama wrap around. */
+      float period = abs(M_TAU * cam.equirect_scale_inv.x) * float(uni.uniform_buf.film.extent.x);
+      if (period > 0.0f) {
+        offset.x -= period * round(offset.x / period);
+      }
+    }
+
+    film_sample.weight = film_filter_weight(uni.uniform_buf.film.filter_radius,
+                                            length_squared(offset)) *
+                         face_weight;
+    if (sample_n == 0) {
+      /* Ensure a minimum weight for the nearest sample. Avoids holes where the film is denser
+       * than the render target. */
+      film_sample.weight = max(film_sample.weight, 1e-8f);
+    }
+    return film_sample;
+  }
+
+  /** Film UV seen by a position inside the render target of the current view. */
+  float2 panoramic_film_uv_from_render_uv(float2 uv_render)
+  {
+    [[resource_table]] const Uniform &uni = this->uniforms;
+    [[resource_table]] const draw::View &views = this->views_;
+    const ViewMatrices view = views.get(0);
+    const CameraData cam = uni.uniform_buf.camera;
+    float3 V = transform_direction(view.viewinv,
+                                   eevee::camera::view_from_uv(view.wininv, uv_render));
+    return eevee::camera::uv_from_view(cam, transform_direction(cam.viewmat, V));
+  }
+
+  /**
+   * Convert motion vectors in render UV space of the current view to film pixels, matching Cycles
+   * format. The views keep the same rotation relative to the camera at every time step, so a
+   * position in a view maps to the same film position at every step.
+   */
+  float4 panoramic_film_motion(float4 motion, int2 texel_render)
+  {
+    [[resource_table]] const Uniform &uni = this->uniforms;
+    float2 uv = (float2(texel_render) + 0.5f) / float2(textureSize(depth_tx, 0).xy);
+    float2 curr_uv = panoramic_film_uv_from_render_uv(uv);
+    float2 prev_uv = panoramic_film_uv_from_render_uv(uv + motion.xy);
+    float2 next_uv = panoramic_film_uv_from_render_uv(uv - motion.zw);
+    float2 film_extent = float2(uni.uniform_buf.film.extent);
+    return float4((prev_uv - curr_uv) * film_extent, (curr_uv - next_uv) * film_extent);
+  }
+
+  /** \} */
+
+  /* -------------------------------------------------------------------- */
   /** \name Filter
    * \{ */
 
@@ -153,11 +313,9 @@ struct Film {
   {
     [[resource_table]] const Uniform &uni = this->uniforms;
 
-#ifdef PANORAMIC
-    /* TODO(fclem): Panoramic projection will be more complex. The samples will have to be retrieve
-     * at runtime, maybe by scanning a whole region. Offset and weight will have to be computed by
-     * reprojecting the incoming pixel data into film pixel space. */
-#else
+    if (is_panoramic_camera()) {
+      return panoramic_sample_get(sample_n, texel_film);
+    }
 
     FilmSample film_sample = uni.uniform_buf.film.samples[sample_n];
 
@@ -183,8 +341,6 @@ struct Film {
 
     film_sample.texel += (texel_film / scaling_factor) + uni.uniform_buf.film.overscan;
 
-#endif /* PANORAMIC */
-
     /* Use extend on borders. */
     film_sample.texel = clamp(
         film_sample.texel, int2(0, 0), uni.uniform_buf.film.render_extent - 1);
@@ -196,8 +352,8 @@ struct Film {
   float weight_accumulation(int2 texel_film)
   {
     [[resource_table]] const Uniform &uni = this->uniforms;
-    /* TODO(fclem): Reference implementation, also needed for panoramic cameras. */
-    if (scaling_factor > 1) {
+    /* TODO(fclem): Reference implementation. */
+    if (scaling_factor > 1 || is_panoramic_camera()) {
       float weight = 0.0f;
       for (int i = 0; i < samples_len; i++) {
         weight += sample_get(i, texel_film).weight;
@@ -767,7 +923,7 @@ struct Film {
     imageStoreFast(color_accum_img, int3(texel_film, pass_id), data_sample);
   }
 
-  void store_depth(int2 texel_film, float value, float &out_depth)
+  void store_depth(int2 texel_film, int2 texel_sample, float value, float &out_depth)
   {
     [[resource_table]] const Uniform &uni = this->uniforms;
     [[resource_table]] const draw::View &views = this->views_;
@@ -776,7 +932,8 @@ struct Film {
       return;
     }
 
-    float depth_value = depth_convert_to_scene(views.get(0), value);
+    float2 uv = (float2(texel_sample) + 0.5f) / float2(textureSize(depth_tx, 0).xy);
+    float depth_value = depth_convert_to_scene(views.get(0), is_panoramic_camera(), uv, value);
     out_depth = depth_value;
 
     if (value == 1.0f) {
@@ -799,12 +956,97 @@ struct Film {
 
   /** \} */
 
+  /** Forward the history of a film pixel that the current panoramic view does not cover. */
+  void panoramic_history_passthrough(int2 texel_film, float4 &out_color, float &out_depth)
+  {
+    [[resource_table]] const Uniform &uni = this->uniforms;
+    [[resource_table]] Cryptomatte &crypto = this->cryptomatte;
+
+    /* Without history, store empty data with zero weight. The next views will overwrite it. */
+    const bool use_history = uni.uniform_buf.film.use_history;
+    /* Pixels outside of the projection are never covered by any view. */
+    float3 V;
+    const bool outside_projection = !use_history && !panoramic_film_direction(texel_film, V);
+
+    store_weight(texel_film, weight_load(texel_film));
+    store_distance(texel_film, distance_load(texel_film));
+
+    float4 combined = float4(0.0f);
+    if (use_history) {
+      combined = texelFetch(in_combined_tx, texel_film, 0);
+    }
+    else if (outside_projection) {
+      /* Opaque black, like Cycles. */
+      combined = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    }
+    if (combined_id != -1) {
+      imageStoreFast(out_combined_img, texel_film, combined);
+    }
+
+    if (!use_history && flag_test(enabled_categories, PASS_CATEGORY_CRYPTOMATTE) &&
+        uni.uniform_buf.film.cryptomatte_samples_len != 0)
+    {
+      FilmSample dst;
+      dst.texel = texel_film;
+      dst.weight = 0.0f;
+      dst.weight_sum_inv = 0.0f;
+      crypto.clear_samples(dst);
+    }
+
+    if (outside_projection) {
+      /* Clear the data of the other passes, which are only overwritten when a view covers the
+       * pixel. */
+      int3 color_size = imageSize(color_accum_img);
+      if (all(lessThan(texel_film, color_size.xy))) {
+        for (int i = 0; i < color_size.z; i++) {
+          imageStoreFast(color_accum_img, int3(texel_film, i), float4(0.0f));
+        }
+      }
+      int3 value_size = imageSize(value_accum_img);
+      if (all(lessThan(texel_film, value_size.xy))) {
+        for (int i = 0; i < value_size.z; i++) {
+          /* Mist is fully "far" like for the world background, as in Cycles. */
+          float value = (i == uni.uniform_buf.film.mist_id) ? 1.0f : 0.0f;
+          imageStoreFast(value_accum_img, int3(texel_film, i), float4(value));
+        }
+      }
+      /* Match clear value in render_layer_allocate_pass. */
+      imageStoreFast(depth_img, texel_film, float4(1e10f));
+    }
+
+    out_depth = imageLoadFast(depth_img, texel_film).r;
+
+    if (display_id == -1) {
+      out_color = combined;
+    }
+    else if (uni.uniform_buf.film.display_storage_type == PASS_STORAGE_VALUE) {
+      out_color = float4(imageLoadFast(value_accum_img, int3(texel_film, display_id)).rrr, 1.0f);
+    }
+    else if (uni.uniform_buf.film.display_storage_type == PASS_STORAGE_COLOR) {
+      out_color = imageLoadFast(color_accum_img, int3(texel_film, display_id));
+    }
+    else /* PASS_STORAGE_CRYPTOMATTE */ {
+      /* Fully qualified to not be confused with the `cryptomatte` member. */
+      out_color = eevee::cryptomatte::false_color(
+          imageLoadFast(crypto.cryptomatte_img, int3(texel_film, display_id)).r);
+    }
+  }
+
   /** NOTE: out_depth is scene linear depth from the camera origin. */
   void process_render_sample(int2 texel_film, float4 &out_color, float &out_depth)
   {
     [[resource_table]] const Uniform &uni = this->uniforms;
     out_color = float4(0.0f);
     out_depth = 0.0f;
+
+    if (is_panoramic_camera()) {
+      float2 render_co;
+      if (!panoramic_render_coord(texel_film, render_co)) {
+        /* Another cube-face view covers this film pixel. */
+        panoramic_history_passthrough(texel_film, out_color, out_depth);
+        return;
+      }
+    }
 
     float weight_accum = weight_accumulation(texel_film);
     float film_weight = weight_load(texel_film);
@@ -845,11 +1087,16 @@ struct Film {
 
         float depth = reverse_z::read(texelFetch(depth_tx, film_sample.texel, 0).x);
         float4 vector = cam_vel.resolve(views_, vector_tx, film_sample.texel, depth);
-        /* Transform to pixel space, matching Cycles format. */
-        vector *= float4(float2(uni.uniform_buf.film.render_extent),
-                         float2(uni.uniform_buf.film.render_extent));
+        if (is_panoramic_camera()) {
+          vector = panoramic_film_motion(vector, film_sample.texel);
+        }
+        else {
+          /* Transform to pixel space, matching Cycles format. */
+          vector *= float4(float2(uni.uniform_buf.film.render_extent),
+                           float2(uni.uniform_buf.film.render_extent));
+        }
 
-        store_depth(texel_film, depth, out_depth);
+        store_depth(texel_film, film_sample.texel, depth, out_depth);
         if (normal_id != -1) {
           float4 normal = texelFetch(
               rp_color_tx, int3(film_sample.texel, uni.uniform_buf.render_pass.normal_id), 0);
@@ -1084,9 +1331,14 @@ void accumulate_or_display_frag([[resource_table]] const FilmDisplay &srt,
     film.process_render_sample(texel_film, frag_out.color, out_depth);
   }
 
-  out_depth = views.get(0).depth_view_to_screen(-out_depth);
-
-  out_depth = display_depth_amend(out_depth);
+  if (film.is_panoramic_camera()) {
+    /* The panorama does not match the viewport projection. Draw overlays on top, like Cycles. */
+    out_depth = 1.0f;
+  }
+  else {
+    out_depth = views.get(0).depth_view_to_screen(-out_depth);
+    out_depth = display_depth_amend(out_depth);
+  }
 }
 
 /**
@@ -1123,10 +1375,16 @@ void display_frag([[resource_table]] Film &film,
         imageLoadFast(cryptomatte.cryptomatte_img, int3(texel, film.display_id)).r);
   }
 
-  out_depth = imageLoadFast(film.depth_img, texel).r;
-  out_depth = views.get(0).depth_view_to_screen(-out_depth);
-  out_depth += 2.4e-7f * 4.0f + gpu_fwidth(out_depth);
-  out_depth = saturate(out_depth);
+  if (film.is_panoramic_camera()) {
+    /* The panorama does not match the viewport projection. Draw overlays on top, like Cycles. */
+    out_depth = 1.0f;
+  }
+  else {
+    out_depth = imageLoadFast(film.depth_img, texel).r;
+    out_depth = views.get(0).depth_view_to_screen(-out_depth);
+    out_depth += 2.4e-7f * 4.0f + gpu_fwidth(out_depth);
+    out_depth = saturate(out_depth);
+  }
 }
 
 /* Accumulate sample result. */

@@ -7,8 +7,13 @@
  */
 
 #include "BKE_screen.hh"
+#include "BLI_array.hh"
+#include "BLI_math_base_safe.h"
 #include "BLI_math_matrix.hh"
 #include "BLI_rect.h"
+#include "BLI_vector.hh"
+
+#include "CLG_log.h"
 
 #include "DRW_render.hh"
 
@@ -23,6 +28,101 @@
 #include "eevee_instance.hh"
 
 namespace blender::eevee {
+
+/* -------------------------------------------------------------------- */
+/** \name Panoramic Projections
+ *
+ * CPU version of the panoramic projections in `eevee_camera_lib.bsl.hh`, used to find which
+ * cube-face views a panoramic camera needs. Keep in sync with the shader versions.
+ * \{ */
+
+static float3 view_from_cycles(const float3 &D)
+{
+  return float3(-D.y, D.z, -D.x);
+}
+
+/* Cycles' `fisheye_to_direction`. Returns a direction in Cycles' space. */
+static float3 fisheye_direction(float theta, const float2 &uv, float r)
+{
+  float phi = safe_acosf((r != 0.0f) ? uv.x / r : 0.0f);
+  if (uv.y < 0.0f) {
+    phi = -phi;
+  }
+  return float3(cosf(theta), -cosf(phi) * sinf(theta), sinf(phi) * sinf(theta));
+}
+
+/**
+ * Direction in camera view space seen by a film UV. Returns `float3(0)` outside of the
+ * projection. Same as `eevee::camera::view_from_uv` for panoramic types.
+ */
+static float3 panoramic_view_from_film_uv(const CameraData &cam, const float2 &uv)
+{
+  const float2 camera_uv = uv * cam.uv_scale + cam.uv_bias;
+  switch (cam.type) {
+    case CAMERA_PANO_EQUIRECT: {
+      const float2 phi_theta = uv * cam.equirect_scale + cam.equirect_bias;
+      const float sin_theta = sinf(phi_theta.y);
+      return float3(-sin_theta * sinf(phi_theta.x),
+                    cosf(phi_theta.y),
+                    -sin_theta * cosf(phi_theta.x));
+    }
+    case CAMERA_PANO_CYLINDRICAL: {
+      const float2 theta_z = uv * cam.equirect_scale + cam.equirect_bias;
+      return view_from_cycles(float3(cosf(theta_z.x), sinf(theta_z.x), theta_z.y));
+    }
+    case CAMERA_PANO_EQUIDISTANT: {
+      const float2 p = (camera_uv - 0.5f) * 2.0f;
+      const float r = math::length(p);
+      if (r > 1.0f) {
+        return float3(0.0f);
+      }
+      return view_from_cycles(fisheye_direction(r * cam.fisheye_fov * 0.5f, p, r));
+    }
+    case CAMERA_PANO_EQUISOLID: {
+      const float2 p = (camera_uv - 0.5f) * cam.fisheye_sensor;
+      const float r_max = 2.0f * cam.fisheye_lens * sinf(cam.fisheye_fov * 0.25f);
+      const float r = math::length(p);
+      if (r > r_max) {
+        return float3(0.0f);
+      }
+      const float theta = 2.0f * asinf(r / (2.0f * cam.fisheye_lens));
+      return view_from_cycles(fisheye_direction(theta, p, r));
+    }
+    case CAMERA_PANO_FISHEYE_POLYNOMIAL: {
+      const float2 p = (camera_uv - 0.5f) * cam.fisheye_sensor;
+      const float r = math::length(p);
+      const float r2 = r * r;
+      const float theta = -(cam.fisheye_polynomial_k0 +
+                            math::dot(cam.fisheye_polynomial, float4(r, r2, r2 * r, r2 * r2)));
+      if (fabsf(theta) > 0.5f * cam.fisheye_fov) {
+        return float3(0.0f);
+      }
+      return view_from_cycles(fisheye_direction(theta, p, r));
+    }
+    case CAMERA_PANO_MIRROR: {
+      float3 D;
+      D.x = 2.0f * camera_uv.x - 1.0f;
+      D.z = 2.0f * camera_uv.y - 1.0f;
+      if (D.x * D.x + D.z * D.z > 1.0f) {
+        return float3(0.0f);
+      }
+      D.y = -sqrtf(max_ff(1.0f - D.x * D.x - D.z * D.z, 0.0f));
+      const float3 I = float3(0.0f, -1.0f, 0.0f);
+      const float3 R = 2.0f * math::dot(D, I) * D - I;
+      return float3(R.x, R.z, R.y);
+    }
+    case CAMERA_PANO_CUBEMAP_FACE: {
+      const float u = tanf((0.5f - camera_uv.x) * float(M_PI_2));
+      const float v = tanf((camera_uv.y - 0.5f) * float(M_PI_2));
+      return view_from_cycles(math::normalize(float3(1.0f, u, v)));
+    }
+    default:
+      BLI_assert_unreachable();
+      return float3(0.0f, 0.0f, -1.0f);
+  }
+}
+
+/** \} */
 
 /* -------------------------------------------------------------------- */
 /** \name Camera
@@ -44,25 +144,35 @@ void Camera::init()
       case CAM_ORTHO:
         data.type = CAMERA_ORTHO;
         break;
-#if 0 /* TODO(fclem): Make fisheye properties inside blender. */
       case CAM_PANO: {
         switch (cam->panorama_type) {
-          default:
-          case CAM_PANO_EQUIRECTANGULAR:
+          case CAM_PANORAMA_EQUIRECTANGULAR:
             data.type = CAMERA_PANO_EQUIRECT;
             break;
-          case CAM_PANO_FISHEYE_EQUIDISTANT:
+          case CAM_PANORAMA_FISHEYE_EQUIDISTANT:
             data.type = CAMERA_PANO_EQUIDISTANT;
             break;
-          case CAM_PANO_FISHEYE_EQUISOLID:
+          case CAM_PANORAMA_FISHEYE_EQUISOLID:
             data.type = CAMERA_PANO_EQUISOLID;
             break;
-          case CAM_PANO_MIRRORBALL:
+          case CAM_PANORAMA_MIRRORBALL:
             data.type = CAMERA_PANO_MIRROR;
             break;
+          case CAM_PANORAMA_FISHEYE_LENS_POLYNOMIAL:
+            data.type = CAMERA_PANO_FISHEYE_POLYNOMIAL;
+            break;
+          case CAM_PANORAMA_EQUIANGULAR_CUBEMAP_FACE:
+            data.type = CAMERA_PANO_CUBEMAP_FACE;
+            break;
+          case CAM_PANORAMA_CENTRAL_CYLINDRICAL:
+            data.type = CAMERA_PANO_CYLINDRICAL;
+            break;
+          default:
+            data.type = CAMERA_PERSP;
+            break;
         }
+        break;
       }
-#endif
     }
   }
   else if (inst_.drw_view) {
@@ -74,7 +184,10 @@ void Camera::init()
   }
 
   float overscan = 0.0f;
-  if ((inst_.scene->eevee.flag & SCE_EEVEE_OVERSCAN) && (inst_.drw_view || inst_.render)) {
+  /* Panoramic projections are rendered as cube faces and have no use for over-scan. */
+  if ((inst_.scene->eevee.flag & SCE_EEVEE_OVERSCAN) && (inst_.drw_view || inst_.render) &&
+      !is_panoramic())
+  {
     overscan = inst_.scene->eevee.overscan / 100.0f;
   }
   overscan_changed_ = assign_if_different(overscan_, overscan);
@@ -175,23 +288,64 @@ void Camera::sync()
     const blender::Camera *cam = reinterpret_cast<const blender::Camera *>(camera_eval->data);
     data.clip_near = cam->clip_start;
     data.clip_far = cam->clip_end;
-#if 0 /* TODO(fclem): Make fisheye properties inside blender. */
-    data.fisheye_fov = cam->fisheye_fov;
-    data.fisheye_lens = cam->fisheye_lens;
-    data.equirect_bias.x = -cam->longitude_min + M_PI_2;
-    data.equirect_bias.y = -cam->latitude_min + M_PI_2;
-    data.equirect_scale.x = cam->longitude_min - cam->longitude_max;
-    data.equirect_scale.y = cam->latitude_min - cam->latitude_max;
-    /* Combine with uv_scale/bias to avoid doing extra computation. */
-    data.equirect_bias += data.uv_bias * data.equirect_scale;
-    data.equirect_scale *= data.uv_scale;
-
-    data.equirect_scale_inv = 1.0f / data.equirect_scale;
-#else
     data.fisheye_fov = data.fisheye_lens = -1.0f;
+    data.fisheye_polynomial = float4(0.0f);
+    data.fisheye_polynomial_k0 = 0.0f;
+    data.fisheye_sensor = float2(1.0f);
     data.equirect_bias = float2(0.0f);
     data.equirect_scale = float2(0.0f);
-#endif
+    data.equirect_scale_inv = float2(0.0f);
+
+    if (this->is_panoramic()) {
+      /* Camera shift offsets panoramic projections like in Cycles. */
+      data.uv_bias += float2(cam->shiftx, cam->shifty);
+    }
+
+    /* Parameters follow Cycles' conventions (see `intern/cycles/kernel/camera/projection.h`). */
+    switch (data.type) {
+      case CAMERA_PANO_EQUIRECT:
+        /* Cycles' `equirectangular_range`. */
+        data.equirect_scale = float2(cam->longitude_min - cam->longitude_max,
+                                     cam->latitude_min - cam->latitude_max);
+        data.equirect_bias = float2(-cam->longitude_min, float(M_PI_2) - cam->latitude_min);
+        break;
+      case CAMERA_PANO_CYLINDRICAL: {
+        /* Cycles' `central_cylindrical_range`, as a linear mapping to (longitude, height). */
+        const float radius = max_ff(cam->central_cylindrical_radius, 1e-6f);
+        const float4 range = float4(-cam->central_cylindrical_range_u_min,
+                                    -cam->central_cylindrical_range_u_max,
+                                    cam->central_cylindrical_range_v_min / radius,
+                                    cam->central_cylindrical_range_v_max / radius);
+        data.equirect_scale = float2(range.y - range.x, range.w - range.z);
+        data.equirect_bias = float2(range.x, range.z);
+        break;
+      }
+      case CAMERA_PANO_EQUIDISTANT:
+      case CAMERA_PANO_EQUISOLID:
+      case CAMERA_PANO_FISHEYE_POLYNOMIAL:
+        data.fisheye_fov = cam->fisheye_fov;
+        data.fisheye_lens = cam->fisheye_lens;
+        data.fisheye_polynomial_k0 = cam->fisheye_polynomial_k0;
+        data.fisheye_polynomial = float4(cam->fisheye_polynomial_k1,
+                                         cam->fisheye_polynomial_k2,
+                                         cam->fisheye_polynomial_k3,
+                                         cam->fisheye_polynomial_k4);
+        data.fisheye_sensor = panoramic_sensor_size_get(*cam);
+        break;
+      default:
+        break;
+    }
+
+    if (ELEM(data.type, CAMERA_PANO_EQUIRECT, CAMERA_PANO_CYLINDRICAL)) {
+      /* Combine with the film to camera UV mapping to avoid doing extra computation in shaders. */
+      data.equirect_bias += data.uv_bias * data.equirect_scale;
+      data.equirect_scale *= data.uv_scale;
+      for (int i : IndexRange(2)) {
+        data.equirect_scale_inv[i] = (data.equirect_scale[i] != 0.0f) ?
+                                         1.0f / data.equirect_scale[i] :
+                                         0.0f;
+      }
+    }
     is_camera_object_ = true;
   }
   else if (inst_.drw_view) {
@@ -206,10 +360,214 @@ void Camera::sync()
   data_.initialized = true;
 
   update_bounds();
+
+  if (this->is_panoramic()) {
+    panoramic_faces_update(film_extent);
+  }
+}
+
+void Camera::panoramic_faces_update(const int2 film_extent)
+{
+  const CameraData &cam = data_;
+
+  /* The needed faces only depend on the projection, not on the camera transform. Avoid
+   * recomputing them when navigating in camera view. */
+  const std::array<float, 20> key = {float(cam.type),
+                                     cam.uv_scale.x,
+                                     cam.uv_scale.y,
+                                     cam.uv_bias.x,
+                                     cam.uv_bias.y,
+                                     cam.equirect_scale.x,
+                                     cam.equirect_scale.y,
+                                     cam.equirect_bias.x,
+                                     cam.equirect_bias.y,
+                                     cam.fisheye_fov,
+                                     cam.fisheye_lens,
+                                     cam.fisheye_polynomial_k0,
+                                     cam.fisheye_polynomial.x,
+                                     cam.fisheye_polynomial.y,
+                                     cam.fisheye_polynomial.z,
+                                     cam.fisheye_polynomial.w,
+                                     cam.fisheye_sensor.x,
+                                     cam.fisheye_sensor.y,
+                                     float(film_extent.x),
+                                     float(film_extent.y)};
+  if (key == panoramic_faces_key_) {
+    return;
+  }
+  panoramic_faces_key_ = key;
+
+  /* A face is needed if the direction of at least one film pixel center is inside its primary
+   * region, the part of the sphere where it is the closest face. Primary regions are smaller than
+   * the face frustums (see #panoramic_face_side), so every film pixel is covered by an enabled
+   * view. A coarse grid of pixel centers finds most faces, then only the cells near a primary
+   * region border or near the projection border are tested pixel by pixel. */
+  std::array<float3x3, 6> face_rotation;
+  for (int face : IndexRange(6)) {
+    face_rotation[face] = float3x3(cubeface_mat(face));
+  }
+  auto in_face = [&](int face, const float3 &dir) {
+    const float3 v = face_rotation[face] * dir;
+    return -v.z >= math::max(fabsf(v.x), fabsf(v.y));
+  };
+  /* Conservative test of a direction being within an angle (given by its sine) of the primary
+   * region. Each of the 4 half-spaces that bound the region is expanded by that angle. */
+  auto near_face = [&](int face, const float3 &dir, float sin_margin) {
+    const float3 v = face_rotation[face] * dir * float(M_SQRT1_2);
+    return (v.z + v.x <= sin_margin) && (v.z - v.x <= sin_margin) &&
+           (v.z + v.y <= sin_margin) && (v.z - v.y <= sin_margin);
+  };
+  auto direction_at = [&](int x, int y) {
+    const float2 uv = (float2(x, y) + 0.5f) / float2(film_extent);
+    const float3 dir = panoramic_view_from_film_uv(cam, uv);
+    const float len = math::length(dir);
+    if (!(len > 0.0f) || !std::isfinite(len)) {
+      return float3(0.0f);
+    }
+    return dir / len;
+  };
+  auto is_valid = [](const float3 &dir) { return dir != float3(0.0f); };
+
+  std::array<bool, 6> visible = {};
+  int visible_count = 0;
+  auto mark_visible = [&](int face) {
+    if (!visible[face]) {
+      visible[face] = true;
+      visible_count++;
+    }
+  };
+  auto scan_pixels = [&](int x_min, int x_max, int y_min, int y_max) {
+    for (int y = y_min; y <= y_max; y++) {
+      for (int x = x_min; x <= x_max; x++) {
+        const float3 dir = direction_at(x, y);
+        if (!is_valid(dir)) {
+          continue;
+        }
+        for (int face : IndexRange(6)) {
+          if (!visible[face] && in_face(face, dir)) {
+            mark_visible(face);
+          }
+        }
+        if (visible_count == 6) {
+          return;
+        }
+      }
+    }
+  };
+
+  /* Grid of pixel centers, always including the last row and column. */
+  const int step = max_ii(1, (math::reduce_max(film_extent) + 127) / 128);
+  auto grid_coords = [&](int size) {
+    Vector<int> coords;
+    for (int i = 0; i < size - 1; i += step) {
+      coords.append(i);
+    }
+    coords.append(max_ii(size - 1, 0));
+    if (coords.size() == 1) {
+      coords.append(coords[0]);
+    }
+    return coords;
+  };
+  const Vector<int> xs = grid_coords(film_extent.x);
+  const Vector<int> ys = grid_coords(film_extent.y);
+  Array<float3> samples(xs.size() * ys.size());
+  for (int j : ys.index_range()) {
+    for (int i : xs.index_range()) {
+      samples[j * xs.size() + i] = direction_at(xs[i], ys[j]);
+    }
+  }
+
+  /* Cells to scan pixel by pixel for each face. The last entry is for the cells crossing the
+   * projection border, which are scanned for all faces. */
+  std::array<Vector<int2>, 7> cells_to_scan;
+  for (int j : IndexRange(ys.size() - 1)) {
+    for (int i : IndexRange(xs.size() - 1)) {
+      const float3 corners[4] = {samples[j * xs.size() + i],
+                                 samples[j * xs.size() + i + 1],
+                                 samples[(j + 1) * xs.size() + i],
+                                 samples[(j + 1) * xs.size() + i + 1]};
+      if (!is_valid(corners[0]) || !is_valid(corners[1]) || !is_valid(corners[2]) ||
+          !is_valid(corners[3]))
+      {
+        cells_to_scan[6].append(int2(i, j));
+        continue;
+      }
+      for (int face : IndexRange(6)) {
+        for (const float3 &corner : corners) {
+          if (in_face(face, corner)) {
+            mark_visible(face);
+          }
+        }
+      }
+      /* Pixel centers inside the cell are within half its diagonal of a corner. Add some margin
+       * for the curvature of the projection. */
+      auto angle = [](const float3 &a, const float3 &b) {
+        return acosf(clamp_f(math::dot(a, b), -1.0f, 1.0f));
+      };
+      const float diagonal = math::max(angle(corners[0], corners[3]),
+                                       angle(corners[1], corners[2]));
+      const float sin_margin = sinf(min_ff(0.5f * diagonal * 1.25f + 1e-4f, float(M_PI_2)));
+      for (int face : IndexRange(6)) {
+        if (visible[face]) {
+          continue;
+        }
+        for (const float3 &corner : corners) {
+          if (near_face(face, corner, sin_margin)) {
+            cells_to_scan[face].append(int2(i, j));
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  auto scan_cell = [&](const int2 &cell) {
+    scan_pixels(xs[cell.x], xs[cell.x + 1], ys[cell.y], ys[cell.y + 1]);
+  };
+  for (const int2 &cell : cells_to_scan[6]) {
+    if (visible_count == 6) {
+      break;
+    }
+    scan_cell(cell);
+  }
+  for (int face : IndexRange(6)) {
+    for (const int2 &cell : cells_to_scan[face]) {
+      if (visible[face]) {
+        break;
+      }
+      scan_cell(cell);
+    }
+  }
+
+  if (visible_count == 0) {
+    /* Nothing is inside the projection. Still render a view so the film gets written. */
+    mark_visible(5);
+  }
+  panoramic_faces_ = visible;
+
+  CLOG_DEBUG(&Instance::log,
+             "Panoramic camera: rendering %d cube faces (posX %d, negX %d, posY %d, negY %d, "
+             "posZ %d, negZ %d)",
+             visible_count,
+             int(visible[0]),
+             int(visible[1]),
+             int(visible[2]),
+             int(visible[3]),
+             int(visible[4]),
+             int(visible[5]));
 }
 
 void Camera::update_bounds()
 {
+  if (this->is_panoramic()) {
+    /* Panoramic cameras can see in every direction. */
+    bound_sphere.center = data_.viewinv.location();
+    bound_sphere.radius = data_.clip_far;
+    /* Diagonal of a cube-face view (including its over-scan) at unit distance. */
+    data_.screen_diagonal_length = 2.0f * panoramic_face_side * float(M_SQRT2);
+    return;
+  }
+
   float left, right, bottom, top, near, far;
   projmat_dimensions(data_.winmat.ptr(), &left, &right, &bottom, &top, &near, &far);
 
@@ -255,6 +613,111 @@ void Camera::update_bounds()
   float2 p0 = float2(bbox.vec[0]) / (this->is_perspective() ? bbox.vec[0][2] : 1.0f);
   float2 p1 = float2(bbox.vec[7]) / (this->is_perspective() ? bbox.vec[7][2] : 1.0f);
   data_.screen_diagonal_length = math::distance(p0, p1);
+}
+
+float Camera::panoramic_face_size_get(int2 display_extent) const
+{
+  BLI_assert(this->is_panoramic());
+  const Object *camera_eval = inst_.camera_eval_object;
+  const blender::Camera *cam = reinterpret_cast<const blender::Camera *>(camera_eval->data);
+
+  /* Size of the camera frame in film pixels. */
+  float2 frame_extent = float2(display_extent);
+  if (inst_.drw_view) {
+    frame_extent /= float4(inst_.rv3d->viewcamtexcofac).xy();
+  }
+
+  /* Angle covered by a film pixel (per axis) where the projection is the densest. */
+  float2 pixel_angle;
+  switch (data_.type) {
+    case CAMERA_PANO_EQUIRECT: {
+      const float2 range = float2(cam->longitude_max - cam->longitude_min,
+                                  cam->latitude_max - cam->latitude_min);
+      pixel_angle = math::abs(range) / frame_extent;
+      break;
+    }
+    case CAMERA_PANO_CYLINDRICAL: {
+      /* The height `z` maps to an angle `atan(z)`, which is the densest at `z = 0`. */
+      const float radius = max_ff(cam->central_cylindrical_radius, 1e-6f);
+      const float2 range = float2(
+          cam->central_cylindrical_range_u_max - cam->central_cylindrical_range_u_min,
+          (cam->central_cylindrical_range_v_max - cam->central_cylindrical_range_v_min) / radius);
+      pixel_angle = math::abs(range) / frame_extent;
+      break;
+    }
+    case CAMERA_PANO_EQUIDISTANT:
+      /* The whole frame (as an ellipse) covers the field of view. */
+      pixel_angle = float2(cam->fisheye_fov) / frame_extent;
+      break;
+    case CAMERA_PANO_EQUISOLID: {
+      /* `r = 2 * lens * sin(theta / 2)`: the densest at the center, where `dr / dtheta = lens`. */
+      const float2 sensor_pixel_size = panoramic_sensor_size_get(*cam) / frame_extent;
+      pixel_angle = sensor_pixel_size / max_ff(cam->fisheye_lens, 1e-6f);
+      break;
+    }
+    case CAMERA_PANO_FISHEYE_POLYNOMIAL: {
+      /* `theta = -(k0 + k1 * r + k2 * r^2 + k3 * r^3 + k4 * r^4)`. Search the radius with the
+       * smallest angle per millimeter on the sensor. */
+      const float2 sensor = panoramic_sensor_size_get(*cam);
+      const float max_radius = math::length(sensor * 0.5f);
+      float min_derivative = FLT_MAX;
+      for (int i : IndexRange(17)) {
+        const float r = max_radius * float(i) / 16.0f;
+        const float derivative = cam->fisheye_polynomial_k1 +
+                                 2.0f * cam->fisheye_polynomial_k2 * r +
+                                 3.0f * cam->fisheye_polynomial_k3 * r * r +
+                                 4.0f * cam->fisheye_polynomial_k4 * r * r * r;
+        min_derivative = min_ff(min_derivative, fabsf(derivative));
+      }
+      pixel_angle = (sensor / frame_extent) * min_derivative;
+      break;
+    }
+    case CAMERA_PANO_MIRROR:
+      /* Reflection doubles the angle of the ball normal. The densest at the center, where a
+       * frame half-extent spans 2 radians. */
+      pixel_angle = float2(4.0f) / frame_extent;
+      break;
+    case CAMERA_PANO_CUBEMAP_FACE:
+      /* The frame spans 90 degrees with a constant angular density. */
+      pixel_angle = float2(float(M_PI_2)) / frame_extent;
+      break;
+    default:
+      BLI_assert_unreachable();
+      pixel_angle = float2(float(M_PI_2)) / frame_extent;
+      break;
+  }
+  /* A face covers `[-panoramic_face_side..panoramic_face_side]` on the unit plane. At its center,
+   * one radian spans `size / (2 * panoramic_face_side)` pixels. */
+  return 2.0f * panoramic_face_side / max_ff(math::reduce_min(pixel_angle), 1e-6f);
+}
+
+float2 Camera::panoramic_sensor_size_get(const blender::Camera &cam) const
+{
+  /* Same as Cycles' sensor fit for panoramic cameras (see `blender_camera_sync`). */
+  const RenderData &r = inst_.scene->r;
+  const float fit_xratio = float(r.xsch) * r.xasp;
+  const float fit_yratio = float(r.ysch) * r.yasp;
+  bool horizontal_fit;
+  float sensor_size;
+  switch (cam.sensor_fit) {
+    case CAMERA_SENSOR_FIT_HOR:
+      horizontal_fit = true;
+      sensor_size = cam.sensor_x;
+      break;
+    case CAMERA_SENSOR_FIT_VERT:
+      horizontal_fit = false;
+      sensor_size = cam.sensor_y;
+      break;
+    case CAMERA_SENSOR_FIT_AUTO:
+    default:
+      horizontal_fit = fit_xratio > fit_yratio;
+      sensor_size = cam.sensor_x;
+      break;
+  }
+  if (horizontal_fit) {
+    return float2(sensor_size, sensor_size * fit_yratio / fit_xratio);
+  }
+  return float2(sensor_size * fit_xratio / fit_yratio, sensor_size);
 }
 
 float4x4 Camera::projection_crop_matrix(int2 film_offset, int2 film_extent, int2 display_extent)

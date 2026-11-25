@@ -371,6 +371,16 @@ void Film::init(const int2 &extent, const rcti *output_rect)
     data_.overscan = overscan_pixels_get(inst_.camera.overscan(), data_.render_extent);
     data_.render_extent += data_.overscan * 2;
 
+    if (inst_.camera.is_panoramic()) {
+      /* Panoramic cameras render up to 6 square cube-face views. The render extent is the size of
+       * one face, which every per-view module uses for its buffers. */
+      const float face_size = inst_.camera.panoramic_face_size_get(extent) /
+                              float(data_.scaling_factor);
+      const int max_size = min_ii(GPU_max_texture_size(), 2 * math::reduce_max(extent));
+      data_.render_extent = int2(clamp_i(int(ceilf(face_size)), 16, max_ii(16, max_size)));
+      data_.overscan = 0;
+    }
+
     is_valid_render_extent_ = data_.render_extent.x <= GPU_max_texture_size() &&
                               data_.render_extent.y <= GPU_max_texture_size();
     if (!is_valid_render_extent_) {
@@ -661,7 +671,9 @@ void Film::init_pass(PassSimple &pass, gpu::Shader *sh)
 
 void Film::end_sync()
 {
-  use_reprojection_ = inst_.sampling.interactive_mode();
+  /* Panoramic cameras accumulate each cube-face view separately. Reprojection would blend the
+   * history of the whole film for every view. Always reset accumulation instead. */
+  use_reprojection_ = inst_.sampling.interactive_mode() && !inst_.camera.is_panoramic();
 
   /* Just bypass the reprojection and reset the accumulation. */
   if (inst_.is_viewport() && !use_reprojection_ && inst_.sampling.is_reset()) {
@@ -704,7 +716,7 @@ float2 Film::pixel_jitter_get() const
     jitter -= 0.5f;
   }
 
-  if (data_.scaling_factor > 1) {
+  if (data_.scaling_factor > 1 && !inst_.camera.is_panoramic()) {
     /* In this case, the jitter sequence is the same for the number of film pixel a render pixel
      * covers. This allows to add a manual offset to the different film pixels to ensure they get
      * appropriate coverage instead of waiting that random sampling covers all the area. This
@@ -758,7 +770,13 @@ void Film::update_sample_table()
   }
 
   data_.samples_len = 0;
-  if (data_.scaling_factor > 1) {
+  if (inst_.camera.is_panoramic()) {
+    /* Samples are found on the GPU by projecting each film pixel into the cube-face view. They are
+     * the 3x3 nearest texels with the closest first. Weights are computed on the GPU. */
+    data_.samples_len = (use_box_filter || data_.filter_radius < 0.01f) ? 1 : 9;
+    data_.samples_weight_total = -1.0f;
+  }
+  else if (data_.scaling_factor > 1) {
     /* For this case there might be no valid samples for some pixels.
      * Still visit all four neighbors to have the best weight available.
      * Note that weight is computed on the GPU as it is different for each sample. */

@@ -20,7 +20,10 @@ enum [[host_shared]] eCameraType : uint32_t {
   CAMERA_PANO_EQUIRECT = 2u,
   CAMERA_PANO_EQUISOLID = 3u,
   CAMERA_PANO_EQUIDISTANT = 4u,
-  CAMERA_PANO_MIRROR = 5u
+  CAMERA_PANO_MIRROR = 5u,
+  CAMERA_PANO_FISHEYE_POLYNOMIAL = 6u,
+  CAMERA_PANO_CUBEMAP_FACE = 7u,
+  CAMERA_PANO_CYLINDRICAL = 8u
 };
 
 static inline bool is_panoramic(eCameraType type)
@@ -39,12 +42,24 @@ struct [[host_shared]] CameraData {
   /** Camera UV scale and bias. */
   float2 uv_scale;
   float2 uv_bias;
-  /** Panorama parameters. */
+  /**
+   * Panorama parameters. For panoramic cameras, `uv_bias` also contains the camera shift.
+   * `equirect_*` map film UV to (longitude, latitude) for equirectangular cameras and to
+   * (longitude, height) for central cylindrical cameras.
+   */
   float2 equirect_scale;
   float2 equirect_scale_inv;
   float2 equirect_bias;
   float fisheye_fov;
+  /** Focal length in millimeters. */
   float fisheye_lens;
+  /** Lens polynomial coefficients k1 to k4. */
+  float4 fisheye_polynomial;
+  /** Sensor size in millimeters after sensor fit. For fisheye equisolid and lens polynomial. */
+  float2 fisheye_sensor;
+  /** Lens polynomial coefficient k0. */
+  float fisheye_polynomial_k0;
+  float _pad3;
   /** Clipping distances. */
   float clip_near;
   float clip_far;

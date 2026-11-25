@@ -40,8 +40,10 @@ class ShadingView {
   Instance &inst_;
   /** Static string pointer. Used as debug name and as UUID for texture pool. */
   const char *name_;
+  /** Cube face index of this view, see #cubeface_mat. */
+  const int face_;
   /** Matrix to apply to the viewmat. */
-  const float4x4 &face_matrix_;
+  const float4x4 face_matrix_;
 
   /** Ray-tracing persistent buffers. Only opaque and refraction can have surface tracing. */
   RayTraceBuffer rt_buffer_opaque_;
@@ -68,8 +70,10 @@ class ShadingView {
   bool is_enabled_ = false;
 
  public:
-  ShadingView(Instance &inst, const char *name, const float4x4 &face_matrix)
-      : inst_(inst), name_(name), face_matrix_(face_matrix), render_view_(name) {};
+  ShadingView(Instance &inst, const char *name, int face)
+      : inst_(inst), name_(name), face_(face), face_matrix_(cubeface_mat(face)), render_view_(name)
+  {
+  }
 
   ~ShadingView() {};
 
@@ -112,12 +116,12 @@ class MainView {
 
  public:
   MainView(Instance &inst)
-      : shading_views_0(inst, "posX_view", cubeface_mat(0)),
-        shading_views_1(inst, "negX_view", cubeface_mat(1)),
-        shading_views_2(inst, "posY_view", cubeface_mat(2)),
-        shading_views_3(inst, "negY_view", cubeface_mat(3)),
-        shading_views_4(inst, "posZ_view", cubeface_mat(4)),
-        shading_views_5(inst, "negZ_view", cubeface_mat(5))
+      : shading_views_0(inst, "posX_view", 0),
+        shading_views_1(inst, "negX_view", 1),
+        shading_views_2(inst, "posY_view", 2),
+        shading_views_3(inst, "negY_view", 3),
+        shading_views_4(inst, "posZ_view", 4),
+        shading_views_5(inst, "negZ_view", 5)
   {
   }
 

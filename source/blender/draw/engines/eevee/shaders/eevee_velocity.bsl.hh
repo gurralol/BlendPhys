@@ -65,16 +65,44 @@ struct CameraVelocity {
   [[uniform(VELOCITY_CAMERA_CURR_BUF)]] const CameraData &camera_curr;
   [[uniform(VELOCITY_CAMERA_NEXT_BUF)]] const CameraData &camera_next;
   /**
+   * Rotation from the camera view space to the cube-face view being rendered.
+   * Only valid for panoramic cameras. All the views share the camera origin.
+   */
+  float3x3 panoramic_face_from_camera(const ViewMatrices view) const
+  {
+    return to_float3x3(view.viewmat) * to_float3x3(camera_curr.viewinv);
+  }
+
+  /**
    * Given a triple of position, compute the previous and next motion vectors.
    * Returns uv space motion vectors in pairs (motion_prev.xy, motion_next.xy).
+   * \a view is the view being rendered.
    */
-  float4 surface_velocity(float3 P_prv, float3 P, float3 P_nxt) const
+  float4 surface_velocity(const ViewMatrices view, float3 P_prv, float3 P, float3 P_nxt) const
   {
-    /* NOTE: We use CameraData matrices instead of drw_view().persmat to avoid adding the TAA
-     * jitter to the velocity. */
-    float2 prev_uv = project_point(camera_prev.persmat, P_prv).xy;
-    float2 curr_uv = project_point(camera_curr.persmat, P).xy;
-    float2 next_uv = project_point(camera_next.persmat, P_nxt).xy;
+    float2 prev_uv, curr_uv, next_uv;
+    if (is_panoramic(camera_curr.type)) {
+      /* Panoramic cameras render several cube-face views. Project each camera step with the
+       * current view, rotated the same way relative to the camera. The TAA jitter of the view
+       * projection cancels out in the differences. */
+      float3x3 face_from_camera = panoramic_face_from_camera(view);
+      prev_uv = project_point(view.winmat,
+                              face_from_camera * transform_point(camera_prev.viewmat, P_prv))
+                    .xy;
+      curr_uv = project_point(view.winmat,
+                              face_from_camera * transform_point(camera_curr.viewmat, P))
+                    .xy;
+      next_uv = project_point(view.winmat,
+                              face_from_camera * transform_point(camera_next.viewmat, P_nxt))
+                    .xy;
+    }
+    else {
+      /* NOTE: We use CameraData matrices instead of drw_view().persmat to avoid adding the TAA
+       * jitter to the velocity. */
+      prev_uv = project_point(camera_prev.persmat, P_prv).xy;
+      curr_uv = project_point(camera_curr.persmat, P).xy;
+      next_uv = project_point(camera_next.persmat, P_nxt).xy;
+    }
     /* Fix issue with perspective division. */
     if (any(isnan(prev_uv))) {
       prev_uv = curr_uv;
@@ -96,17 +124,31 @@ struct CameraVelocity {
    * background pixels.
    * Returns uv space motion vectors in pairs (motion_prev.xy, motion_next.xy).
    */
-  float4 background_velocity(float3 vV) const
+  float4 background_velocity(const ViewMatrices view, float3 vV) const
   {
-    float3 V = transform_direction(camera_curr.viewinv, vV);
-    /* NOTE: We use CameraData matrices instead of drw_view().winmat to avoid adding the TAA jitter
-     * to the velocity. */
-    float2 prev_uv =
-        project_point(camera_prev.winmat, transform_direction(camera_prev.viewmat, V)).xy;
-    float2 curr_uv =
-        project_point(camera_curr.winmat, transform_direction(camera_curr.viewmat, V)).xy;
-    float2 next_uv =
-        project_point(camera_next.winmat, transform_direction(camera_next.viewmat, V)).xy;
+    float2 prev_uv, curr_uv, next_uv;
+    if (is_panoramic(camera_curr.type)) {
+      /* See `surface_velocity`. Here, `vV` is in the space of the view being rendered. */
+      float3 V = transform_direction(view.viewinv, vV);
+      float3x3 face_from_camera = panoramic_face_from_camera(view);
+      prev_uv = project_point(view.winmat,
+                              face_from_camera * transform_direction(camera_prev.viewmat, V))
+                    .xy;
+      curr_uv = project_point(view.winmat,
+                              face_from_camera * transform_direction(camera_curr.viewmat, V))
+                    .xy;
+      next_uv = project_point(view.winmat,
+                              face_from_camera * transform_direction(camera_next.viewmat, V))
+                    .xy;
+    }
+    else {
+      float3 V = transform_direction(camera_curr.viewinv, vV);
+      /* NOTE: We use CameraData matrices instead of drw_view().winmat to avoid adding the TAA
+       * jitter to the velocity. */
+      prev_uv = project_point(camera_prev.winmat, transform_direction(camera_prev.viewmat, V)).xy;
+      curr_uv = project_point(camera_curr.winmat, transform_direction(camera_curr.viewmat, V)).xy;
+      next_uv = project_point(camera_next.winmat, transform_direction(camera_next.viewmat, V)).xy;
+    }
     /* NOTE: We output both vectors in the same direction so we can reuse the same vector
      * with RGRG swizzle in viewport. */
     float4 motion = float4(prev_uv - curr_uv, curr_uv - next_uv);
@@ -127,11 +169,11 @@ struct CameraVelocity {
       if (is_background) {
         /* NOTE: Use view vector to avoid imprecision if camera is far from origin. */
         float3 vV = -view.view_incident_vector(view.point_screen_to_view(float3(uv, 1.0f)));
-        return background_velocity(vV);
+        return background_velocity(view, vV);
       }
       /* Static geometry. No translation in world space. */
       float3 P = view.point_screen_to_world(float3(uv, depth));
-      return surface_velocity(P, P, P);
+      return surface_velocity(view, P, P, P);
     }
     return velocity::unpack(vector);
   }

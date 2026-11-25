@@ -11,6 +11,7 @@
 #include "draw_model.bsl.hh"
 #include "draw_view.bsl.hh"
 #include "eevee_bxdf_lut_lib.bsl.hh"
+#include "eevee_camera_lib.bsl.hh"
 #include "eevee_hiz.bsl.hh"
 #include "eevee_nodetree_closures_lib.glsl"
 #include "eevee_pipeline.bsl.hh"
@@ -661,10 +662,20 @@ void fragment_displacement()
 
 float3 coordinate_camera(float3 P)
 {
+  [[resource_table]] const eevee::Uniform &uni = resource_table_get(eevee::Uniform);
   float3 vP;
   if (false /* Probe. */) {
     /* Unsupported. It would make the probe camera-dependent. */
     vP = P;
+  }
+  else if (is_panoramic(uni.uniform_buf.camera.type)) {
+    /* Panoramic cameras render several views. Use the camera space, like Cycles. */
+    const float4x4 viewmat = uni.uniform_buf.camera.viewmat;
+#ifdef MAT_GEOM_WORLD
+    vP = to_float3x3(viewmat) * P;
+#else
+    vP = (viewmat * float4(P, 1.0f)).xyz;
+#endif
   }
   else {
     const ViewMatrices view = view_matrices_get();
@@ -685,6 +696,18 @@ float3 coordinate_screen(float3 P)
   if (false /* Probe. */) {
     /* Unsupported. It would make the probe camera-dependent. */
     window.xy = float2(0.5f);
+  }
+  else if (is_panoramic(uni.uniform_buf.camera.type)) {
+    /* Panoramic cameras render several views. Use the position inside the panoramic projection,
+     * like Cycles. */
+    const CameraData cam = uni.uniform_buf.camera;
+#ifdef MAT_GEOM_WORLD
+    const ViewMatrices view = view_matrices_get();
+    float3 vV = to_float3x3(cam.viewmat) * view.normal_view_to_world(interp.P);
+#else
+    float3 vV = (cam.viewmat * float4(P, 1.0f)).xyz;
+#endif
+    window.xy = eevee::camera::uv_from_view(cam, vV) * cam.uv_scale + cam.uv_bias;
   }
   else {
     const ViewMatrices view = view_matrices_get();

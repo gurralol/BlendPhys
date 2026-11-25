@@ -113,12 +113,15 @@ float dof_coc_from_depth([[resource_table]] const draw::View &views,
   const ViewMatrices view = views.get(0);
 
   if (is_panoramic(dof_data.camera_type)) {
-    /* Use radial depth. */
+    /* Use radial depth, for a spherical focus surface like Cycles. */
     depth = -length(view.point_screen_to_view(float3(uv, depth)));
+    /* The CoC is the blur at the center of the cube-face view. Away from it, the same blur angle
+     * covers more pixels: `1 + t^2` radially and `sqrt(1 + t^2)` tangentially, `t` being the
+     * position on the plane at unit distance. Use their geometric mean (a circular bokeh). */
+    float2 t = (uv * 2.0f - 1.0f) / view.winmat[0][0];
+    return coc_radius_from_camera_depth(dof_data, depth) * pow(1.0f + dot(t, t), 0.75f);
   }
-  else {
-    depth = view.depth_screen_to_view(depth);
-  }
+  depth = view.depth_screen_to_view(depth);
   return coc_radius_from_camera_depth(dof_data, depth);
 }
 

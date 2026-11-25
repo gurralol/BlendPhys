@@ -105,7 +105,7 @@ void surf_depth([[resource_table]] PipelineConstants &pipe,
       [[resource_table]] const CameraVelocity &cam_vel = geo_vel.camera;
       const auto &motion = interface_get(eevee_velocity_iface_info, motion);
       frag_out.velocity = cam_vel.surface_velocity(
-          interp.P + motion.prev, interp.P, interp.P + motion.next);
+          views.get(0), interp.P + motion.prev, interp.P, interp.P + motion.next);
       frag_out.velocity = velocity::pack(frag_out.velocity);
     }
   }

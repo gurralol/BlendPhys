@@ -104,18 +104,15 @@ void DepthOfField::sync()
   float fstop = max_ff(camera_data->dof.aperture_fstop, 1e-5f);
 
   float aperture = 1.0f / (2.0f * fstop);
-  if (camera.is_perspective()) {
+  if (camera.is_perspective() || camera.is_panoramic()) {
+    /* Aperture radius in scene units. Cycles also uses the camera focal length for panoramic
+     * cameras. */
     aperture *= camera_data->lens * 1e-3f;
   }
 
   if (camera.is_orthographic()) {
     /* FIXME: Why is this needed? Some kind of implicit unit conversion? */
     aperture *= 0.04f;
-  }
-
-  if (camera.is_panoramic()) {
-    /* FIXME: Eyeballed. */
-    aperture *= 0.185f;
   }
 
   if (camera_data->dof.aperture_ratio < 1.0) {
@@ -520,7 +517,16 @@ void DepthOfField::render(View &view,
     mul_project_m4_v3(cam_data.winmat.ptr(), jitter);
     mul_project_m4_v3(cam_data.winmat.ptr(), center);
     /* Simplify CoC calculation to a simple MADD. */
-    if (inst_.camera.is_orthographic()) {
+    if (inst_.camera.is_panoramic()) {
+      /* Thin lens with its aperture perpendicular to each ray and a spherical focus surface, like
+       * Cycles. The blur angle is `aperture * (1 / focus - 1 / distance)` radians, converted here
+       * to pixels at the center of a cube-face view. `dof_coc_from_depth` scales it for the rest
+       * of the view. */
+      const float pixels_per_radian = 0.5f * float(extent_[0]) / panoramic_face_side;
+      data_.coc_bias = pixels_per_radian * fx_radius_ / max_ff(focus_distance_, 1e-5f);
+      data_.coc_mul = focus_distance_ * data_.coc_bias;
+    }
+    else if (inst_.camera.is_orthographic()) {
       data_.coc_mul = (center[0] - jitter[0]) * 0.5f * extent_[0];
       data_.coc_bias = focus_distance_ * data_.coc_mul;
     }
@@ -536,8 +542,13 @@ void DepthOfField::render(View &view,
        * at -inf. We only do this for perspective camera since orthographic coc limit is inf. */
       max_bg_coc = data_.coc_bias;
     }
+    float coc_abs_max = max_ff(fabsf(min_fg_coc), fabsf(max_bg_coc));
+    if (inst_.camera.is_panoramic()) {
+      /* The blur grows towards the corners of the cube-face view. */
+      coc_abs_max *= powf(1.0f + 2.0f * square_f(panoramic_face_side), 0.75f);
+    }
     /* Clamp with user defined max. */
-    data_.coc_abs_max = min_ff(max_ff(fabsf(min_fg_coc), fabsf(max_bg_coc)), fx_max_coc_);
+    data_.coc_abs_max = min_ff(coc_abs_max, fx_max_coc_);
     /* TODO(fclem): Make this dependent of the quality of the gather pass. */
     data_.scatter_coc_threshold = 4.0f;
 

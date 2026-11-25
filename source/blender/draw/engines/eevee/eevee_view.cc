@@ -35,12 +35,11 @@ void ShadingView::sync()
 {
   int2 render_extent = inst_.film.render_extent_get();
 
-  if (false /* inst_.camera.is_panoramic() */) {
-    int64_t render_pixel_count = render_extent.x * int64_t(render_extent.y);
-    /* Divide pixel count between the 6 views. Rendering to a square target. */
-    extent_[0] = extent_[1] = ceilf(sqrtf(1 + (render_pixel_count / 6)));
-    /* TODO(@fclem): Clip unused views here. */
-    is_enabled_ = true;
+  if (inst_.camera.is_panoramic()) {
+    /* The film render extent is already the size of a single cube-face. */
+    extent_ = render_extent;
+    /* Skip the views that no film pixel looks into. */
+    is_enabled_ = inst_.camera.panoramic_face_visible(face_);
   }
   else {
     extent_ = render_extent;
@@ -56,10 +55,9 @@ void ShadingView::sync()
   const CameraData &cam = inst_.camera.data_get();
 
   float4x4 viewmat, winmat;
-  if (false /* inst_.camera.is_panoramic() */) {
-    /* TODO(@fclem) Over-scans. */
-    /* For now a mandatory 5% over-scan for DoF. */
-    float side = cam.clip_near * 1.05f;
+  if (inst_.camera.is_panoramic()) {
+    /* Over-scan each face so that neighbor faces overlap. */
+    float side = cam.clip_near * panoramic_face_side;
     float near = cam.clip_near;
     float far = cam.clip_far;
     winmat = math::projection::perspective(-side, side, -side, side, near, far);
@@ -216,7 +214,8 @@ void ShadingView::update_view()
   float4x4 viewmat = main_view_.viewmat();
   float4x4 winmat = main_view_.winmat();
 
-  if (film.scaling_factor_get() > 1) {
+  /* Panoramic views have no pixel grid relationship with the film. */
+  if (film.scaling_factor_get() > 1 && !inst_.camera.is_panoramic()) {
     /* This whole section ensures that the render target pixel grid will match the film pixel grid.
      * Otherwise the weight computation inside the film accumulation will be wrong. */
 
