@@ -236,3 +236,39 @@ for parent_scale in ((1, 1, 1), (1.2, 0.8, 1.4)):
             face_opposites[tuple(sorted(cell[:i] + cell[i + 1:]))].append(vertex)
     assert isclose(total / 6.0, 8.0, rel_tol=1e-6)
     check_interior_faces(exact, face_opposites)
+
+# The four equatorial vertices of this octahedron admit a Delaunay sliver.
+# All eight surface triangles are well shaped. Preserve them and repair the volume.
+ring = [(1, 0, 0), (0, 1, 1e-6), (-1, 0, 0), (0, -1, 1e-6)]
+faces = [(i, (i + 1) % 4, 4) for i in range(4)] + [((i + 1) % 4, i, 5) for i in range(4)]
+for scale in (1.0, 0.01):
+    mesh = bpy.data.meshes.new("Sliver octahedron")
+    mesh.from_pydata([tuple(s * scale for s in p) for p in [*ring, (0, 0, 3), (0, 0, -3)]], [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new(mesh.name, mesh)
+    bpy.context.collection.objects.link(obj)
+    mod = obj.modifiers.new("Conform", 'TETRAHEDRALIZE')
+    mod.target_size = 0.0
+    result = evaluated(obj)
+    assert [tuple(v.co) for v in result.vertices[:6]] == [tuple(v.co) for v in mesh.vertices]
+    assert {tuple(sorted(p.vertices)) for p in result.polygons} == {tuple(sorted(f)) for f in faces}
+    volume = 0.0
+    for cell in cells(result):
+        points = [result.vertices[i].co.copy() for i in cell]
+        a, b, c, d = points
+        six_volume = det(sub(b, a), sub(c, a), sub(d, a))
+        width = max((b - a).length for a, b in combinations(points, 2))
+        area = max((b - a).cross(c - a).length for a, b, c in combinations(points, 3))
+        assert six_volume >= 1e-4 * width * area
+        volume += six_volume / 6
+    assert isclose(volume, 4 * scale**3, rel_tol=1e-6)
+
+# A single nearly planar tetrahedron has no neighboring volume to borrow from.
+mesh = bpy.data.meshes.new("Thin solid")
+mesh.from_pydata(ring, [], [(0, 2, 1), (0, 1, 3), (0, 3, 2), (1, 2, 3)])
+mesh.update()
+obj = bpy.data.objects.new(mesh.name, mesh)
+bpy.context.collection.objects.link(obj)
+mod = obj.modifiers.new("Conform", 'TETRAHEDRALIZE')
+mod.target_size = 0.0
+assert ".blendphys_tet_ab" not in evaluated(obj).attributes

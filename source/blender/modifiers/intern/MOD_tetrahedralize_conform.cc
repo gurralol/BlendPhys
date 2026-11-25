@@ -32,6 +32,12 @@ namespace blender::tetrahedralize {
 static std::mutex mesher_mutex;
 static constexpr char constraint_failure[] =
     "Could not recover the surface constraints. Check for intersecting or degenerate faces";
+static constexpr char sliver_failure[] =
+    "Could not remove nearly flat tetrahedra while preserving the surface. "
+    "Check for very thin features or remesh the surface";
+
+/* Minimum altitude / longest edge, measured after rounding to mesh coordinates. */
+static constexpr double min_relative_height = 1e-4;
 
 static void set_facets(tetgenio &input, const Span<int3> triangles, const Span<int> markers)
 {
@@ -145,15 +151,47 @@ static const char *compact_points(tetgenio &out, Array<float3> &local, const int
   return nullptr;
 }
 
+static bool find_sliver_neighbor(const Span<double3> points,
+                                 const Span<int> cell,
+                                 const Span<int> neighbors,
+                                 const double six_volume,
+                                 int &r_neighbor)
+{
+  double longest_sq = 0.0;
+  for (int j = 1; j < 4; j++) {
+    for (int k = 0; k < j; k++) {
+      longest_sq = std::max(longest_sq, math::distance_squared(points[cell[j]], points[cell[k]]));
+    }
+  }
+  /* Twice any face area is at most longest_sq. Most cells pass this cheap bound. */
+  if (six_volume > min_relative_height * longest_sq * std::sqrt(longest_sq)) {
+    return false;
+  }
+  double largest_area_sq = 0.0, largest_shared_sq = 0.0;
+  r_neighbor = -1;
+  for (int j = 0; j < 4; j++) {
+    const double3 &v = points[cell[(j + 1) % 4]];
+    const double area_sq = math::length_squared(
+        math::cross(points[cell[(j + 2) % 4]] - v, points[cell[(j + 3) % 4]] - v));
+    largest_area_sq = std::max(largest_area_sq, area_sq);
+    if (neighbors[j] >= 0 && area_sq > largest_shared_sq) {
+      largest_shared_sq = area_sq;
+      r_neighbor = neighbors[j];
+    }
+  }
+  return six_volume <= min_relative_height * std::sqrt(longest_sq * largest_area_sq);
+}
+
 /* Certify the local empty-sphere condition across every unconstrained interior face, on
  * the coordinates that Blender will actually store, measured in the world-space metric.
  * A zero result is a legal cospherical tie. Exact predicates distinguish it from a violation. */
-static Vector<int> cells_to_recover(const tetgenio &out,
-                                    MutableSpan<double3> points,
-                                    const Span<float3> local,
-                                    const double max_volume)
+static const char *find_cells_to_recover(const tetgenio &out,
+                                         MutableSpan<double3> points,
+                                         const Span<float3> local,
+                                         const double max_volume,
+                                         Vector<int> &bad_cells,
+                                         Vector<float3> &sliver_samples)
 {
-  Vector<int> bad_cells;
   /* The stored world coordinates and TetGen's construction coordinates can use different
    * scales. Use adaptive predicates here without TetGen's construction-space filter bound. */
   exactinit(0, 0, 1, 0.0, 0.0, 0.0);
@@ -179,6 +217,23 @@ static Vector<int> cells_to_recover(const tetgenio &out,
     const double3 p = points[cell[0]];
     const double six_volume = std::abs(
         math::dot(points[cell[1]] - p, math::cross(points[cell[2]] - p, points[cell[3]] - p)));
+    int neighbor;
+    if (find_sliver_neighbor(
+            points, cell, Span<int>(out.neighborlist + 4 * i, 4), six_volume, neighbor))
+    {
+      if (neighbor < 0) {
+        /* All four faces are constrained. There is no neighboring volume to retriangulate. */
+        return sliver_failure;
+      }
+      /* A sample inside the sliver would produce even thinner cells. Insert just across
+       * its broadest shared face, inside the adjacent cell. */
+      double3 sample(0.0);
+      for (const int vert : indices.slice(4 * neighbor, 4)) {
+        sample += double3(local[vert]) * (cell.contains(vert) ? 2.0 : 1.0);
+      }
+      sliver_samples.append(float3(sample / 7.0));
+      continue;
+    }
     if (max_volume > 0.0 && six_volume > 6.0 * max_volume * (1.0 + 1e-5)) {
       bad_cells.append(i);
       continue;
@@ -201,7 +256,7 @@ static Vector<int> cells_to_recover(const tetgenio &out,
       }
     }
   }
-  return bad_cells;
+  return nullptr;
 }
 
 static void copy_surface_attributes(const Mesh &src,
@@ -579,14 +634,23 @@ Mesh *conform_mesh(const Mesh &surface,
       for (const int i : local.index_range()) {
         world[i] = linear * (double3(local[i]) - origin);
       }
-      const Vector<int> bad_cells = cells_to_recover(*result, world, local, max_volume);
-      if (bad_cells.is_empty()) {
+      Vector<float3> sliver_samples;
+      Vector<int> bad_cells;
+      error = find_cells_to_recover(*result, world, local, max_volume, bad_cells, sliver_samples);
+      if (error) {
+        return false;
+      }
+      if (bad_cells.is_empty() && sliver_samples.is_empty()) {
         return true;
       }
-      if (attempt >= 6 || result->numberoftetrahedra + 3 * bad_cells.size() > max_cells) {
+      if (attempt >= 6 ||
+          result->numberoftetrahedra + 3 * (bad_cells.size() + sliver_samples.size()) > max_cells)
+      {
         error =
-            "Could not satisfy the size and constrained Delaunay checks at Blender coordinate "
-            "precision";
+            sliver_samples.is_empty() ?
+                "Could not satisfy the size and constrained Delaunay checks at Blender coordinate "
+                "precision" :
+                sliver_failure;
         return false;
       }
       recovered_input_positions = Vector<float3>(local.as_span());
@@ -594,6 +658,9 @@ Mesh *conform_mesh(const Mesh &surface,
         for (int i = positions.size(); i < local.size(); i++) {
           recovered_input_positions[i] = recovery_position(local[i]);
         }
+      }
+      for (const float3 &sample : sliver_samples) {
+        recovered_input_positions.append(recovery_position(sample));
       }
       /* If the rounded vertices alone don't resolve a near-degenerate configuration, insert
        * representable interior samples in the affected cells before recovering their facets. */
@@ -632,7 +699,8 @@ Mesh *conform_mesh(const Mesh &surface,
       /* Quality refinement can fail on a thin feature even when a valid CDT of the original
        * facets exists. Start from that CDT and refine oversized cells with the same size and
        * empty-sphere checks. Keep the original failure for memory and budget limits. */
-      if (relative_volume == 0.0 || error != constraint_failure || !recover_volume(0.0)) {
+      if (relative_volume == 0.0 || (error != constraint_failure && error != sliver_failure) ||
+          !recover_volume(0.0)) {
         return nullptr;
       }
     }
