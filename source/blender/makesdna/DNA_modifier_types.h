@@ -1986,6 +1986,12 @@ struct TetrahedralSoftbodyModifierData {
   float skin_stretch_compliance = 0.02f;
   float skin_bending_compliance = 100000.0f;
   struct ListBaseT<TetrahedralSoftbodyPinGroup> pin_groups = {nullptr, nullptr};
+  /** Faces that belong to no tetrahedron are cloth: mass per area (kg/m^2), inverse membrane
+   * modulus (m/N) and inverse bending rigidity (1/(N m)). Zero in older files. */
+  float cloth_density = 0.2f;
+  float cloth_stretch_compliance = 0.001f;
+  float cloth_bending_compliance = 100000.0f;
+  char _pad_cloth[4] = {};
 };
 
 struct DeformPointsBinding {

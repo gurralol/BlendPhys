@@ -392,6 +392,13 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
     data->self_friction = defaults.self_friction;
     data->use_collision = false;
   }
+  /* Cloth density is positive in every file with cloth settings. */
+  if (data->cloth_density == 0.0f) {
+    const TetrahedralSoftbodyModifierData defaults{};
+    data->cloth_density = defaults.cloth_density;
+    data->cloth_stretch_compliance = defaults.cloth_stretch_compliance;
+    data->cloth_bending_compliance = defaults.cloth_bending_compliance;
+  }
   /* Density at full weight is positive in every file with property weights. */
   if (data->density_max == 0.0f) {
     data->density_max = data->density;
@@ -502,8 +509,7 @@ static void deform_verts(ModifierData *md,
       data->floor_friction,
       data->use_floor != 0,
       std::clamp(data->iterations, 1, 32),
-      /* Fixed cloth settings until the modifier has its own: 200 g/m^2, about 1000 N/m. */
-      {0.2, 0.001, 100000.0},
+      {data->cloth_density, data->cloth_stretch_compliance, data->cloth_bending_compliance},
   };
 
   const auto cells = read_cells(*mesh);

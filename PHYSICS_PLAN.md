@@ -147,10 +147,14 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
   separate at 0.1 m/s instead of all at once: without that limit, a sheet placed 3 mm above a
   pad was launched half a meter into the air. Colliders still push out at once; the same limit
   may be worth adding there later.
-- [ ] **3.3** Cloth settings (mass per area, stretch and bending stiffness, thickness) in the
+- [x] **3.3** Cloth settings (mass per area, stretch and bending stiffness, thickness) in the
   modifier struct, added in one batch.
   *Done when:* a sheet drapes over a soft pad in one object, cloth settles on the floor, and a
   heavy cloth visibly dents the pad.
+  Done 2026-11-26: Cloth Density, Stretch Compliance and Bending Compliance, appended to
+  `TetrahedralSoftbodyModifierData`, in a Cloth subpanel. Thickness got no setting of its own:
+  the existing Distance and Self Distance already set how far cloth stays from colliders and
+  from the rest of the body. The rebuild took 12 minutes (RNA 250 s, all modifiers 323 s).
 
 ## Phase 4: Shared world (several objects)
 

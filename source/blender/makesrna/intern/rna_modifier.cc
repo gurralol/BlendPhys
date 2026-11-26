@@ -7362,6 +7362,33 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
+  prop = RNA_def_property(srna, "cloth_density", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.001f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.01f, 5.0f, 1.0f, 3);
+  RNA_def_property_ui_text(prop,
+                           "Cloth Density",
+                           "Mass per area of faces that belong to no tetrahedron, which are "
+                           "simulated as cloth (kg/m²)");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "cloth_stretch_compliance", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 0.1f, 0.01f, 5);
+  RNA_def_property_ui_text(
+      prop, "Stretch Compliance", "Increase to let the cloth stretch and shear more easily (m/N)");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "cloth_bending_compliance", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 10000000.0f, 100.0f, 2);
+  RNA_def_property_ui_text(prop,
+                           "Bending Compliance",
+                           "Increase to let the cloth fold more easily (inverse newton-meters)");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
   prop = RNA_def_property(srna, "substeps", PROP_INT, PROP_NONE);
   RNA_def_property_range(prop, 1, 32);
   RNA_def_property_ui_text(

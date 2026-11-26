@@ -122,6 +122,56 @@ def check_separate_pieces():
     assert abs(gap - body.self_distance_min) < 0.003, gap
 
 
+def pad_dent(cloth_density):
+    """How far a sheet lying on a soft pad presses the middle of the pad's top down."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    cloth = sheet(0.08, 4, location=(0, 0, 0.056))
+    body_pad = pad(0.1, 0.04, 0.025)
+    pad_count = len(body_pad.data.vertices)
+    cloth.select_set(True)
+    body_pad.select_set(True)
+    bpy.context.view_layer.objects.active = body_pad
+    bpy.ops.object.join()
+    obj = bpy.context.object
+    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_self_collision = True
+    body.edge_compliance = 0.002
+    body.cloth_density = cloth_density
+    rest = coords(obj, 1)[:pad_count]
+    final = play(obj, 24)[:pad_count]
+    top = np.flatnonzero((rest[:, 2] > 0.039) & (np.linalg.norm(rest[:, :2], axis=1) < 0.02))
+    assert len(top) > 0
+    return (rest[top, 2] - final[top, 2]).mean()
+
+
+def check_heavy_cloth():
+    """A heavy sheet visibly dents the soft pad it lies on, beyond the pad's own sag."""
+    light = pad_dent(0.2)
+    heavy = pad_dent(30.0)
+    assert heavy - light > 0.0015, (light, heavy)
+
+
+def cantilever_droop(bending_compliance):
+    """How far the free edge of a sheet held flat along one edge droops."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    obj = sheet(0.1, 10, location=(0, 0, 0.5))
+    held = obj.vertex_groups.new(name="Held")
+    held.add([v.index for v in obj.data.vertices if v.co.y > 0.039], 1.0, 'REPLACE')
+    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_floor = False
+    body.pin_groups[0].vertex_group = "Held"
+    body.cloth_bending_compliance = bending_compliance
+    final = play(obj, 36)
+    return 0.5 - final[:, 2].min()
+
+
+def check_bending():
+    """Stiffer bending holds the sheet up. Softer bending lets it hang."""
+    stiff = cantilever_droop(1.0)
+    soft = cantilever_droop(1000000.0)
+    assert stiff < 0.5 * soft, (stiff, soft)
+
+
 def wind_drift(flip):
     """Wind pushes a sheet the same way whichever way its faces point."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -153,5 +203,7 @@ check_floor()
 check_hanging()
 check_drape()
 check_separate_pieces()
+check_heavy_cloth()
+check_bending()
 check_wind()
 print("Tetrahedral soft body cloth checks passed")
