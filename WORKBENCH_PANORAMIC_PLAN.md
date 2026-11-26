@@ -158,9 +158,12 @@ Workbench paths are in `source/blender/draw/engines/workbench/`, EEVEE paths in
   (where shadow volumes stop) is now taken from it too. The shadow direction needed nothing
   more than 2.2. Shadows continue across face borders on the equirectangular, fisheye, mirror
   ball and cubemap face scenes.
-- [ ] **3.2** Seams in screen-space effects. Check cavity, curvature and outline at face
+- [x] **3.2** Seams in screen-space effects. Check cavity, curvature and outline at face
   borders. Widen the overlap or tune the cross-fade if seams show.
   *Done when:* no visible seams at 1:1 zoom with cavity, curvature and outline on.
+  Done 2026-11-26 with no code change. At 768 px with cavity and curvature at factor 2,
+  outline and shadows, no seam shows at 1:1 or 3× zoom. The column-to-column difference at
+  the four equirectangular face borders stays within 1.5× of the median.
 
 ## Phase 4: Rendered viewport
 
