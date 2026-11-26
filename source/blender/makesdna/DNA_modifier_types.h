@@ -2019,6 +2019,15 @@ struct TetrahedralSoftbodyModifierData {
   /** A copy of this body deformed by its rig. Pins follow it instead of the body's mesh. */
   struct Object *driver_object = nullptr;
   struct ListBaseT<TetrahedralSoftbodyAttachment> attachments = {nullptr, nullptr};
+  /**
+   * Edges that belong to no face and no tetrahedron are strands, like a necklace or a cord:
+   * mass per length (kg/m), inverse axial stiffness 1/(EA) in 1/N, inverse bending stiffness
+   * 1/(EI) in 1/(N m^2), and the strand's radius for contact. Zero in older files.
+   */
+  float strand_density = 0.01f;
+  float strand_stretch_compliance = 0.0001f;
+  float strand_bending_compliance = 1000.0f;
+  float strand_radius = 0.002f;
 };
 
 struct DeformPointsBinding {

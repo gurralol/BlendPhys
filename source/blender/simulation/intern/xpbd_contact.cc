@@ -293,8 +293,15 @@ struct ContactPass {
     for (const int i : IndexRange(3)) {
       feature(body, other, int4(a[i], b.x, b.y, b.z), false);
       feature(other, body, int4(b[i], a.x, a.y, a.z), false);
+      if (a[i] == a[(i + 1) % 3]) {
+        /* The collapsed edge of a strand's triangle. Its points are the ends of the strand's
+         * edge, which keeps track of the side they started on. */
+        continue;
+      }
       for (const int j : IndexRange(3)) {
-        feature(body, other, int4(a[i], a[(i + 1) % 3], b[j], b[(j + 1) % 3]), true);
+        if (b[j] != b[(j + 1) % 3]) {
+          feature(body, other, int4(a[i], a[(i + 1) % 3], b[j], b[(j + 1) % 3]), true);
+        }
       }
     }
   }

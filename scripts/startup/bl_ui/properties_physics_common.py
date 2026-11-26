@@ -433,6 +433,24 @@ class PHYSICS_PT_tetrahedral_soft_body_cloth(TetrahedralSoftBodyPanel, Panel):
         layout.prop(modifier, "cloth_bending_compliance")
 
 
+class PHYSICS_PT_tetrahedral_soft_body_strands(TetrahedralSoftBodyPanel, Panel):
+    """Edges that belong to no face or tetrahedron, such as a necklace or a cord."""
+    bl_label = "Strands"
+    bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        modifier = tetrahedral_soft_body_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.active = not modifier.point_cache.is_baked
+        layout.prop(modifier, "strand_density", text="Density")
+        layout.prop(modifier, "strand_stretch_compliance")
+        layout.prop(modifier, "strand_bending_compliance")
+        layout.prop(modifier, "strand_radius", text="Radius")
+
+
 class PHYSICS_PT_tetrahedral_soft_body_property_weights(TetrahedralSoftBodyPanel, Panel):
     bl_label = "Property Weights"
     bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
@@ -603,6 +621,7 @@ classes = (
     PHYSICS_PT_tetrahedral_soft_body_physical_properties,
     PHYSICS_PT_tetrahedral_soft_body_skin,
     PHYSICS_PT_tetrahedral_soft_body_cloth,
+    PHYSICS_PT_tetrahedral_soft_body_strands,
     PHYSICS_PT_tetrahedral_soft_body_property_weights,
     PHYSICS_PT_tetrahedral_soft_body_cache,
     PHYSICS_PT_tetrahedral_soft_body_shape,

@@ -9,6 +9,7 @@
  */
 
 #include <algorithm>
+#include <queue>
 
 #include "BLI_kdopbvh.hh"
 #include "BLI_math_vector.hh"
@@ -132,18 +133,27 @@ static double3 closest_weights(const double3 &p,
 struct NearestSearch {
   Span<double3> rest;
   Span<int3> faces;
-  Span<int> pieces;
   int point;
-  /** Only triangles of other pieces, when attaching a body to itself. */
-  bool other_pieces;
+  /**
+   * When attaching a body to itself: the points near #point along the body's edges, marked
+   * with #point. Faces that touch them are skipped.
+   */
+  Span<int> near_mark;
+  int first_point;
 };
+
+static bool is_near(const NearestSearch &search, const int point)
+{
+  return !search.near_mark.is_empty() &&
+         search.near_mark[point - search.first_point] == search.point;
+}
 
 static void nearest_face(void *userdata, const int index, const float co[3], BVHTreeNearest *nearest)
 {
   const NearestSearch &search = *static_cast<const NearestSearch *>(userdata);
   const int3 &face = search.faces[index];
-  if (ELEM(search.point, face.x, face.y, face.z) ||
-      (search.other_pieces && search.pieces[face.x] == search.pieces[search.point]))
+  if (ELEM(search.point, face.x, face.y, face.z) || is_near(search, face.x) ||
+      is_near(search, face.y) || is_near(search, face.z))
   {
     return;
   }
@@ -159,6 +169,73 @@ static void nearest_face(void *userdata, const int index, const float co[3], BVH
   }
 }
 
+/** The body's edges, from its cells, triangles and strands, by local point index. */
+static Array<Vector<int>> body_neighbors(const Body &body, const Span<int3> faces)
+{
+  Array<Vector<int>> neighbors(body.points.size());
+  const int first = int(body.points.start());
+  auto add = [&](const int a, const int b) {
+    if (a != b) {
+      neighbors[a - first].append(b);
+      neighbors[b - first].append(a);
+    }
+  };
+  if (body.volume) {
+    for (const Tetrahedron &cell : body.volume->cells) {
+      for (const int i : IndexRange(4)) {
+        for (const int j : IndexRange(i + 1, 3 - i)) {
+          add(cell.vertices[i], cell.vertices[j]);
+        }
+      }
+    }
+  }
+  /* The faces include the strands, as triangles with two equal corners. */
+  for (const int3 &face : faces) {
+    add(face.x, face.y);
+    add(face.y, face.z);
+    add(face.z, face.x);
+  }
+  return neighbors;
+}
+
+/**
+ * Mark the points within  radius of  point along the body's edges, and its direct
+ * neighbors whatever their distance, with  point.
+ */
+static void mark_near(const Span<double3> rest,
+                      const Span<Vector<int>> neighbors,
+                      const int first,
+                      const int point,
+                      const double radius,
+                      MutableSpan<double> distances,
+                      MutableSpan<int> mark)
+{
+  using Entry = std::pair<double, int>;
+  std::priority_queue<Entry, std::vector<Entry>, std::greater<>> queue;
+  mark[point - first] = point;
+  distances[point - first] = 0.0;
+  queue.push({0.0, point});
+  while (!queue.empty()) {
+    const auto [distance, current] = queue.top();
+    queue.pop();
+    if (distance > distances[current - first]) {
+      continue;
+    }
+    for (const int next : neighbors[current - first]) {
+      const double through = distance + math::distance(rest[current], rest[next]);
+      if (current != point && through > radius) {
+        continue;
+      }
+      const int local = next - first;
+      if (mark[local] != point || through < distances[local]) {
+        mark[local] = point;
+        distances[local] = through;
+        queue.push({through, next});
+      }
+    }
+  }
+}
+
 int add_attachments(World &world,
                     Body &body,
                     const Span<int> points,
@@ -170,6 +247,9 @@ int add_attachments(World &world,
   Vector<int3> faces;
   faces.extend(target.boundary_faces);
   faces.extend(target.shell_faces);
+  for (const int2 &edge : target.strand_edges) {
+    faces.append({edge.x, edge.y, edge.y});
+  }
   if (faces.is_empty() || points.is_empty()) {
     return 0;
   }
@@ -191,10 +271,32 @@ int add_attachments(World &world,
     body.constraints.append(std::move(created));
   }
 
-  NearestSearch search{sim.rest, faces, sim.pieces, 0, &target == &body};
+  /* A body attached to itself skips the faces near each point along its own edges, so that a
+   * point attaches to a fold or to another piece, never to the surface around it. A clasp joins
+   * the two ends of one strand, which are far apart along it. */
+  const bool self = &target == &body;
+  const double near_radius = 2.0 * max_distance;
+  Array<Vector<int>> neighbors;
+  Array<double> near_distances;
+  Array<int> near_mark;
+  if (self) {
+    neighbors = body_neighbors(body, faces);
+    near_distances.reinitialize(body.points.size());
+    near_mark = Array<int>(body.points.size(), -1);
+  }
+  NearestSearch search{sim.rest, faces, 0, near_mark, int(body.points.start())};
   int attached = 0;
   for (const int point : points) {
     search.point = point;
+    if (self) {
+      mark_near(sim.rest,
+                neighbors,
+                int(body.points.start()),
+                point,
+                near_radius,
+                near_distances,
+                near_mark);
+    }
     const float3 co(sim.rest[point]);
     BVHTreeNearest nearest;
     nearest.index = -1;

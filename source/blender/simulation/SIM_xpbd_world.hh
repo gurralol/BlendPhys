@@ -230,6 +230,69 @@ class AttachmentSet final : public ConstraintSet {
   void solve(Particles &particles, double inverse_dt_squared) override;
 };
 
+struct StrandEdge {
+  int2 vertices;
+  double rest_length;
+  double compliance;
+  double lambda = 0.0;
+};
+
+/** The two edges of a strand that meet at a point, held near their rest angle. */
+struct StrandBend {
+  /** The neighbors of the bend's point, then the point. */
+  int3 vertices;
+  /** The point's distance from the triangle's centroid at rest. Zero for a straight strand. */
+  double rest_height;
+  double compliance;
+  double3 lambda = double3(0);
+};
+
+/**
+ * The strands of a body: stretching along each edge, and bending after Kelager et al., "A
+ * Triangle Bending Constraint Model for Position-Based Dynamics". Each bend keeps its point's
+ * distance from the centroid of the point and its two neighbors, which works on straight strands
+ * too.
+ *
+ * Gauss-Seidel passes barely stiffen a long strand, because bending along a chain of points
+ * converges in a number of passes that grows with the fourth power of its length. So each chain
+ * of edges between ends and branch points is solved at once, as one banded linear system, after
+ * Deul et al., "Direct Position-Based Solver for Stiff Rods". A loop is cut open at one point,
+ * and the edge and two bends across the cut are solved one at a time after the chains.
+ */
+class StrandSet final : public ConstraintSet {
+ public:
+  Vector<StrandEdge> edges;
+  Vector<StrandBend> bends;
+  /** The constraints of each chain in order along it: edge i as i, and bend i as -1 - i. */
+  Vector<int> chain_constraints;
+  /** Where each chain starts in #chain_constraints, followed by the end. */
+  Vector<int> chain_offsets = {0};
+  /** Colors the chains by their end points, which chains meeting at a branch share. */
+  Coloring chain_coloring;
+  /** The constraints across the cut of each loop, encoded like #chain_constraints. */
+  Vector<int> loop_closures;
+  Coloring closure_coloring;
+
+  /** Call after changing #edges or #bends. Finds the chains and loops, and colors them. */
+  void update_chains();
+  void begin_substep() override;
+  void solve(Particles &particles, double inverse_dt_squared) override;
+};
+
+/** Strands, such as a necklace or a cord: edges of a body that belong to no face or cell. */
+struct StrandSettings {
+  /** Mass per length in kg/m. */
+  double density;
+  /** The inverse of the axial stiffness EA, in 1/N. */
+  double stretch_compliance;
+  /** The inverse of the bending stiffness EI, in 1/(N m^2). */
+  double bending_compliance;
+  /** For wind. Contacts add it to the body's distances. */
+  double radius;
+
+  bool operator==(const StrandSettings &) const = default;
+};
+
 /** A sheet of cloth: the triangles of a body that belong to no cell. */
 struct ShellSettings {
   /** Mass per area in kg/m^2. */
@@ -253,6 +316,7 @@ struct BodySettings {
   bool use_floor;
   int iterations;
   ShellSettings shell;
+  StrandSettings strand;
 
   bool operator==(const BodySettings &) const = default;
 };
@@ -275,6 +339,8 @@ struct Body {
   Vector<int3> boundary_faces;
   /** Triangles that belong to no cell. Wind pushes them from either side. */
   Vector<int3> shell_faces;
+  /** Strand edges. Wind pushes on their width. */
+  Vector<int2> strand_edges;
   std::optional<SkinSettings> skin;
   /** Solved in this order in each material pass, followed by the pins. */
   Vector<std::unique_ptr<ConstraintSet>> constraints;
@@ -387,16 +453,18 @@ struct World {
  * Add a deformable body at the end of the world's points, with its masses, cell rest shapes,
  * boundary and cloth. The world's settings must be set first.
  * \param rest: The body's rest positions.
- * \param cells, triangles, pins, surface: Point indices within the body. Triangles that are a
- * face of a cell are part of the volume. The others become cloth.
+ * \param cells, triangles, strands, pins, surface: Point indices within the body. Triangles
+ * that are a face of a cell are part of the volume. The others become cloth. Strands are edges
+ * of a necklace, cord or hair.
  * \return The body's index, or nothing for a degenerate cell, an island with mixed winding, or
- * a point that belongs to neither a cell nor a cloth triangle.
+ * a point that belongs to neither a cell, a cloth triangle nor a strand.
  */
 std::optional<int> add_deformable_body(World &world,
                                        BodySettings settings,
                                        Span<double3> rest,
                                        Span<std::array<int, 4>> cells,
                                        Span<int3> triangles,
+                                       Span<int2> strands,
                                        Span<int> pins,
                                        contact::Surface surface);
 
@@ -405,8 +473,10 @@ void set_skin(World &world, Body &body, const std::optional<SkinSettings> &setti
 
 /**
  * Hold \a points of \a body to the nearest point of \a target's surface at rest: its boundary
- * faces and cloth triangles. Points farther than \a max_distance stay free. When the target is
- * the body itself, points only attach to its other pieces.
+ * faces, cloth triangles and strand edges. Points farther than \a max_distance stay free. When
+ * the target is the body itself, a point skips its neighbors and the points within twice
+ * \a max_distance of it along the body's edges, so it attaches to another piece or to a part of
+ * its own piece that is folded back or far along it, such as the other end of a necklace.
  * \param points: World point indices.
  * \return The number of points that were attached.
  */

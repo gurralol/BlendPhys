@@ -234,13 +234,35 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
 
 ## Phase 6: Strands
 
-- [ ] **6.1** A strand body type for necklaces and cords: stretch, bending and a thickness
+- [x] **6.1** A strand body type for necklaces and cords: stretch, bending and a thickness
   (twist later). Read the strand's points through a small adapter so the body type doesn't
   depend on meshes, because 6.4 feeds it hair curves.
-- [ ] **6.2** Contact between thick strand edges and triangles, and between strands.
-- [ ] **6.3** Strand attachments (clasps, cord ends).
+- [x] **6.2** Contact between thick strand edges and triangles, and between strands.
+- [x] **6.3** Strand attachments (clasps, cord ends).
   *Done when:* a necklace rests on a moving neck without passing through, and a cord hangs and
   swings.
+  Done 2026-11-26, in one commit. For now, strands are the loose edges of a Tetrahedral Soft
+  Body mesh outside its cells, with their own settings (mass per length, stretch 1/EA, bending
+  1/EI, radius); 6B.4 moves them to the Strand modifier. The core takes plain edge lists.
+  Bending follows Kelager's triangle constraint, and bends under about two degrees at rest
+  count as straight. **Each chain of edges is solved at once** as a banded linear system
+  (Deul et al.), because Gauss-Seidel barely stiffened a long strand: a 21-point cord held at
+  one end drooped 144 mm at the default 8 substeps and 8 iterations against 0.2 mm converged.
+  It now droops 0.2 mm at any setting. Loops are cut at one point, and the constraints across
+  the cut are solved one at a time. Wind pushes strand edges across their diameter.
+  **Contact** treats each strand edge as a triangle with two equal corners and adds the radius
+  to the body's distances. Bodies with strands project contacts after every material pass,
+  because the direct solve moves points by the whole correction. **Attachments** can target
+  strand edges, and a body attached to itself now skips only the points near each attached
+  point along its edges (within twice Max Distance), not its whole piece, so a clasp can join
+  the two ends of one necklace. `tetrahedral_softbody_strands.py` checks a hanging cord's
+  length, that stiffer cords droop less, a necklace settling on shoulders and staying around
+  a moving neck, a cord resting on a taut cord, wind, a clasp that keeps a necklace closed
+  while an open one opens, and a heavy tag hanging on a cord.
+  Known issue: joining a Tetrahedralized mesh with another mesh corrupts its cells, because
+  the cells are stored on edges and the joined edges get default values. Separate objects
+  (Phase 6B) avoid it, but Join should be fixed or refused.
+
 Hair (Curves objects) was 6.4. It moved to 6B.4, where strands get their own modifier.
 
 ## Phase 6B: One modifier per material

@@ -480,6 +480,9 @@ static void set_pieces(Particles &particles, const Body &body, const Tetrahedron
     join(face.x, face.y);
     join(face.x, face.z);
   }
+  for (const int2 &edge : body.strand_edges) {
+    join(edge.x, edge.y);
+  }
   const int first = offset == 0 ? 0 : *std::max_element(particles.pieces.begin(),
                                                         particles.pieces.begin() + offset) +
                                           1;
@@ -515,11 +518,70 @@ static void shrink(Particles &particles, const int64_t size)
   }
 }
 
+/* Lump the strands' mass per length onto their points, and add their stretch and bending. */
+static void add_strands(Particles &sim, Body &body, const Span<int2> edges)
+{
+  const StrandSettings &settings = body.settings.strand;
+  auto set = std::make_unique<StrandSet>();
+  Map<int, Vector<int>> neighbors;
+  for (const int2 &edge : edges) {
+    const double length = math::length(sim.rest[edge.x] - sim.rest[edge.y]);
+    if (!(length > 0.0)) {
+      continue;
+    }
+    body.strand_edges.append(edge);
+    for (const int vertex : {edge.x, edge.y}) {
+      sim.inverse_masses[vertex] += settings.density * length / 2.0;
+    }
+    /* The compliance of a length L of strand is L / (EA). */
+    set->edges.append({edge, length, settings.stretch_compliance * length});
+    neighbors.lookup_or_add_default(edge.x).append(edge.y);
+    neighbors.lookup_or_add_default(edge.y).append(edge.x);
+  }
+  if (set->edges.is_empty()) {
+    return;
+  }
+  /* Bend where exactly two strand edges meet. Visit points in order for a stable result. */
+  Vector<int> points;
+  for (const auto item : neighbors.items()) {
+    points.append(item.key);
+  }
+  std::sort(points.begin(), points.end());
+  for (const int point : points) {
+    const Vector<int> &pair = neighbors.lookup(point);
+    if (pair.size() != 2) {
+      continue;
+    }
+    const double3 &p = sim.rest[point];
+    const double3 centroid = (sim.rest[pair[0]] + sim.rest[pair[1]] + p) / 3.0;
+    double rest_height = math::length(p - centroid);
+    const double length = 0.5 * (math::length(sim.rest[pair[0]] - p) +
+                                 math::length(sim.rest[pair[1]] - p));
+    /* Treat a bend of less than about two degrees as straight. Measure it across the chord,
+     * because single precision mesh positions leave uneven spacing along a straight strand, and
+     * the distance form of the constraint has no direction to push in when it is that small. */
+    const double3 chord = sim.rest[pair[1]] - sim.rest[pair[0]];
+    const double3 offset = p - centroid;
+    const double3 across = offset - chord * (math::dot(offset, chord) /
+                                             std::max(math::length_squared(chord), 1e-300));
+    if (math::length(across) < 0.01 * length) {
+      rest_height = 0.0;
+    }
+    /* The bend's stiffness scales with EI / L^3. */
+    set->bends.append({int3(pair[0], pair[1], point),
+                       rest_height,
+                       settings.bending_compliance * length * length * length});
+  }
+  set->update_chains();
+  body.constraints.append(std::move(set));
+}
+
 std::optional<int> add_deformable_body(World &world,
                                        BodySettings settings,
                                        const Span<double3> rest,
                                        const Span<std::array<int, 4>> cells,
                                        const Span<int3> triangles,
+                                       const Span<int2> strands,
                                        const Span<int> pins,
                                        contact::Surface surface)
 {
@@ -572,6 +634,11 @@ std::optional<int> add_deformable_body(World &world,
     return std::nullopt;
   }
   lump_shell(particles, body);
+  Array<int2> world_strands(strands.size());
+  for (const int i : strands.index_range()) {
+    world_strands[i] = strands[i] + int2(offset);
+  }
+  add_strands(particles, body, world_strands);
   if (!invert_masses(particles, body)) {
     /* Leave the world as it was. */
     shrink(particles, offset);

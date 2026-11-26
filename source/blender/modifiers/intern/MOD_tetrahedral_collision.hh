@@ -21,8 +21,10 @@ struct TetrahedralSoftbodyModifierData;
 
 namespace blender::tetrahedral_collision {
 
+/** The body's collision faces, plus its strand edges as triangles with two equal corners. */
 xpbd::contact::Surface surface_from_mesh(const Mesh &mesh,
-                                         const TetrahedralSoftbodyModifierData &data);
+                                         const TetrahedralSoftbodyModifierData &data,
+                                         Span<int2> strands);
 
 /** Sample the Collision objects. A collider that did not change keeps its sample in \a known. */
 xpbd::contact::Colliders sample_colliders(const ModifierEvalContext &ctx,

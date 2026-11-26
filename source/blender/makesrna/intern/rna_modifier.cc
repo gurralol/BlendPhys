@@ -7568,6 +7568,44 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
+  prop = RNA_def_property(srna, "strand_density", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.00001f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0001f, 0.1f, 0.1f, 4);
+  RNA_def_property_ui_text(prop,
+                           "Strand Density",
+                           "Mass per length of edges that belong to no face or tetrahedron, "
+                           "which are simulated as strands (kg/m)");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "strand_stretch_compliance", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 0.01f, 0.001f, 6);
+  RNA_def_property_ui_text(prop,
+                           "Stretch Compliance",
+                           "Increase to let the strands stretch more easily: the inverse of their "
+                           "axial stiffness (inverse newtons)");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "strand_bending_compliance", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 1000000.0f, 100.0f, 2);
+  RNA_def_property_ui_text(prop,
+                           "Bending Compliance",
+                           "Increase to let the strands bend more easily: the inverse of their "
+                           "bending stiffness (inverse newton square meters)");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "strand_radius", PROP_FLOAT, PROP_DISTANCE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 0.02f, 0.001f, 4);
+  RNA_def_property_ui_text(
+      prop, "Strand Radius", "Thickness of the strands for contact and wind");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
   prop = RNA_def_property(srna, "world_object", PROP_POINTER, PROP_NONE);
   RNA_def_property_ui_text(prop,
                            "Simulate With",

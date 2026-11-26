@@ -289,6 +289,8 @@ struct BodyKey {
   Vector<tetrahedralize::Cell> cells;
   /** The mesh triangles. Those that belong to no cell are cloth. */
   Array<int3> triangles;
+  /** Edges of no face or cell. */
+  Vector<int2> strands;
   Vector<int> pins;
   contact::Surface surface;
   Vector<AttachmentSpec> attachments;
@@ -436,6 +438,14 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
     data->self_friction = defaults.self_friction;
     data->use_collision = false;
   }
+  /* Strand density is positive in every file with strand settings. */
+  if (data->strand_density == 0.0f) {
+    const TetrahedralSoftbodyModifierData defaults{};
+    data->strand_density = defaults.strand_density;
+    data->strand_stretch_compliance = defaults.strand_stretch_compliance;
+    data->strand_bending_compliance = defaults.strand_bending_compliance;
+    data->strand_radius = defaults.strand_radius;
+  }
   /* Cloth density is positive in every file with cloth settings. */
   if (data->cloth_density == 0.0f) {
     const TetrahedralSoftbodyModifierData defaults{};
@@ -524,6 +534,10 @@ static const char *read_body(const Depsgraph &depsgraph,
       data.use_floor != 0,
       std::clamp(data.iterations, 1, 32),
       {data.cloth_density, data.cloth_stretch_compliance, data.cloth_bending_compliance},
+      {data.strand_density,
+       data.strand_stretch_compliance,
+       data.strand_bending_compliance,
+       data.strand_radius * meters_per_unit},
   };
   auto cells = read_cells(mesh);
   if (!cells) {
@@ -531,6 +545,20 @@ static const char *read_body(const Depsgraph &depsgraph,
   }
   r_body.key.cells = std::move(*cells);
   r_body.key.triangles = mesh_triangles(mesh);
+  /* Edges of no face are strands, except the interior cell edges Tetrahedralize keeps. */
+  Array<bool> in_cell(mesh.verts_num, false);
+  for (const tetrahedralize::Cell &cell : r_body.key.cells) {
+    for (const int vertex : cell) {
+      in_cell[vertex] = true;
+    }
+  }
+  const Span<int2> edges = mesh.edges();
+  mesh.loose_edges().foreach_index([&](const int edge) {
+    const int2 &vertices = edges[edge];
+    if (!in_cell[vertices.x] && !in_cell[vertices.y]) {
+      r_body.key.strands.append(vertices);
+    }
+  });
 
   const double4x4 local_to_world(object.object_to_world());
   r_body.input.reinitialize(positions.size());
@@ -635,14 +663,17 @@ static const char *read_body(const Depsgraph &depsgraph,
     spec.max_distance = attachment.max_distance * meters_per_unit;
     r_body.key.attachments.append(std::move(spec));
   }
-  r_body.key.surface = collision::surface_from_mesh(mesh, data);
+  r_body.key.surface = collision::surface_from_mesh(mesh, data, r_body.key.strands);
+  /* Strands keep their radius on top of the body's contact distances. */
+  const double radius = r_body.key.strands.is_empty() ? 0.0 :
+                                                         data.strand_radius * meters_per_unit;
   r_body.skin = skin_settings(data);
   r_body.inputs = xpbd::BodyInputs{std::move(targets),
                                    std::move(pin_strengths),
                                    {std::clamp(data.collision_quality, 1, 32),
-                                    data.distance_min * meters_per_unit,
+                                    data.distance_min * meters_per_unit + radius,
                                     data.impulse_clamp,
-                                    data.self_distance_min * meters_per_unit,
+                                    data.self_distance_min * meters_per_unit + radius,
                                     data.self_friction * 0.01,
                                     data.self_impulse_clamp}};
   return nullptr;
@@ -890,7 +921,8 @@ static void deform_verts(ModifierData *md,
           key.pins.as_span() != source.key.pins.as_span() ||
           key.triangles.as_span() != source.key.triangles.as_span() ||
           key.cells.as_span() != source.key.cells.as_span() ||
-          key.attachments.as_span() != source.key.attachments.as_span())
+          key.attachments.as_span() != source.key.attachments.as_span() ||
+          key.strands.as_span() != source.key.strands.as_span())
       {
         return false;
       }
@@ -919,12 +951,13 @@ static void deform_verts(ModifierData *md,
                                                                  source.input,
                                                                  source.key.cells,
                                                                  source.key.triangles,
+                                                                 source.key.strands,
                                                                  source.key.pins,
                                                                  source.key.surface);
       if (!added) {
         const char *error = source.key.cells.is_empty() && source.key.triangles.is_empty() ?
                                 "Expected tetrahedra from Tetrahedralize, or faces for cloth" :
-                                "Every vertex needs a non-degenerate tetrahedron or face";
+                                "Every vertex needs a tetrahedron, face or strand edge";
         if (source.object == ctx->object) {
           BKE_modifier_set_error(ctx->object, md, "%s", error);
         }

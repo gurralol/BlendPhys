@@ -147,6 +147,22 @@ static void apply_fields(World &world,
     for (const int3 &face : body_data.shell_faces) {
       press(face, true);
     }
+    /* A strand catches the air that crosses it, over its length times its diameter. */
+    const double diameter = 2.0 * body_data.settings.strand.radius;
+    for (const int2 &edge : body_data.strand_edges) {
+      const double3 along = positions[edge.y] - positions[edge.x];
+      const double length = math::length(along);
+      if (length == 0.0 || diameter == 0.0) {
+        continue;
+      }
+      const double3 direction = along / length;
+      const double3 oncoming = (air[edge.x] + air[edge.y]) / 2.0;
+      const double3 across = oncoming - direction * math::dot(oncoming, direction);
+      const double3 force = across * (wind_areal_density * length * diameter);
+      for (const int vertex : {edge.x, edge.y}) {
+        sim.velocities[vertex] += force * (sim.inverse_masses[vertex] * dt / 2.0);
+      }
+    }
   }
 }
 
@@ -214,6 +230,11 @@ static void advance_substep(World &world,
       set->begin_substep();
     }
     quality[b] = colliders.has_contacts(body.surface) ? inputs.bodies[b].collision.quality : 0;
+    if (quality[b] > 0 && !body.strand_edges.is_empty()) {
+      /* A strand's direct solve moves its points by the whole correction in one pass, which
+       * can carry them through a contact that is not projected again right after. */
+      quality[b] = std::max(quality[b], body.settings.iterations);
+    }
     passes = std::max({passes, body.settings.iterations, quality[b]});
   }
   /* Bodies of one world collide with each other through their collision faces. */

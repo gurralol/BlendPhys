@@ -18,6 +18,7 @@ set(SRC
   intern/implicit_eigen.cc
   intern/xpbd_attachment.cc
   intern/xpbd_contact.cc
+  intern/xpbd_strand.cc
   intern/xpbd_tetrahedral.cc
   intern/xpbd_world.cc
 

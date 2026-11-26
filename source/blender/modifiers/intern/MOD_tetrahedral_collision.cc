@@ -22,7 +22,9 @@ namespace blender::tetrahedral_collision {
 
 using namespace xpbd::contact;
 
-Surface surface_from_mesh(const Mesh &mesh, const TetrahedralSoftbodyModifierData &data)
+Surface surface_from_mesh(const Mesh &mesh,
+                          const TetrahedralSoftbodyModifierData &data,
+                          const Span<int2> strands)
 {
   Surface result;
   if (!data.use_collision && !data.use_self_collision) {
@@ -47,6 +49,16 @@ Surface surface_from_mesh(const Mesh &mesh, const TetrahedralSoftbodyModifierDat
   const Span<int> corners = mesh.corner_verts();
   for (const int3 tri : mesh.corner_tris()) {
     const int3 face(corners[tri.x], corners[tri.y], corners[tri.z]);
+    if (data.use_collision && !excluded(face, object_group)) {
+      result.object_faces.append(face);
+    }
+    if (data.use_self_collision && !excluded(face, self_group)) {
+      result.self_faces.append(face);
+    }
+  }
+  /* Strand edges collide as triangles with two equal corners, so the edge tests find them. */
+  for (const int2 &edge : strands) {
+    const int3 face(edge.x, edge.y, edge.y);
     if (data.use_collision && !excluded(face, object_group)) {
       result.object_faces.append(face);
     }
