@@ -119,11 +119,21 @@ void SceneState::init(const DRWContext *context,
                &DRW_object_get_data_for_drawing<Camera>(*camera_object) :
                nullptr;
 
-  /* Final renders cover the whole camera frame, also with a render region. */
-  is_panoramic = camera && context->is_scene_render() &&
+  /* The viewport only shows the panorama in Rendered mode, like other engines. Solid mode stays a
+   * perspective view, so that overlays and selection match the scene. */
+  const bool is_rendered_camera_view = v3d && rv3d && v3d->shading.type == OB_RENDER &&
+                                       rv3d->persp == RV3D_CAMOB;
+  is_panoramic = camera && (context->is_scene_render() || is_rendered_camera_view) &&
                  eevee::is_panoramic(eevee::camera_type_get(*camera));
-  frame_extent = resolution;
-  film_offset = int2(0);
+  /* Final renders cover the whole camera frame, also with a render region. */
+  frame_extent = float2(resolution);
+  film_offset = float2(0.0f);
+  if (is_panoramic && is_rendered_camera_view) {
+    /* Camera frame inside of the viewport, as in EEVEE's `Camera::sync`. */
+    const float4 viewcamtexcofac = float4(rv3d->viewcamtexcofac);
+    frame_extent = float2(resolution) / viewcamtexcofac.xy();
+    film_offset = viewcamtexcofac.zw() * frame_extent;
+  }
 
   object_mode = CTX_data_mode_enum_ex(context->object_edit, context->obact, context->object_mode);
 

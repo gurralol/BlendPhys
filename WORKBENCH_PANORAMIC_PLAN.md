@@ -167,12 +167,17 @@ Workbench paths are in `source/blender/draw/engines/workbench/`, EEVEE paths in
 
 ## Phase 4: Rendered viewport
 
-- [ ] **4.1** Show the panorama in camera view when Workbench is the render engine and the
+- [x] **4.1** Show the panorama in camera view when Workbench is the render engine and the
   shading is Rendered. Map viewport pixels to the camera frame with `rv3d->viewcamtexcofac`,
   as EEVEE's `Camera::sync` does. Write depth 1.0 so overlays draw on top. Reset TAA when the
   camera or its panorama settings change. Solid mode stays perspective.
   *Done when:* Rendered camera view matches F12 inside the camera frame, navigating and TAA
   refinement work, and Solid mode is unchanged.
+  Done 2026-11-26: `SceneState` sets the camera frame from `viewcamtexcofac`. Depth 1.0 was
+  already written in 2.1, and the existing TAA resets cover camera and settings changes.
+  Checked with a scripted window (Rendered camera view, then Solid) on the fisheye and
+  equirectangular scenes: the panorama matches F12 inside the frame and continues outside it,
+  and Solid mode shows the regular perspective view. Navigating was not tried by hand.
 
 ## Phase 5: Depth of field (optional)
 

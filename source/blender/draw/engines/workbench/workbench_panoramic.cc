@@ -44,7 +44,7 @@ void PanoramicPass::init(const SceneState &scene_state)
   data.persmat = data.winmat * data.viewmat;
   data.persinv = math::invert(data.persmat);
   /* Film UVs to camera frame UVs. */
-  const float2 frame_extent = float2(scene_state.frame_extent);
+  const float2 frame_extent = scene_state.frame_extent;
   data.uv_scale = float2(scene_state.resolution) / frame_extent;
   data.uv_bias = float2(scene_state.film_offset) / frame_extent;
   data.clip_near = cam.clip_start;
@@ -59,7 +59,7 @@ void PanoramicPass::init(const SceneState &scene_state)
   /* Same as EEVEE's film. */
   const float face_size = eevee::panoramic_face_size_get(data.type, cam, r, frame_extent);
   const int max_size = min_ii(GPU_max_texture_size(),
-                              2 * math::reduce_max(scene_state.frame_extent));
+                              2 * math::reduce_max(scene_state.resolution));
   face_extent_ = int2(clamp_i(int(ceilf(face_size)), 16, max_ii(16, max_size)));
 }
 

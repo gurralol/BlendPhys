@@ -160,8 +160,8 @@ struct SceneState {
   /** The camera is panoramic and is rendered as cube faces (see #PanoramicPass). */
   bool is_panoramic = false;
   /** Size of the camera frame in pixels, and where the render target starts inside of it. */
-  int2 frame_extent = int2(0);
-  int2 film_offset = int2(0);
+  float2 frame_extent = float2(0);
+  float2 film_offset = float2(0);
 
   eContextObjectMode object_mode = CTX_MODE_OBJECT;
 
