@@ -8,6 +8,7 @@ with every part able to affect every other part.
 - **Flesh:** tetrahedral soft bodies.
 - **Clothes:** cloth, including layers and stiff pieces like belts and holsters.
 - **Accessories:** necklaces and cords as strands, plus a few rigid bodies (guns, pendants, buckles).
+- **Hair:** hair guides (Curves objects) as strands, sharing contacts with flesh and cloth.
 - **Jiggle bones:** per-bone settings, blended with the keyframes.
 - **Force fields:** wind and the other Blender fields.
 - **Attachments between any two pieces:** clothing stitched together, clothing pinned to flesh,
@@ -82,6 +83,20 @@ Settings go in modifier and constraint structs, never in scene, object or pose c
   body type adds its constraints, and corrections can be summed per body (needed later for
   rigid bodies).
   *Done when:* every existing tetrahedral test passes with unchanged results.
+- [ ] **2.3** Solve constraints in parallel. When a body is built, sort each constraint type into
+  colors so that no two constraints of one color share a vertex, then solve one color at a
+  time with `threading::parallel_for` (colored Gauss-Seidel). Color by vertex indices only, so
+  cloth, strands and attachments added later are colored without extra work. The per-vertex
+  loops (prediction, floor, velocities) run in parallel too. Contacts stay serial for now,
+  because they change every substep.
+  *Done when:* results are bit-identical for any thread count, the existing tests pass, and
+  the time per frame for a character-sized body is recorded here before and after.
+
+**Note on 2.3:** today the solver runs on one core: tetrahedra, skin, pins and contacts are
+solved one after another in `advance_substep`. Threading is done here, not in 9.3, because the
+core is being restructured anyway, every later body type then gets it for free, and playback
+speed decides how pleasant tuning is on a slow machine. The constraint order changes, so
+results move slightly. That's fine: the tests check behavior and replay, not stored positions.
 
 ## Phase 3: Cloth in the core (one object)
 
@@ -119,11 +134,23 @@ Settings go in modifier and constraint structs, never in scene, object or pose c
 ## Phase 6: Strands
 
 - [ ] **6.1** A strand body type for necklaces and cords: stretch, bending and a thickness
-  (twist later).
+  (twist later). Read the strand's points through a small adapter so the body type doesn't
+  depend on meshes, because 6.4 feeds it hair curves.
 - [ ] **6.2** Contact between thick strand edges and triangles, and between strands.
 - [ ] **6.3** Strand attachments (clasps, cord ends).
   *Done when:* a necklace rests on a moving neck without passing through, and a cord hangs and
   swings.
+- [ ] **6.4** Hair: Curves objects as strand members. Curves objects accept only Geometry Nodes
+  and Mesh Sequence Cache modifiers (`BKE_object_support_modifier_type_check` in
+  `blenkernel/intern/object.cc`), so add the Physics Body modifier to that list and give it a
+  `modify_geometry_set` that handles curves. Root points stay kinematic, taken from the
+  incoming curves (after Deform Curves on Surface). Children are still interpolated by the
+  hair node groups after the simulation.
+  *Done when:* hair guides on a moving head swing and settle, and rest on the shoulders and on
+  cloth without passing through.
+
+**Note on 6.4:** no Blender hair system collides with soft bodies and cloth in both directions,
+so this is the largest gain for its cost in the plan. It's only `.cc` changes.
 
 ## Phase 7: Rigid bodies and joints, through jiggle bones
 
@@ -149,7 +176,8 @@ Settings go in modifier and constraint structs, never in scene, object or pose c
 
 - [ ] **9.1** Several characters in one world, with contact across characters.
 - [ ] **9.2** Pinch handling: contacts give up softly when animated parts crush flesh or cloth.
-- [ ] **9.3** Performance (threading, reusing collision trees), UI polish, presets and docs.
+- [ ] **9.3** Performance (parallel contacts, reusing collision trees; constraint threading is
+  in 2.3), UI polish, presets and docs.
   *Done when:* a test scene with two dressed characters hugging plays back stably.
 
 ## Later (optional)
