@@ -69,10 +69,12 @@ struct FragOut {
     return;
   }
 
-  /* Normal and Incident vector are in view-space. Lighting is evaluated in view-space. */
+  /* Normal and Incident vector are in view-space. Lighting is evaluated in the camera view-space,
+   * which differs for panoramic cube faces. */
   float3 P = drw_point_screen_to_view(float3(uv, 0.5f));
-  float3 V = drw_view_incident_vector(P);
-  float3 N = workbench::normal_decode(texture(srt.normal_tx, uv));
+  float3 V = workbench::lighting_space_direction(srt.world, drw_view_incident_vector(P));
+  float3 N = workbench::lighting_space_direction(
+      srt.world, workbench::normal_decode(texture(srt.normal_tx, uv)));
   float4 mat_data = texture(srt.material_tx, uv);
 
   float3 base_color = mat_data.rgb;

@@ -337,11 +337,12 @@ struct TransparentOut {
                                    [[out]] TransparentOut &frag_out)
 {
   const ViewMatrices view = views.get(0);
-  /* Normal and Incident vector are in view-space. Lighting is evaluated in view-space. */
+  /* Normal and Incident vector are in view-space. Lighting is evaluated in the camera view-space,
+   * which differs for panoramic cube faces. */
   float2 uv_viewport = frag_co.xy * world.world_data.viewport_size_inv;
   float3 vP = view.point_screen_to_view(float3(uv_viewport, 0.5f));
-  float3 I = view.view_incident_vector(vP);
-  float3 N = normalize(v_out.normal);
+  float3 I = lighting_space_direction(world, view.view_incident_vector(vP));
+  float3 N = lighting_space_direction(world, normalize(v_out.normal));
 
   float3 color = v_out.color;
 

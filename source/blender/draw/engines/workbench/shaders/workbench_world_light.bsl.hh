@@ -45,6 +45,12 @@ float4 wrapped_lighting(float4 NL, float4 w)
   return clamp((NL + w) * denom, 0.0f, 1.0f);
 }
 
+/** Rotate a view space direction into the space lighting is defined in (see #WorldData). */
+float3 lighting_space_direction([[resource_table]] const workbench::World &world, float3 v)
+{
+  return (world.world_data.view_to_lighting * float4(v, 0.0f)).xyz;
+}
+
 float3 get_world_lighting([[resource_table]] const workbench::World &world,
                           float3 base_color,
                           float roughness,

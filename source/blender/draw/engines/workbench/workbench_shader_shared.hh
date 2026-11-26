@@ -48,6 +48,12 @@ struct [[host_shared]] WorldData {
   int _pad1;
 
   float4 background_color;
+
+  /**
+   * Rotation from the view space of the current render to the camera view space, where lights,
+   * matcaps and shadows are defined. Only differs from identity for panoramic cube faces.
+   */
+  float4x4 view_to_lighting;
 };
 
 struct [[host_shared]] ExtrudedFrustum {

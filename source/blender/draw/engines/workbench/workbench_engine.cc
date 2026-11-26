@@ -523,7 +523,6 @@ class Instance : public DrawEngine {
     /* Screen-space effects run at the face resolution. */
     resources_.world_buf.viewport_size = float2(face_extent);
     resources_.world_buf.viewport_size_inv = 1.0f / float2(face_extent);
-    resources_.world_buf.push_update();
 
     for (int face : IndexRange(6)) {
       if (!panoramic_ps_.face_visible(face)) {
@@ -532,6 +531,11 @@ class Instance : public DrawEngine {
       float4x4 viewmat, winmat;
       panoramic_ps_.face_matrices_get(face, sample_offset, viewmat, winmat);
       face_view_.sync(viewmat, winmat);
+
+      /* Lighting is defined in the camera view space. The face view is the camera view rotated by
+       * the face matrix. */
+      resources_.world_buf.view_to_lighting = math::transpose(eevee::cubeface_mat(face));
+      resources_.world_buf.push_update();
 
       this->bind_targets(panoramic_ps_.face_depth_tx(),
                          panoramic_ps_.face_depth_in_front_tx(),
@@ -545,6 +549,7 @@ class Instance : public DrawEngine {
 
     resources_.world_buf.viewport_size = float2(scene_state_.resolution);
     resources_.world_buf.viewport_size_inv = 1.0f / float2(scene_state_.resolution);
+    resources_.world_buf.view_to_lighting = float4x4::identity();
     resources_.world_buf.push_update();
 
     /* The panorama does not match the viewport projection. Draw overlays on top, like Cycles. */

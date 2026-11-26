@@ -121,12 +121,16 @@ Workbench paths are in `source/blender/draw/engines/workbench/`, EEVEE paths in
   world-oriented lights needed no change: they only read the camera orientation, which is
   right. Checked at 512 px with Random colors and outlines; perspective and orthographic renders
   still match `workbench_renders/`.
-- [ ] **2.2** Lighting across faces. Rotate normals and view vectors into the camera's frame
+- [x] **2.2** Lighting across faces. Rotate normals and view vectors into the camera's frame
   in `workbench_composite.bsl.hh` and `workbench_transparent_accum_frag.glsl` (a per-face
   rotation, identity otherwise). This covers Studio lighting in camera and world
   orientation, specular, matcaps and transparency.
   *Done when:* Studio lighting with specular, and a matcap, show no seams on the
   equirectangular scene. The matcap only pinches directly behind the camera.
+  Done 2026-11-26: `WorldData::view_to_lighting`, set per face to the inverse face rotation.
+  Forward transparency lights in `frag_transparent` (`workbench_prepass.bsl.hh`);
+  `workbench_transparent_accum_frag.glsl` is unused. No seams with Studio or Matcap lighting
+  on the equirectangular, fisheye and mirror ball scenes.
 - [ ] **2.3** Anti-aliasing. Move the TAA jitter from the face views to the output pixel
   direction in the resample pass. TAA accumulation and SMAA stay unchanged.
   *Done when:* 8- and 16-sample renders are smooth and seamless, and 1 sample (SMAA only)
