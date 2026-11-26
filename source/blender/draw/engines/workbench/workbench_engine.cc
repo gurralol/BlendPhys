@@ -109,9 +109,9 @@ class Instance : public DrawEngine {
     resources_.init(scene_state_, this->draw_ctx);
 
     outline_ps_.init(scene_state_);
-    dof_ps_.init(scene_state_, this->draw_ctx);
-    anti_aliasing_ps_.init(scene_state_);
     panoramic_ps_.init(scene_state_);
+    dof_ps_.init(scene_state_, this->draw_ctx, panoramic_ps_);
+    anti_aliasing_ps_.init(scene_state_);
   }
 
   void begin_sync() final
@@ -541,6 +541,7 @@ class Instance : public DrawEngine {
                          panoramic_ps_.face_depth_in_front_tx(),
                          panoramic_ps_.face_color_tx());
       this->draw_scene(manager, face_view_, face_extent);
+      dof_ps_.draw(manager, face_view_, resources_, face_extent);
       resources_.object_id_tx.release();
 
       /* Without accumulation, interpolate to avoid blocky resampling. */
@@ -657,7 +658,7 @@ class Instance : public DrawEngine {
         scene_state_.sample = i;
         /* Re-sync anything dependent on scene_state.sample. */
         resources_.init(scene_state_, draw_ctx);
-        dof_ps_.init(scene_state_, draw_ctx);
+        dof_ps_.init(scene_state_, draw_ctx, panoramic_ps_);
         anti_aliasing_ps_.sync(scene_state_, resources_);
       }
       this->draw(manager, depth_tx, depth_in_front_tx, color_tx);

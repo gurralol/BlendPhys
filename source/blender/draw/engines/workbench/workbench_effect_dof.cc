@@ -93,7 +93,9 @@ void DofPass::setup_samples()
   samples_buf_.push_update();
 }
 
-void DofPass::init(const SceneState &scene_state, const DRWContext *draw_ctx)
+void DofPass::init(const SceneState &scene_state,
+                   const DRWContext *draw_ctx,
+                   const PanoramicPass &panoramic)
 {
   enabled_ = scene_state.draw_dof;
 
@@ -105,7 +107,11 @@ void DofPass::init(const SceneState &scene_state, const DRWContext *draw_ctx)
 
   offset_ = scene_state.sample / float(scene_state.samples_len);
 
-  int2 half_res = scene_state.resolution / 2;
+  /* Panoramic cameras blur each cube face. */
+  is_panoramic_ = panoramic.is_enabled();
+  extent_ = is_panoramic_ ? panoramic.face_extent() : scene_state.resolution;
+
+  int2 half_res = extent_ / 2;
   half_res = {max_ii(half_res.x, 1), max_ii(half_res.y, 1)};
 
   eGPUTextureUsage usage = GPU_TEXTURE_USAGE_SHADER_READ | GPU_TEXTURE_USAGE_ATTACHMENT;
@@ -135,9 +141,20 @@ void DofPass::init(const SceneState &scene_state, const DRWContext *draw_ctx)
     sensor_scaled *= rv3d->viewcamtexcofac[0];
   }
 
-  aperture_size_ = aperture * fabsf(focal_len_scaled / (focus_dist - focal_len_scaled));
-  distance_ = -focus_dist;
-  invsensor_size_ = scene_state.resolution.x / sensor_scaled;
+  if (is_panoramic_) {
+    /* Thin lens with its aperture perpendicular to each ray and a spherical focus surface, like
+     * Cycles (and EEVEE), which also use the focal length for panoramic cameras. The blur radius
+     * is `aperture * (1 / distance - 1 / focus)` radians. Express it with the parameters of
+     * `dof_calculate_coc`, in pixels at the center of a cube face. */
+    aperture_size_ = aperture / max_ff(focus_dist, 1e-5f);
+    distance_ = -focus_dist;
+    invsensor_size_ = 0.5f * float(extent_.x) / eevee::panoramic_face_side;
+  }
+  else {
+    aperture_size_ = aperture * fabsf(focal_len_scaled / (focus_dist - focal_len_scaled));
+    distance_ = -focus_dist;
+    invsensor_size_ = scene_state.resolution.x / sensor_scaled;
+  }
 
   near_ = -camera->clip_start;
   far_ = -camera->clip_end;
@@ -154,7 +171,7 @@ void DofPass::init(const SceneState &scene_state, const DRWContext *draw_ctx)
   }
 }
 
-void DofPass::sync(SceneResources &resources, const DRWContext *draw_ctx)
+void DofPass::sync(SceneResources &resources, const DRWContext * /*draw_ctx*/)
 {
   if (!enabled_) {
     return;
@@ -162,7 +179,7 @@ void DofPass::sync(SceneResources &resources, const DRWContext *draw_ctx)
 
   GPUSamplerState sampler_state = {GPU_SAMPLER_FILTERING_LINEAR | GPU_SAMPLER_FILTERING_MIPMAP};
 
-  const float2 viewport_size_inv = 1.0f / draw_ctx->viewport_size_get();
+  const float2 viewport_size_inv = 1.0f / float2(extent_);
 
   down_ps_.init();
   down_ps_.state_set(DRW_STATE_WRITE_COLOR);
@@ -172,6 +189,7 @@ void DofPass::sync(SceneResources &resources, const DRWContext *draw_ctx)
   down_ps_.push_constant("inverted_viewport_size", viewport_size_inv);
   down_ps_.push_constant("dof_params", float3(aperture_size_, distance_, invsensor_size_));
   down_ps_.push_constant("near_far", float2(near_, far_));
+  down_ps_.push_constant("is_panoramic", is_panoramic_);
   down_ps_.draw_procedural(GPU_PRIM_TRIS, 1, 3);
 
   down2_ps_.init();
@@ -215,6 +233,7 @@ void DofPass::sync(SceneResources &resources, const DRWContext *draw_ctx)
   resolve_ps_.push_constant("inverted_viewport_size", viewport_size_inv);
   resolve_ps_.push_constant("dof_params", float3(aperture_size_, distance_, invsensor_size_));
   resolve_ps_.push_constant("near_far", float2(near_, far_));
+  resolve_ps_.push_constant("is_panoramic", is_panoramic_);
   resolve_ps_.draw_procedural(GPU_PRIM_TRIS, 1, 3);
 }
 

@@ -28,8 +28,17 @@ void main()
 
   /* TODO: MAKE SURE TO ALIGN SAMPLE POSITION TO AVOID OFFSET IN THE BOKEH. */
   float depth = texelFetch(scene_depth_tx, int2(gl_FragCoord.xy), 0).r;
-  float zdepth = drw_depth_screen_to_view(depth);
-  float coc = dof_calculate_coc(zdepth);
+  float coc;
+  if (is_panoramic) {
+    float2 full_uv = gl_FragCoord.xy * inverted_viewport_size;
+    float3 vP = drw_point_screen_to_view(float3(full_uv, depth));
+    float2 plane = (full_uv * 2.0f - 1.0f) / drw_view().winmat[0][0];
+    coc = dof_calculate_coc_panoramic(vP, plane);
+  }
+  else {
+    float zdepth = drw_depth_screen_to_view(depth);
+    coc = dof_calculate_coc(zdepth);
+  }
 
   float blend = smoothstep(1.0f, 3.0f, abs(coc));
   final_colorAdd = texture(half_res_color_tx, uv) * blend;

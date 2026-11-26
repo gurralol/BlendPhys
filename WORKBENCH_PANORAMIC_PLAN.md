@@ -181,11 +181,19 @@ Workbench paths are in `source/blender/draw/engines/workbench/`, EEVEE paths in
 
 ## Phase 5: Depth of field (optional)
 
-- [ ] **5.1** Port EEVEE's panoramic depth of field: circle of confusion from Cycles' aperture
+- [x] **5.1** Port EEVEE's panoramic depth of field: circle of confusion from Cycles' aperture
   (`lens / (2 * fstop)`) and the distance from the camera, scaled by each face's pixel
   density. Until then, depth of field is off for panoramic cameras.
   *Done when:* focus distance and blur size match Cycles on `camera_depth_of_field.blend`
   switched to a fisheye.
+  Done 2026-11-26: depth of field runs on each face before it is accumulated, with the CoC in
+  face pixels (`dof_calculate_coc_panoramic`, an `is_panoramic` push constant). That scene's
+  procedural checkers don't show in Workbench, so the check used a generated scene instead:
+  white spheres at 2, 4 (focus) and 8 m, on the axis and 60° to the side. Against Cycles, the
+  90%-energy blur radius is within 0.93–1.25 on the axis for equirectangular and fisheye.
+  Off-axis numbers match Workbench's own perspective DoF at the same blur size: it leaves a
+  noisy halo around in-focus objects once the background blur passes about 20 px (radius
+  ratio 2.90 in perspective vs 3.04 off-axis).
 
 ## Expected cost
 
@@ -204,6 +212,9 @@ all faces adds about 36 MB in the equirectangular case.
 - Outline, curvature and cavity are computed in face pixels, so their thickness changes with
   lens distortion (for example, thinner at a fisheye's edge).
 - Solid mode stays perspective, and spherical stereo is not supported.
+- Depth of field has the same artifacts as Workbench's regular depth of field. It loses
+  energy on small bright objects and leaves noisy halos around in-focus objects when the
+  background blur is large.
 
 ## Open questions
 

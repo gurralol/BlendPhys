@@ -20,6 +20,16 @@
 #define dof_calculate_coc(zdepth) \
   (dof_aperturesize * (dof_distance / zdepth - 1.0f) * dof_invsensorsize)
 
+/**
+ * Circle of confusion in a cube face of a panoramic camera. Like Cycles, the focus surface is a
+ * sphere, so the CoC uses the distance from the camera. \a vP is the view position and \a plane
+ * the position on the face plane at unit distance. `dof_params` give the blur at the face center.
+ * Away from it, the same blur angle covers more pixels: `1 + t^2` radially and `sqrt(1 + t^2)`
+ * tangentially. Use their geometric mean (a circular bokeh), like EEVEE.
+ */
+#define dof_calculate_coc_panoramic(vP, plane) \
+  (dof_calculate_coc(-length(vP)) * pow(1.0f + dot(plane, plane), 0.75f))
+
 #define MAX_COC_SIZE 100.0f
 float2 dof_encode_coc(float near, float far)
 {

@@ -264,9 +264,8 @@ void SceneState::init(const DRWContext *context,
                                                              V3D_SHADING_CAVITY_BOTH);
   draw_shadows = shading.flag & V3D_SHADING_SHADOW;
   draw_outline = shading.flag & V3D_SHADING_OBJECT_OUTLINE;
-  /* TODO: Depth of field for panoramic cameras. */
   draw_dof = camera && camera->dof.flag & CAM_DOF_ENABLED &&
-             shading.flag & V3D_SHADING_DEPTH_OF_FIELD && !is_panoramic;
+             shading.flag & V3D_SHADING_DEPTH_OF_FIELD;
 
   draw_object_id = (draw_outline || draw_curvature);
 

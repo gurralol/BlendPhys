@@ -558,8 +558,14 @@ class DofPass {
   float rotation_ = 0;
   float ratio_ = 0;
 
+  /** Size of the render target, which is a cube face for panoramic cameras. */
+  int2 extent_ = int2(0);
+  bool is_panoramic_ = false;
+
  public:
-  void init(const SceneState &scene_state, const DRWContext *draw_ctx);
+  void init(const SceneState &scene_state,
+            const DRWContext *draw_ctx,
+            const class PanoramicPass &panoramic);
   void sync(SceneResources &resources, const DRWContext *draw_ctx);
   void draw(Manager &manager, View &view, SceneResources &resources, int2 resolution);
   bool is_enabled();

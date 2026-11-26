@@ -38,6 +38,8 @@ PUSH_CONSTANT(float2, inverted_viewport_size)
 PUSH_CONSTANT(float2, near_far)
 PUSH_CONSTANT(float3, dof_params)
 PUSH_CONSTANT(float, noise_offset)
+/* Rendering a cube face of a panoramic camera. */
+PUSH_CONSTANT(bool, is_panoramic)
 VERTEX_SOURCE("workbench_fullscreen_vert.glsl")
 ADDITIONAL_INFO(draw_view)
 GPU_SHADER_CREATE_END()

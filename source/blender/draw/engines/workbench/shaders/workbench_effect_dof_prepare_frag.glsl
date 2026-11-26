@@ -23,6 +23,15 @@ FRAGMENT_SHADER_CREATE_INFO(workbench_effect_dof_prepare)
  * Custom COC aware down-sampling. Half res pass.
  */
 
+/** CoC of a full resolution texel of a panoramic cube face. */
+float panoramic_coc(int2 texel, float depth)
+{
+  float2 uv = (float2(texel) + 0.5f) * inverted_viewport_size;
+  float3 vP = drw_point_screen_to_view(float3(uv, depth));
+  float2 plane = (uv * 2.0f - 1.0f) / drw_view().winmat[0][0];
+  return dof_calculate_coc_panoramic(vP, plane);
+}
+
 void main()
 {
   int4 texel = int4(gl_FragCoord.xyxy) * 2 + int4(0, 0, 1, 1);
@@ -38,11 +47,20 @@ void main()
   depths.z = texelFetch(scene_depth_tx, texel.zy, 0).x;
   depths.w = texelFetch(scene_depth_tx, texel.xw, 0).x;
 
-  float4 zdepths = float4(drw_depth_screen_to_view(depths.x),
-                          drw_depth_screen_to_view(depths.y),
-                          drw_depth_screen_to_view(depths.z),
-                          drw_depth_screen_to_view(depths.w));
-  float4 cocs_near = dof_calculate_coc(zdepths);
+  float4 cocs_near;
+  if (is_panoramic) {
+    cocs_near = float4(panoramic_coc(texel.xy, depths.x),
+                       panoramic_coc(texel.zw, depths.y),
+                       panoramic_coc(texel.zy, depths.z),
+                       panoramic_coc(texel.xw, depths.w));
+  }
+  else {
+    float4 zdepths = float4(drw_depth_screen_to_view(depths.x),
+                            drw_depth_screen_to_view(depths.y),
+                            drw_depth_screen_to_view(depths.z),
+                            drw_depth_screen_to_view(depths.w));
+    cocs_near = dof_calculate_coc(zdepths);
+  }
   float4 cocs_far = -cocs_near;
 
   float coc_near = max(reduce_max(cocs_near), 0.0f);
