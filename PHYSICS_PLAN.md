@@ -178,7 +178,13 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
   their Self Friction, and each body applies its own Impulse Clamp. The world test checks a
   box resting on a soft pad, a heavy box denting the pad more, and a separate cloth object
   draping over the pad.
-- [ ] **4.3** World-level frame history and cache: replay after edits, and baking.
+- [x] **4.3** World-level frame history and cache: replay after edits, and baking.
+  Done 2026-11-26. The recorded inputs already lived in the world (2.2). The host's point
+  cache now stores a shared world's frame: the host's points, then each member's points in
+  the member's own local space, so cached and baked playback give members exactly the
+  positions they were simulated with. A single body's frames are unchanged. Members read the
+  frame from the host whether it was simulated or read from the cache, and a baked host keeps
+  only that frame in memory. Baking is done from the host.
 - [ ] **4.4** Driver objects: pins and immovable body parts read hidden armature-deformed
   copies of the body, plus an operator that creates the driver.
 - [ ] **4.5** Force fields at world level. Collision objects act as the one-way environment.

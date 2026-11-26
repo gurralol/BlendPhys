@@ -142,7 +142,30 @@ def check_cloth_member():
     assert sheet[:, 2].min() < pad[:, 2].max() - 0.02, sheet[:, 2].min()
 
 
+def check_cache():
+    """The host's point cache holds the whole world: cached frames and a bake give the members
+    the positions they were simulated with."""
+    host, member, host_body, _ = two_bodies(True)
+    live = {}
+    for frame in range(1, 31):
+        bpy.context.scene.frame_set(frame)
+        if frame in (10, 20, 30):
+            live[frame] = (world_coords(host, frame), world_coords(member, frame))
+    # Reading a cached frame instead of solving it.
+    cached = world_coords(member, 10)
+    np.testing.assert_allclose(cached, live[10][1], rtol=0, atol=1e-6)
+
+    host_body.point_cache.frame_end = 30
+    with bpy.context.temp_override(scene=bpy.context.scene):
+        bpy.ops.ptcache.bake_all(bake=True)
+    assert host_body.point_cache.is_baked
+    for frame in (20, 30, 10):
+        np.testing.assert_allclose(world_coords(host, frame), live[frame][0], rtol=0, atol=1e-6)
+        np.testing.assert_allclose(world_coords(member, frame), live[frame][1], rtol=0, atol=1e-6)
+
+
 check_pass_through()
+check_cache()
 check_stacking()
 check_cloth_member()
 check_scrubbing()

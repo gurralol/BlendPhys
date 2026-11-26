@@ -286,8 +286,14 @@ struct TetSoftbodyCache : xpbd::World {
   /* Runtime history belongs to one editable cache slot. */
   const PointCache *slot;
   Vector<BodyKey> keys;
-  /** World-space positions of every point at the last evaluated time, for the members. */
-  Array<double3> output;
+  /**
+   * What the members read: each body's object (session UID) and points, and each body's
+   * positions in its own object's local space at the last evaluated time. Blender's point
+   * cache stores the same frame for a shared world.
+   */
+  Vector<unsigned int> output_objects;
+  Vector<IndexRange> output_ranges;
+  Array<float3> output;
   double output_time = -1.0;
 };
 
@@ -595,16 +601,12 @@ static void deform_member(ModifierData *md,
     /* Before the world's start frame, or before it has been simulated. */
     return;
   }
-  const unsigned int id = original_uid(*ctx->object);
-  const int64_t body = std::find_if(world->keys.begin(),
-                                    world->keys.end(),
-                                    [&](const BodyKey &key) { return key.object == id; }) -
-                       world->keys.begin();
-  if (body == world->keys.size()) {
+  const int64_t body = world->output_objects.first_index_of_try(original_uid(*ctx->object));
+  if (body == -1) {
     BKE_modifier_set_warning(ctx->object, md, "Not simulated by the Simulate With object yet");
     return;
   }
-  const IndexRange points = world->bodies[body].points;
+  const IndexRange points = world->output_ranges[body];
   if (points.size() != positions.size()) {
     BKE_modifier_set_error(ctx->object,
                            md,
@@ -612,18 +614,7 @@ static void deform_member(ModifierData *md,
                            "this one");
     return;
   }
-  float4x4 world_to_object;
-  if (!invert_m4_m4(world_to_object.ptr(), ctx->object->object_to_world().ptr())) {
-    BKE_modifier_set_error(ctx->object, md, "The object transform must be invertible");
-    return;
-  }
-  const Scene &scene = *DEG_get_evaluated_scene(ctx->depsgraph);
-  const double meters_per_unit = BKE_unit_value_scale(scene.unit, B_UNIT_LENGTH, 1.0);
-  const double4x4 world_to_local(world_to_object);
-  for (const int i : positions.index_range()) {
-    positions[i] = float3(
-        math::transform_point(world_to_local, world->output[points[i]] / meters_per_unit));
-  }
+  positions.copy_from(world->output.as_span().slice(points));
 }
 
 static void deform_verts(ModifierData *md,
@@ -647,13 +638,31 @@ static void deform_verts(ModifierData *md,
     cache->output_time = -1.0;
   }
   const Vector<Object *> members = world_members(*ctx);
-  /* Blender's point cache holds one object's positions. A shared world replays from its
-   * recorded inputs instead. */
   const bool shared = !members.is_empty();
+  /* The world's bodies and their points: this object first, then the members. */
+  Vector<unsigned int> layout_objects = {original_uid(*ctx->object)};
+  Vector<IndexRange> layout_ranges = {positions.index_range()};
+  for (const Object *member : members) {
+    const Mesh *member_mesh = DEG_get_evaluated(
+        ctx->depsgraph, reinterpret_cast<Mesh *>(DEG_get_original(member)->data));
+    layout_objects.append(original_uid(*member));
+    layout_ranges.append(IndexRange(layout_ranges.last().one_after_last(), member_mesh->verts_num));
+  }
+  const float4x4 &object_to_world = ctx->object->object_to_world();
+  /* Give the members their positions from a frame that holds every body in its own object's
+   * local space, as Blender's point cache does for a shared world. */
+  const auto publish = [&](const Span<float3> frame_positions, const double frame_time) {
+    cache->output_objects = layout_objects;
+    cache->output_ranges = layout_ranges;
+    cache->output = frame_positions;
+    cache->output_time = frame_time;
+  };
 
   PointCache &point_cache = *data->point_cache;
   const float scene_time = DEG_get_ctime(ctx->depsgraph);
-  TetrahedralSoftbodyCacheFrame frame{positions};
+  /* A shared world caches every body's points, this object's first. */
+  Array<float3> world_frame(shared ? layout_ranges.last().one_after_last() : 0);
+  TetrahedralSoftbodyCacheFrame frame{shared ? MutableSpan<float3>(world_frame) : positions};
   PTCacheID pid;
   BKE_ptcache_id_from_tetrahedral_softbody(&pid, ctx->object, data, &frame);
   int start, end;
@@ -667,31 +676,38 @@ static void deform_verts(ModifierData *md,
   const int steps_per_second = 60 * std::clamp(data->substeps, 1, 32);
   const double steps_per_frame = steps_per_second * double(scene.r.frs_sec_base) / scene.r.frs_sec;
   const bool timing_changed = cache && cache->steps_per_frame != steps_per_frame;
-  const bool skin_changed = cache && cache->bodies[0].skin != skin_settings(*data);
+  const bool skin_changed = cache && !cache->bodies.is_empty() &&
+                            cache->bodies[0].skin != skin_settings(*data);
   const bool baked = point_cache.flag & PTCACHE_BAKED;
-  if (shared && baked) {
-    BKE_modifier_set_warning(ctx->object,
-                             md,
-                             "Baking does not include the objects that simulate with this one "
-                             "yet, so they are simulated again");
-  }
-  if (!shared &&
-      (baked || (scene_time > end && !timing_changed && !skin_changed &&
-                 !(point_cache.flag & PTCACHE_OUTDATED) && BKE_ptcache_id_exist(&pid, end))))
+  if (baked || (scene_time > end && !timing_changed && !skin_changed &&
+                !(point_cache.flag & PTCACHE_OUTDATED) && BKE_ptcache_id_exist(&pid, end)))
   {
     /* Replay the final evaluated local positions, including animated pins. No solver state,
      * rest mesh or collider sampling is needed, even on the first evaluation after loading. */
-    Array<float3> cached(positions.size());
+    Array<float3> cached(frame.positions.size());
     frame.positions = cached;
-    if (BKE_ptcache_read(&pid, time, false) && frame.has_positions && !frame.error) {
-      positions.copy_from(cached);
+    const bool read = BKE_ptcache_read(&pid, time, false) && frame.has_positions &&
+                      !frame.error;
+    if (read) {
+      positions.copy_from(cached.as_span().take_front(positions.size()));
     }
     else {
       BKE_modifier_set_error(
           ctx->object, md, "%s", frame.error ? frame.error : "Cannot read the cached tetrahedral mesh");
     }
     if (baked) {
+      /* A baked world needs no solver, only what its members read. */
       clear_runtime(md);
+      cache = nullptr;
+      if (shared) {
+        cache = MEM_new<TetSoftbodyCache>(__func__);
+        cache->slot = &point_cache;
+        cache->steps_per_frame = steps_per_frame;
+        md->runtime = cache;
+      }
+    }
+    if (shared && read && cache) {
+      publish(cached, time);
     }
     return;
   }
@@ -701,7 +717,6 @@ static void deform_verts(ModifierData *md,
     clear_runtime(md);
     cache = nullptr;
   }
-  const float4x4 &object_to_world = ctx->object->object_to_world();
   float4x4 world_to_object;
   if (!invert_m4_m4(world_to_object.ptr(), object_to_world.ptr())) {
     BKE_modifier_set_error(ctx->object, md, "The object transform must be invertible");
@@ -788,7 +803,7 @@ static void deform_verts(ModifierData *md,
     }
     return true;
   };
-  const bool can_write = DEG_is_active(ctx->depsgraph) && !shared;
+  const bool can_write = DEG_is_active(ctx->depsgraph);
   if (!world_matches()) {
     if (can_write && (cache || time == start || (point_cache.flag & PTCACHE_OUTDATED))) {
       BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
@@ -845,13 +860,17 @@ static void deform_verts(ModifierData *md,
       BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
     }
   }
-  else if (time == whole_frame && whole_frame <= cache->history_end && !shared) {
+  else if (time == whole_frame && whole_frame <= cache->history_end) {
     const xpbd::FrameInputs &saved = cache->inputs_at(whole_frame);
     if (saved == inputs) {
       if (!(point_cache.flag & PTCACHE_REDO_NEEDED) && BKE_ptcache_id_exist(&pid, whole_frame) &&
           BKE_ptcache_read(&pid, time, false) == PTCACHE_READ_EXACT && frame.has_positions &&
           !frame.error)
       {
+        if (shared) {
+          positions.copy_from(world_frame.as_span().take_front(positions.size()));
+          publish(world_frame, time);
+        }
         return;
       }
     }
@@ -903,10 +922,6 @@ static void deform_verts(ModifierData *md,
       return;
     }
   }
-  if (shared) {
-    cache->output = output;
-    cache->output_time = time;
-  }
   /* This object is the world's first body, so its points come first. */
   const Span<double> strengths = sources[0].strengths;
   const double4x4 world_to_local(world_to_object);
@@ -914,6 +929,34 @@ static void deform_verts(ModifierData *md,
     if (strengths[i] < 1.0) {
       positions[i] = float3(math::transform_point(world_to_local, output[i] / meters_per_unit));
     }
+  }
+  if (shared) {
+    /* Each member's points in its own local space, like a body on its own would output. */
+    world_frame.as_mutable_span().take_front(positions.size()).copy_from(positions);
+    for (const int m : members.index_range()) {
+      const BodySource &source = sources[1 + m];
+      const IndexRange points = layout_ranges[1 + m];
+      const Mesh *member_mesh = DEG_get_evaluated(
+          ctx->depsgraph, reinterpret_cast<Mesh *>(DEG_get_original(members[m])->data));
+      const Span<float3> rest = member_mesh->vert_positions();
+      float4x4 member_to_object;
+      if (!invert_m4_m4(member_to_object.ptr(), members[m]->object_to_world().ptr())) {
+        BKE_modifier_set_error(ctx->object,
+                               md,
+                               "%s: The object transform must be invertible",
+                               members[m]->id.name + 2);
+        clear_runtime(md);
+        return;
+      }
+      const double4x4 member_local(member_to_object);
+      for (const int i : points.index_range()) {
+        world_frame[points[i]] = source.strengths[i] < 1.0 ?
+                                     float3(math::transform_point(
+                                         member_local, output[points[i]] / meters_per_unit)) :
+                                     rest[i];
+      }
+    }
+    publish(world_frame, time);
   }
   if (can_write && time == whole_frame) {
     /* A fresh solver can replace an existing frame after a file load or Delete Bake.
