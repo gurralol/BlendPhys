@@ -215,39 +215,38 @@ void DEG_add_collision_relations(DepsNodeHandle *handle,
   }
 }
 
-void DEG_add_world_member_relations(DepsNodeHandle *handle,
-                                    Object *object,
-                                    const uint modifier_type,
-                                    DEG_CollobjFilterFunction filter_function,
-                                    DEG_MemberRelationsFunction member_relations,
-                                    const char *name)
+Vector<Object *> DEG_physics_bodies(DepsNodeHandle *handle)
 {
   Depsgraph *depsgraph = DEG_get_graph_from_handle(handle);
   deg::Depsgraph *deg_graph = reinterpret_cast<deg::Depsgraph *>(depsgraph);
   ListBaseT<CollisionRelation> *relations = build_collision_relations(
-      deg_graph, nullptr, modifier_type);
+      deg_graph, nullptr, eModifierType_TetrahedralSoftbody);
+  Vector<Object *> result;
+  for (CollisionRelation &relation : *relations) {
+    if (relation.ob->data != nullptr) {
+      result.append(relation.ob);
+    }
+  }
+  return result;
+}
+
+void DEG_add_world_member_relations(DepsNodeHandle *handle,
+                                    const Span<Object *> members,
+                                    const char *name)
+{
+  Depsgraph *depsgraph = DEG_get_graph_from_handle(handle);
+  deg::Depsgraph *deg_graph = reinterpret_cast<deg::Depsgraph *>(depsgraph);
   auto *node = reinterpret_cast<deg::DepsNodeHandle *>(handle);
   /* Membership can change while paused. A new member has no earlier link to flush. */
   const deg::ComponentKey hierarchy(&deg_graph->scene->id, deg::NodeType::HIERARCHY);
   node->builder->add_node_handle_relation(hierarchy, node, "World Membership");
-  for (CollisionRelation &relation : *relations) {
-    Object *member = relation.ob;
-    if (member == object || member->data == nullptr) {
-      continue;
-    }
-    ModifierData *md = BKE_modifiers_findby_type(member, ModifierType(modifier_type));
-    if (filter_function && !filter_function(member, md)) {
-      continue;
-    }
+  for (Object *member : members) {
     DEG_add_object_relation(handle, member, DEG_OB_COMP_TRANSFORM, name);
     /* The member's object data, before its own modifiers. */
     const deg::OperationKey data_key(static_cast<ID *>(member->data),
                                      deg::NodeType::GEOMETRY,
                                      deg::OperationCode::GEOMETRY_EVAL_DONE);
     node->builder->add_node_handle_relation(data_key, node, name);
-    if (member_relations) {
-      member_relations(handle, member, md);
-    }
   }
 }
 

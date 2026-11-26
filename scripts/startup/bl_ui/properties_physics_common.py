@@ -372,11 +372,7 @@ class PHYSICS_PT_tetrahedral_soft_body(TetrahedralSoftBodyPanel, Panel):
         layout.use_property_split = True
         layout.use_property_decorate = False
         layout.active = not modifier.point_cache.is_baked
-        layout.prop(modifier, "world_object")
-        col = layout.column()
-        # Members use the timing of the object they simulate with.
-        col.active = modifier.world_object is None
-        col.prop(modifier, "substeps")
+        layout.prop(modifier, "substeps")
         layout.prop(modifier, "iterations")
 
 

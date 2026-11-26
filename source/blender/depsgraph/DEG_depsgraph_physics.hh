@@ -10,6 +10,9 @@
 
 #pragma once
 
+#include "BLI_span.hh"
+#include "BLI_vector.hh"
+
 #include "DNA_listBase.h"
 
 #include "DEG_depsgraph.hh"
@@ -29,7 +32,8 @@ enum ePhysicsCollisionType {
   DEG_PHYSICS_COLLISION = 0,
   DEG_PHYSICS_SMOKE_COLLISION = 1,
   DEG_PHYSICS_DYNAMIC_BRUSH = 2,
-  /* Tetrahedral soft bodies that can join another body's world. */
+  /* Physics bodies (Tetrahedral Soft Body, Cloth and Strand modifiers) that can share a world.
+   * Listed by #eModifierType_TetrahedralSoftbody. */
   DEG_PHYSICS_SOFTBODY_WORLD = 3,
   DEG_PHYSICS_COLLISION_NUM = 4,
 };
@@ -53,21 +57,19 @@ void DEG_add_collision_relations(DepsNodeHandle *handle,
                                  DEG_CollobjFilterFunction filter_function,
                                  const char *name,
                                  bool use_point_cache = true);
-/** Adds the relations of one member found by #DEG_add_world_member_relations. */
-using DEG_MemberRelationsFunction = void (*)(DepsNodeHandle *handle, Object *obj, ModifierData *md);
+/**
+ * The objects with a physics body modifier (Tetrahedral Soft Body, Cloth or Strand) in the view
+ * layer, for finding which of them share a world.
+ */
+Vector<Object *> DEG_physics_bodies(DepsNodeHandle *handle);
 
 /**
- * Let an object read other objects with a \a modifier_type modifier as inputs of its own
- * evaluation: their transforms and their object data (the base mesh), but not their evaluated
- * geometry, so those objects may in turn read the result of this one. Also re-evaluates when
- * objects are added or removed. #BKE_collision_objects_create lists the objects.
- * \param member_relations: Optional, for further inputs the object reads through a member.
+ * Let the host of a world read its  members as inputs of its own evaluation: their transforms
+ * and their object data (before their modifiers), but not their evaluated geometry, so the members
+ * may in turn read the result of the host. Also re-evaluates when objects are added or removed.
  */
 void DEG_add_world_member_relations(DepsNodeHandle *handle,
-                                    Object *object,
-                                    unsigned int modifier_type,
-                                    DEG_CollobjFilterFunction filter_function,
-                                    DEG_MemberRelationsFunction member_relations,
+                                    Span<Object *> members,
                                     const char *name);
 void DEG_add_forcefield_relations(DepsNodeHandle *handle,
                                   Object *object,

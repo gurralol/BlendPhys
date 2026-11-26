@@ -18,6 +18,8 @@ def new_body():
     volume.target_size = 0.005
     body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
     body.use_floor = False
+    # Each body keeps its own world and cache, instead of colliding with the others.
+    body.use_collision = False
     body.point_cache.frame_start = 3
     body.point_cache.frame_end = 10
     return obj, body

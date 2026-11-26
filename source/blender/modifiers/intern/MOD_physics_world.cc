@@ -13,6 +13,8 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <memory>
+#include <numeric>
 #include <optional>
 
 #include "BLI_array.hh"
@@ -27,6 +29,7 @@
 #include "BKE_deform.hh"
 #include "BKE_effect.h"
 #include "BKE_lib_id.hh"
+#include "BKE_mesh_types.hh"
 #include "BKE_mesh.hh"
 #include "BKE_modifier.hh"
 #include "BKE_object.hh"
@@ -400,8 +403,6 @@ struct ModifierSettings {
   double self_friction = 0.0;
   double self_impulse_clamp = 0.0;
   int substeps = 8;
-  /** The host whose world this body joins, or none. */
-  Object *world_object = nullptr;
   /** A copy of this body deformed by its rig. Pins follow it instead of the body's mesh. */
   Object *driver_object = nullptr;
   const ListBaseT<PhysicsPinGroup> *pin_groups = nullptr;
@@ -426,7 +427,6 @@ static ModifierSettings modifier_settings(const ModifierData &md)
     result.self_friction = data.self_friction;
     result.self_impulse_clamp = data.self_impulse_clamp;
     result.substeps = data.substeps;
-    result.world_object = data.world_object;
     result.driver_object = data.driver_object;
     result.pin_groups = &data.pin_groups;
     result.attachments = &data.attachments;
@@ -655,39 +655,157 @@ const ModifierData *find_body_modifier(const Object &object)
   return nullptr;
 }
 
-/** The soft bodies that are set to simulate in the world of \a host, in a stable order. */
-static Vector<Object *> world_members(const ModifierEvalContext &ctx)
+/** A stable order of objects, the same for the depsgraph relations and the evaluation. */
+static bool by_name(const Object *a, const Object *b)
 {
-  Vector<Object *> result;
-  uint count = 0;
-  Object **objects = BKE_collision_objects_create(
-      ctx.depsgraph, ctx.object, nullptr, &count, eModifierType_TetrahedralSoftbody);
-  const Scene *scene = DEG_get_evaluated_scene(ctx.depsgraph);
-  const int mode = (ctx.flag & MOD_APPLY_RENDER) ? eModifierMode_Render : eModifierMode_Realtime;
-  const unsigned int host = original_uid(*ctx.object);
-  for (Object *object : Span(objects, count)) {
-    const ModifierData *member = find_body_modifier(*object);
-    const Object *member_world = member ? modifier_settings(*member).world_object : nullptr;
-    if (object->type == OB_MESH && member_world && original_uid(*member_world) == host &&
-        BKE_modifier_is_enabled(scene, const_cast<ModifierData *>(member), mode))
-    {
-      result.append(object);
+  const int order = std::strcmp(a->id.name, b->id.name);
+  if (order != 0) {
+    return order < 0;
+  }
+  return original_uid(*a) < original_uid(*b);
+}
+
+/**
+ * The bodies of the world that \a object simulates in, its host first, out of all the physics
+ * bodies of the view layer. Every body whose collision checkbox is on shares one world, and an
+ * attachment brings a body into the world of its target. The host is the first body by name, so
+ * that the depsgraph relations and the evaluation agree on it without anyone choosing it.
+ */
+static Vector<Object *> world_of(const Span<Object *> bodies, Object &object)
+{
+  Vector<Object *> sorted;
+  for (Object *body : bodies) {
+    if (body != &object && find_body_modifier(*body)) {
+      sorted.append(body);
     }
   }
+  sorted.append(&object);
+  std::sort(sorted.begin(), sorted.end(), by_name);
+  Array<int> parent(sorted.size());
+  std::iota(parent.begin(), parent.end(), 0);
+  const auto find = [&](int i) {
+    while (parent[i] != i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  };
+  const auto unite = [&](const int a, const int b) {
+    const int root_a = find(a);
+    const int root_b = find(b);
+    parent[std::max(root_a, root_b)] = std::min(root_a, root_b);
+  };
+  int first_colliding = -1;
+  for (const int i : sorted.index_range()) {
+    const ModifierSettings settings = modifier_settings(*find_body_modifier(*sorted[i]));
+    if (settings.collision.use_collision) {
+      if (first_colliding == -1) {
+        first_colliding = i;
+      }
+      else {
+        unite(i, first_colliding);
+      }
+    }
+    if (!settings.attachments) {
+      continue;
+    }
+    for (const PhysicsAttachment &attachment : *settings.attachments) {
+      if (!attachment.target) {
+        continue;
+      }
+      const unsigned int target = original_uid(*attachment.target);
+      for (const int j : sorted.index_range()) {
+        if (original_uid(*sorted[j]) == target) {
+          unite(i, j);
+        }
+      }
+    }
+  }
+  const int root = find(int(sorted.first_index_of(&object)));
+  Vector<Object *> result;
+  for (const int i : sorted.index_range()) {
+    if (find(i) == root) {
+      result.append(sorted[i]);
+    }
+  }
+  return result;
+}
+
+/** The bodies of the world that the evaluated object simulates in, its host first. */
+static Vector<Object *> world_bodies(const ModifierEvalContext &ctx)
+{
+  uint count = 0;
+  Object **objects = BKE_collision_objects_create(
+      ctx.depsgraph, nullptr, nullptr, &count, eModifierType_TetrahedralSoftbody);
+  Vector<Object *> result = world_of(Span(objects, count), *ctx.object);
   BKE_collision_objects_free(objects);
   return result;
 }
 
-/* A member of another body's world copies its result from that body's world. */
+/** The world collides with the Collision objects that its first colliding body is set to. */
+static collision::CollisionSettings world_collision(const Span<Object *> world)
+{
+  for (const Object *body : world) {
+    const ModifierSettings settings = modifier_settings(*find_body_modifier(*body));
+    if (settings.collision.use_collision) {
+      return settings.collision;
+    }
+  }
+  return {};
+}
+
+struct MeshDeleter {
+  void operator()(Mesh *mesh) const
+  {
+    BKE_id_free(nullptr, mesh);
+  }
+};
+using MeshPtr = std::unique_ptr<Mesh, MeshDeleter>;
+
+/**
+ * A member's mesh as its own modifier stack hands it to its body modifier: its object data with
+ * the modifiers above the body modifier applied. The host runs them, because the member only
+ * evaluates them after the host has simulated the world.
+ */
+static MeshPtr member_mesh(const ModifierEvalContext &ctx, Object &member)
+{
+  const Mesh *data = DEG_get_evaluated(ctx.depsgraph,
+                                       reinterpret_cast<Mesh *>(DEG_get_original(&member)->data));
+  MeshPtr mesh(BKE_mesh_copy_for_eval(*data));
+  const ModifierData *body = find_body_modifier(member);
+  const Scene *scene = DEG_get_evaluated_scene(ctx.depsgraph);
+  const int mode = (ctx.flag & MOD_APPLY_RENDER) ? eModifierMode_Render : eModifierMode_Realtime;
+  const ModifierEvalContext member_ctx = {ctx.depsgraph, &member, ctx.flag};
+  VirtualModifierData virtual_data;
+  for (ModifierData *md = BKE_modifiers_get_virtual_modifierlist(&member, &virtual_data);
+       md && md != body;
+       md = md->next)
+  {
+    if (!BKE_modifier_is_enabled(scene, md, mode)) {
+      continue;
+    }
+    const ModifierTypeInfo *mti = BKE_modifier_get_info(ModifierType(md->type));
+    if (mti->type == ModifierTypeType::OnlyDeform) {
+      BKE_modifier_deform_verts(md, &member_ctx, mesh.get(), mesh->vert_positions_for_write());
+      mesh->tag_positions_changed();
+      continue;
+    }
+    Mesh *result = BKE_modifier_modify_mesh(md, &member_ctx, mesh.get());
+    if (result && result != mesh.get()) {
+      mesh.reset(result);
+    }
+  }
+  return mesh;
+}
+
+/* A member of a world copies its result from the world's host. */
 static void deform_member(ModifierData *md,
                           const ModifierEvalContext *ctx,
                           MutableSpan<float3> positions,
-                          const ModifierSettings &settings)
+                          const Object &host)
 {
   clear_runtime(md);
-  const Object *host = DEG_get_evaluated(ctx->depsgraph,
-                                         DEG_get_original(settings.world_object));
-  const ModifierData *host_md = host ? find_body_modifier(*host) : nullptr;
+  const ModifierData *host_md = find_body_modifier(host);
   const auto *world = host_md ? static_cast<const TetSoftbodyCache *>(host_md->runtime) : nullptr;
   if (!world || world->output_time < 0.0) {
     /* Before the world's start frame, or before it has been simulated. */
@@ -695,15 +813,16 @@ static void deform_member(ModifierData *md,
   }
   const int64_t body = world->output_objects.first_index_of_try(original_uid(*ctx->object));
   if (body == -1) {
-    BKE_modifier_set_warning(ctx->object, md, "Not simulated by the Simulate With object yet");
+    BKE_modifier_set_warning(ctx->object,
+                             md,
+                             "Not simulated by %s, which hosts this body's world, yet",
+                             host.id.name + 2);
     return;
   }
   const IndexRange points = world->output_ranges[body];
   if (points.size() != positions.size()) {
-    BKE_modifier_set_error(ctx->object,
-                           md,
-                           "The world reads this object's own mesh. Apply the modifiers above "
-                           "this one");
+    BKE_modifier_set_error(
+        ctx->object, md, "The world's host read a different mesh for this object");
     return;
   }
   positions.copy_from(world->output.as_span().slice(points));
@@ -721,24 +840,33 @@ void deform(ModifierData *md,
     clear_runtime(md);
     return;
   }
-  if (settings.world_object) {
-    deform_member(md, ctx, positions, settings);
+  const Vector<Object *> world = world_bodies(*ctx);
+  if (world.first() != ctx->object) {
+    deform_member(md, ctx, positions, *world.first());
     return;
   }
   auto *cache = static_cast<TetSoftbodyCache *>(md->runtime);
   if (cache) {
     cache->output_time = -1.0;
   }
-  const Vector<Object *> members = world_members(*ctx);
+  const Span<Object *> members = world.as_span().drop_front(1);
   const bool shared = !members.is_empty();
+  Vector<MeshPtr> member_meshes;
+  for (Object *member : members) {
+    member_meshes.append(member_mesh(*ctx, *member));
+  }
+  /* The world steps as finely as its finest body asks for. */
+  int substeps = settings.substeps;
+  for (const Object *member : members) {
+    substeps = std::max(substeps, modifier_settings(*find_body_modifier(*member)).substeps);
+  }
   /* The world's bodies and their points: this object first, then the members. */
   Vector<unsigned int> layout_objects = {original_uid(*ctx->object)};
   Vector<IndexRange> layout_ranges = {positions.index_range()};
-  for (const Object *member : members) {
-    const Mesh *member_mesh = DEG_get_evaluated(
-        ctx->depsgraph, reinterpret_cast<Mesh *>(DEG_get_original(member)->data));
-    layout_objects.append(original_uid(*member));
-    layout_ranges.append(IndexRange(layout_ranges.last().one_after_last(), member_mesh->verts_num));
+  for (const int m : members.index_range()) {
+    layout_objects.append(original_uid(*members[m]));
+    layout_ranges.append(
+        IndexRange(layout_ranges.last().one_after_last(), member_meshes[m]->verts_num));
   }
   const float4x4 &object_to_world = ctx->object->object_to_world();
   /* Give the members their positions from a frame that holds every body in its own object's
@@ -765,7 +893,7 @@ void deform(ModifierData *md,
   const double time = std::min(scene_time, float(end));
   const int whole_frame = int(std::floor(time));
   /* Preserve the timestep used to tune centimeter-scale contact at 60 fps. */
-  const int steps_per_second = 60 * std::clamp(settings.substeps, 1, 32);
+  const int steps_per_second = 60 * std::clamp(substeps, 1, 32);
   const double steps_per_frame = steps_per_second * double(scene.r.frs_sec_base) / scene.r.frs_sec;
   const bool timing_changed = cache && cache->steps_per_frame != steps_per_frame;
   const bool skin_changed = cache && !cache->bodies.is_empty() &&
@@ -839,13 +967,11 @@ void deform(ModifierData *md,
   }
   for (const int i : members.index_range()) {
     const Object &member = *members[i];
-    /* The member's own mesh data, evaluated before the member's modifiers. */
-    Mesh *member_data = reinterpret_cast<Mesh *>(DEG_get_original(members[i])->data);
-    const Mesh *member_mesh = DEG_get_evaluated(ctx->depsgraph, member_data);
+    const Mesh &member_input = *member_meshes[i];
     if (const char *error = read_body(*ctx->depsgraph,
                                       member,
-                                      *member_mesh,
-                                      member_mesh->vert_positions(),
+                                      member_input,
+                                      member_input.vert_positions(),
                                       *find_body_modifier(member),
                                       meters_per_unit,
                                       sources[1 + i]))
@@ -863,7 +989,7 @@ void deform(ModifierData *md,
   bool unsupported_fields = false;
   xpbd::FrameInputs inputs{{},
                            collision::sample_colliders(
-                               *ctx, settings.collision, meters_per_unit, known.colliders),
+                               *ctx, world_collision(world), meters_per_unit, known.colliders),
                            force_fields::sample(*ctx, known.fields, unsupported_fields)};
   for (const BodySource &source : sources) {
     inputs.bodies.append(source.inputs);
@@ -1062,9 +1188,7 @@ void deform(ModifierData *md,
     for (const int m : members.index_range()) {
       const BodySource &source = sources[1 + m];
       const IndexRange points = layout_ranges[1 + m];
-      const Mesh *member_mesh = DEG_get_evaluated(
-          ctx->depsgraph, reinterpret_cast<Mesh *>(DEG_get_original(members[m])->data));
-      const Span<float3> rest = member_mesh->vert_positions();
+      const Span<float3> rest = member_meshes[m]->vert_positions();
       float4x4 member_to_object;
       if (!invert_m4_m4(member_to_object.ptr(), members[m]->object_to_world().ptr())) {
         BKE_modifier_set_error(ctx->object,
@@ -1097,18 +1221,10 @@ void deform(ModifierData *md,
   }
 }
 
-static bool is_world_member(Object * /*object*/, ModifierData *md)
-{
-  return md && modifier_settings(*md).world_object;
-}
-
 /* Whoever simulates a body reads its driver's evaluated mesh and its pin groups' bones. */
-static void add_driver_relations(DepsNodeHandle *node, Object * /*object*/, ModifierData *md)
+static void add_driver_relations(DepsNodeHandle *node, const ModifierData &md)
 {
-  if (!md) {
-    return;
-  }
-  const ModifierSettings settings = modifier_settings(*md);
+  const ModifierSettings settings = modifier_settings(md);
   if (settings.driver_object) {
     DEG_add_object_relation(
         node, settings.driver_object, DEG_OB_COMP_GEOMETRY, "Physics Body Driver");
@@ -1120,28 +1236,43 @@ static void add_driver_relations(DepsNodeHandle *node, Object * /*object*/, Modi
   }
   for (const PhysicsPinGroup &pin : *settings.pin_groups) {
     if (pin.object && pin.object->type == OB_ARMATURE) {
-      DEG_add_object_relation(
-          node, pin.object, DEG_OB_COMP_EVAL_POSE, "Physics Body Pin Bone");
-      DEG_add_object_relation(
-          node, pin.object, DEG_OB_COMP_TRANSFORM, "Physics Body Pin Bone");
+      DEG_add_object_relation(node, pin.object, DEG_OB_COMP_EVAL_POSE, "Physics Body Pin Bone");
+      DEG_add_object_relation(node, pin.object, DEG_OB_COMP_TRANSFORM, "Physics Body Pin Bone");
+    }
+  }
+}
+
+/** The host runs a member's modifiers above its body modifier, so it reads what they read. */
+static void add_upstream_relations(const ModifierUpdateDepsgraphContext &ctx, Object &member)
+{
+  const ModifierData *body = find_body_modifier(member);
+  const ModifierUpdateDepsgraphContext member_ctx = {ctx.scene, &member, ctx.node};
+  VirtualModifierData virtual_data;
+  for (ModifierData *md = BKE_modifiers_get_virtual_modifierlist(&member, &virtual_data);
+       md && md != body;
+       md = md->next)
+  {
+    const ModifierTypeInfo *mti = BKE_modifier_get_info(ModifierType(md->type));
+    if (mti->update_depsgraph) {
+      mti->update_depsgraph(md, &member_ctx);
     }
   }
 }
 
 void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ctx)
 {
-  const ModifierSettings settings = modifier_settings(*md);
-  if (settings.world_object) {
-    /* The world object simulates this body and its colliders and fields. */
-    DEG_add_object_relation(
-        ctx->node, settings.world_object, DEG_OB_COMP_GEOMETRY, "Physics Body World");
-    DEG_add_depends_on_transform_relation(ctx->node, "Physics Body");
+  DEG_add_depends_on_transform_relation(ctx->node, "Physics Body");
+  const Vector<Object *> world = world_of(DEG_physics_bodies(ctx->node), *ctx->object);
+  if (world.first() != ctx->object) {
+    /* The world's host simulates this body. */
+    DEG_add_object_relation(ctx->node, world.first(), DEG_OB_COMP_GEOMETRY, "Physics Body World");
     return;
   }
-  if (settings.collision.use_collision) {
+  const collision::CollisionSettings collision = world_collision(world);
+  if (collision.use_collision) {
     DEG_add_collision_relations(ctx->node,
                                 ctx->object,
-                                settings.collision.collection,
+                                collision.collection,
                                 eModifierType_Collision,
                                 nullptr,
                                 "Physics Body Collision",
@@ -1150,14 +1281,13 @@ void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ct
   EffectorWeights weights = force_fields::full_weights();
   DEG_add_forcefield_relations(
       ctx->node, ctx->object, &weights, false, PFIELD_NULL, "Physics Body Field");
-  DEG_add_world_member_relations(ctx->node,
-                                 ctx->object,
-                                 eModifierType_TetrahedralSoftbody,
-                                 is_world_member,
-                                 add_driver_relations,
-                                 "Physics Body Member");
-  add_driver_relations(ctx->node, ctx->object, md);
-  DEG_add_depends_on_transform_relation(ctx->node, "Physics Body");
+  const Span<Object *> members = world.as_span().drop_front(1);
+  DEG_add_world_member_relations(ctx->node, members, "Physics Body Member");
+  for (Object *member : members) {
+    add_driver_relations(ctx->node, *find_body_modifier(*member));
+    add_upstream_relations(*ctx, *member);
+  }
+  add_driver_relations(ctx->node, *md);
 }
 
 }  // namespace blender::physics_world

@@ -77,8 +77,7 @@ def check_follow(shared):
         host.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY').use_floor = False
     rig, body, softbody = rigged_body((0, 0, 0.3))
     driver = create_driver(body)
-    if shared:
-        softbody.world_object = host
+    # With collisions on by default, the two bodies share a world.
     top = pinned(body)
     for frame in range(1, 21):
         bpy.context.scene.frame_set(frame)
@@ -130,7 +129,6 @@ def check_cloth_member():
     cloth_body.use_collision = True
     cloth_body.pin_groups[0].vertex_group = "Edge"
     driver = create_driver(cloth)
-    cloth_body.world_object = host
     for frame in range(1, 21):
         bpy.context.scene.frame_set(frame)
     sheet = world_coords(cloth, 20)

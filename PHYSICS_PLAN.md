@@ -283,13 +283,23 @@ the adapters, settings and panels.
   `PhysicsPinGroup` and `PhysicsAttachment` (renamed for old files), the Cloth modifier got an
   attachment list, and the cache ID works for any body modifier. No behavior change: the tests
   pass and the reference scenarios are bit-identical.
-- [ ] **6B.2** Automatic worlds. Every body whose collision checkbox is on simulates in one world
+- [x] **6B.2** Automatic worlds. Every body whose collision checkbox is on simulates in one world
   with every other body that has it on. Bodies joined by an attachment share a world even with
   the checkbox off. Contact between two bodies needs the checkbox on both. Nobody picks a host:
   the adapter elects one in a fixed order, and both the depsgraph relations and the evaluation
   use that order. The host's point cache stores the shared frames. The world uses the most
   substeps and the earliest start frame of its bodies. Simulate With leaves the UI, and the
   world tests move to the checkbox.
+  Done 2026-11-26. The host is the first body of the world by object name. The world uses the
+  most substeps of its bodies and the host's cache frame range (not the earliest start frame),
+  and collides with the Collision objects that its first colliding body is set to. **The host
+  now runs each member's own modifiers above its body modifier** (an Armature, a Tetrahedralize
+  that wasn't applied, and so on) and depends on what they read, so any body can be a member
+  without applying its modifiers or making a driver. An edit to any body's settings re-evaluates
+  every body, since one of them hosts, and reordering a body's modifiers rebuilds the
+  relations, since the order decides what the host reads. New checks: an attachment joins two
+  worlds with collisions off, and a member's Armature moves its pins while another body hosts.
+  The cache test's two bodies turn collisions off to keep separate worlds.
 - [ ] **6B.3** Blender's Cloth modifier on the unified solver, replacing the classic solver for
   the modifier. Map the cloth settings onto a cloth body: vertex mass, tension, compression,
   shear and bending stiffness, damping, air viscosity, quality steps, the pin group and its

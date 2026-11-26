@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-"""Soft bodies that simulate in the world of another soft body object."""
+"""Physics bodies with collisions on simulate together in one world, hosted by one of them."""
 
 import bpy
 import numpy as np
@@ -44,8 +44,8 @@ def two_bodies(shared):
     host, host_body = add_body("Host", (0, 0, 0.1))
     member, member_body = add_body("Member", (0.3, 0, 0.15))
     member_body.floor_height = 0.02
-    if shared:
-        member_body.world_object = host
+    # With collisions on, bodies share a world. "Host" comes first by name, so it hosts it.
+    member_body.use_collision = shared
     return host, member, host_body, member_body
 
 
@@ -88,7 +88,7 @@ def check_leaving():
     alone = play(two_bodies(False)[:2], 20)[1]
     host, member, _, member_body = two_bodies(True)
     play([host, member], 20)
-    member_body.world_object = None
+    member_body.use_collision = False
     np.testing.assert_array_equal(play([member], 20)[0], alone)
 
 
@@ -106,7 +106,6 @@ def stack(member_density):
     """Drop a box member onto the host's soft pad. Return the pad's and the box's positions."""
     host, host_body = pad_host()
     box, box_body = add_body("Box", (0, 0, 0.08), size=0.03)
-    box_body.world_object = host
     box_body.use_collision = True
     box_body.density = member_density
     rest = world_coords(host, 1)
@@ -134,7 +133,6 @@ def check_cloth_member():
                                     location=(0, 0, 0.065))
     cloth = bpy.context.object
     cloth_body = cloth.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
-    cloth_body.world_object = host
     cloth_body.use_collision = True
     pad, sheet = play([host, cloth], 30)
     center = sheet[np.argmin(np.linalg.norm(sheet[:, :2], axis=1))]
@@ -199,7 +197,63 @@ def check_world_collider():
     assert abs(final[:, 2].min() - expected) < 0.003, final[:, 2].min()
 
 
+def check_attached_without_collisions():
+    """An attachment joins two bodies' worlds even with collisions off: a box hangs from a held
+    pad by a few of its vertices."""
+    host, host_body = pad_host()
+    host_body.use_collision = False
+    held = host.vertex_groups.new(name="All")
+    held.add(range(len(host.data.vertices)), 1.0, 'REPLACE')
+    host_body.pin_groups[0].vertex_group = "All"
+    host_body.use_floor = False
+    # The box's top is 5 mm below the pad.
+    box, box_body = add_body("Box", (0, 0, -0.02), size=0.03)
+    box_body.use_collision = False
+    box_body.use_floor = False
+    top = box.vertex_groups.new(name="Top")
+    top.add([v.index for v in box.data.vertices if v.co.z > 0.0149], 1.0, 'REPLACE')
+    attachment = box_body.attachments.new()
+    attachment.vertex_group = "Top"
+    attachment.target = host
+    attachment.max_distance = 0.01
+    rest = world_coords(box, 1)
+    final = play([box], 30)[0]
+    assert abs(final[:, 2].max() - rest[:, 2].max()) < 0.005, (final[:, 2].max(), rest[:, 2].max())
+    attachment.target = None
+    loose = play([box], 30)[0]
+    assert loose[:, 2].max() < rest[:, 2].max() - 0.5, loose[:, 2].max()
+
+
+def check_member_upstream():
+    """A member's own modifiers above its body modifier still move it: its Armature carries its
+    pinned vertices along, though another body hosts the world."""
+    host, member, host_body, member_body = two_bodies(True)
+    bpy.ops.object.armature_add(location=(0.3, 0, 0.15))
+    rig = bpy.context.object
+    bone = rig.pose.bones["Bone"]
+    bone.keyframe_insert("location", frame=1)
+    # The bone points along Z, so its local X is the world's X.
+    bone.location = (0.1, 0, 0)
+    bone.keyframe_insert("location", frame=20)
+    weights = member.vertex_groups.new(name="Bone")
+    weights.add(range(len(member.data.vertices)), 1.0, 'REPLACE')
+    top = [v.index for v in member.data.vertices if v.co.z > 0.019]
+    pins = member.vertex_groups.new(name="Top")
+    pins.add(top, 1.0, 'REPLACE')
+    member.modifiers.new("Rig", 'ARMATURE').object = rig
+    with bpy.context.temp_override(object=member):
+        bpy.ops.object.modifier_move_to_index(modifier="Rig", index=0)
+    assert [md.type for md in member.modifiers] == ['ARMATURE', 'TETRAHEDRAL_SOFT_BODY']
+    member_body.pin_groups[0].vertex_group = "Top"
+    member_body.use_floor = False
+    rest = world_coords(member, 1)
+    final = play([member], 20)[0]
+    np.testing.assert_allclose(final[top] - rest[top], [[0.1, 0, 0]] * len(top), atol=1e-5)
+
+
 check_pass_through()
+check_member_upstream()
+check_attached_without_collisions()
 check_world_fields()
 check_world_collider()
 check_cache()
