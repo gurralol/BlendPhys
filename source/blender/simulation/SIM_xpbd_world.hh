@@ -30,6 +30,7 @@
 #include "BLI_math_matrix_types.hh"
 #include "BLI_math_vector_types.hh"
 #include "BLI_span.hh"
+#include "BLI_task.hh"
 #include "BLI_vector.hh"
 
 #include "SIM_xpbd_contact.hh"
@@ -74,6 +75,45 @@ struct Particles {
 };
 
 /**
+ * Groups of constraints that share no point. The constraints of one group are solved at the
+ * same time, which gives the same result whatever the number of threads.
+ */
+struct Coloring {
+  /** Constraint indices, grouped by color. */
+  Array<int> order;
+  /** Where each color starts in #order, followed by the end. */
+  Array<int> offsets = {0};
+  /** Constraints that found no free color are in a last group, solved one at a time. */
+  bool last_is_serial = false;
+
+  /** Call \a fn with each constraint index, one color after another. */
+  template<typename Fn> void for_each(const Fn &fn) const
+  {
+    const int colors = int(offsets.size()) - 1;
+    for (const int color : IndexRange(colors)) {
+      const IndexRange range = IndexRange::from_begin_end(offsets[color], offsets[color + 1]);
+      if (last_is_serial && color == colors - 1) {
+        for (const int i : range) {
+          fn(order[i]);
+        }
+        continue;
+      }
+      threading::parallel_for(range, 256, [&](const IndexRange chunk) {
+        for (const int i : chunk) {
+          fn(order[i]);
+        }
+      });
+    }
+  }
+};
+
+/**
+ * Color constraints greedily, in their order.
+ * \param points: The point indices of each constraint, \a stride per constraint.
+ */
+Coloring color_constraints(Span<int> points, int stride);
+
+/**
  * Constraints of one kind on a body. Each material pass solves every set of a body once, in
  * the body's order. Constraints refer to points by their index in the world.
  */
@@ -99,9 +139,14 @@ struct Tetrahedron {
 class TetrahedronSet final : public ConstraintSet {
  public:
   Array<Tetrahedron> cells;
+  Coloring coloring;
   /** Cells with a movable skin vertex. They are kept from turning inside out. */
   Vector<int> cells_touching_skin;
+  /** Colors #cells_touching_skin. */
+  Coloring touching_skin_coloring;
 
+  /** Call after changing #cells or #cells_touching_skin. */
+  void update_coloring();
   void begin_substep() override;
   void solve(Particles &particles, double inverse_dt_squared) override;
   /** Run after each pass, once contacts have moved the surface. */
@@ -135,7 +180,10 @@ struct SkinHinge {
 class TriangleStretchSet final : public ConstraintSet {
  public:
   Vector<SkinTriangle> triangles;
+  Coloring coloring;
 
+  /** Call after changing #triangles. */
+  void update_coloring();
   void begin_substep() override;
   void solve(Particles &particles, double inverse_dt_squared) override;
 };
@@ -144,7 +192,10 @@ class TriangleStretchSet final : public ConstraintSet {
 class HingeBendingSet final : public ConstraintSet {
  public:
   Vector<SkinHinge> hinges;
+  Coloring coloring;
 
+  /** Call after changing #hinges. */
+  void update_coloring();
   void begin_substep() override;
   void solve(Particles &particles, double inverse_dt_squared) override;
 };

@@ -10,6 +10,7 @@
  */
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <iterator>
 
@@ -18,6 +19,65 @@
 #include "SIM_xpbd_world.hh"
 
 namespace blender::xpbd {
+
+Coloring color_constraints(const Span<int> points, const int stride)
+{
+  Coloring result;
+  const int64_t size = stride == 0 ? 0 : points.size() / stride;
+  if (size == 0) {
+    return result;
+  }
+  /* Each point remembers the colors of its constraints so far, as a bit set. */
+  constexpr int words = 4;
+  constexpr int max_colors = 64 * words;
+  const int point_count = *std::max_element(points.begin(), points.end()) + 1;
+  Array<std::array<uint64_t, words>> used(point_count, std::array<uint64_t, words>{});
+  Array<int> color_of(size);
+  int colors = 0;
+  bool overflow = false;
+  for (const int64_t constraint : IndexRange(size)) {
+    const Span<int> vertices = points.slice(constraint * stride, stride);
+    std::array<uint64_t, words> taken{};
+    for (const int vertex : vertices) {
+      for (const int w : IndexRange(words)) {
+        taken[w] |= used[vertex][w];
+      }
+    }
+    int color = max_colors;
+    for (const int w : IndexRange(words)) {
+      if (~taken[w] != 0) {
+        color = w * 64 + std::countr_zero(~taken[w]);
+        break;
+      }
+    }
+    color_of[constraint] = color;
+    if (color == max_colors) {
+      overflow = true;
+      continue;
+    }
+    for (const int vertex : vertices) {
+      used[vertex][color / 64] |= uint64_t(1) << (color % 64);
+    }
+    colors = std::max(colors, color + 1);
+  }
+  /* Constraints without a free color go last. */
+  const int groups = colors + (overflow ? 1 : 0);
+  const auto group_of = [&](const int color) { return color == max_colors ? colors : color; };
+  result.offsets = Array<int>(groups + 1, 0);
+  for (const int color : color_of) {
+    result.offsets[group_of(color) + 1]++;
+  }
+  for (const int group : IndexRange(groups)) {
+    result.offsets[group + 1] += result.offsets[group];
+  }
+  Array<int> next(result.offsets.as_span().drop_back(1));
+  result.order.reinitialize(size);
+  for (const int64_t constraint : IndexRange(size)) {
+    result.order[next[group_of(color_of[constraint])]++] = int(constraint);
+  }
+  result.last_is_serial = overflow;
+  return result;
+}
 
 MaterialProperty damping_factors(const MaterialProperty &damping, const double dt)
 {
@@ -52,11 +112,13 @@ static void apply_fields(World &world,
   Array<double3> body(sim.positions.size());
   Array<double3> air(sim.positions.size());
   const bool has_air = fields->evaluate(sim.positions, sim.velocities, tick, body, air);
-  for (const int vertex : sim.positions.index_range()) {
-    if (sim.inverse_masses[vertex] != 0.0) {
-      sim.velocities[vertex] += body[vertex] * dt;
+  threading::parallel_for(sim.positions.index_range(), 1024, [&](const IndexRange range) {
+    for (const int vertex : range) {
+      if (sim.inverse_masses[vertex] != 0.0) {
+        sim.velocities[vertex] += body[vertex] * dt;
+      }
     }
-  }
+  });
   if (!has_air) {
     return;
   }
@@ -118,13 +180,15 @@ static void advance_substep(World &world,
   }
   apply_fields(world, fields, dt, tick);
   sim.previous.as_mutable_span().copy_from(sim.positions);
-  for (const int vertex : sim.positions.index_range()) {
-    if (sim.inverse_masses[vertex] == 0.0) {
-      continue;
+  threading::parallel_for(sim.positions.index_range(), 1024, [&](const IndexRange range) {
+    for (const int vertex : range) {
+      if (sim.inverse_masses[vertex] == 0.0) {
+        continue;
+      }
+      sim.velocities[vertex] += world.settings.gravity * dt;
+      sim.positions[vertex] += sim.velocities[vertex] * dt;
     }
-    sim.velocities[vertex] += world.settings.gravity * dt;
-    sim.positions[vertex] += sim.velocities[vertex] * dt;
-  }
+  });
   for (const int b : world.bodies.index_range()) {
     const Body &body = world.bodies[b];
     const PinTick &pins = pin_ticks[b];
@@ -197,29 +261,31 @@ static void advance_substep(World &world,
       if (!settings.use_floor) {
         continue;
       }
-      for (const int vertex : body.points) {
-        if (sim.inverse_masses[vertex] == 0.0) {
-          continue;
+      threading::parallel_for(body.points, 1024, [&](const IndexRange range) {
+        for (const int vertex : range) {
+          if (sim.inverse_masses[vertex] == 0.0) {
+            continue;
+          }
+          double3 &position = sim.positions[vertex];
+          const double penetration = settings.floor_height - position.z;
+          if (penetration <= 0.0) {
+            continue;
+          }
+          position.z = settings.floor_height;
+          /* Apply Coulomb friction to the displacement while projecting contact. Correcting
+           * velocity alone lets the material projection move resting vertices along the
+           * floor on every substep, even when their final tangential velocity is zero. */
+          const double2 slip = position.xy() - sim.previous[vertex].xy();
+          const double distance = math::length(slip);
+          if (distance > 0.0) {
+            const double2 correction = slip * std::min(1.0,
+                                                       settings.floor_friction * penetration /
+                                                           distance);
+            position.x -= correction.x;
+            position.y -= correction.y;
+          }
         }
-        double3 &position = sim.positions[vertex];
-        const double penetration = settings.floor_height - position.z;
-        if (penetration <= 0.0) {
-          continue;
-        }
-        position.z = settings.floor_height;
-        /* Apply Coulomb friction to the displacement while projecting contact. Correcting
-         * velocity alone lets the material projection move resting vertices along the floor
-         * on every substep, even when their final tangential velocity is zero. */
-        const double2 slip = position.xy() - sim.previous[vertex].xy();
-        const double distance = math::length(slip);
-        if (distance > 0.0) {
-          const double2 correction = slip * std::min(1.0,
-                                                     settings.floor_friction * penetration /
-                                                         distance);
-          position.x -= correction.x;
-          position.y -= correction.y;
-        }
-      }
+      });
     }
   }
 
@@ -230,15 +296,17 @@ static void advance_substep(World &world,
                                         body.substep_decay :
                                         partial_decay.emplace(
                                             damping_factors(settings.damping, dt));
-    for (const int vertex : body.points) {
-      const double3 &position = sim.positions[vertex];
-      double3 velocity = (position - sim.previous[vertex]) / dt;
-      if (settings.use_floor && position.z == settings.floor_height) {
-        /* Inelastic contact. The stored strain provides the rebound. */
-        velocity.z = 0.0;
+    threading::parallel_for(body.points, 1024, [&](const IndexRange range) {
+      for (const int vertex : range) {
+        const double3 &position = sim.positions[vertex];
+        double3 velocity = (position - sim.previous[vertex]) / dt;
+        if (settings.use_floor && position.z == settings.floor_height) {
+          /* Inelastic contact. The stored strain provides the rebound. */
+          velocity.z = 0.0;
+        }
+        sim.velocities[vertex] = velocity * decay[vertex - int(body.points.start())];
       }
-      sim.velocities[vertex] = velocity * decay[vertex - int(body.points.start())];
-    }
+    });
   }
 }
 

@@ -174,6 +174,31 @@ static void preserve_cell_orientation(Particles &sim, const Tetrahedron &tet)
       sim, tet.vertices, {-gb - gc - gd, gb, gc, gd}, ratio - min_ratio, 0.0, lambda);
 }
 
+template<typename T, size_t N>
+static Coloring color_by_vertices(const Span<T> constraints,
+                                  const std::array<int, N> T::*vertices)
+{
+  Array<int> points(constraints.size() * N);
+  for (const int i : constraints.index_range()) {
+    for (const int j : IndexRange(N)) {
+      points[i * N + j] = (constraints[i].*vertices)[j];
+    }
+  }
+  return color_constraints(points, int(N));
+}
+
+void TetrahedronSet::update_coloring()
+{
+  this->coloring = color_by_vertices(this->cells.as_span(), &Tetrahedron::vertices);
+  Array<int> points(this->cells_touching_skin.size() * 4);
+  for (const int i : this->cells_touching_skin.index_range()) {
+    for (const int j : IndexRange(4)) {
+      points[i * 4 + j] = this->cells[this->cells_touching_skin[i]].vertices[j];
+    }
+  }
+  this->touching_skin_coloring = color_constraints(points, 4);
+}
+
 void TetrahedronSet::begin_substep()
 {
   for (Tetrahedron &tet : this->cells) {
@@ -184,16 +209,20 @@ void TetrahedronSet::begin_substep()
 
 void TetrahedronSet::solve(Particles &particles, const double inverse_dt_squared)
 {
-  for (Tetrahedron &tet : this->cells) {
-    solve_material(particles, tet, inverse_dt_squared);
-  }
+  this->coloring.for_each(
+      [&](const int i) { solve_material(particles, this->cells[i], inverse_dt_squared); });
 }
 
 void TetrahedronSet::preserve_orientation(Particles &particles) const
 {
-  for (const int cell : this->cells_touching_skin) {
-    preserve_cell_orientation(particles, this->cells[cell]);
-  }
+  this->touching_skin_coloring.for_each([&](const int i) {
+    preserve_cell_orientation(particles, this->cells[this->cells_touching_skin[i]]);
+  });
+}
+
+void TriangleStretchSet::update_coloring()
+{
+  this->coloring = color_by_vertices(this->triangles.as_span(), &SkinTriangle::vertices);
 }
 
 void TriangleStretchSet::begin_substep()
@@ -205,9 +234,14 @@ void TriangleStretchSet::begin_substep()
 
 void TriangleStretchSet::solve(Particles &particles, const double inverse_dt_squared)
 {
-  for (SkinTriangle &triangle : this->triangles) {
-    solve_skin_stretch(particles, triangle, inverse_dt_squared);
-  }
+  this->coloring.for_each([&](const int i) {
+    solve_skin_stretch(particles, this->triangles[i], inverse_dt_squared);
+  });
+}
+
+void HingeBendingSet::update_coloring()
+{
+  this->coloring = color_by_vertices(this->hinges.as_span(), &SkinHinge::vertices);
 }
 
 void HingeBendingSet::begin_substep()
@@ -219,9 +253,8 @@ void HingeBendingSet::begin_substep()
 
 void HingeBendingSet::solve(Particles &particles, const double inverse_dt_squared)
 {
-  for (SkinHinge &hinge : this->hinges) {
-    solve_skin_bending(particles, hinge, inverse_dt_squared);
-  }
+  this->coloring.for_each(
+      [&](const int i) { solve_skin_bending(particles, this->hinges[i], inverse_dt_squared); });
 }
 
 /* Find the material boundary from the cell table, independently of displayed faces. Each face
@@ -381,6 +414,7 @@ std::optional<int> add_tetrahedral_body(World &world,
     return std::nullopt;
   }
   body.boundary_faces = boundary_faces(particles, *volume);
+  volume->update_coloring();
   body.volume = volume.get();
   body.constraints.append(std::move(volume));
   world.bodies.append(std::move(body));
@@ -414,6 +448,7 @@ void set_skin(World &world, Body &body, const std::optional<SkinSettings> &setti
   body.skin = settings;
   volume.cells_touching_skin.clear_and_shrink();
   if (!settings) {
+    volume.update_coloring();
     order_constraints(body, nullptr, nullptr);
     return;
   }
@@ -488,6 +523,9 @@ void set_skin(World &world, Body &body, const std::optional<SkinSettings> &setti
                             hinge_angle(e / length, n1, n2),
                             settings->bending_compliance * inverse_weight});
   }
+  stretch->update_coloring();
+  bending->update_coloring();
+  volume.update_coloring();
   order_constraints(body, std::move(stretch), std::move(bending));
 }
 

@@ -101,7 +101,7 @@ Settings go in modifier and constraint structs, never in scene, object or pose c
   can reuse). Contacts hand their summed corrections to a per-body rule
   (`contact::ApplyCorrections`); deformable bodies use `apply_average`. The recorded history
   keeps per-body inputs (`BodyInputs`). The 21-sample reference stays bit-identical.
-- [ ] **2.3** Solve constraints in parallel. When a body is built, sort each constraint type into
+- [x] **2.3** Solve constraints in parallel. When a body is built, sort each constraint type into
   colors so that no two constraints of one color share a vertex, then solve one color at a
   time with `threading::parallel_for` (colored Gauss-Seidel). Color by vertex indices only, so
   cloth, strands and attachments added later are colored without extra work. The per-vertex
@@ -109,6 +109,17 @@ Settings go in modifier and constraint structs, never in scene, object or pose c
   because they change every substep.
   *Done when:* results are bit-identical for any thread count, the existing tests pass, and
   the time per frame for a character-sized body is recorded here before and after.
+  Done 2026-11-26 (`Coloring`, `color_constraints` in `SIM_xpbd_world.hh`). Results are
+  bit-identical for 1, 2 and 4 threads. Timings on this 4-core machine for a 1.7 m body with
+  9,208 vertices (an icosphere, Tetrahedralize at 0.035 m, 8 substeps, 8 iterations, falling
+  onto the floor), averaged over 24 frames:
+
+  | | Before (serial) | After, 4 threads | After, 1 thread |
+  | --- | --- | --- | --- |
+  | No skin | 1,702 ms/frame | 737 ms/frame | 2,262 ms/frame |
+  | Skin | 1,801 ms/frame | 852 ms/frame | |
+
+  One thread is slower than before because a color's constraints are spread out in memory.
 
 **Note on 2.3:** today the solver runs on one core: tetrahedra, skin, pins and contacts are
 solved one after another in `advance_substep`. Threading is done here, not in 9.3, because the
