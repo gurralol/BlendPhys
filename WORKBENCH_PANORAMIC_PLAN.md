@@ -5,12 +5,13 @@
 Render all seven panoramic camera types in Workbench, matching Cycles' projections:
 equirectangular, central cylindrical, fisheye equidistant, fisheye equisolid, fisheye lens
 polynomial, mirror ball and equiangular cubemap face. Cover F12 renders first, then the
-Rendered viewport. This reuses the method and code of the EEVEE panoramic work
+viewport through the camera (Rendered and, added later on request, Solid mode and Viewport
+Render with any render engine). This reuses the method and code of the EEVEE panoramic work
 (commit `d9b09d634b0`, "EEVEE: Panoramic cameras").
 
-**Not the goal:** a panoramic Solid mode. Solid mode stays a normal perspective view: it is the
-editing mode, and wireframes, selection and sculpting would not line up with a panorama.
-Spherical stereo stays unsupported, as in EEVEE.
+**Not the goal:** panoramic Wireframe mode, or panoramic overlays and selection. Those keep the
+camera's perspective projection, like with Cycles. Spherical stereo stays unsupported, as in
+EEVEE.
 
 ## Working rules
 
@@ -178,6 +179,14 @@ Workbench paths are in `source/blender/draw/engines/workbench/`, EEVEE paths in
   Checked with a scripted window (Rendered camera view, then Solid) on the fisheye and
   equirectangular scenes: the panorama matches F12 inside the frame and continues outside it,
   and Solid mode shows the regular perspective view. Navigating was not tried by hand.
+- [x] **4.2** Added on request: also show the panorama in Solid mode through the camera,
+  whatever the render engine, and in View > Viewport Render through the camera. Wireframe mode
+  stays perspective.
+  *Done when:* with Cycles as the render engine, Solid camera view and Viewport Render Image
+  show the panorama, and Wireframe mode is unchanged.
+  Done 2026-11-26: `SceneState` accepts Solid as well as Rendered shading. Off-screen camera
+  views set `viewcamtexcofac` to the whole frame, which covers Viewport Render. Checked with a
+  scripted window on the fisheye scene with Cycles as the engine.
 
 ## Phase 5: Depth of field (optional)
 
@@ -211,7 +220,9 @@ all faces adds about 36 MB in the equirectangular case.
   matcap has no correct answer.
 - Outline, curvature and cavity are computed in face pixels, so their thickness changes with
   lens distortion (for example, thinner at a fisheye's edge).
-- Solid mode stays perspective, and spherical stereo is not supported.
+- Overlays (wireframes, outlines of selected objects, gizmos) and click selection use the
+  camera's perspective projection, so they don't line up with a panorama in Solid or Rendered
+  camera view. Wireframe mode stays perspective, and spherical stereo is not supported.
 - Depth of field has the same artifacts as Workbench's regular depth of field. It loses
   energy on small bright objects and leaves noisy halos around in-focus objects when the
   background blur is large.
