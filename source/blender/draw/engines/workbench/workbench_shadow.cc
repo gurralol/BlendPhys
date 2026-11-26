@@ -436,6 +436,14 @@ void ShadowPass::draw(Manager &manager,
              GPU_ATTACHMENT_TEXTURE(resources.color_tx));
   fb_.bind();
 
+  /* Shadow volumes are extruded up to the far plane of the view they are drawn in. It differs
+   * from the main view for the cube faces of panoramic cameras. */
+  const float4 far_plane = view.frustum_planes_get()[2] * float4(-1, -1, -1, 1);
+  if (far_plane != pass_data_.far_plane) {
+    pass_data_.far_plane = far_plane;
+    pass_data_.push_update();
+  }
+
   view_.setup(view, pass_data_.light_direction_ws, force_fail_method);
 
   view_.set_mode(PASS);

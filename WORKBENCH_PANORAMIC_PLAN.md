@@ -149,11 +149,15 @@ Workbench paths are in `source/blender/draw/engines/workbench/`, EEVEE paths in
 
 ## Phase 3: Shadows and seams
 
-- [ ] **3.1** Per-face shadows. `ShadowPass` takes the face view for its frustum planes, far
+- [x] **3.1** Per-face shadows. `ShadowPass` takes the face view for its frustum planes, far
   plane and culling, and pushes its pass data per face. Its view-space shadow direction uses
   the same rotation as 2.2.
   *Done when:* shadows look like the perspective render's and continue across face borders
   on the equirectangular and fisheye scenes.
+  Done 2026-11-26: the culling frustum already came from the drawn view, so only the far plane
+  (where shadow volumes stop) is now taken from it too. The shadow direction needed nothing
+  more than 2.2. Shadows continue across face borders on the equirectangular, fisheye, mirror
+  ball and cubemap face scenes.
 - [ ] **3.2** Seams in screen-space effects. Check cavity, curvature and outline at face
   borders. Widen the overlap or tune the cross-fade if seams show.
   *Done when:* no visible seams at 1:1 zoom with cavity, curvature and outline on.
