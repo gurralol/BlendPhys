@@ -1013,6 +1013,42 @@ class OBJECT_OT_tetrahedral_softbody_pin_remove(Operator):
         return {'FINISHED'}
 
 
+class OBJECT_OT_tetrahedral_softbody_attachment_add(Operator):
+    """Hold a vertex group to the nearest surface of this or another soft body"""
+    bl_idname = "object.tetrahedral_softbody_attachment_add"
+    bl_label = "Add Attachment"
+    bl_options = {'UNDO', 'REGISTER'}
+
+    @classmethod
+    def poll(cls, context):
+        return OBJECT_OT_tetrahedral_softbody_pin_add.poll(context)
+
+    def execute(self, context):
+        modifier = next(mod for mod in context.object.modifiers if mod.type == 'TETRAHEDRAL_SOFT_BODY')
+        modifier.attachments.new()
+        return {'FINISHED'}
+
+
+class OBJECT_OT_tetrahedral_softbody_attachment_remove(Operator):
+    """Remove this soft body attachment"""
+    bl_idname = "object.tetrahedral_softbody_attachment_remove"
+    bl_label = "Remove Attachment"
+    bl_options = {'UNDO', 'REGISTER'}
+
+    index: IntProperty(options={'HIDDEN'})
+
+    @classmethod
+    def poll(cls, context):
+        return OBJECT_OT_tetrahedral_softbody_pin_add.poll(context)
+
+    def execute(self, context):
+        modifier = next(mod for mod in context.object.modifiers if mod.type == 'TETRAHEDRAL_SOFT_BODY')
+        if not 0 <= self.index < len(modifier.attachments):
+            return {'CANCELLED'}
+        modifier.attachments.remove(modifier.attachments[self.index])
+        return {'FINISHED'}
+
+
 class OBJECT_OT_tetrahedral_softbody_driver_add(Operator):
     """Create a hidden copy of this soft body with the modifiers above the soft body, """ \
         """such as its Armature, so that the pins follow the rig"""
@@ -1119,4 +1155,6 @@ classes = (
     OBJECT_OT_tetrahedral_softbody_pin_add,
     OBJECT_OT_tetrahedral_softbody_pin_remove,
     OBJECT_OT_tetrahedral_softbody_driver_add,
+    OBJECT_OT_tetrahedral_softbody_attachment_add,
+    OBJECT_OT_tetrahedral_softbody_attachment_remove,
 )

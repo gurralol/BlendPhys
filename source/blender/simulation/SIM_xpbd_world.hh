@@ -205,6 +205,31 @@ class HingeBendingSet final : public ConstraintSet {
   void solve(Particles &particles, double inverse_dt_squared) override;
 };
 
+/** A point held to a point on a triangle, for example of another body's surface. */
+struct Attachment {
+  int point;
+  std::array<int, 3> triangle;
+  /** Barycentric weights of the held-to point on the triangle. */
+  double3 weights;
+  /** The distance at rest. Zero holds the point onto the surface. */
+  double rest_length;
+  /** Zero lets go, one holds rigidly, with the same scale as pin strength. */
+  double strength;
+  double3 lambda = double3(0);
+};
+
+/** Attachments of a body. Both the point and the triangle move, by their masses. */
+class AttachmentSet final : public ConstraintSet {
+ public:
+  Vector<Attachment> attachments;
+  Coloring coloring;
+
+  /** Call after changing #attachments. */
+  void update_coloring();
+  void begin_substep() override;
+  void solve(Particles &particles, double inverse_dt_squared) override;
+};
+
 /** A sheet of cloth: the triangles of a body that belong to no cell. */
 struct ShellSettings {
   /** Mass per area in kg/m^2. */
@@ -258,6 +283,8 @@ struct Body {
   /** The skin's sets in #constraints, if there is a skin. */
   ConstraintSet *skin_stretch = nullptr;
   ConstraintSet *skin_bending = nullptr;
+  /** The body's attachments in #constraints, if it has any. */
+  AttachmentSet *attachments = nullptr;
 };
 
 /** A force field as it was at one recorded frame. The host defines what it holds. */
@@ -375,6 +402,20 @@ std::optional<int> add_deformable_body(World &world,
 
 /** Add or remove the membrane on the body's material boundary. */
 void set_skin(World &world, Body &body, const std::optional<SkinSettings> &settings);
+
+/**
+ * Hold \a points of \a body to the nearest point of \a target's surface at rest: its boundary
+ * faces and cloth triangles. Points farther than \a max_distance stay free. When the target is
+ * the body itself, points only attach to its other pieces.
+ * \param points: World point indices.
+ * \return The number of points that were attached.
+ */
+int add_attachments(World &world,
+                    Body &body,
+                    Span<int> points,
+                    const Body &target,
+                    double max_distance,
+                    double strength);
 
 /**
  * Advance from the world's current frame towards \a time. Only whole ticks are taken, unless

@@ -1942,6 +1942,25 @@ struct TetrahedralSoftbodyPinGroup {
   char vertex_group[/*MAX_VGROUP_NAME*/ 64] = "";
   float strength = 1.0f;
   char _pad[4] = {};
+  /** An armature whose bone the vertices follow, instead of their own animated positions. */
+  struct Object *object = nullptr;
+  char bone[/*MAXBONENAME*/ 64] = "";
+};
+
+/**
+ * Holds a vertex group of a soft body to the nearest surface of another body in its world, or
+ * of the body itself, as found at the start of the simulation.
+ */
+struct TetrahedralSoftbodyAttachment {
+  TetrahedralSoftbodyAttachment *next = nullptr, *prev = nullptr;
+  char name[64] = "Attachment";
+  char vertex_group[/*MAX_VGROUP_NAME*/ 64] = "";
+  /** The soft body to attach to. The body itself when unset. */
+  struct Object *target = nullptr;
+  /** Zero lets the vertices go, one holds them rigidly. */
+  float strength = 1.0f;
+  /** Vertices farther than this from the target's surface at rest stay free. */
+  float max_distance = 0.02f;
 };
 
 /** Tetrahedral soft body modifier. */
@@ -1999,6 +2018,7 @@ struct TetrahedralSoftbodyModifierData {
   struct Object *world_object = nullptr;
   /** A copy of this body deformed by its rig. Pins follow it instead of the body's mesh. */
   struct Object *driver_object = nullptr;
+  struct ListBaseT<TetrahedralSoftbodyAttachment> attachments = {nullptr, nullptr};
 };
 
 struct DeformPointsBinding {

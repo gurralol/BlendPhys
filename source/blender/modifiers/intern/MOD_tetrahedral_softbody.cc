@@ -22,6 +22,7 @@
 #include "BLI_math_vector.hh"
 #include "BLI_rand.h"
 
+#include "BKE_action.hh"
 #include "BKE_collision.h"
 #include "BKE_deform.hh"
 #include "BKE_effect.h"
@@ -38,6 +39,8 @@
 #include "DEG_depsgraph_build.hh"
 #include "DEG_depsgraph_physics.hh"
 #include "DEG_depsgraph_query.hh"
+#include "DNA_action_types.h"
+#include "DNA_armature_types.h"
 #include "DNA_meshdata_types.h"
 #include "DNA_object_force_types.h"
 #include "DNA_object_types.h"
@@ -268,6 +271,17 @@ class Evaluator final : public xpbd::FieldEvaluator {
 
 }  // namespace force_fields
 
+/** An attachment of a body, before it is bound to a surface. */
+struct AttachmentSpec {
+  /** The attached vertices, in the body's own indices. */
+  Vector<int> points;
+  /** The session UID of the target body's object. */
+  unsigned int target;
+  double strength;
+  double max_distance;
+  bool operator==(const AttachmentSpec &) const = default;
+};
+
 /** What a world body was built from, in the body's own vertex indices. */
 struct BodyKey {
   /** The session UID of the body's original object. */
@@ -277,6 +291,7 @@ struct BodyKey {
   Array<int3> triangles;
   Vector<int> pins;
   contact::Surface surface;
+  Vector<AttachmentSpec> attachments;
 };
 
 /**
@@ -348,6 +363,7 @@ static void free_data(ModifierData *md)
   auto *data = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
   clear_runtime(md);
   data->pin_groups.free_no_destruct();
+  data->attachments.free_no_destruct();
   if (!(md->flag & eModifierFlag_SharedCaches)) {
     BKE_ptcache_free_list(&data->ptcaches);
   }
@@ -369,6 +385,7 @@ static void copy_data(const ModifierData *md, ModifierData *target, const int fl
   auto *copy = reinterpret_cast<TetrahedralSoftbodyModifierData *>(target);
   BKE_modifier_copydata_generic(md, target, flag);
   BLI_duplicatelist(&copy->pin_groups, &source->pin_groups);
+  BLI_duplicatelist(&copy->attachments, &source->attachments);
   if (flag & LIB_ID_COPY_SET_COPIED_ON_WRITE) {
     target->flag |= eModifierFlag_SharedCaches;
   }
@@ -385,6 +402,7 @@ static void blend_write(BlendWriter *writer, const ID * /*owner*/, const Modifie
   const auto *data = reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md);
   writer->write_struct(data);
   writer->write_struct_list(&data->pin_groups);
+  writer->write_struct_list(&data->attachments);
   BKE_ptcache_blend_write(writer, &const_cast<TetrahedralSoftbodyModifierData *>(data)->ptcaches);
 }
 
@@ -392,6 +410,7 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
 {
   auto *data = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
   BLO_read_struct_list(reader, TetrahedralSoftbodyPinGroup, &data->pin_groups);
+  BLO_read_struct_list(reader, TetrahedralSoftbodyAttachment, &data->attachments);
   if (data->ptcaches.first) {
     BKE_ptcache_blend_read_data(reader, &data->ptcaches, &data->point_cache, false);
   }
@@ -440,7 +459,8 @@ static void required_data_mask(ModifierData *md, CustomData_MeshMasks *mask)
       data->pin_groups.begin(),
       data->pin_groups.end(),
       [](const TetrahedralSoftbodyPinGroup &pin) { return pin.vertex_group[0] != '\0'; });
-  if (has_pin_group || data->vertex_group_object_collisions[0] ||
+  const bool has_attachment = !BLI_listbase_is_empty(&data->attachments);
+  if (has_pin_group || has_attachment || data->vertex_group_object_collisions[0] ||
       data->vertex_group_self_collisions[0] || data->vertex_group_density[0] ||
       data->vertex_group_shear[0] || data->vertex_group_volume[0] || data->vertex_group_damping[0])
   {
@@ -459,7 +479,7 @@ struct BodySource {
   /** Pin strength per vertex, or -1 for vertices that no pin group holds. */
   Array<double> strengths;
   bool has_target_group = false;
-  /** Fully pinned points follow a driver. Otherwise they keep their input positions. */
+  /** Fully pinned points follow a driver or a bone. Otherwise they keep their input. */
   bool has_driver = false;
   xpbd::BodyInputs inputs;
 };
@@ -567,6 +587,53 @@ static const char *read_body(const Depsgraph &depsgraph,
   }
   else {
     targets = gather_pins(r_body.input, pins);
+  }
+  /* A pin group with an armature follows one of its bones, as if fully weighted to it. */
+  for (const TetrahedralSoftbodyPinGroup &pin : data.pin_groups) {
+    const int group = pin.vertex_group[0] ?
+                          BKE_id_defgroup_name_index(&mesh.id, pin.vertex_group) :
+                          -1;
+    if (group < 0 || !pin.object || !pin.bone[0]) {
+      continue;
+    }
+    const Object *armature = DEG_get_evaluated(&depsgraph, DEG_get_original(pin.object));
+    const bPoseChannel *channel = armature && armature->pose ?
+                                      BKE_pose_channel_find_name(armature->pose, pin.bone) :
+                                      nullptr;
+    const Bone *bone = channel ? channel->bone_get(*armature) : nullptr;
+    if (!bone) {
+      return "A pin group's bone was not found";
+    }
+    const float4x4 bone_deform = armature->object_to_world() *
+                                 float4x4(channel->pose_mat) *
+                                 math::invert(float4x4(bone->arm_mat)) *
+                                 armature->world_to_object();
+    const double4x4 deform(bone_deform);
+    for (const int i : pins.index_range()) {
+      if (BKE_defvert_find_weight(&weights[pins[i]], group) > 0.0f) {
+        targets[i] = math::transform_point(deform, r_body.input[pins[i]] / meters_per_unit) *
+                     meters_per_unit;
+      }
+    }
+    r_body.has_driver = true;
+  }
+  for (const TetrahedralSoftbodyAttachment &attachment : data.attachments) {
+    const int group = attachment.vertex_group[0] ?
+                          BKE_id_defgroup_name_index(&mesh.id, attachment.vertex_group) :
+                          -1;
+    if (group < 0) {
+      continue;
+    }
+    AttachmentSpec spec;
+    for (const int i : weights.index_range()) {
+      if (BKE_defvert_find_weight(&weights[i], group) > 0.0f) {
+        spec.points.append(i);
+      }
+    }
+    spec.target = attachment.target ? original_uid(*attachment.target) : r_body.key.object;
+    spec.strength = std::clamp(attachment.strength, 0.0f, 1.0f);
+    spec.max_distance = attachment.max_distance * meters_per_unit;
+    r_body.key.attachments.append(std::move(spec));
   }
   r_body.key.surface = collision::surface_from_mesh(mesh, data);
   r_body.skin = skin_settings(data);
@@ -822,7 +889,8 @@ static void deform_verts(ModifierData *md,
           body.points.size() != source.input.size() || !(key.surface == source.key.surface) ||
           key.pins.as_span() != source.key.pins.as_span() ||
           key.triangles.as_span() != source.key.triangles.as_span() ||
-          key.cells.as_span() != source.key.cells.as_span())
+          key.cells.as_span() != source.key.cells.as_span() ||
+          key.attachments.as_span() != source.key.attachments.as_span())
       {
         return false;
       }
@@ -868,6 +936,30 @@ static void deform_verts(ModifierData *md,
       }
       xpbd::set_skin(*cache, cache->bodies[*added], source.skin);
       cache->keys.append(source.key);
+    }
+    /* Bind attachments once every body of the world is in place. */
+    for (const int b : sources.index_range()) {
+      for (const AttachmentSpec &spec : sources[b].key.attachments) {
+        const int64_t target = layout_objects.first_index_of_try(spec.target);
+        if (target == -1) {
+          BKE_modifier_set_warning(ctx->object,
+                                   md,
+                                   "%s: An attachment's target does not simulate in this world",
+                                   sources[b].object->id.name + 2);
+          continue;
+        }
+        const int64_t offset = cache->bodies[b].points.start();
+        Array<int> points(spec.points.size());
+        for (const int i : points.index_range()) {
+          points[i] = int(spec.points[i] + offset);
+        }
+        xpbd::add_attachments(*cache,
+                              cache->bodies[b],
+                              points,
+                              cache->bodies[target],
+                              spec.max_distance,
+                              spec.strength);
+      }
     }
     cache->reset();
     cache->history_end = cache->frame;
@@ -1012,15 +1104,26 @@ static bool is_world_member(Object * /*object*/, ModifierData *md)
   return md && reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md)->world_object;
 }
 
-/* Whoever simulates a body reads its driver's evaluated mesh. */
+/* Whoever simulates a body reads its driver's evaluated mesh and its pin groups' bones. */
 static void add_driver_relations(DepsNodeHandle *node, Object * /*object*/, ModifierData *md)
 {
   const auto *data = reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md);
-  if (data && data->driver_object) {
+  if (!data) {
+    return;
+  }
+  if (data->driver_object) {
     DEG_add_object_relation(
         node, data->driver_object, DEG_OB_COMP_GEOMETRY, "Tetrahedral Soft Body Driver");
     DEG_add_object_relation(
         node, data->driver_object, DEG_OB_COMP_TRANSFORM, "Tetrahedral Soft Body Driver");
+  }
+  for (const TetrahedralSoftbodyPinGroup &pin : data->pin_groups) {
+    if (pin.object && pin.object->type == OB_ARMATURE) {
+      DEG_add_object_relation(
+          node, pin.object, DEG_OB_COMP_EVAL_POSE, "Tetrahedral Soft Body Pin Bone");
+      DEG_add_object_relation(
+          node, pin.object, DEG_OB_COMP_TRANSFORM, "Tetrahedral Soft Body Pin Bone");
+    }
   }
 }
 
@@ -1062,6 +1165,12 @@ static void foreach_ID_link(ModifierData *md, Object *object, IDWalkFunc walk, v
   walk(user_data, object, reinterpret_cast<ID **>(&data->collision_collection), IDWALK_CB_NOP);
   walk(user_data, object, reinterpret_cast<ID **>(&data->world_object), IDWALK_CB_NOP);
   walk(user_data, object, reinterpret_cast<ID **>(&data->driver_object), IDWALK_CB_NOP);
+  for (TetrahedralSoftbodyPinGroup &pin : data->pin_groups) {
+    walk(user_data, object, reinterpret_cast<ID **>(&pin.object), IDWALK_CB_NOP);
+  }
+  for (TetrahedralSoftbodyAttachment &attachment : data->attachments) {
+    walk(user_data, object, reinterpret_cast<ID **>(&attachment.target), IDWALK_CB_NOP);
+  }
 }
 
 static void panel_draw(const bContext * /*C*/, Panel *panel)

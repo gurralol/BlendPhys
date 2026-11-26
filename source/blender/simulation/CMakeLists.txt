@@ -16,6 +16,7 @@ set(SRC
   intern/hair_volume.cc
   intern/implicit_blender.cc
   intern/implicit_eigen.cc
+  intern/xpbd_attachment.cc
   intern/xpbd_contact.cc
   intern/xpbd_tetrahedral.cc
   intern/xpbd_world.cc

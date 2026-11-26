@@ -491,10 +491,37 @@ class PHYSICS_PT_tetrahedral_soft_body_shape(TetrahedralSoftBodyPanel, Panel):
             row.label(text=pin.name, icon='GROUP_VERTEX')
             row.operator("object.tetrahedral_softbody_pin_remove", text="", icon='X').index = index
             box.prop_search(pin, "vertex_group", context.object, "vertex_groups")
+            box.prop(pin, "object")
+            if pin.object is not None:
+                box.prop_search(pin, "bone", pin.object.data, "bones")
             row = box.row()
             row.use_property_decorate = True
             row.prop(pin, "strength", slider=True)
         layout.operator("object.tetrahedral_softbody_pin_add", icon='ADD')
+
+
+class PHYSICS_PT_tetrahedral_soft_body_attachments(TetrahedralSoftBodyPanel, Panel):
+    """Vertex groups held to the surface of this or another soft body."""
+    bl_label = "Attachments"
+    bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        modifier = tetrahedral_soft_body_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.active = not modifier.point_cache.is_baked
+        for index, attachment in enumerate(modifier.attachments):
+            box = layout.box()
+            row = box.row()
+            row.label(text=attachment.name, icon='CONSTRAINT')
+            row.operator("object.tetrahedral_softbody_attachment_remove", text="", icon='X').index = index
+            box.prop_search(attachment, "vertex_group", context.object, "vertex_groups")
+            box.prop(attachment, "target")
+            box.prop(attachment, "strength", slider=True)
+            box.prop(attachment, "max_distance")
+        layout.operator("object.tetrahedral_softbody_attachment_add", icon='ADD')
 
 
 class PHYSICS_PT_tetrahedral_soft_body_collisions(TetrahedralSoftBodyPanel, Panel):
@@ -579,6 +606,7 @@ classes = (
     PHYSICS_PT_tetrahedral_soft_body_property_weights,
     PHYSICS_PT_tetrahedral_soft_body_cache,
     PHYSICS_PT_tetrahedral_soft_body_shape,
+    PHYSICS_PT_tetrahedral_soft_body_attachments,
     PHYSICS_PT_tetrahedral_soft_body_collisions,
     PHYSICS_PT_tetrahedral_soft_body_object_collision,
     PHYSICS_PT_tetrahedral_soft_body_self_collision,

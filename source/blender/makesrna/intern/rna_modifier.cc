@@ -1171,6 +1171,71 @@ static void rna_TetrahedralSoftbody_pin_remove(ID *id,
   WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, id);
 }
 
+static TetrahedralSoftbodyAttachment *rna_TetrahedralSoftbody_attachment_new(
+    ID *id, TetrahedralSoftbodyModifierData *data, ReportList *reports, const char *name)
+{
+  if (data->point_cache->flag & PTCACHE_BAKED) {
+    BKE_report(reports, RPT_ERROR, "Delete the bake before adding attachments");
+    return nullptr;
+  }
+  auto *attachment = MEM_new<TetrahedralSoftbodyAttachment>(__func__);
+  STRNCPY_UTF8(attachment->name, name[0] ? name : "Attachment");
+  BLI_addtail(&data->attachments, attachment);
+  BLI_uniquename(&data->attachments,
+                 attachment,
+                 "Attachment",
+                 '.',
+                 offsetof(TetrahedralSoftbodyAttachment, name),
+                 sizeof(attachment->name));
+  DEG_id_tag_update(id, ID_RECALC_GEOMETRY);
+  WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, id);
+  return attachment;
+}
+
+static void rna_TetrahedralSoftbody_attachment_remove(ID *id,
+                                                      TetrahedralSoftbodyModifierData *data,
+                                                      Main *bmain,
+                                                      ReportList *reports,
+                                                      PointerRNA *attachment_ptr)
+{
+  auto *attachment = static_cast<TetrahedralSoftbodyAttachment *>(attachment_ptr->data);
+  if (data->point_cache->flag & PTCACHE_BAKED) {
+    BKE_report(reports, RPT_ERROR, "Delete the bake before removing attachments");
+    return;
+  }
+  if (BLI_findindex(&data->attachments, attachment) < 0) {
+    BKE_report(reports, RPT_ERROR, "Attachment does not belong to this modifier");
+    return;
+  }
+  BLI_remlink(&data->attachments, attachment);
+  MEM_delete(attachment);
+  attachment_ptr->invalidate();
+  DEG_id_tag_update(id, ID_RECALC_GEOMETRY);
+  DEG_relations_tag_update(bmain);
+  WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, id);
+}
+
+static void rna_TetrahedralSoftbodyAttachment_vertex_group_set(PointerRNA *ptr,
+                                                               const char *value)
+{
+  auto *attachment = static_cast<TetrahedralSoftbodyAttachment *>(ptr->data);
+  rna_object_vgroup_name_set(
+      ptr, value, attachment->vertex_group, sizeof(attachment->vertex_group));
+}
+
+static bool rna_TetrahedralSoftbodyAttachment_target_poll(PointerRNA * /*ptr*/, PointerRNA value)
+{
+  const Object *object = static_cast<const Object *>(value.data);
+  return object && object->type == OB_MESH &&
+         BKE_modifiers_findby_type(object, eModifierType_TetrahedralSoftbody);
+}
+
+static bool rna_TetrahedralSoftbodyPinGroup_object_poll(PointerRNA * /*ptr*/, PointerRNA value)
+{
+  const Object *object = static_cast<const Object *>(value.data);
+  return object && object->type == OB_ARMATURE;
+}
+
 static void rna_TetrahedralSoftbodyPinGroup_vertex_group_set(PointerRNA *ptr, const char *value)
 {
   auto *pin = static_cast<TetrahedralSoftbodyPinGroup *>(ptr->data);
@@ -7271,6 +7336,23 @@ static void rna_def_tetrahedral_softbody_pin_groups(BlenderRNA *brna)
                            "exactly to the target; overlapping groups use the strongest value");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
+  prop = RNA_def_property(srna, "object", PROP_POINTER, PROP_NONE);
+  RNA_def_property_ui_text(prop,
+                           "Armature",
+                           "Follow a bone of this armature instead of the vertices' own animated "
+                           "positions");
+  RNA_def_property_pointer_funcs(
+      prop, nullptr, nullptr, nullptr, "rna_TetrahedralSoftbodyPinGroup_object_poll");
+  RNA_def_property_flag(prop, PROP_EDITABLE);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
+
+  prop = RNA_def_property(srna, "bone", PROP_STRING, PROP_NONE);
+  RNA_def_property_ui_text(
+      prop, "Bone", "The bone that the vertices follow, as if weighted fully to it");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
+
   srna = RNA_def_struct(brna, "TetrahedralSoftbodyPinGroups", nullptr);
   RNA_def_struct_sdna(srna, "TetrahedralSoftbodyModifierData");
   RNA_def_struct_ui_text(srna, "Pin Groups", "Independent soft body attachments");
@@ -7287,6 +7369,76 @@ static void rna_def_tetrahedral_softbody_pin_groups(BlenderRNA *brna)
   RNA_def_function_flag(func, FUNC_USE_SELF_ID | FUNC_USE_MAIN | FUNC_USE_REPORTS);
   RNA_def_function_ui_description(func, "Remove a pin group and its animation");
   parm = RNA_def_pointer(func, "pin", "TetrahedralSoftbodyPinGroup", "", "Pin group to remove");
+  RNA_def_parameter_flags(parm, PROP_NEVER_NULL, PARM_REQUIRED | PARM_RNAPTR);
+  RNA_def_parameter_clear_flags(parm, PROP_THICK_WRAP, ParameterFlag(0));
+}
+
+static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
+{
+  StructRNA *srna = RNA_def_struct(brna, "TetrahedralSoftbodyAttachment", nullptr);
+  RNA_def_struct_sdna(srna, "TetrahedralSoftbodyAttachment");
+  RNA_def_struct_ui_text(
+      srna, "Attachment", "Holds vertices to the nearest surface of a soft body, found at rest");
+
+  PropertyRNA *prop = RNA_def_property(srna, "name", PROP_STRING, PROP_NONE);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+  RNA_def_struct_name_property(srna, prop);
+  RNA_def_property_ui_text(prop, "Name", "Name of this attachment");
+
+  prop = RNA_def_property(srna, "vertex_group", PROP_STRING, PROP_NONE);
+  RNA_def_property_string_funcs(
+      prop, nullptr, nullptr, "rna_TetrahedralSoftbodyAttachment_vertex_group_set");
+  RNA_def_property_ui_text(
+      prop, "Vertex Group", "Vertices with positive weight are held to the target");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "target", PROP_POINTER, PROP_NONE);
+  RNA_def_property_ui_text(prop,
+                           "Target",
+                           "Soft body to attach to, simulated in the same world. This body "
+                           "itself when empty, for example to stitch two of its pieces");
+  RNA_def_property_pointer_funcs(
+      prop, nullptr, nullptr, nullptr, "rna_TetrahedralSoftbodyAttachment_target_poll");
+  RNA_def_property_flag(prop, PROP_EDITABLE);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
+
+  prop = RNA_def_property(srna, "strength", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0, 1.0);
+  RNA_def_property_ui_text(prop,
+                           "Strength",
+                           "Zero lets the vertices go, one holds them rigidly. Both sides move "
+                           "by their masses");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "max_distance", PROP_FLOAT, PROP_DISTANCE);
+  RNA_def_property_range(prop, 0.0, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0, 0.2, 0.01, 4);
+  RNA_def_property_ui_text(prop,
+                           "Max Distance",
+                           "Vertices farther than this from the target's surface at rest stay "
+                           "free");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  srna = RNA_def_struct(brna, "TetrahedralSoftbodyAttachments", nullptr);
+  RNA_def_struct_sdna(srna, "TetrahedralSoftbodyModifierData");
+  RNA_def_struct_ui_text(srna, "Attachments", "Soft body attachments");
+
+  FunctionRNA *func = RNA_def_function(srna, "new", "rna_TetrahedralSoftbody_attachment_new");
+  RNA_def_function_flag(func, FUNC_USE_SELF_ID | FUNC_USE_REPORTS);
+  RNA_def_function_ui_description(func, "Add an attachment");
+  RNA_def_string(func, "name", "Attachment", 64, "Name", "Name for the new attachment");
+  PropertyRNA *parm = RNA_def_pointer(
+      func, "attachment", "TetrahedralSoftbodyAttachment", "", "New attachment");
+  RNA_def_function_return(func, parm);
+
+  func = RNA_def_function(srna, "remove", "rna_TetrahedralSoftbody_attachment_remove");
+  RNA_def_function_flag(func, FUNC_USE_SELF_ID | FUNC_USE_MAIN | FUNC_USE_REPORTS);
+  RNA_def_function_ui_description(func, "Remove an attachment");
+  parm = RNA_def_pointer(
+      func, "attachment", "TetrahedralSoftbodyAttachment", "", "Attachment to remove");
   RNA_def_parameter_flags(parm, PROP_NEVER_NULL, PARM_REQUIRED | PARM_RNAPTR);
   RNA_def_parameter_clear_flags(parm, PROP_THICK_WRAP, ParameterFlag(0));
 }
@@ -7491,6 +7643,13 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
   RNA_def_property_struct_type(prop, "TetrahedralSoftbodyPinGroup");
   RNA_def_property_srna(prop, "TetrahedralSoftbodyPinGroups");
   RNA_def_property_ui_text(prop, "Pin Groups", "Independently animated pin groups");
+
+  prop = RNA_def_property(srna, "attachments", PROP_COLLECTION, PROP_NONE);
+  RNA_def_property_collection_sdna(prop, nullptr, "attachments", nullptr);
+  RNA_def_property_struct_type(prop, "TetrahedralSoftbodyAttachment");
+  RNA_def_property_srna(prop, "TetrahedralSoftbodyAttachments");
+  RNA_def_property_ui_text(
+      prop, "Attachments", "Vertex groups held to the surface of this or another soft body");
 
   prop = RNA_def_property(srna, "collision_quality", PROP_INT, PROP_NONE);
   RNA_def_property_range(prop, 1, 32);
@@ -12332,6 +12491,7 @@ void RNA_def_modifier(BlenderRNA *brna)
   rna_def_modifier_tetrahedralize(brna);
   rna_def_modifier_deform_points(brna);
   rna_def_tetrahedral_softbody_pin_groups(brna);
+  rna_def_tetrahedral_softbody_attachments(brna);
   rna_def_modifier_tetrahedral_softbody(brna);
   rna_def_modifier_meshcache(brna);
   rna_def_modifier_laplaciandeform(brna);

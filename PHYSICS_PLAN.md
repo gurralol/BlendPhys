@@ -206,12 +206,25 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
 
 ## Phase 5: Attachments
 
-- [ ] **5.1** Point-to-point and point-to-surface attachments between any members (cloth to
+- [x] **5.1** Point-to-point and point-to-surface attachments between any members (cloth to
   cloth, cloth to flesh), with a strength, and a bind operator that stores the bindings.
-- [ ] **5.2** Pins to bones and animated geometry, reworked as attachments to targets that
+- [x] **5.2** Pins to bones and animated geometry, reworked as attachments to targets that
   can't move.
   *Done when:* a collar stitched to a shirt stays on, a tight waistband squeezes the flesh, and
   strength behaves smoothly from loose to rigid.
+  Done 2026-11-26, in one settings batch. **Attachments** (a list on the modifier) hold a
+  vertex group to the nearest surface of a target body in the same world, or of the body's
+  own other pieces, within Max Distance. Instead of a bind operator, the binding is found
+  from the rest pose whenever the world is built, so it can't go stale. `AttachmentSet`
+  solves them with the pins' normalized compliance and moves both sides by their masses.
+  **Pin groups** can follow an armature's bone directly, as if fully weighted to it. Pins to
+  animated geometry were already there (the stack above, or a driver), so pins kept their own
+  code. `tetrahedral_softbody_attachments.py` checks a stitched sheet hanging from another,
+  strength from loose to rigid, a strip lifting a soft pad, and bone pins.
+  Limitation: a light cloth attached to heavy flesh passes on only part of its tension at the
+  default 8 substeps, because Gauss-Seidel converges slowly across that mass ratio. A strip
+  pulled up by its ends lifted a pad 0.13 mm at 8 substeps, 1.1 mm at 32, and 1.5 mm at 32
+  with 32 iterations. 9.4 addresses it.
 
 ## Phase 6: Strands
 
@@ -261,6 +274,10 @@ so this is the largest gain for its cost in the plan. It's only `.cc` changes.
 - [ ] **9.3** Performance (parallel contacts, reusing collision trees; constraint threading is
   in 2.3), UI polish, presets and docs.
   *Done when:* a test scene with two dressed characters hugging plays back stably.
+- [ ] **9.4** Light cloth on heavy flesh: embed rigid attachments, so an attached cloth point
+  is part of the flesh triangle it is bound to, and constraints that move it move the
+  triangle's points by their masses. That removes the slow convergence noted in 5.1.
+  *Done when:* the strip-on-pad test lifts the pad by its converged amount at 8 substeps.
 
 ## Later (optional)
 
