@@ -259,6 +259,7 @@ static void advance_substep(World &world,
                         sim.rest,
                         sim.previous,
                         sim.inverse_masses,
+                        sim.pieces,
                         sim.positions,
                         dt,
                         apply);

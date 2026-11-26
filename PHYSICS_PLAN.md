@@ -140,8 +140,13 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
   17 ms without, and a small pad 475 ms instead of 45 ms. The time is spent in the serial
   feature tests. Making contacts parallel stays in 9.3, but should come earlier if it gets in
   the way.
-- [ ] **3.2** Contact between separate pieces uses the full contact gap. The rest-pose gap cap
+- [x] **3.2** Contact between separate pieces uses the full contact gap. The rest-pose gap cap
   applies only within one piece.
+  Done 2026-11-26. `Particles::pieces` numbers the connected pieces (joined by cells and cloth
+  triangles), unique across bodies. Pieces that start a tick closer than the contact distance
+  separate at 0.1 m/s instead of all at once: without that limit, a sheet placed 3 mm above a
+  pad was launched half a meter into the air. Colliders still push out at once; the same limit
+  may be worth adding there later.
 - [ ] **3.3** Cloth settings (mass per area, stretch and bending stiffness, thickness) in the
   modifier struct, added in one batch.
   *Done when:* a sheet drapes over a soft pad in one object, cloth settles on the floor, and a

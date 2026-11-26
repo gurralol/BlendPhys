@@ -103,6 +103,25 @@ def check_drape():
     assert cloth_part[:, 2].min() < pad_top - 0.02, cloth_part[:, 2].min()
 
 
+def check_separate_pieces():
+    """A sheet that starts closer to the pad than the contact distance is still pushed out to it.
+    Only features of one connected piece keep their closer rest separation."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    cloth = sheet(0.08, 4, location=(0, 0, 0.043))
+    body_pad = pad(0.1, 0.04, 0.025)
+    pad_count = len(body_pad.data.vertices)
+    cloth.select_set(True)
+    body_pad.select_set(True)
+    bpy.context.view_layer.objects.active = body_pad
+    bpy.ops.object.join()
+    obj = bpy.context.object
+    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_self_collision = True
+    final = play(obj, 20)
+    gap = final[pad_count:, 2].mean() - final[:pad_count, 2].max()
+    assert abs(gap - body.self_distance_min) < 0.003, gap
+
+
 def wind_drift(flip):
     """Wind pushes a sheet the same way whichever way its faces point."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -133,5 +152,6 @@ def check_wind():
 check_floor()
 check_hanging()
 check_drape()
+check_separate_pieces()
 check_wind()
 print("Tetrahedral soft body cloth checks passed")

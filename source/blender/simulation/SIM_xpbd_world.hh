@@ -72,6 +72,11 @@ struct Particles {
   /** Zero for points that a full-strength pin holds in place during the current tick. */
   Array<double> inverse_masses;
   Array<double> unpinned_inverse_masses;
+  /**
+   * Points joined by cells or cloth triangles share a piece. Each body has its own pieces.
+   * Contact between different pieces always keeps the full gap.
+   */
+  Array<int> pieces;
 };
 
 /**

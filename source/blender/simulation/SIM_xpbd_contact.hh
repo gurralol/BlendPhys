@@ -93,12 +93,17 @@ class Frame {
            (!colliders_.is_empty() && !surface.object_faces.is_empty());
   }
   void set_substep(double start, double end);
-  /** Collide one body's surface with the colliders, then with itself. */
+  /**
+   * Collide one body's surface with the colliders, then with itself.
+   * \param pieces: The connected piece of each point. Self contact within one piece keeps
+   * no more gap than the features had at rest. Between pieces it keeps the full distance.
+   */
   void solve(const Surface &surface,
              const Settings &settings,
              Span<double3> rest,
              Span<double3> previous,
              Span<double> inverse_masses,
+             Span<int> pieces,
              MutableSpan<double3> positions,
              double dt,
              ApplyCorrections apply) const;

@@ -451,6 +451,49 @@ static Vector<int3> shell_faces(const TetrahedronSet &volume, const Span<int3> t
   return result;
 }
 
+/* Number the connected pieces of the body, after those of the bodies before it. Cells and cloth
+ * triangles connect their points. */
+static void set_pieces(Particles &particles, const Body &body, const TetrahedronSet &volume)
+{
+  const int offset = int(body.points.start());
+  Array<int> parent(body.points.size());
+  for (const int i : parent.index_range()) {
+    parent[i] = i;
+  }
+  const auto find = [&](int i) {
+    while (parent[i] != i) {
+      parent[i] = parent[parent[i]];
+      i = parent[i];
+    }
+    return i;
+  };
+  const auto join = [&](const int a, const int b) {
+    const int root_a = find(a - offset), root_b = find(b - offset);
+    parent[std::max(root_a, root_b)] = std::min(root_a, root_b);
+  };
+  for (const Tetrahedron &tet : volume.cells) {
+    for (const int i : IndexRange(1, 3)) {
+      join(tet.vertices[0], tet.vertices[i]);
+    }
+  }
+  for (const int3 &face : body.shell_faces) {
+    join(face.x, face.y);
+    join(face.x, face.z);
+  }
+  const int first = offset == 0 ? 0 : *std::max_element(particles.pieces.begin(),
+                                                        particles.pieces.begin() + offset) +
+                                          1;
+  Array<int> number(body.points.size(), -1);
+  int count = 0;
+  for (const int i : parent.index_range()) {
+    const int root = find(i);
+    if (number[root] == -1) {
+      number[root] = count++;
+    }
+    particles.pieces[offset + i] = first + number[root];
+  }
+}
+
 /** Extend the particle arrays to \a size, keeping their contents. */
 template<typename T> static void grow(Array<T> &array, const int64_t size)
 {
@@ -466,6 +509,7 @@ static void shrink(Particles &particles, const int64_t size)
   {
     *array = Array<double3>(array->as_span().take_front(size));
   }
+  particles.pieces = Array<int>(particles.pieces.as_span().take_front(size));
   for (Array<double> *array : {&particles.inverse_masses, &particles.unpinned_inverse_masses}) {
     *array = Array<double>(array->as_span().take_front(size));
   }
@@ -488,6 +532,7 @@ std::optional<int> add_deformable_body(World &world,
   grow(particles.velocities, points.one_after_last());
   grow(particles.inverse_masses, points.one_after_last());
   grow(particles.unpinned_inverse_masses, points.one_after_last());
+  grow(particles.pieces, points.one_after_last());
   particles.rest.as_mutable_span().slice(points).copy_from(rest);
 
   Body body;
@@ -549,6 +594,7 @@ std::optional<int> add_deformable_body(World &world,
     body.constraints.append(std::move(stretch));
     body.constraints.append(std::move(bending));
   }
+  set_pieces(particles, body, *volume);
   body.boundary_faces = boundary_faces(particles, *volume);
   volume->update_coloring();
   body.volume = volume.get();

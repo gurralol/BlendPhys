@@ -197,13 +197,21 @@ static bool crossing(const Points &old, const Points &now, bool edges, double4 &
   return !math::is_zero(normal);
 }
 
+/** The speed in m/s at which pieces that overlap the contact distance are separated. */
+constexpr double push_out_speed = 0.1;
+
 struct ContactPass {
   const ContactMesh &body;
   Span<double3> rest;
+  Span<int> pieces;
   MutableSpan<double3> corrections;
   MutableSpan<int> counts;
   double distance, friction;
   bool self;
+  /** How far a self contact between pieces may widen its gap in one tick. */
+  double push_out = 0.0;
+  /** Whether the two triangles of the current self contact belong to one connected piece. */
+  bool same_piece = true;
 
   void feature(const ContactMesh &a, const ContactMesh &b, const int4 indices, const bool edges)
   {
@@ -238,11 +246,18 @@ struct ContactPass {
       }
     }
     double clearance = distance;
-    if (self) {
+    if (self && same_piece) {
       /* A thick margin must not inflate thin features already closer together at rest. */
       const Points reference = {
           rest[indices[0]], rest[indices[1]], rest[indices[2]], rest[indices[3]]};
       clearance = std::min(clearance, math::length(separation(reference, w)));
+    }
+    else if (self) {
+      /* Separate pieces, like a sheet lying on a pad, keep the full gap. Pieces that start a
+       * tick closer than that, for example placed overlapping, separate at a limited speed
+       * instead of all at once, which would launch them. */
+      const double start_gap = std::max(0.0, math::dot(separation(old, w), normal));
+      clearance = std::min(clearance, start_gap + push_out);
     }
     const double3 delta = separation(now, w);
     const double depth = clearance - math::dot(delta, normal);
@@ -273,6 +288,7 @@ struct ContactPass {
           return;
         }
       }
+      same_piece = pieces.is_empty() || pieces[a.x] == pieces[b.x];
     }
     for (const int i : IndexRange(3)) {
       feature(body, other, int4(a[i], b.x, b.y, b.z), false);
@@ -310,6 +326,7 @@ void Frame::solve(const Surface &surface,
                   const Span<double3> rest,
                   const Span<double3> previous,
                   const Span<double> inverse_masses,
+                  const Span<int> pieces,
                   MutableSpan<double3> positions,
                   const double dt,
                   const ApplyCorrections apply) const
@@ -318,7 +335,7 @@ void Frame::solve(const Surface &surface,
   Array<double3> corrections(positions.size(), double3(0));
   Array<int> counts(positions.size(), 0);
   const ContactMesh body{previous, positions, inverse_masses};
-  ContactPass pass{body, rest, corrections, counts, settings.distance, 0.0, false};
+  ContactPass pass{body, rest, pieces, corrections, counts, settings.distance, 0.0, false};
   if (objects) {
     const Tree body_tree = surface_tree(
         surface.object_faces, positions, previous, settings.distance);
@@ -354,6 +371,7 @@ void Frame::solve(const Surface &surface,
     pass.self = true;
     pass.distance = settings.self_distance;
     pass.friction = settings.self_friction;
+    pass.push_out = push_out_speed * dt;
     for (const BVHTreeOverlap &pair : Span(pairs, count)) {
       pass.triangles(surface.self_faces[pair.indexA], surface.self_faces[pair.indexB], body);
     }
