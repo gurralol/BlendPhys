@@ -123,21 +123,29 @@ static void apply_fields(World &world,
     return;
   }
   const Span<double3> positions = sim.positions;
+  /* A closed surface only catches the air on its faces that meet it. A sheet of cloth catches
+   * it on whichever side faces it. */
+  const auto press = [&](const int3 &face, const bool two_sided) {
+    const double3 normal = math::cross(positions[face.y] - positions[face.x],
+                                       positions[face.z] - positions[face.x]);
+    const double3 oncoming = (air[face.x] + air[face.y] + air[face.z]) / 3.0;
+    /* Twice the face area times the oncoming air along the outward normal. */
+    const double flux = math::dot(oncoming, normal);
+    const double length = math::length(normal);
+    if ((flux >= 0.0 && !two_sided) || length == 0.0) {
+      return;
+    }
+    const double3 force = normal * (wind_areal_density * flux / (2.0 * length));
+    for (const int vertex : {face.x, face.y, face.z}) {
+      sim.velocities[vertex] += force * (sim.inverse_masses[vertex] * dt / 3.0);
+    }
+  };
   for (const Body &body_data : world.bodies) {
     for (const int3 &face : body_data.boundary_faces) {
-      const double3 normal = math::cross(positions[face.y] - positions[face.x],
-                                         positions[face.z] - positions[face.x]);
-      const double3 oncoming = (air[face.x] + air[face.y] + air[face.z]) / 3.0;
-      /* Twice the face area times the oncoming air along the outward normal. */
-      const double flux = math::dot(oncoming, normal);
-      const double length = math::length(normal);
-      if (flux >= 0.0 || length == 0.0) {
-        continue;
-      }
-      const double3 force = normal * (wind_areal_density * flux / (2.0 * length));
-      for (const int vertex : {face.x, face.y, face.z}) {
-        sim.velocities[vertex] += force * (sim.inverse_masses[vertex] * dt / 3.0);
-      }
+      press(face, false);
+    }
+    for (const int3 &face : body_data.shell_faces) {
+      press(face, true);
     }
   }
 }

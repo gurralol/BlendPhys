@@ -200,6 +200,18 @@ class HingeBendingSet final : public ConstraintSet {
   void solve(Particles &particles, double inverse_dt_squared) override;
 };
 
+/** A sheet of cloth: the triangles of a body that belong to no cell. */
+struct ShellSettings {
+  /** Mass per area in kg/m^2. */
+  double density;
+  /** Inverse membrane modulus (m/N), as for the skin. */
+  double stretch_compliance;
+  /** Inverse bending rigidity (1/(N m)), as for the skin. */
+  double bending_compliance;
+
+  bool operator==(const ShellSettings &) const = default;
+};
+
 struct BodySettings {
   /** Indexed by the point's index within the body. */
   MaterialProperty density;
@@ -210,11 +222,16 @@ struct BodySettings {
   double floor_friction;
   bool use_floor;
   int iterations;
+  ShellSettings shell;
 
   bool operator==(const BodySettings &) const = default;
 };
 
-/** A deformable body: a range of the world's points and the constraints its type adds. */
+/**
+ * A deformable body: a range of the world's points and the constraints its type adds. Cells
+ * make a volume, and triangles that belong to no cell make a sheet of cloth. A point can be
+ * part of both, which attaches the cloth to the volume.
+ */
 struct Body {
   BodySettings settings;
   IndexRange points;
@@ -226,11 +243,16 @@ struct Body {
   contact::Surface surface;
   /** Faces used by exactly one cell, wound so that their normals point out of the body. */
   Vector<int3> boundary_faces;
+  /** Triangles that belong to no cell. Wind pushes them from either side. */
+  Vector<int3> shell_faces;
   std::optional<SkinSettings> skin;
   /** Solved in this order in each material pass, followed by the pins. */
   Vector<std::unique_ptr<ConstraintSet>> constraints;
-  /** The body's volume, owned by #constraints. */
+  /** The body's volume, owned by #constraints. It has no cells for a body of only cloth. */
   TetrahedronSet *volume = nullptr;
+  /** The skin's sets in #constraints, if there is a skin. */
+  ConstraintSet *skin_stretch = nullptr;
+  ConstraintSet *skin_bending = nullptr;
 };
 
 /** A force field as it was at one recorded frame. The host defines what it holds. */
@@ -330,18 +352,21 @@ struct World {
 };
 
 /**
- * Add a tetrahedral body at the end of the world's points, with its masses, cell rest shapes
- * and boundary. The world's settings must be set first.
+ * Add a deformable body at the end of the world's points, with its masses, cell rest shapes,
+ * boundary and cloth. The world's settings must be set first.
  * \param rest: The body's rest positions.
- * \param cells, pins, surface: Point indices within the body.
- * \return The body's index, or nothing for a degenerate cell or an island with mixed winding.
+ * \param cells, triangles, pins, surface: Point indices within the body. Triangles that are a
+ * face of a cell are part of the volume. The others become cloth.
+ * \return The body's index, or nothing for a degenerate cell, an island with mixed winding, or
+ * a point that belongs to neither a cell nor a cloth triangle.
  */
-std::optional<int> add_tetrahedral_body(World &world,
-                                        BodySettings settings,
-                                        Span<double3> rest,
-                                        Span<std::array<int, 4>> cells,
-                                        Span<int> pins,
-                                        contact::Surface surface);
+std::optional<int> add_deformable_body(World &world,
+                                       BodySettings settings,
+                                       Span<double3> rest,
+                                       Span<std::array<int, 4>> cells,
+                                       Span<int3> triangles,
+                                       Span<int> pins,
+                                       contact::Surface surface);
 
 /** Add or remove the membrane on the body's material boundary. */
 void set_skin(World &world, Body &body, const std::optional<SkinSettings> &settings);

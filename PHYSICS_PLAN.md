@@ -129,8 +129,17 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
 
 ## Phase 3: Cloth in the core (one object)
 
-- [ ] **3.1** Give triangles that belong to no tetrahedron a mass from their area, plus stretch
+- [x] **3.1** Give triangles that belong to no tetrahedron a mass from their area, plus stretch
   and bending constraints, so a cloth sheet can live in the same object as a soft body.
+  Done 2026-11-26 (`add_deformable_body`, `ShellSettings`). Cloth reuses the skin's stretch
+  and bending sets. A mesh without Tetrahedralize data is all cloth. Wind presses on cloth
+  from either side. Until 3.3, cloth uses 0.2 kg/m^2, 0.001 m/N and 1e5 1/(N m).
+  `tetrahedral_softbody_cloth.py` covers the floor, a pinned sheet hanging, draping over a
+  pad joined into the same object, and wind.
+  Self-collision is slow: a 0.3 m sheet with 441 vertices takes 771 ms per frame with it and
+  17 ms without, and a small pad 475 ms instead of 45 ms. The time is spent in the serial
+  feature tests. Making contacts parallel stays in 9.3, but should come earlier if it gets in
+  the way.
 - [ ] **3.2** Contact between separate pieces uses the full contact gap. The rest-pose gap cap
   applies only within one piece.
 - [ ] **3.3** Cloth settings (mass per area, stretch and bending stiffness, thickness) in the

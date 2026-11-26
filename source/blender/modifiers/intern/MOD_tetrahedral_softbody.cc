@@ -269,7 +269,34 @@ class Evaluator final : public xpbd::FieldEvaluator {
 struct TetSoftbodyCache : xpbd::World {
   /* Runtime history belongs to one editable cache slot. */
   const PointCache *slot;
+  /** The mesh triangles the body was built from. Those that belong to no cell are cloth. */
+  Array<int3> triangles;
 };
+
+/* The volume's cells, or none for a mesh without Tetrahedralize data, which is all cloth. */
+static std::optional<Vector<tetrahedralize::Cell>> read_cells(const Mesh &mesh)
+{
+  const bke::AttributeAccessor attributes = mesh.attributes();
+  if (!attributes.contains(tetrahedralize::cell_ab_attribute) &&
+      !attributes.contains(tetrahedralize::cell_cd_attribute) &&
+      !attributes.contains(tetrahedralize::center_attribute))
+  {
+    return Vector<tetrahedralize::Cell>();
+  }
+  return tetrahedralize::read_cells(mesh);
+}
+
+static Array<int3> mesh_triangles(const Mesh &mesh)
+{
+  const Span<int3> corner_tris = mesh.corner_tris();
+  const Span<int> corner_verts = mesh.corner_verts();
+  Array<int3> result(corner_tris.size());
+  for (const int i : corner_tris.index_range()) {
+    const int3 &tri = corner_tris[i];
+    result[i] = int3(corner_verts[tri.x], corner_verts[tri.y], corner_verts[tri.z]);
+  }
+  return result;
+}
 
 static Array<double3> gather_pins(const Span<double3> positions, const Span<int> pins)
 {
@@ -475,14 +502,17 @@ static void deform_verts(ModifierData *md,
       data->floor_friction,
       data->use_floor != 0,
       std::clamp(data->iterations, 1, 32),
+      /* Fixed cloth settings until the modifier has its own: 200 g/m^2, about 1000 N/m. */
+      {0.2, 0.001, 100000.0},
   };
 
-  const auto cells = tetrahedralize::read_cells(*mesh);
+  const auto cells = read_cells(*mesh);
   if (!cells) {
     BKE_modifier_set_error(ctx->object, md, "Invalid tetrahedral connectivity");
     clear_runtime(md);
     return;
   }
+  Array<int3> triangles = mesh_triangles(*mesh);
 
   const double4x4 local_to_world(object_to_world);
   Array<double3> input(positions.size());
@@ -553,6 +583,7 @@ static void deform_verts(ModifierData *md,
       pins.as_span() != body->pins.as_span() ||
       ((!has_target_group || time == world_settings.start_frame) &&
        input.as_span() != cache->particles.rest.as_span()) ||
+      triangles.as_span() != cache->triangles.as_span() ||
       !std::equal(cells->begin(),
                   cells->end(),
                   body->volume->cells.begin(),
@@ -570,13 +601,18 @@ static void deform_verts(ModifierData *md,
     md->runtime = cache;
     cache->settings = world_settings;
     cache->steps_per_frame = steps_per_frame;
-    const std::optional<int> added = xpbd::add_tetrahedral_body(
-        *cache, std::move(body_settings), input, *cells, pins, std::move(surface));
+    const std::optional<int> added = xpbd::add_deformable_body(
+        *cache, std::move(body_settings), input, *cells, triangles, pins, std::move(surface));
     if (!added) {
-      BKE_modifier_set_error(ctx->object, md, "Expected a non-degenerate tetrahedral volume");
+      BKE_modifier_set_error(ctx->object,
+                             md,
+                             cells->is_empty() && triangles.is_empty() ?
+                                 "Expected tetrahedra from Tetrahedralize, or faces for cloth" :
+                                 "Every vertex needs a non-degenerate tetrahedron or face");
       clear_runtime(md);
       return;
     }
+    cache->triangles = std::move(triangles);
     xpbd::set_skin(*cache, cache->bodies[*added], skin);
     cache->reset();
     cache->history_end = cache->frame;
