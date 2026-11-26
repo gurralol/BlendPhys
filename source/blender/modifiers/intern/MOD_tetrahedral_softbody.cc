@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <iterator>
 #include <map>
 #include <numbers>
@@ -21,12 +22,15 @@
 #include "BLI_math_matrix.hh"
 #include "BLI_math_vector.hh"
 #include "BLI_ordered_edge.hh"
+#include "BLI_rand.h"
 
 #include "BKE_deform.hh"
+#include "BKE_effect.h"
 #include "BKE_lib_id.hh"
 #include "BKE_lib_query.hh"
 #include "BKE_mesh.hh"
 #include "BKE_modifier.hh"
+#include "BKE_object_types.hh"
 #include "BKE_pointcache.h"
 #include "BKE_unit.hh"
 #include "BLO_read_write.hh"
@@ -35,6 +39,7 @@
 #include "DEG_depsgraph_physics.hh"
 #include "DEG_depsgraph_query.hh"
 #include "DNA_meshdata_types.h"
+#include "DNA_object_force_types.h"
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_screen_types.h"
@@ -114,6 +119,8 @@ struct TetSoftbodySettings {
   double3 gravity;
   int iterations;
   int start_frame;
+  /** The solver works in meters. Force fields are evaluated in scene units. */
+  double meters_per_unit;
 
   bool operator==(const TetSoftbodySettings &) const = default;
 };
@@ -151,6 +158,121 @@ struct SkinHinge {
   double lambda = 0.0;
 };
 
+/* Force fields are recorded at each frame like pins and colliders, so a replay pushes the body
+ * exactly as the first run did. Blender's own field code evaluates the recorded copies. */
+namespace force_fields {
+
+/** One field object as it was at a recorded frame. */
+struct Field {
+  PartDeflect settings;
+  /* Blender reads the transform of point, plane and line fields through an object. This is a
+   * private stand-in for the evaluated field object, which doesn't outlive its frame. */
+  bke::ObjectRuntime runtime;
+  Object object;
+
+  Field(const PartDeflect &pd, const float4x4 &object_to_world) : settings(without_ids(pd))
+  {
+    runtime.object_to_world = object_to_world;
+    object.runtime = &runtime;
+  }
+  Field(const Field &) = delete;
+  Field &operator=(const Field &) = delete;
+
+  bool matches(const PartDeflect &pd, const float4x4 &object_to_world) const
+  {
+    const PartDeflect other = without_ids(pd);
+    return runtime.object_to_world == object_to_world &&
+           std::memcmp(&settings, &other, sizeof(PartDeflect)) == 0;
+  }
+
+ private:
+  /* Texture and flow source fields are not supported, and evaluated IDs may be freed. */
+  static PartDeflect without_ids(const PartDeflect &pd)
+  {
+    PartDeflect result = pd;
+    result.tex = nullptr;
+    result.f_source = nullptr;
+    return result;
+  }
+};
+
+/** Keyed by the field object's session UID. Unchanged fields share one record. */
+using Fields = std::map<unsigned int, std::shared_ptr<const Field>>;
+
+/** Every field acts at full strength, like Blender's default field weights. */
+static EffectorWeights full_weights()
+{
+  EffectorWeights weights{};
+  std::fill(std::begin(weights.weight), std::end(weights.weight), 1.0f);
+  weights.global_gravity = 1.0f;
+  return weights;
+}
+
+/** The checks #BKE_effectors_create makes for fields that move points. */
+static bool is_relevant(const PartDeflect &pd)
+{
+  if (pd.forcefield == PFIELD_NULL || !(pd.flag & PFIELD_DO_LOCATION)) {
+    return false;
+  }
+  if (pd.forcefield == PFIELD_TEXTURE) {
+    return pd.tex != nullptr && pd.f_strength != 0.0f;
+  }
+  if (pd.f_strength != 0.0f || pd.f_noise > 0.0f || pd.f_flow != 0.0f) {
+    return true;
+  }
+  switch (pd.forcefield) {
+    case PFIELD_VORTEX:
+      return pd.shape != PFIELD_SHAPE_POINT;
+    case PFIELD_DRAG:
+      return pd.f_damp != 0.0f;
+    default:
+      return false;
+  }
+}
+
+/** Record the scene's force fields. A field that did not change keeps its earlier record. */
+static Fields sample(const ModifierEvalContext &ctx, const Fields &known, bool &r_unsupported)
+{
+  Fields result;
+  const ListBaseT<EffectorRelation> *relations = DEG_get_effector_relations(ctx.depsgraph,
+                                                                            nullptr);
+  if (!relations) {
+    return result;
+  }
+  for (const EffectorRelation &relation : *relations) {
+    if (relation.psys) {
+      /* Particle systems that act as fields need their particles at every recorded frame. */
+      r_unsupported = true;
+      continue;
+    }
+    const Object *object = DEG_get_evaluated(ctx.depsgraph, relation.ob);
+    if (object == ctx.object || !object->pd || !is_relevant(*object->pd)) {
+      continue;
+    }
+    const PartDeflect &pd = *object->pd;
+    if (ELEM(pd.forcefield, PFIELD_GUIDE, PFIELD_BOID)) {
+      /* These steer particles. They don't push other bodies. */
+      continue;
+    }
+    if (ELEM(pd.shape, PFIELD_SHAPE_SURFACE, PFIELD_SHAPE_POINTS) ||
+        ELEM(pd.forcefield, PFIELD_TEXTURE, PFIELD_FLUIDFLOW))
+    {
+      r_unsupported = true;
+      continue;
+    }
+    const unsigned int id = DEG_get_original(object)->id.session_uid;
+    const auto found = known.find(id);
+    if (found != known.end() && found->second->matches(pd, object->object_to_world())) {
+      result.emplace(id, found->second);
+      continue;
+    }
+    result.emplace(id, std::make_shared<const Field>(pd, object->object_to_world()));
+  }
+  return result;
+}
+
+}  // namespace force_fields
+
 struct TetSoftbodyRuntime {
   TetSoftbodySettings settings;
   Array<double3> rest;
@@ -167,6 +289,8 @@ struct TetSoftbodyRuntime {
   Vector<SkinTriangle> skin_triangles;
   Vector<SkinHinge> skin_hinges;
   Vector<int> cells_touching_skin;
+  /** Faces used by exactly one cell, wound so that their normals point out of the body. */
+  Vector<int3> boundary_faces;
   double steps_per_frame;
   int frame = 0;
 
@@ -188,6 +312,7 @@ struct FrameInputs {
   Array<double> pin_strengths;
   contact::Colliders colliders;
   contact::Settings collision;
+  force_fields::Fields fields;
   bool operator==(const FrameInputs &) const = default;
 };
 
@@ -198,6 +323,9 @@ struct TetSoftbodyCache {
   /* Only retain inputs when they change. Static colliders share one immutable surface. */
   std::map<int, FrameInputs> history;
   int history_end;
+  /* Set at the start of each evaluation for field evaluation, and only valid during it. */
+  Depsgraph *depsgraph = nullptr;
+  Scene *scene = nullptr;
 
   const FrameInputs &inputs_at(const int frame) const
   {
@@ -213,6 +341,116 @@ struct TetSoftbodyCache {
                contact::interpolate(from, inputs_at(whole + 1).colliders, frame - whole);
   }
 };
+
+namespace force_fields {
+
+/**
+ * Wind pressure in N/m^2 on a surface facing the wind, per m/s^2 of field value. A sheet of
+ * 1 kg/m^2 facing the wind accelerates at the field's value. Heavier bodies accelerate less.
+ */
+constexpr double wind_areal_density = 1.0;
+
+/** The recorded fields of one frame, in the form Blender's field evaluation reads. */
+class Frame {
+  Vector<EffectorCache> caches_;
+  ListBaseT<EffectorCache> list_ = {nullptr, nullptr};
+  EffectorWeights weights_ = full_weights();
+
+ public:
+  Frame(const Fields &fields, Depsgraph *depsgraph, Scene *scene)
+  {
+    caches_.reserve(fields.size());
+    for (const auto &item : fields) {
+      const Field &field = *item.second;
+      EffectorCache cache{};
+      cache.depsgraph = depsgraph;
+      cache.scene = scene;
+      cache.ob = const_cast<Object *>(&field.object);
+      cache.pd = const_cast<PartDeflect *>(&field.settings);
+      cache.frame = -1;
+      caches_.append(cache);
+    }
+    /* The reserved storage doesn't move, so the list can link its elements. */
+    for (EffectorCache &cache : caches_) {
+      BLI_addtail(&list_, &cache);
+    }
+  }
+  Frame(const Frame &) = delete;
+  Frame &operator=(const Frame &) = delete;
+
+  bool is_empty() const
+  {
+    return caches_.is_empty();
+  }
+
+  /**
+   * Add one solver tick of field acceleration to the velocities of movable vertices.
+   * - The part of a field that acts along surfaces (all of it for Wind, by its Wind Factor)
+   *   pushes the boundary faces that face the oncoming air, in proportion to their area.
+   * - The rest accelerates every vertex equally, like gravity.
+   * Noise is seeded from the tick, so a replay draws the same values.
+   */
+  void push(const Span<double3> positions,
+            MutableSpan<double3> velocities,
+            const Span<double> inverse_masses,
+            const Span<int3> boundary_faces,
+            const double meters_per_unit,
+            const double dt,
+            const uint32_t tick)
+  {
+    if (this->is_empty()) {
+      return;
+    }
+    for (EffectorCache &cache : caches_) {
+      cache.rng = BLI_rng_new(uint32_t(cache.pd->seed) + tick);
+    }
+    Array<double3> wind(positions.size());
+    bool has_wind = false;
+    for (const int vertex : positions.index_range()) {
+      /* Blender's fields work in scene units per second, as for particles of unit mass. */
+      float3 location(positions[vertex] / meters_per_unit);
+      float3 velocity(velocities[vertex] / meters_per_unit);
+      EffectedPoint point{};
+      point.loc = location;
+      point.vel = velocity;
+      point.index = vertex;
+      point.vel_to_sec = 1.0f;
+      point.vel_to_frame = 1.0f;
+      point.charge = 1.0f;
+      float3 force(0.0f);
+      float3 wind_force(0.0f);
+      BKE_effectors_apply(&list_, nullptr, &weights_, &point, force, wind_force, nullptr);
+      wind[vertex] = double3(wind_force) * meters_per_unit;
+      has_wind = has_wind || !math::is_zero(wind_force);
+      if (inverse_masses[vertex] != 0.0) {
+        velocities[vertex] += double3(force) * (meters_per_unit * dt);
+      }
+    }
+    if (has_wind) {
+      for (const int3 &face : boundary_faces) {
+        const double3 normal = math::cross(positions[face.y] - positions[face.x],
+                                           positions[face.z] - positions[face.x]);
+        const double3 air = (wind[face.x] + wind[face.y] + wind[face.z]) / 3.0;
+        /* Twice the face area times the oncoming air along the outward normal. */
+        const double flux = math::dot(air, normal);
+        const double length = math::length(normal);
+        if (flux >= 0.0 || length == 0.0) {
+          continue;
+        }
+        const double3 force = normal * (wind_areal_density * flux / (2.0 * length));
+        for (const int vertex : {face.x, face.y, face.z}) {
+          velocities[vertex] += force * (inverse_masses[vertex] * dt / 3.0);
+        }
+      }
+    }
+    for (EffectorCache &cache : caches_) {
+      BLI_rng_free(cache.rng);
+      cache.rng = nullptr;
+    }
+  }
+};
+
+}  // namespace force_fields
 
 static double3x3 edge_matrix(const Span<double3> positions, const std::array<int, 4> &vertices)
 {
@@ -259,6 +497,46 @@ static bool initialize_constraints(TetSoftbodyRuntime &sim)
   }
   sim.unpinned_inverse_masses = sim.inverse_masses;
   return true;
+}
+
+/* Find the material boundary from the cell table, independently of displayed faces. Each face
+ * is wound so that its normal points away from the fourth vertex of its cell. */
+static void set_boundary_faces(TetSoftbodyRuntime &sim)
+{
+  struct CellFace {
+    std::array<int, 3> key;
+    int3 face;
+  };
+  Vector<CellFace> faces;
+  faces.reserve(4 * sim.tetrahedra.size());
+  for (const TetSoftbodyConstraint &tet : sim.tetrahedra) {
+    const auto &v = tet.vertices;
+    for (const int i : IndexRange(4)) {
+      int3 face(v[i], v[(i + 1) % 4], v[(i + 2) % 4]);
+      const double3 &a = sim.rest[face.x];
+      const double3 normal = math::cross(sim.rest[face.y] - a, sim.rest[face.z] - a);
+      if (math::dot(normal, sim.rest[v[(i + 3) % 4]] - a) > 0.0) {
+        std::swap(face.y, face.z);
+      }
+      std::array<int, 3> key = {face.x, face.y, face.z};
+      std::sort(key.begin(), key.end());
+      faces.append({key, face});
+    }
+  }
+  std::sort(faces.begin(), faces.end(), [](const CellFace &a, const CellFace &b) {
+    return a.key < b.key;
+  });
+  sim.boundary_faces.clear();
+  for (int64_t i = 0; i < faces.size();) {
+    int64_t next = i + 1;
+    while (next < faces.size() && faces[next].key == faces[i].key) {
+      next++;
+    }
+    if (next - i == 1) {
+      sim.boundary_faces.append(faces[i].face);
+    }
+    i = next;
+  }
 }
 
 template<size_t Size>
@@ -492,7 +770,9 @@ static void advance_substep(TetSoftbodyRuntime &sim,
                             const Span<double> from_strengths,
                             const FrameInputs &inputs,
                             const double target_fraction,
-                            const contact::Frame &colliders)
+                            const contact::Frame &colliders,
+                            force_fields::Frame &fields,
+                            const uint32_t tick)
 {
   const TetSoftbodySettings &settings = sim.settings;
   const contact::Settings &collision = inputs.collision;
@@ -506,6 +786,13 @@ static void advance_substep(TetSoftbodyRuntime &sim,
     const int vertex = sim.pins[i];
     sim.inverse_masses[vertex] = strengths[i] >= 1.0 ? 0.0 : sim.unpinned_inverse_masses[vertex];
   }
+  fields.push(sim.positions,
+              sim.velocities,
+              sim.inverse_masses,
+              sim.boundary_faces,
+              settings.meters_per_unit,
+              dt,
+              tick);
   sim.previous.as_mutable_span().copy_from(sim.positions);
   for (const int vertex : sim.positions.index_range()) {
     if (sim.inverse_masses[vertex] == 0.0) {
@@ -630,6 +917,8 @@ static void advance(TetSoftbodyRuntime &sim,
   }
   const FrameInputs &from = cache.inputs_at(sim.frame);
   contact::Frame colliders(from.colliders, inputs.colliders);
+  /* Like cloth, use the fields of the frame being solved for all of its ticks. */
+  force_fields::Frame fields(inputs.fields, cache.depsgraph, cache.scene);
   const auto fraction_at = [&](const double tick) {
     return end == start ? 1.0 : std::clamp((tick - start) / (end - start), 0.0, 1.0);
   };
@@ -637,6 +926,7 @@ static void advance(TetSoftbodyRuntime &sim,
     const double next = std::min(step + 1.0, stop);
     const double factor = fraction_at(next);
     const double dt = (next - step) * sim.settings.step_seconds;
+    const uint32_t tick = uint32_t(int64_t(step));
     if (step < start && !inputs.colliders.empty()) {
       /* A tick can straddle scene frames. Sweep from the pose at its actual start. */
       const double frame = sim.settings.start_frame + step / sim.steps_per_frame;
@@ -645,11 +935,13 @@ static void advance(TetSoftbodyRuntime &sim,
           from.colliders, inputs.colliders, factor);
       contact::Frame crossing(previous, current);
       crossing.set_substep(0.0, 1.0);
-      advance_substep(sim, dt, from.pins, from.pin_strengths, inputs, factor, crossing);
+      advance_substep(
+          sim, dt, from.pins, from.pin_strengths, inputs, factor, crossing, fields, tick);
     }
     else {
       colliders.set_substep(fraction_at(step), factor);
-      advance_substep(sim, dt, from.pins, from.pin_strengths, inputs, factor, colliders);
+      advance_substep(
+          sim, dt, from.pins, from.pin_strengths, inputs, factor, colliders, fields, tick);
     }
     step = next;
   }
@@ -664,33 +956,35 @@ static Array<double3> gather_pins(const Span<double3> positions, const Span<int>
   return result;
 }
 
-/* A static collider may be moved, added or removed while paused after impact. Replaying just
- * the last frame would leave a body that already fell through the old empty space there.
- * Preserve animated collider samples and pin poses when replacing a static input. */
-static void update_static_colliders(TetSoftbodyCache &cache,
-                                    const int frame,
-                                    const contact::Colliders &edited)
+/* A static collider or field may be moved, added or removed while paused after impact.
+ * Replaying just the last frame would leave a body that already fell through the old empty
+ * space there, or was pushed by the old field. Preserve animated samples and pin poses when
+ * replacing a static input. */
+template<typename Samples>
+static void update_static_samples(TetSoftbodyCache &cache,
+                                  const int frame,
+                                  Samples FrameInputs::*member,
+                                  const Samples &edited)
 {
-  const contact::Colliders before = cache.inputs_at(frame).colliders;
+  const Samples before = cache.inputs_at(frame).*member;
   const auto end = cache.history.upper_bound(frame);
-  const auto replace = [&](const unsigned int id,
-                           const std::shared_ptr<const contact::Collider> &pose) {
+  const auto replace = [&](const unsigned int id, const typename Samples::mapped_type &pose) {
     const auto original = before.find(id);
     for (auto it = cache.history.begin(); it != end; ++it) {
-      const auto &colliders = it->second.colliders;
-      const auto sample = colliders.find(id);
-      if ((sample == colliders.end()) != (original == before.end()) ||
-          (sample != colliders.end() && sample->second != original->second))
+      const Samples &samples = it->second.*member;
+      const auto sample = samples.find(id);
+      if ((sample == samples.end()) != (original == before.end()) ||
+          (sample != samples.end() && sample->second != original->second))
       {
         return;
       }
     }
     for (auto it = cache.history.begin(); it != end; ++it) {
       if (pose) {
-        it->second.colliders[id] = pose;
+        (it->second.*member)[id] = pose;
       }
       else {
-        it->second.colliders.erase(id);
+        (it->second.*member).erase(id);
       }
     }
   };
@@ -759,7 +1053,11 @@ static void advance_to_frame(TetSoftbodyCache &cache, const double time, const F
       sim.reset();
     }
     if (cache.inputs_at(whole_frame).colliders != inputs.colliders) {
-      update_static_colliders(cache, whole_frame, inputs.colliders);
+      update_static_samples(cache, whole_frame, &FrameInputs::colliders, inputs.colliders);
+      sim.reset();
+    }
+    if (cache.inputs_at(whole_frame).fields != inputs.fields) {
+      update_static_samples(cache, whole_frame, &FrameInputs::fields, inputs.fields);
       sim.reset();
     }
     cache.history.erase(cache.history.lower_bound(whole_frame), cache.history.end());
@@ -780,10 +1078,12 @@ static void advance_to_frame(TetSoftbodyCache &cache, const double time, const F
     const FrameInputs &from = cache.inputs_at(sim.frame);
     if (!(from == inputs)) {
       const double factor = 1.0 / (time - sim.frame);
+      /* Fields are not interpolated. Skipped frames use the fields of the evaluated frame. */
       FrameInputs next{inputs.pins,
                        inputs.pin_strengths,
                        contact::interpolate(from.colliders, inputs.colliders, factor),
-                       inputs.collision};
+                       inputs.collision,
+                       inputs.fields};
       for (const int i : next.pins.index_range()) {
         next.pins[i] = math::interpolate(from.pins[i], inputs.pins[i], factor);
         next.pin_strengths[i] = std::lerp(from.pin_strengths[i], inputs.pin_strengths[i], factor);
@@ -995,6 +1295,7 @@ static void deform_verts(ModifierData *md,
       gravity * meters_per_unit,
       std::clamp(data->iterations, 1, 32),
       start,
+      meters_per_unit,
   };
 
   const auto cells = tetrahedralize::read_cells(*mesh);
@@ -1041,19 +1342,28 @@ static void deform_verts(ModifierData *md,
   }
   TetSoftbodyRuntime *sim = cache ? &cache->sim : nullptr;
   contact::Surface surface = contact::surface_from_mesh(*mesh, *data);
-  const contact::Colliders empty;
-  const contact::Colliders &known = cache && int(time) >= cache->sim.settings.start_frame ?
-                                        cache->inputs_at(int(time)).colliders :
-                                        empty;
-  const FrameInputs inputs{gather_pins(input, pins),
-                           std::move(pin_strengths),
-                           contact::sample_colliders(*ctx, *data, meters_per_unit, known),
-                           {std::clamp(data->collision_quality, 1, 32),
-                            data->distance_min * meters_per_unit,
-                            data->impulse_clamp,
-                            data->self_distance_min * meters_per_unit,
-                            data->self_friction * 0.01,
-                            data->self_impulse_clamp}};
+  const FrameInputs empty{};
+  const FrameInputs &known = cache && int(time) >= cache->sim.settings.start_frame ?
+                                 cache->inputs_at(int(time)) :
+                                 empty;
+  bool unsupported_fields = false;
+  const FrameInputs inputs{
+      gather_pins(input, pins),
+      std::move(pin_strengths),
+      contact::sample_colliders(*ctx, *data, meters_per_unit, known.colliders),
+      {std::clamp(data->collision_quality, 1, 32),
+       data->distance_min * meters_per_unit,
+       data->impulse_clamp,
+       data->self_distance_min * meters_per_unit,
+       data->self_friction * 0.01,
+       data->self_impulse_clamp},
+      force_fields::sample(*ctx, known.fields, unsupported_fields)};
+  if (unsupported_fields) {
+    BKE_modifier_set_warning(ctx->object,
+                             md,
+                             "Surface, Every Point, Texture, Fluid Flow and particle force fields "
+                             "are ignored");
+  }
   /* With a target group the upstream pose is animated input. Capture the material reference
    * at the start of the run and allow editing that pose at the start frame. */
   const bool can_write = DEG_is_active(ctx->depsgraph);
@@ -1097,12 +1407,14 @@ static void deform_verts(ModifierData *md,
       return;
     }
     set_skin(*sim, skin);
+    set_boundary_faces(*sim);
     sim->reset();
     cache->history_end = sim->frame;
     cache->history.emplace(sim->frame, inputs);
   }
   else if (timing_changed || skin_changed) {
-    /* Keep the original rest mesh and replay the recorded pin and collider trajectories. */
+    /* Keep the original rest mesh and replay the recorded pin, collider and field
+     * trajectories. */
     if (skin_changed) {
       set_skin(*sim, skin);
     }
@@ -1124,7 +1436,7 @@ static void deform_verts(ModifierData *md,
     }
     else if (can_write) {
       if (saved.colliders != inputs.colliders || saved.collision != inputs.collision ||
-          saved.pin_strengths != inputs.pin_strengths)
+          saved.pin_strengths != inputs.pin_strengths || saved.fields != inputs.fields)
       {
         BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
       }
@@ -1135,6 +1447,8 @@ static void deform_verts(ModifierData *md,
     }
   }
 
+  cache->depsgraph = ctx->depsgraph;
+  cache->scene = &scene;
   advance_to_frame(*cache, time, inputs);
 
   const double sample_step = sim->step_at_frame(time);
@@ -1195,6 +1509,9 @@ static void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphCont
                                 "Tetrahedral Soft Body Collision",
                                 false);
   }
+  EffectorWeights weights = force_fields::full_weights();
+  DEG_add_forcefield_relations(
+      ctx->node, ctx->object, &weights, false, PFIELD_NULL, "Tetrahedral Soft Body Field");
   DEG_add_depends_on_transform_relation(ctx->node, "Tetrahedral Soft Body");
 }
 

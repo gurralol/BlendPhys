@@ -66,12 +66,17 @@ Settings go in modifier and constraint structs, never in scene, object or pose c
 
 ## Phase 1: Force fields in the soft body
 
-- [ ] **1.1** Apply the scene's force fields to soft body vertices every substep
+- [x] **1.1** Apply the scene's force fields to soft body vertices every substep
   (`BKE_effectors_create` / `BKE_effectors_apply`, as cloth does), with all fields at full
   strength so no new settings are needed. Add force field dependency relations, and include
   the fields in the frame history so replay stays correct.
   *Done when:* a new `tetrahedral_softbody_fields.py` shows wind pushing a body, and a scene
   with no fields gives the same result as before.
+  Done 2026-11-26. Each frame records its fields, and Blender's field code evaluates the
+  records. The part of a field that acts along surfaces (Wind Factor) presses on the boundary
+  faces that meet the air, as on a 1 kg/m² sheet, so heavier bodies move less. The rest
+  accelerates every vertex like gravity. Surface, Every Point, Texture, Fluid Flow and
+  particle fields are ignored with a warning. With no fields the solver path is unchanged.
 
 ## Phase 2: Extract the shared core
 
