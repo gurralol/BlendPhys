@@ -1,0 +1,444 @@
+/* SPDX-FileCopyrightText: 2026 Blender Authors
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+/** \file
+ * \ingroup sim
+ *
+ * The world's tick loop: pins, force fields, prediction, interleaved material and contact
+ * passes, the floor and the velocity update. Also the recorded inputs and their replay.
+ */
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+
+#include "BLI_math_vector.hh"
+
+#include "SIM_xpbd_world.hh"
+
+namespace blender::xpbd {
+
+MaterialProperty damping_factors(const MaterialProperty &damping, const double dt)
+{
+  MaterialProperty decay{std::exp(-damping.base * dt), Array<double>(damping.per_vertex.size())};
+  for (const int i : decay.per_vertex.index_range()) {
+    decay.per_vertex[i] = std::exp(-damping.per_vertex[i] * dt);
+  }
+  return decay;
+}
+
+/**
+ * Wind pressure in N/m^2 on a surface facing the wind, per m/s^2 of field value. A sheet of
+ * 1 kg/m^2 facing the wind accelerates at the field's value. Heavier bodies accelerate less.
+ */
+constexpr double wind_areal_density = 1.0;
+
+/**
+ * Add one solver tick of field acceleration to the velocities of movable points.
+ * - The air part pushes the boundary faces that face the oncoming air, in proportion to their
+ *   area. For Wind, that is all of the field, by its Wind Factor.
+ * - The body part accelerates every point equally, like gravity.
+ */
+static void apply_fields(World &world,
+                         FieldEvaluator *fields,
+                         const double dt,
+                         const uint32_t tick)
+{
+  if (!fields) {
+    return;
+  }
+  Particles &sim = world.particles;
+  Array<double3> body(sim.positions.size());
+  Array<double3> air(sim.positions.size());
+  const bool has_air = fields->evaluate(sim.positions, sim.velocities, tick, body, air);
+  for (const int vertex : sim.positions.index_range()) {
+    if (sim.inverse_masses[vertex] != 0.0) {
+      sim.velocities[vertex] += body[vertex] * dt;
+    }
+  }
+  if (!has_air) {
+    return;
+  }
+  const Span<double3> positions = sim.positions;
+  for (const Body &body_data : world.bodies) {
+    for (const int3 &face : body_data.boundary_faces) {
+      const double3 normal = math::cross(positions[face.y] - positions[face.x],
+                                         positions[face.z] - positions[face.x]);
+      const double3 oncoming = (air[face.x] + air[face.y] + air[face.z]) / 3.0;
+      /* Twice the face area times the oncoming air along the outward normal. */
+      const double flux = math::dot(oncoming, normal);
+      const double length = math::length(normal);
+      if (flux >= 0.0 || length == 0.0) {
+        continue;
+      }
+      const double3 force = normal * (wind_areal_density * flux / (2.0 * length));
+      for (const int vertex : {face.x, face.y, face.z}) {
+        sim.velocities[vertex] += force * (sim.inverse_masses[vertex] * dt / 3.0);
+      }
+    }
+  }
+}
+
+/** The pins of one body during one tick. */
+struct PinTick {
+  Array<double> strengths;
+  Array<double3> targets;
+  Array<double3> lambdas;
+};
+
+static void advance_substep(World &world,
+                            const double dt,
+                            const FrameInputs &from,
+                            const FrameInputs &inputs,
+                            const double target_fraction,
+                            const contact::Frame &colliders,
+                            FieldEvaluator *fields,
+                            const uint32_t tick)
+{
+  Particles &sim = world.particles;
+  const double inverse_dt_squared = 1.0 / (dt * dt);
+  Array<PinTick> pin_ticks(world.bodies.size());
+  for (const int b : world.bodies.index_range()) {
+    const Body &body = world.bodies[b];
+    const BodyInputs &from_body = from.bodies[b];
+    const BodyInputs &body_inputs = inputs.bodies[b];
+    PinTick &pins = pin_ticks[b];
+    pins.strengths.reinitialize(body.pins.size());
+    pins.targets.reinitialize(body.pins.size());
+    pins.lambdas = Array<double3>(body.pins.size(), double3(0));
+    for (const int i : body.pins.index_range()) {
+      pins.strengths[i] = std::lerp(
+          from_body.pin_strengths[i], body_inputs.pin_strengths[i], target_fraction);
+      pins.targets[i] = math::interpolate(from_body.pins[i], body_inputs.pins[i], target_fraction);
+      const int vertex = body.pins[i];
+      sim.inverse_masses[vertex] = pins.strengths[i] >= 1.0 ? 0.0 :
+                                                              sim.unpinned_inverse_masses[vertex];
+    }
+  }
+  apply_fields(world, fields, dt, tick);
+  sim.previous.as_mutable_span().copy_from(sim.positions);
+  for (const int vertex : sim.positions.index_range()) {
+    if (sim.inverse_masses[vertex] == 0.0) {
+      continue;
+    }
+    sim.velocities[vertex] += world.settings.gravity * dt;
+    sim.positions[vertex] += sim.velocities[vertex] * dt;
+  }
+  for (const int b : world.bodies.index_range()) {
+    const Body &body = world.bodies[b];
+    const PinTick &pins = pin_ticks[b];
+    for (const int i : inputs.bodies[b].pins.index_range()) {
+      if (pins.strengths[i] >= 1.0) {
+        sim.positions[body.pins[i]] = pins.targets[i];
+      }
+    }
+  }
+  int passes = 0;
+  Array<int> quality(world.bodies.size());
+  for (const int b : world.bodies.index_range()) {
+    Body &body = world.bodies[b];
+    for (std::unique_ptr<ConstraintSet> &set : body.constraints) {
+      set->begin_substep();
+    }
+    quality[b] = colliders.has_contacts(body.surface) ? inputs.bodies[b].collision.quality : 0;
+    passes = std::max({passes, body.settings.iterations, quality[b]});
+  }
+
+  for (const int i : IndexRange(passes)) {
+    for (const int b : world.bodies.index_range()) {
+      Body &body = world.bodies[b];
+      const BodySettings &settings = body.settings;
+      /* Interleave material and contact passes, and finish both on the last pass. */
+      if ((i + 1) * settings.iterations / passes != i * settings.iterations / passes) {
+        /* Let the volume respond to surface corrections before projecting contacts. */
+        for (std::unique_ptr<ConstraintSet> &set : body.constraints) {
+          set->solve(sim, inverse_dt_squared);
+        }
+        PinTick &pins = pin_ticks[b];
+        for (const int pin : body.pins.index_range()) {
+          const double strength = pins.strengths[pin];
+          if (strength <= 0.0 || strength >= 1.0) {
+            continue;
+          }
+          const int vertex = body.pins[pin];
+          const double weight = sim.inverse_masses[vertex];
+          /* A normalized XPBD attachment: at 60 Hz, strength is the correction fraction
+           * of an isolated particle. Compliance keeps it independent of solver iterations
+           * and the substep duration. The endpoints are exactly free and kinematic. */
+          const double alpha = weight * (1.0 - strength) / strength *
+                               (inverse_dt_squared / (60.0 * 60.0));
+          const double3 correction = -(sim.positions[vertex] - pins.targets[pin] +
+                                       alpha * pins.lambdas[pin]) /
+                                     (weight + alpha);
+          pins.lambdas[pin] += correction;
+          sim.positions[vertex] += weight * correction;
+        }
+      }
+      if ((i + 1) * quality[b] / passes != i * quality[b] / passes) {
+        /* Deformable bodies move each point by its average correction. */
+        const auto apply = [&](MutableSpan<double3> corrections,
+                               MutableSpan<int> counts,
+                               const double max_displacement) {
+          contact::apply_average(body.points, corrections, counts, sim.positions, max_displacement);
+        };
+        colliders.solve(body.surface,
+                        inputs.bodies[b].collision,
+                        sim.rest,
+                        sim.previous,
+                        sim.inverse_masses,
+                        sim.positions,
+                        dt,
+                        apply);
+      }
+      if (body.volume) {
+        body.volume->preserve_orientation(sim);
+      }
+      if (!settings.use_floor) {
+        continue;
+      }
+      for (const int vertex : body.points) {
+        if (sim.inverse_masses[vertex] == 0.0) {
+          continue;
+        }
+        double3 &position = sim.positions[vertex];
+        const double penetration = settings.floor_height - position.z;
+        if (penetration <= 0.0) {
+          continue;
+        }
+        position.z = settings.floor_height;
+        /* Apply Coulomb friction to the displacement while projecting contact. Correcting
+         * velocity alone lets the material projection move resting vertices along the floor
+         * on every substep, even when their final tangential velocity is zero. */
+        const double2 slip = position.xy() - sim.previous[vertex].xy();
+        const double distance = math::length(slip);
+        if (distance > 0.0) {
+          const double2 correction = slip * std::min(1.0,
+                                                     settings.floor_friction * penetration /
+                                                         distance);
+          position.x -= correction.x;
+          position.y -= correction.y;
+        }
+      }
+    }
+  }
+
+  for (const Body &body : world.bodies) {
+    const BodySettings &settings = body.settings;
+    std::optional<MaterialProperty> partial_decay;
+    const MaterialProperty &decay = dt == world.settings.step_seconds ?
+                                        body.substep_decay :
+                                        partial_decay.emplace(
+                                            damping_factors(settings.damping, dt));
+    for (const int vertex : body.points) {
+      const double3 &position = sim.positions[vertex];
+      double3 velocity = (position - sim.previous[vertex]) / dt;
+      if (settings.use_floor && position.z == settings.floor_height) {
+        /* Inelastic contact. The stored strain provides the rebound. */
+        velocity.z = 0.0;
+      }
+      sim.velocities[vertex] = velocity * decay[vertex - int(body.points.start())];
+    }
+  }
+}
+
+void advance(World &world, const double time, const FrameInputs &inputs, const bool sample_remainder)
+{
+  /* The persistent state lives on a fixed grid measured from the cache start. A frame may
+   * contain zero, one or several ticks. Only an output sample may take a final short step. */
+  const double start = world.step_at_frame(world.frame);
+  const double end = world.step_at_frame(time);
+  const double stop = sample_remainder ? end : std::floor(end);
+  double step = std::floor(start);
+  if (step >= stop) {
+    return;
+  }
+  const FrameInputs &from = world.inputs_at(world.frame);
+  contact::Frame colliders(from.colliders, inputs.colliders);
+  /* Like cloth, use the fields of the frame being solved for all of its ticks. */
+  const std::unique_ptr<FieldEvaluator> fields = inputs.fields.empty() || !world.fields ?
+                                                     nullptr :
+                                                     world.fields(inputs.fields);
+  const auto fraction_at = [&](const double tick) {
+    return end == start ? 1.0 : std::clamp((tick - start) / (end - start), 0.0, 1.0);
+  };
+  while (step < stop) {
+    const double next = std::min(step + 1.0, stop);
+    const double factor = fraction_at(next);
+    const double dt = (next - step) * world.settings.step_seconds;
+    const uint32_t tick = uint32_t(int64_t(step));
+    if (step < start && !inputs.colliders.empty()) {
+      /* A tick can straddle scene frames. Sweep from the pose at its actual start. */
+      const double frame = world.settings.start_frame + step / world.steps_per_frame;
+      const contact::Colliders previous = world.colliders_at(frame);
+      const contact::Colliders current = contact::interpolate(
+          from.colliders, inputs.colliders, factor);
+      contact::Frame crossing(previous, current);
+      crossing.set_substep(0.0, 1.0);
+      advance_substep(world, dt, from, inputs, factor, crossing, fields.get(), tick);
+    }
+    else {
+      colliders.set_substep(fraction_at(step), factor);
+      advance_substep(world, dt, from, inputs, factor, colliders, fields.get(), tick);
+    }
+    step = next;
+  }
+}
+
+/* A static collider or field may be moved, added or removed while paused after impact.
+ * Replaying just the last frame would leave a body that already fell through the old empty
+ * space there, or was pushed by the old field. Preserve animated samples and pin poses when
+ * replacing a static input. */
+template<typename Samples>
+static void update_static_samples(World &world,
+                                  const int frame,
+                                  Samples FrameInputs::*member,
+                                  const Samples &edited)
+{
+  const Samples before = world.inputs_at(frame).*member;
+  const auto end = world.history.upper_bound(frame);
+  const auto replace = [&](const unsigned int id, const typename Samples::mapped_type &pose) {
+    const auto original = before.find(id);
+    for (auto it = world.history.begin(); it != end; ++it) {
+      const Samples &samples = it->second.*member;
+      const auto sample = samples.find(id);
+      if ((sample == samples.end()) != (original == before.end()) ||
+          (sample != samples.end() && sample->second != original->second))
+      {
+        return;
+      }
+    }
+    for (auto it = world.history.begin(); it != end; ++it) {
+      if (pose) {
+        (it->second.*member)[id] = pose;
+      }
+      else {
+        (it->second.*member).erase(id);
+      }
+    }
+  };
+  for (const auto &[id, pose] : edited) {
+    const auto original = before.find(id);
+    if (original == before.end() || original->second != pose) {
+      replace(id, pose);
+    }
+  }
+  for (const auto &[id, pose] : before) {
+    if (!edited.contains(id)) {
+      replace(id, nullptr);
+    }
+  }
+}
+
+/* Replaying after a static edit of one body's inputs should also reproduce the earlier run.
+ * Inputs with recorded animation retain their earlier samples. */
+static void update_static_body_inputs(World &world,
+                                      const int whole_frame,
+                                      const int b,
+                                      const BodyInputs &edited)
+{
+  const contact::Settings previous = world.inputs_at(whole_frame).bodies[b].collision;
+  const Array<double> previous_strengths = world.inputs_at(whole_frame).bodies[b].pin_strengths;
+  if (previous_strengths != edited.pin_strengths) {
+    /* Treat an edited constant strength as a new setup, while preserving recorded fades
+     * on other vertices. Normal animated playback simply appends a new frame below. */
+    const auto end = world.history.upper_bound(whole_frame);
+    for (const int pin : previous_strengths.index_range()) {
+      if (previous_strengths[pin] != edited.pin_strengths[pin] &&
+          std::all_of(world.history.begin(), end, [&](const auto &entry) {
+            return entry.second.bodies[b].pin_strengths[pin] == previous_strengths[pin];
+          }))
+      {
+        for (auto it = world.history.begin(); it != end; ++it) {
+          it->second.bodies[b].pin_strengths[pin] = edited.pin_strengths[pin];
+        }
+      }
+    }
+    world.reset();
+  }
+  if (previous != edited.collision) {
+    const auto end = world.history.upper_bound(whole_frame);
+    const auto update_channel = [&](auto member) {
+      if (previous.*member == edited.collision.*member ||
+          !std::all_of(world.history.begin(), end, [&](const auto &entry) {
+            return entry.second.bodies[b].collision.*member == previous.*member;
+          }))
+      {
+        return;
+      }
+      for (auto it = world.history.begin(); it != end; ++it) {
+        it->second.bodies[b].collision.*member = edited.collision.*member;
+      }
+    };
+    update_channel(&contact::Settings::quality);
+    update_channel(&contact::Settings::distance);
+    update_channel(&contact::Settings::impulse_clamp);
+    update_channel(&contact::Settings::self_distance);
+    update_channel(&contact::Settings::self_friction);
+    update_channel(&contact::Settings::self_impulse_clamp);
+    world.reset();
+  }
+}
+
+void advance_to_frame(World &world, const double time, const FrameInputs &inputs)
+{
+  const int whole_frame = int(std::floor(time));
+  const int start_frame = world.settings.start_frame;
+  /* Re-solve after a rig or collider edit at a previously evaluated frame. */
+  if (time == whole_frame && whole_frame <= world.history_end &&
+      !(world.inputs_at(whole_frame) == inputs))
+  {
+    for (const int b : world.bodies.index_range()) {
+      update_static_body_inputs(world, whole_frame, b, inputs.bodies[b]);
+    }
+    if (world.inputs_at(whole_frame).colliders != inputs.colliders) {
+      update_static_samples(world, whole_frame, &FrameInputs::colliders, inputs.colliders);
+      world.reset();
+    }
+    if (world.inputs_at(whole_frame).fields != inputs.fields) {
+      update_static_samples(world, whole_frame, &FrameInputs::fields, inputs.fields);
+      world.reset();
+    }
+    world.history.erase(world.history.lower_bound(whole_frame), world.history.end());
+    world.history_end = std::max(start_frame, whole_frame - 1);
+    if (whole_frame == start_frame) {
+      world.history.emplace(whole_frame, inputs);
+    }
+  }
+  if (whole_frame < world.frame || world.frame > world.history_end) {
+    world.reset();
+  }
+  while (world.frame < std::min(whole_frame, world.history_end)) {
+    advance(world, world.frame + 1, world.inputs_at(world.frame + 1));
+    world.frame++;
+  }
+  while (world.frame < whole_frame) {
+    /* The depsgraph supplies one pose per evaluation. Interpolate across any skipped frames. */
+    const FrameInputs &from = world.inputs_at(world.frame);
+    if (!(from == inputs)) {
+      const double factor = 1.0 / (time - world.frame);
+      /* Fields are not interpolated. Skipped frames use the fields of the evaluated frame. */
+      FrameInputs next{inputs.bodies,
+                       contact::interpolate(from.colliders, inputs.colliders, factor),
+                       inputs.fields};
+      for (const int b : next.bodies.index_range()) {
+        BodyInputs &body = next.bodies[b];
+        const BodyInputs &from_body = from.bodies[b];
+        const BodyInputs &to = inputs.bodies[b];
+        for (const int i : body.pins.index_range()) {
+          body.pins[i] = math::interpolate(from_body.pins[i], to.pins[i], factor);
+          body.pin_strengths[i] = std::lerp(from_body.pin_strengths[i], to.pin_strengths[i], factor);
+        }
+      }
+      advance(world, world.frame + 1, next);
+      world.history.emplace(world.frame + 1, std::move(next));
+    }
+    else {
+      advance(world, world.frame + 1, from);
+    }
+    world.frame++;
+    world.history_end = world.frame;
+  }
+}
+
+}  // namespace blender::xpbd

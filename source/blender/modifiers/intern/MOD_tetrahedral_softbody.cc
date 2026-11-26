@@ -6,7 +6,7 @@
  * \ingroup modifiers
  *
  * Feeds a tetrahedral mesh, its pins, colliders and force fields to the XPBD solver in
- * `SIM_xpbd_softbody.hh`, and stores the result in Blender's point cache.
+ * `SIM_xpbd_world.hh`, and stores the result in Blender's point cache.
  */
 
 #include <algorithm>
@@ -47,7 +47,7 @@
 #include "MOD_ui_common.hh"
 #include "RNA_prototypes.hh"
 #include "RNA_types.hh"
-#include "SIM_xpbd_softbody.hh"
+#include "SIM_xpbd_world.hh"
 #include "UI_interface_layout.hh"
 #include "UI_resources.hh"
 
@@ -266,7 +266,7 @@ class Evaluator final : public xpbd::FieldEvaluator {
 
 }  // namespace force_fields
 
-struct TetSoftbodyCache : xpbd::Simulation {
+struct TetSoftbodyCache : xpbd::World {
   /* Runtime history belongs to one editable cache slot. */
   const PointCache *slot;
 };
@@ -418,12 +418,12 @@ static void deform_verts(ModifierData *md,
   const int steps_per_second = 60 * std::clamp(data->substeps, 1, 32);
   const double steps_per_frame = steps_per_second * double(scene.r.frs_sec_base) / scene.r.frs_sec;
   auto *cache = static_cast<TetSoftbodyCache *>(md->runtime);
-  const bool timing_changed = cache && cache->body.steps_per_frame != steps_per_frame;
+  const bool timing_changed = cache && cache->steps_per_frame != steps_per_frame;
   std::optional<xpbd::SkinSettings> skin;
   if (data->use_skin) {
     skin = xpbd::SkinSettings{data->skin_stretch_compliance, data->skin_bending_compliance};
   }
-  const bool skin_changed = cache && cache->body.skin != skin;
+  const bool skin_changed = cache && cache->bodies[0].skin != skin;
   const bool baked = point_cache.flag & PTCACHE_BAKED;
   if (baked || (scene_time > end && !timing_changed && !skin_changed &&
                 !(point_cache.flag & PTCACHE_OUTDATED) && BKE_ptcache_id_exist(&pid, end)))
@@ -462,8 +462,9 @@ static void deform_verts(ModifierData *md,
   const double3 gravity = (scene.physics_settings.flag & PHYS_GLOBAL_GRAVITY) ?
                               double3(scene.physics_settings.gravity) :
                               double3(0);
-  xpbd::SoftBodySettings settings{
-      1.0 / steps_per_second,
+  const xpbd::WorldSettings world_settings{
+      1.0 / steps_per_second, gravity * meters_per_unit, start};
+  xpbd::BodySettings body_settings{
       material_property(*mesh, data->vertex_group_density, data->density, data->density_max),
       material_property(
           *mesh, data->vertex_group_shear, data->edge_compliance, data->shear_compliance_max),
@@ -473,9 +474,7 @@ static void deform_verts(ModifierData *md,
       data->floor_height * meters_per_unit,
       data->floor_friction,
       data->use_floor != 0,
-      gravity * meters_per_unit,
       std::clamp(data->iterations, 1, 32),
-      start,
   };
 
   const auto cells = tetrahedralize::read_cells(*mesh);
@@ -520,23 +519,25 @@ static void deform_verts(ModifierData *md,
   for (const int i : pins.index_range()) {
     pin_strengths[i] = strengths[pins[i]];
   }
-  xpbd::SoftBody *sim = cache ? &cache->body : nullptr;
+  /* The modifier's body is the only body in its world, so its points start at index 0 and
+   * the body's world indices match the mesh's vertex indices. */
+  const xpbd::Body *body = cache ? &cache->bodies[0] : nullptr;
   contact::Surface surface = collision::surface_from_mesh(*mesh, *data);
   const xpbd::FrameInputs empty{};
-  const xpbd::FrameInputs &known = cache && int(time) >= cache->body.settings.start_frame ?
+  const xpbd::FrameInputs &known = cache && int(time) >= cache->settings.start_frame ?
                                        cache->inputs_at(int(time)) :
                                        empty;
   bool unsupported_fields = false;
   const xpbd::FrameInputs inputs{
-      gather_pins(input, pins),
-      std::move(pin_strengths),
+      {xpbd::BodyInputs{gather_pins(input, pins),
+                        std::move(pin_strengths),
+                        {std::clamp(data->collision_quality, 1, 32),
+                         data->distance_min * meters_per_unit,
+                         data->impulse_clamp,
+                         data->self_distance_min * meters_per_unit,
+                         data->self_friction * 0.01,
+                         data->self_impulse_clamp}}},
       collision::sample_colliders(*ctx, *data, meters_per_unit, known.colliders),
-      {std::clamp(data->collision_quality, 1, 32),
-       data->distance_min * meters_per_unit,
-       data->impulse_clamp,
-       data->self_distance_min * meters_per_unit,
-       data->self_friction * 0.01,
-       data->self_impulse_clamp},
       force_fields::sample(*ctx, known.fields, unsupported_fields)};
   if (unsupported_fields) {
     BKE_modifier_set_warning(ctx->object,
@@ -547,58 +548,48 @@ static void deform_verts(ModifierData *md,
   /* With a target group the upstream pose is animated input. Capture the material reference
    * at the start of the run and allow editing that pose at the start frame. */
   const bool can_write = DEG_is_active(ctx->depsgraph);
-  if (!sim || !(sim->settings == settings) || sim->rest.size() != input.size() ||
-      !(sim->surface == surface) || pins.as_span() != sim->pins.as_span() ||
-      ((!has_target_group || time == settings.start_frame) &&
-       input.as_span() != sim->rest.as_span()) ||
+  if (!body || !(cache->settings == world_settings) || !(body->settings == body_settings) ||
+      cache->particles.rest.size() != input.size() || !(body->surface == surface) ||
+      pins.as_span() != body->pins.as_span() ||
+      ((!has_target_group || time == world_settings.start_frame) &&
+       input.as_span() != cache->particles.rest.as_span()) ||
       !std::equal(cells->begin(),
                   cells->end(),
-                  sim->tetrahedra.begin(),
-                  sim->tetrahedra.end(),
+                  body->volume->cells.begin(),
+                  body->volume->cells.end(),
                   [](const tetrahedralize::Cell &a, const xpbd::Tetrahedron &b) {
                     return a == b.vertices;
                   }))
   {
-    if (can_write && (sim || time == start || (point_cache.flag & PTCACHE_OUTDATED))) {
+    if (can_write && (cache || time == start || (point_cache.flag & PTCACHE_OUTDATED))) {
       BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
     }
     clear_runtime(md);
     cache = MEM_new<TetSoftbodyCache>(__func__);
     cache->slot = &point_cache;
     md->runtime = cache;
-    sim = &cache->body;
-    sim->settings = std::move(settings);
-    sim->steps_per_frame = steps_per_frame;
-    sim->substep_decay = xpbd::damping_factors(sim->settings.damping, sim->settings.step_seconds);
-    sim->rest = input;
-    sim->pins = std::move(pins);
-    sim->surface = std::move(surface);
-    sim->tetrahedra.reinitialize(cells->size());
-    for (const int i : cells->index_range()) {
-      sim->tetrahedra[i].vertices = (*cells)[i];
-    }
-    sim->positions.reinitialize(positions.size());
-    sim->previous.reinitialize(positions.size());
-    sim->velocities.reinitialize(positions.size());
-    sim->inverse_masses.reinitialize(positions.size());
-    if (!xpbd::initialize(*sim)) {
+    cache->settings = world_settings;
+    cache->steps_per_frame = steps_per_frame;
+    const std::optional<int> added = xpbd::add_tetrahedral_body(
+        *cache, std::move(body_settings), input, *cells, pins, std::move(surface));
+    if (!added) {
       BKE_modifier_set_error(ctx->object, md, "Expected a non-degenerate tetrahedral volume");
       clear_runtime(md);
       return;
     }
-    xpbd::set_skin(*sim, skin);
-    sim->reset();
-    cache->history_end = sim->frame;
-    cache->history.emplace(sim->frame, inputs);
+    xpbd::set_skin(*cache, cache->bodies[*added], skin);
+    cache->reset();
+    cache->history_end = cache->frame;
+    cache->history.emplace(cache->frame, inputs);
   }
   else if (timing_changed || skin_changed) {
     /* Keep the original rest mesh and replay the recorded pin, collider and field
      * trajectories. */
     if (skin_changed) {
-      xpbd::set_skin(*sim, skin);
+      xpbd::set_skin(*cache, cache->bodies[0], skin);
     }
-    sim->steps_per_frame = steps_per_frame;
-    sim->reset();
+    cache->steps_per_frame = steps_per_frame;
+    cache->reset();
     if (can_write) {
       BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
     }
@@ -614,9 +605,15 @@ static void deform_verts(ModifierData *md,
       }
     }
     else if (can_write) {
-      if (saved.colliders != inputs.colliders || saved.collision != inputs.collision ||
-          saved.pin_strengths != inputs.pin_strengths || saved.fields != inputs.fields)
-      {
+      const bool body_edit = !std::equal(
+          saved.bodies.begin(),
+          saved.bodies.end(),
+          inputs.bodies.begin(),
+          inputs.bodies.end(),
+          [](const xpbd::BodyInputs &a, const xpbd::BodyInputs &b) {
+            return a.collision == b.collision && a.pin_strengths == b.pin_strengths;
+          });
+      if (body_edit || saved.colliders != inputs.colliders || saved.fields != inputs.fields) {
         BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
       }
       else {
@@ -633,19 +630,21 @@ static void deform_verts(ModifierData *md,
   };
   xpbd::advance_to_frame(*cache, time, inputs);
 
-  const double sample_step = sim->step_at_frame(time);
+  xpbd::Particles &particles = cache->particles;
+  const double sample_step = cache->step_at_frame(time);
   Array<double3> sampled_positions;
-  if (sample_step > std::floor(sim->step_at_frame(sim->frame))) {
+  if (sample_step > std::floor(cache->step_at_frame(cache->frame))) {
     /* Only the positions and velocities carry over into the next tick. Keep the sampled
      * positions for output and restore the solver to its last completed tick. */
-    sampled_positions = sim->positions;
-    Array<double3> saved_velocities = sim->velocities;
-    xpbd::advance(*sim, *cache, time, inputs, true);
-    std::swap(sim->positions, sampled_positions);
-    sim->velocities = std::move(saved_velocities);
+    sampled_positions = particles.positions;
+    Array<double3> saved_velocities = particles.velocities;
+    xpbd::advance(*cache, time, inputs, true);
+    std::swap(particles.positions, sampled_positions);
+    particles.velocities = std::move(saved_velocities);
   }
 
-  const Array<double3> &output = sampled_positions.is_empty() ? sim->positions : sampled_positions;
+  const Array<double3> &output = sampled_positions.is_empty() ? particles.positions :
+                                                                sampled_positions;
   const double4x4 world_to_local(world_to_object);
   for (const int i : positions.index_range()) {
     input[i] = math::transform_point(world_to_local, output[i] / meters_per_unit);

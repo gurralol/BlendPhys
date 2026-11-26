@@ -15,6 +15,8 @@
 #include <memory>
 
 #include "BLI_array.hh"
+#include "BLI_function_ref.hh"
+#include "BLI_index_range.hh"
 #include "BLI_kdopbvh.hh"
 #include "BLI_math_vector_types.hh"
 #include "BLI_span.hh"
@@ -55,6 +57,24 @@ using Colliders = std::map<unsigned int, std::shared_ptr<const Collider>>;
 
 Colliders interpolate(const Colliders &from, const Colliders &to, double factor);
 
+/**
+ * Moves points by the contact corrections summed for them, then clears the sums. Each body
+ * type has its own rule. A rigid body will sum the corrections of all its points into one.
+ * \param counts: The number of contacts that contributed to each point's sum.
+ */
+using ApplyCorrections = FunctionRef<void(
+    MutableSpan<double3> corrections, MutableSpan<int> counts, double max_displacement)>;
+
+/**
+ * The rule for deformable bodies: each point of \a points moves by its average correction,
+ * limited to \a max_displacement when that is positive.
+ */
+void apply_average(IndexRange points,
+                   MutableSpan<double3> corrections,
+                   MutableSpan<int> counts,
+                   MutableSpan<double3> positions,
+                   double max_displacement);
+
 /* One swept tree per moving collider covers the whole frame. Static colliders reuse their tree. */
 class Frame {
  private:
@@ -73,13 +93,15 @@ class Frame {
            (!colliders_.is_empty() && !surface.object_faces.is_empty());
   }
   void set_substep(double start, double end);
+  /** Collide one body's surface with the colliders, then with itself. */
   void solve(const Surface &surface,
              const Settings &settings,
              Span<double3> rest,
              Span<double3> previous,
              Span<double> inverse_masses,
              MutableSpan<double3> positions,
-             double dt) const;
+             double dt,
+             ApplyCorrections apply) const;
 };
 
 }  // namespace blender::xpbd::contact

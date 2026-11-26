@@ -282,24 +282,28 @@ struct ContactPass {
       }
     }
   }
-
-  void apply(MutableSpan<double3> positions, const double max_displacement)
-  {
-    for (const int i : positions.index_range()) {
-      if (counts[i] == 0) {
-        continue;
-      }
-      double3 correction = corrections[i] / counts[i];
-      const double length = math::length(correction);
-      if (max_displacement > 0.0 && length > max_displacement) {
-        correction *= max_displacement / length;
-      }
-      positions[i] += correction;
-      corrections[i] = double3(0);
-      counts[i] = 0;
-    }
-  }
 };
+
+void apply_average(const IndexRange points,
+                   MutableSpan<double3> corrections,
+                   MutableSpan<int> counts,
+                   MutableSpan<double3> positions,
+                   const double max_displacement)
+{
+  for (const int i : points) {
+    if (counts[i] == 0) {
+      continue;
+    }
+    double3 correction = corrections[i] / counts[i];
+    const double length = math::length(correction);
+    if (max_displacement > 0.0 && length > max_displacement) {
+      correction *= max_displacement / length;
+    }
+    positions[i] += correction;
+    corrections[i] = double3(0);
+    counts[i] = 0;
+  }
+}
 
 void Frame::solve(const Surface &surface,
                   const Settings &settings,
@@ -307,7 +311,8 @@ void Frame::solve(const Surface &surface,
                   const Span<double3> previous,
                   const Span<double> inverse_masses,
                   MutableSpan<double3> positions,
-                  const double dt) const
+                  const double dt,
+                  const ApplyCorrections apply) const
 {
   const bool objects = !surface.object_faces.is_empty() && !colliders_.is_empty();
   Array<double3> corrections(positions.size(), double3(0));
@@ -333,7 +338,7 @@ void Frame::solve(const Surface &surface,
       }
       MEM_SAFE_DELETE(pairs);
     }
-    pass.apply(positions, settings.impulse_clamp * dt);
+    apply(corrections, counts, settings.impulse_clamp * dt);
   }
   if (!surface.self_faces.is_empty()) {
     const Tree tree = surface_tree(
@@ -353,7 +358,7 @@ void Frame::solve(const Surface &surface,
       pass.triangles(surface.self_faces[pair.indexA], surface.self_faces[pair.indexB], body);
     }
     MEM_SAFE_DELETE(pairs);
-    pass.apply(positions, settings.self_impulse_clamp * dt);
+    apply(corrections, counts, settings.self_impulse_clamp * dt);
   }
 }
 

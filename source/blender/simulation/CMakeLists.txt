@@ -17,7 +17,8 @@ set(SRC
   intern/implicit_blender.cc
   intern/implicit_eigen.cc
   intern/xpbd_contact.cc
-  intern/xpbd_softbody.cc
+  intern/xpbd_tetrahedral.cc
+  intern/xpbd_world.cc
 
   intern/ConstrainedConjugateGradient.h
   intern/eigen_utils.h
@@ -25,7 +26,7 @@ set(SRC
 
   SIM_mass_spring.h
   SIM_xpbd_contact.hh
-  SIM_xpbd_softbody.hh
+  SIM_xpbd_world.hh
 )
 
 set(LIB

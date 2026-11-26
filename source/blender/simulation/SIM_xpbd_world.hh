@@ -1,0 +1,311 @@
+/* SPDX-FileCopyrightText: 2026 Blender Authors
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+/** \file
+ * \ingroup sim
+ *
+ * An XPBD world, independent of Blender's data structures.
+ *
+ * A world holds the points of all its deformable bodies in one set of particle arrays, so that
+ * constraints and contacts can join points of different bodies. Each body owns a range of
+ * points and the constraint sets its type adds, which every material pass solves in order.
+ *
+ * Positions are world-space meters. The world advances on a fixed grid of ticks measured from
+ * the start frame. Inputs that can be animated (pin targets, colliders and force fields) are
+ * recorded per frame in a history, so the run can be replayed exactly after a setting changes.
+ */
+
+#pragma once
+
+#include <array>
+#include <cmath>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+
+#include "BLI_array.hh"
+#include "BLI_index_range.hh"
+#include "BLI_math_matrix_types.hh"
+#include "BLI_math_vector_types.hh"
+#include "BLI_span.hh"
+#include "BLI_vector.hh"
+
+#include "SIM_xpbd_contact.hh"
+
+namespace blender::xpbd {
+
+/** A material setting with an optional value per point of a body. */
+struct MaterialProperty {
+  double base;
+  Array<double> per_vertex;
+
+  /** \param vertex: The point's index within its body. */
+  double operator[](const int vertex) const
+  {
+    return per_vertex.is_empty() ? base : per_vertex[vertex];
+  }
+
+  double cell_mean(const std::array<int, 4> &vertices) const
+  {
+    if (per_vertex.is_empty()) {
+      return base;
+    }
+    const auto [a, b, c, d] = vertices;
+    return (per_vertex[a] + per_vertex[b] + per_vertex[c] + per_vertex[d]) * 0.25;
+  }
+
+  bool operator==(const MaterialProperty &) const = default;
+};
+
+/** The velocity kept after \a dt seconds of each point's damping. */
+MaterialProperty damping_factors(const MaterialProperty &damping, double dt);
+
+/** The points of every deformable body in a world. */
+struct Particles {
+  Array<double3> rest;
+  Array<double3> positions;
+  Array<double3> previous;
+  Array<double3> velocities;
+  /** Zero for points that a full-strength pin holds in place during the current tick. */
+  Array<double> inverse_masses;
+  Array<double> unpinned_inverse_masses;
+};
+
+/**
+ * Constraints of one kind on a body. Each material pass solves every set of a body once, in
+ * the body's order. Constraints refer to points by their index in the world.
+ */
+class ConstraintSet {
+ public:
+  virtual ~ConstraintSet() = default;
+  /** Forget the multipliers accumulated during the previous tick. */
+  virtual void begin_substep() = 0;
+  virtual void solve(Particles &particles, double inverse_dt_squared) = 0;
+};
+
+struct Tetrahedron {
+  std::array<int, 4> vertices;
+  double inverse_rest_determinant;
+  double shear_compliance;
+  double volume_compliance;
+  double3x3 rest_inverse;
+  double shear_lambda = 0.0;
+  double volume_lambda = 0.0;
+};
+
+/** The volume of a tetrahedral body: shear and volume constraints for each cell. */
+class TetrahedronSet final : public ConstraintSet {
+ public:
+  Array<Tetrahedron> cells;
+  /** Cells with a movable skin vertex. They are kept from turning inside out. */
+  Vector<int> cells_touching_skin;
+
+  void begin_substep() override;
+  void solve(Particles &particles, double inverse_dt_squared) override;
+  /** Run after each pass, once contacts have moved the surface. */
+  void preserve_orientation(Particles &particles) const;
+};
+
+struct SkinSettings {
+  double stretch_compliance;
+  double bending_compliance;
+
+  bool operator==(const SkinSettings &) const = default;
+};
+
+struct SkinTriangle {
+  std::array<int, 3> vertices;
+  /** Nonzero entries of the inverse rest edge matrix in a local tangent frame. */
+  double inv_x, inv_xy, inv_y;
+  double compliance;
+  double lambda = 0.0;
+};
+
+struct SkinHinge {
+  /** Shared edge followed by the two opposite vertices. */
+  std::array<int, 4> vertices;
+  double rest_angle;
+  double compliance;
+  double lambda = 0.0;
+};
+
+/** In-plane stretch and shear of a membrane, one constraint per triangle. */
+class TriangleStretchSet final : public ConstraintSet {
+ public:
+  Vector<SkinTriangle> triangles;
+
+  void begin_substep() override;
+  void solve(Particles &particles, double inverse_dt_squared) override;
+};
+
+/** Bending of a membrane across each edge shared by exactly two of its triangles. */
+class HingeBendingSet final : public ConstraintSet {
+ public:
+  Vector<SkinHinge> hinges;
+
+  void begin_substep() override;
+  void solve(Particles &particles, double inverse_dt_squared) override;
+};
+
+struct BodySettings {
+  /** Indexed by the point's index within the body. */
+  MaterialProperty density;
+  MaterialProperty shear_compliance;
+  MaterialProperty volume_compliance;
+  MaterialProperty damping;
+  double floor_height;
+  double floor_friction;
+  bool use_floor;
+  int iterations;
+
+  bool operator==(const BodySettings &) const = default;
+};
+
+/** A deformable body: a range of the world's points and the constraints its type adds. */
+struct Body {
+  BodySettings settings;
+  IndexRange points;
+  /** The velocity kept after one full tick, per point of the body. */
+  MaterialProperty substep_decay;
+  /** World indices of the points that pin groups can hold. */
+  Vector<int> pins;
+  /** Collision faces in world indices. */
+  contact::Surface surface;
+  /** Faces used by exactly one cell, wound so that their normals point out of the body. */
+  Vector<int3> boundary_faces;
+  std::optional<SkinSettings> skin;
+  /** Solved in this order in each material pass, followed by the pins. */
+  Vector<std::unique_ptr<ConstraintSet>> constraints;
+  /** The body's volume, owned by #constraints. */
+  TetrahedronSet *volume = nullptr;
+};
+
+/** A force field as it was at one recorded frame. The host defines what it holds. */
+class FieldRecord {
+ public:
+  virtual ~FieldRecord() = default;
+};
+
+/** Keyed by a stable field ID. An unchanged field keeps sharing one record. */
+using Fields = std::map<unsigned int, std::shared_ptr<const FieldRecord>>;
+
+/** Evaluates the recorded fields of one frame. */
+class FieldEvaluator {
+ public:
+  virtual ~FieldEvaluator() = default;
+
+  /**
+   * Fill \a r_body with the acceleration that acts on every point like gravity, and \a r_air
+   * with the acceleration of the air that presses on surfaces facing it, in m/s^2. Return
+   * whether any air value is nonzero. Noise should be seeded from \a tick, so that a replay
+   * draws the same values.
+   */
+  virtual bool evaluate(Span<double3> positions,
+                        Span<double3> velocities,
+                        uint32_t tick,
+                        MutableSpan<double3> r_body,
+                        MutableSpan<double3> r_air) = 0;
+};
+
+using FieldEvaluatorFactory = std::function<std::unique_ptr<FieldEvaluator>(const Fields &)>;
+
+/** The inputs of one body that can change from frame to frame. */
+struct BodyInputs {
+  /** Target positions of the body's pins, in the order of #Body::pins. */
+  Array<double3> pins;
+  Array<double> pin_strengths;
+  contact::Settings collision;
+  bool operator==(const BodyInputs &) const = default;
+};
+
+/** Everything that can change from frame to frame. */
+struct FrameInputs {
+  /** In the order of #World::bodies. */
+  Vector<BodyInputs> bodies;
+  contact::Colliders colliders;
+  Fields fields;
+  bool operator==(const FrameInputs &) const = default;
+};
+
+struct WorldSettings {
+  double step_seconds;
+  double3 gravity;
+  int start_frame;
+
+  bool operator==(const WorldSettings &) const = default;
+};
+
+struct World {
+  WorldSettings settings;
+  Particles particles;
+  Vector<Body> bodies;
+  double steps_per_frame;
+  int frame = 0;
+
+  /* Only retain inputs when they change. Static colliders share one immutable surface. */
+  std::map<int, FrameInputs> history;
+  int history_end;
+  /** Creates evaluators for recorded fields. The host may replace it before each advance. */
+  FieldEvaluatorFactory fields;
+
+  double step_at_frame(const double sample_frame) const
+  {
+    return (sample_frame - settings.start_frame) * steps_per_frame;
+  }
+
+  /** Return every body to its rest pose at the start frame. */
+  void reset()
+  {
+    particles.positions.as_mutable_span().copy_from(particles.rest);
+    particles.velocities.fill(double3(0));
+    frame = settings.start_frame;
+  }
+
+  const FrameInputs &inputs_at(const int frame) const
+  {
+    return std::prev(history.upper_bound(frame))->second;
+  }
+
+  contact::Colliders colliders_at(const double frame) const
+  {
+    const int whole = int(std::floor(frame));
+    const contact::Colliders &from = inputs_at(whole).colliders;
+    return frame == whole ?
+               from :
+               contact::interpolate(from, inputs_at(whole + 1).colliders, frame - whole);
+  }
+};
+
+/**
+ * Add a tetrahedral body at the end of the world's points, with its masses, cell rest shapes
+ * and boundary. The world's settings must be set first.
+ * \param rest: The body's rest positions.
+ * \param cells, pins, surface: Point indices within the body.
+ * \return The body's index, or nothing for a degenerate cell or an island with mixed winding.
+ */
+std::optional<int> add_tetrahedral_body(World &world,
+                                        BodySettings settings,
+                                        Span<double3> rest,
+                                        Span<std::array<int, 4>> cells,
+                                        Span<int> pins,
+                                        contact::Surface surface);
+
+/** Add or remove the membrane on the body's material boundary. */
+void set_skin(World &world, Body &body, const std::optional<SkinSettings> &settings);
+
+/**
+ * Advance from the world's current frame towards \a time. Only whole ticks are taken, unless
+ * \a sample_remainder adds a final short tick for an output sample between ticks.
+ */
+void advance(World &world, double time, const FrameInputs &inputs, bool sample_remainder = false);
+
+/**
+ * Bring the world to \a time, replaying recorded frames where needed. Differing inputs at a
+ * recorded frame replace the history from that frame. A static collider or field that changed
+ * is replaced in the whole history, so the run is re-solved as if it had always been there.
+ */
+void advance_to_frame(World &world, double time, const FrameInputs &inputs);
+
+}  // namespace blender::xpbd

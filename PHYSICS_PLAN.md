@@ -90,10 +90,17 @@ Settings go in modifier and constraint structs, never in scene, object or pose c
   `FieldEvaluator`. A reference run of 21 position samples (floor, pins, moving collider,
   self-collision, skin with weights, fields with noise, frame-rate replay, subframes) is
   bit-identical before and after.
-- [ ] **2.2** Introduce the world, body and constraint structure: a world holds bodies, each
+- [x] **2.2** Introduce the world, body and constraint structure: a world holds bodies, each
   body type adds its constraints, and corrections can be summed per body (needed later for
   rigid bodies).
   *Done when:* every existing tetrahedral test passes with unchanged results.
+  Done 2026-11-26 in `SIM_xpbd_world.hh`. A `World` keeps every body's points in one set of
+  particle arrays, so later constraints and contacts can join points of different bodies by
+  index. A `Body` owns a range of points and an ordered list of `ConstraintSet`s
+  (`TetrahedronSet`, and `TriangleStretchSet` / `HingeBendingSet` for the skin, which cloth
+  can reuse). Contacts hand their summed corrections to a per-body rule
+  (`contact::ApplyCorrections`); deformable bodies use `apply_average`. The recorded history
+  keeps per-body inputs (`BodyInputs`). The 21-sample reference stays bit-identical.
 - [ ] **2.3** Solve constraints in parallel. When a body is built, sort each constraint type into
   colors so that no two constraints of one color share a vertex, then solve one color at a
   time with `threading::parallel_for` (colored Gauss-Seidel). Color by vertex indices only, so

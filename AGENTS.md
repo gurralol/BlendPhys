@@ -8,7 +8,7 @@ For the unified character physics work, follow `PHYSICS_PLAN.md`: one commit per
 | --- | --- | --- |
 | Remesh (Uniform Triangles) | `MOD_remesh.cc`, `MOD_remesh_uniform.cc` | `remesh_uniform.py` |
 | Tetrahedralize | `MOD_tetrahedralize.cc`, `MOD_tetrahedralize.hh`, `MOD_tetrahedralize_conform.cc` | `tetrahedralize_resolution.py`, `tetrahedralize_conform.py` |
-| Tetrahedral Soft Body | Adapter: `MOD_tetrahedral_softbody.cc`, `MOD_tetrahedral_collision.cc`. Solver core (plain C++, no DNA): `source/blender/simulation/SIM_xpbd_softbody.hh`, `SIM_xpbd_contact.hh` and `intern/xpbd_*.cc` | `tetrahedral_softbody_*.py` |
+| Tetrahedral Soft Body | Adapter: `MOD_tetrahedral_softbody.cc`, `MOD_tetrahedral_collision.cc`. Solver core (plain C++, no DNA): `source/blender/simulation/SIM_xpbd_world.hh` (world, bodies, constraint sets, replay), `SIM_xpbd_contact.hh`, and `intern/xpbd_world.cc`, `xpbd_tetrahedral.cc`, `xpbd_contact.cc` | `tetrahedral_softbody_*.py` |
 | Deform Points | `MOD_deform_points.cc` | Bind and unbind operators live in `source/blender/editors/object/object_modifier.cc`. |
 
 Search these files directly by path so new, untracked implementations are included. Read the functions or diff hunks relevant to the task. Expand to another subsystem when a symbol, integration change, or failing test leads there.

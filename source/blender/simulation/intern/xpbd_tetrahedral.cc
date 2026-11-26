@@ -1,0 +1,494 @@
+/* SPDX-FileCopyrightText: 2026 Blender Authors
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+/** \file
+ * \ingroup sim
+ *
+ * Tetrahedral bodies: the volume's shear and volume constraints, and the optional skin
+ * membrane on its boundary.
+ */
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+
+#include "BLI_map.hh"
+#include "BLI_math_matrix.hh"
+#include "BLI_math_vector.hh"
+#include "BLI_ordered_edge.hh"
+
+#include "SIM_xpbd_world.hh"
+
+namespace blender::xpbd {
+
+static double3x3 edge_matrix(const Span<double3> positions, const std::array<int, 4> &vertices)
+{
+  const auto [a, b, c, d] = vertices;
+  return {positions[b] - positions[a], positions[c] - positions[a], positions[d] - positions[a]};
+}
+
+template<size_t Size>
+static void project_constraint(Particles &sim,
+                               const std::array<int, Size> &vertices,
+                               const std::array<double3, Size> &gradients,
+                               const double value,
+                               const double alpha,
+                               double &lambda)
+{
+  double denominator = alpha;
+  for (const int i : IndexRange(Size)) {
+    denominator += sim.inverse_masses[vertices[i]] * math::length_squared(gradients[i]);
+  }
+  if (denominator == 0.0) {
+    return;
+  }
+  const double step = -(value + alpha * lambda) / denominator;
+  lambda += step;
+  for (const int i : IndexRange(Size)) {
+    sim.positions[vertices[i]] += gradients[i] * (step * sim.inverse_masses[vertices[i]]);
+  }
+}
+
+static std::array<double3, 4> tet_gradients(const double3x3 &gradient)
+{
+  return {-gradient[0] - gradient[1] - gradient[2], gradient[0], gradient[1], gradient[2]};
+}
+
+static void solve_material(Particles &sim,
+                           Tetrahedron &tet,
+                           const double inverse_dt_squared)
+{
+  /* Green strain E = (F^T F - I)/2. The shear energy is G V0 ||dev(E)||^2.
+   * With C = ||dev(F^T F)|| this gives an XPBD compliance of 2 / (G V0). */
+  const double3x3 deformation = edge_matrix(sim.positions, tet.vertices) * tet.rest_inverse;
+  double3x3 deviator = math::transpose(deformation) * deformation;
+  const double mean = (deviator[0][0] + deviator[1][1] + deviator[2][2]) / 3.0;
+  for (const int i : IndexRange(3)) {
+    deviator[i][i] -= mean;
+  }
+  const double shear = std::sqrt(math::length_squared(deviator[0]) +
+                                 math::length_squared(deviator[1]) +
+                                 math::length_squared(deviator[2]));
+  /* Dimensionless roundoff at rest or during a rigid motion. */
+  if (shear > 1e-12) {
+    const double3x3 gradient = deformation * deviator * math::transpose(tet.rest_inverse) *
+                               (2.0 / shear);
+    project_constraint(sim,
+                       tet.vertices,
+                       tet_gradients(gradient),
+                       shear,
+                       tet.shear_compliance * inverse_dt_squared,
+                       tet.shear_lambda);
+  }
+
+  /* Re-evaluate after the shear projection. det(F) is the signed volume ratio, including
+   * for a mirrored object. The bulk energy is K V0 (det(F) - 1)^2 / 2. */
+  const double3x3 edges = edge_matrix(sim.positions, tet.vertices);
+  const double3x3 gradient = double3x3(math::cross(edges[1], edges[2]),
+                                       math::cross(edges[2], edges[0]),
+                                       math::cross(edges[0], edges[1])) *
+                             tet.inverse_rest_determinant;
+  const double volume_ratio = math::dot(edges[0], gradient[0]);
+  project_constraint(sim,
+                     tet.vertices,
+                     tet_gradients(gradient),
+                     volume_ratio - 1.0,
+                     tet.volume_compliance * inverse_dt_squared,
+                     tet.volume_lambda);
+}
+
+static double hinge_angle(const double3 &edge_direction, const double3 &n1, const double3 &n2)
+{
+  return std::atan2(math::dot(edge_direction, math::cross(n1, n2)), math::dot(n1, n2));
+}
+
+static void solve_skin_stretch(Particles &sim, SkinTriangle &tri, const double inv_dt2)
+{
+  const auto [a, b, c] = tri.vertices;
+  const double3 ab = sim.positions[b] - sim.positions[a];
+  const double3 ac = sim.positions[c] - sim.positions[a];
+  const double3 u = ab * tri.inv_x;
+  const double3 v = ab * tri.inv_xy + ac * tri.inv_y;
+  /* Frobenius norm of the in-plane Green strain. Its rest-area-weighted squared energy
+   * penalizes stretch and shear equally in every orientation of the tangent frame. */
+  const double xx = 0.5 * (math::dot(u, u) - 1.0);
+  const double yy = 0.5 * (math::dot(v, v) - 1.0);
+  const double xy = 0.5 * math::dot(u, v);
+  const double strain = std::sqrt(xx * xx + yy * yy + 2.0 * xy * xy);
+  if (strain <= 1e-12) {
+    return;
+  }
+  const double3 du = (xx * u + xy * v) / strain;
+  const double3 dv = (xy * u + yy * v) / strain;
+  const double3 gb = du * tri.inv_x + dv * tri.inv_xy;
+  const double3 gc = dv * tri.inv_y;
+  project_constraint(
+      sim, tri.vertices, {-gb - gc, gb, gc}, strain, tri.compliance * inv_dt2, tri.lambda);
+}
+
+static void solve_skin_bending(Particles &sim, SkinHinge &hinge, const double inv_dt2)
+{
+  const auto [a, b, c, d] = hinge.vertices;
+  const double3 e = sim.positions[b] - sim.positions[a];
+  const double3 ac = sim.positions[c] - sim.positions[a];
+  const double3 ad = sim.positions[d] - sim.positions[a];
+  const double3 n1 = math::cross(e, ac);
+  const double3 n2 = math::cross(ad, e);
+  const double l2 = math::length_squared(e);
+  const double n1_sq = math::length_squared(n1), n2_sq = math::length_squared(n2);
+  if (l2 == 0.0 || n1_sq == 0.0 || n2_sq == 0.0) {
+    return;
+  }
+  const double length = std::sqrt(l2);
+  const double angle = hinge_angle(e / length, n1, n2);
+  const double delta = std::remainder(angle - hinge.rest_angle, 2.0 * std::numbers::pi);
+  const double3 gc = n1 * (-length / n1_sq);
+  const double3 gd = n2 * (-length / n2_sq);
+  const double3 gb = -(math::dot(ac, e) * gc + math::dot(ad, e) * gd) / l2;
+  project_constraint(sim,
+                     hinge.vertices,
+                     {-gb - gc - gd, gb, gc, gd},
+                     delta,
+                     hinge.compliance * inv_dt2,
+                     hinge.lambda);
+}
+
+/* A membrane can pull neighboring surface vertices across a very soft cell during contact.
+ * The elastic bulk constraint is compliant even at zero volume. Give severely compressed
+ * cells a unilateral orientation constraint, retaining their ordinary material everywhere else. */
+static void preserve_cell_orientation(Particles &sim, const Tetrahedron &tet)
+{
+  const double3x3 edges = edge_matrix(sim.positions, tet.vertices);
+  const double3 gb = math::cross(edges[1], edges[2]) * tet.inverse_rest_determinant;
+  const double ratio = math::dot(edges[0], gb);
+  constexpr double min_ratio = 0.05;
+  if (ratio >= min_ratio) {
+    return;
+  }
+  const double3 gc = math::cross(edges[2], edges[0]) * tet.inverse_rest_determinant;
+  const double3 gd = math::cross(edges[0], edges[1]) * tet.inverse_rest_determinant;
+  double lambda = 0.0;
+  project_constraint(
+      sim, tet.vertices, {-gb - gc - gd, gb, gc, gd}, ratio - min_ratio, 0.0, lambda);
+}
+
+void TetrahedronSet::begin_substep()
+{
+  for (Tetrahedron &tet : this->cells) {
+    tet.shear_lambda = 0.0;
+    tet.volume_lambda = 0.0;
+  }
+}
+
+void TetrahedronSet::solve(Particles &particles, const double inverse_dt_squared)
+{
+  for (Tetrahedron &tet : this->cells) {
+    solve_material(particles, tet, inverse_dt_squared);
+  }
+}
+
+void TetrahedronSet::preserve_orientation(Particles &particles) const
+{
+  for (const int cell : this->cells_touching_skin) {
+    preserve_cell_orientation(particles, this->cells[cell]);
+  }
+}
+
+void TriangleStretchSet::begin_substep()
+{
+  for (SkinTriangle &triangle : this->triangles) {
+    triangle.lambda = 0.0;
+  }
+}
+
+void TriangleStretchSet::solve(Particles &particles, const double inverse_dt_squared)
+{
+  for (SkinTriangle &triangle : this->triangles) {
+    solve_skin_stretch(particles, triangle, inverse_dt_squared);
+  }
+}
+
+void HingeBendingSet::begin_substep()
+{
+  for (SkinHinge &hinge : this->hinges) {
+    hinge.lambda = 0.0;
+  }
+}
+
+void HingeBendingSet::solve(Particles &particles, const double inverse_dt_squared)
+{
+  for (SkinHinge &hinge : this->hinges) {
+    solve_skin_bending(particles, hinge, inverse_dt_squared);
+  }
+}
+
+/* Find the material boundary from the cell table, independently of displayed faces. Each face
+ * is wound so that its normal points away from the fourth vertex of its cell. */
+static Vector<int3> boundary_faces(const Particles &particles, const TetrahedronSet &volume)
+{
+  struct CellFace {
+    std::array<int, 3> key;
+    int3 face;
+  };
+  Vector<CellFace> faces;
+  faces.reserve(4 * volume.cells.size());
+  for (const Tetrahedron &tet : volume.cells) {
+    const auto &v = tet.vertices;
+    for (const int i : IndexRange(4)) {
+      int3 face(v[i], v[(i + 1) % 4], v[(i + 2) % 4]);
+      const double3 &a = particles.rest[face.x];
+      const double3 normal = math::cross(particles.rest[face.y] - a, particles.rest[face.z] - a);
+      if (math::dot(normal, particles.rest[v[(i + 3) % 4]] - a) > 0.0) {
+        std::swap(face.y, face.z);
+      }
+      std::array<int, 3> key = {face.x, face.y, face.z};
+      std::sort(key.begin(), key.end());
+      faces.append({key, face});
+    }
+  }
+  std::sort(faces.begin(), faces.end(), [](const CellFace &a, const CellFace &b) {
+    return a.key < b.key;
+  });
+  Vector<int3> result;
+  for (int64_t i = 0; i < faces.size();) {
+    int64_t next = i + 1;
+    while (next < faces.size() && faces[next].key == faces[i].key) {
+      next++;
+    }
+    if (next - i == 1) {
+      result.append(faces[i].face);
+    }
+    i = next;
+  }
+  return result;
+}
+
+/* Lump the nodal densities (kg/m^3) onto the four vertices of each cell, and set up the cells'
+ * rest shapes. Positions are in meters. */
+static bool initialize_volume(Particles &sim, const Body &body, TetrahedronSet &set)
+{
+  const int offset = int(body.points.start());
+  const auto local = [&](const std::array<int, 4> &vertices) {
+    return std::array<int, 4>{vertices[0] - offset,
+                              vertices[1] - offset,
+                              vertices[2] - offset,
+                              vertices[3] - offset};
+  };
+  sim.inverse_masses.as_mutable_span().slice(body.points).fill(0.0);
+  /* Disconnected islands can have opposite winding after a reflection. Check winding
+   * wherever cells share a vertex, which also detects an inverted cell within an island. */
+  Array<int8_t> vertex_orientation(sim.rest.size(), 0);
+  for (Tetrahedron &tet : set.cells) {
+    const double3x3 edges = edge_matrix(sim.rest, tet.vertices);
+    const double3 bc = math::cross(edges[1], edges[2]);
+    const double det = math::dot(edges[0], bc);
+    const double volume = std::abs(det) / 6.0;
+    if (!(volume > 0.0) || !std::isfinite(1.0 / volume)) {
+      return false;
+    }
+    const int8_t orientation = det < 0.0 ? -1 : 1;
+    tet.inverse_rest_determinant = 1.0 / det;
+    /* Sample the linearly interpolated compliances at the rest centroid. */
+    const std::array<int, 4> local_vertices = local(tet.vertices);
+    tet.shear_compliance = 2.0 * body.settings.shear_compliance.cell_mean(local_vertices) /
+                           volume;
+    tet.volume_compliance = body.settings.volume_compliance.cell_mean(local_vertices) / volume;
+    tet.rest_inverse = math::transpose(double3x3(
+                           bc, math::cross(edges[2], edges[0]), math::cross(edges[0], edges[1]))) *
+                       tet.inverse_rest_determinant;
+    for (const int vertex : tet.vertices) {
+      if (vertex_orientation[vertex] == -orientation) {
+        return false;
+      }
+      vertex_orientation[vertex] = orientation;
+      sim.inverse_masses[vertex] += body.settings.density[vertex - offset] * volume / 4.0;
+    }
+  }
+  for (const int vertex : body.points) {
+    double &mass = sim.inverse_masses[vertex];
+    if (!(mass > 0.0) || !std::isfinite(mass)) {
+      return false;
+    }
+    mass = 1.0 / mass;
+  }
+  sim.unpinned_inverse_masses.as_mutable_span()
+      .slice(body.points)
+      .copy_from(sim.inverse_masses.as_span().slice(body.points));
+  return true;
+}
+
+/** Extend the particle arrays to \a size, keeping their contents. */
+template<typename T> static void grow(Array<T> &array, const int64_t size)
+{
+  Array<T> grown(size, T{});
+  grown.as_mutable_span().take_front(array.size()).copy_from(array);
+  array = std::move(grown);
+}
+
+std::optional<int> add_tetrahedral_body(World &world,
+                                        BodySettings settings,
+                                        const Span<double3> rest,
+                                        const Span<std::array<int, 4>> cells,
+                                        const Span<int> pins,
+                                        contact::Surface surface)
+{
+  Particles &particles = world.particles;
+  const IndexRange points(particles.rest.size(), rest.size());
+  const int offset = int(points.start());
+  grow(particles.rest, points.one_after_last());
+  grow(particles.positions, points.one_after_last());
+  grow(particles.previous, points.one_after_last());
+  grow(particles.velocities, points.one_after_last());
+  grow(particles.inverse_masses, points.one_after_last());
+  grow(particles.unpinned_inverse_masses, points.one_after_last());
+  particles.rest.as_mutable_span().slice(points).copy_from(rest);
+
+  Body body;
+  body.substep_decay = damping_factors(settings.damping, world.settings.step_seconds);
+  body.settings = std::move(settings);
+  body.points = points;
+  body.pins.reserve(pins.size());
+  for (const int pin : pins) {
+    body.pins.append(pin + offset);
+  }
+  for (Vector<int3> *faces : {&surface.object_faces, &surface.self_faces}) {
+    for (int3 &face : *faces) {
+      face += int3(offset);
+    }
+  }
+  body.surface = std::move(surface);
+  auto volume = std::make_unique<TetrahedronSet>();
+  volume->cells.reinitialize(cells.size());
+  for (const int i : cells.index_range()) {
+    for (const int j : IndexRange(4)) {
+      volume->cells[i].vertices[j] = cells[i][j] + offset;
+    }
+  }
+  if (!initialize_volume(particles, body, *volume)) {
+    /* Leave the world as it was. */
+    for (Array<double3> *array : {&particles.rest,
+                                  &particles.positions,
+                                  &particles.previous,
+                                  &particles.velocities})
+    {
+      *array = Array<double3>(array->as_span().take_front(offset));
+    }
+    for (Array<double> *array : {&particles.inverse_masses, &particles.unpinned_inverse_masses}) {
+      *array = Array<double>(array->as_span().take_front(offset));
+    }
+    return std::nullopt;
+  }
+  body.boundary_faces = boundary_faces(particles, *volume);
+  body.volume = volume.get();
+  body.constraints.append(std::move(volume));
+  world.bodies.append(std::move(body));
+  return int(world.bodies.size() - 1);
+}
+
+/* The skin's sets are solved before the volume, so the volume responds to surface corrections
+ * in the same pass. */
+static void order_constraints(Body &body,
+                              std::unique_ptr<TriangleStretchSet> stretch,
+                              std::unique_ptr<HingeBendingSet> bending)
+{
+  std::unique_ptr<ConstraintSet> volume;
+  for (std::unique_ptr<ConstraintSet> &set : body.constraints) {
+    if (set.get() == body.volume) {
+      volume = std::move(set);
+    }
+  }
+  body.constraints.clear();
+  if (stretch) {
+    body.constraints.append(std::move(stretch));
+    body.constraints.append(std::move(bending));
+  }
+  body.constraints.append(std::move(volume));
+}
+
+void set_skin(World &world, Body &body, const std::optional<SkinSettings> &settings)
+{
+  const Particles &sim = world.particles;
+  TetrahedronSet &volume = *body.volume;
+  body.skin = settings;
+  volume.cells_touching_skin.clear_and_shrink();
+  if (!settings) {
+    order_constraints(body, nullptr, nullptr);
+    return;
+  }
+  auto stretch = std::make_unique<TriangleStretchSet>();
+  auto bending = std::make_unique<HingeBendingSet>();
+  /* A face shared by two cells is internal. Compute the material boundary once from the
+   * cell table, independently of displayed faces and collision exclusions. */
+  using Face = std::array<int, 3>;
+  Vector<Face> faces;
+  faces.reserve(4 * volume.cells.size());
+  for (const Tetrahedron &tet : volume.cells) {
+    for (const int i : IndexRange(4)) {
+      Face face = {tet.vertices[i], tet.vertices[(i + 1) % 4], tet.vertices[(i + 2) % 4]};
+      std::sort(face.begin(), face.end());
+      faces.append(face);
+    }
+  }
+  std::sort(faces.begin(), faces.end());
+  Map<OrderedEdge, int2> opposite_vertices;
+  Array<bool> movable_skin_vertex(sim.rest.size(), false);
+  for (auto first = faces.begin(); first != faces.end();) {
+    const Face &face = *first++;
+    if (first != faces.end() && *first == face) {
+      first = std::find_if(first, faces.end(), [&](const Face &other) { return other != face; });
+      continue;
+    }
+    const auto [a, b, c] = face;
+    const double3 ab = sim.rest[b] - sim.rest[a];
+    const double3 ac = sim.rest[c] - sim.rest[a];
+    const double length = math::length(ab);
+    const double twice_area = math::length(math::cross(ab, ac));
+    stretch->triangles.append({face,
+                              1.0 / length,
+                              -math::dot(ab, ac) / (length * twice_area),
+                              length / twice_area,
+                              2.0 * settings->stretch_compliance / twice_area});
+    for (const int i : IndexRange(3)) {
+      movable_skin_vertex[face[i]] = sim.inverse_masses[face[i]] > 0.0;
+      const OrderedEdge edge(face[i], face[(i + 1) % 3]);
+      int2 &pair = opposite_vertices.lookup_or_add(edge, int2(-1));
+      const int opposite = face[(i + 2) % 3];
+      if (pair.x == -1) {
+        pair.x = opposite;
+      }
+      else {
+        /* More than two incident boundary triangles do not define a unique hinge. */
+        pair.y = pair.y == -1 ? opposite : -2;
+      }
+    }
+  }
+  for (const int i : volume.cells.index_range()) {
+    const auto &vertices = volume.cells[i].vertices;
+    if (std::any_of(
+            vertices.begin(), vertices.end(), [&](int v) { return movable_skin_vertex[v]; }))
+    {
+      volume.cells_touching_skin.append(i);
+    }
+  }
+  for (const auto item : opposite_vertices.items()) {
+    const int c = item.value.x, d = item.value.y;
+    if (d < 0) {
+      continue;
+    }
+    const auto [a, b] = item.key;
+    const double3 e = sim.rest[b] - sim.rest[a];
+    const double3 n1 = math::cross(e, sim.rest[c] - sim.rest[a]);
+    const double3 n2 = math::cross(sim.rest[d] - sim.rest[a], e);
+    const double length = math::length(e);
+    /* Discrete shell bending weight 3 L^2 / (A1 + A2), evaluated in the rest pose. */
+    const double inverse_weight = (math::length(n1) + math::length(n2)) / (6.0 * length * length);
+    bending->hinges.append({{a, b, c, d},
+                            hinge_angle(e / length, n1, n2),
+                            settings->bending_compliance * inverse_weight});
+  }
+  order_constraints(body, std::move(stretch), std::move(bending));
+}
+
+}  // namespace blender::xpbd
