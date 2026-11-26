@@ -29,7 +29,9 @@ enum ePhysicsCollisionType {
   DEG_PHYSICS_COLLISION = 0,
   DEG_PHYSICS_SMOKE_COLLISION = 1,
   DEG_PHYSICS_DYNAMIC_BRUSH = 2,
-  DEG_PHYSICS_COLLISION_NUM = 3,
+  /* Tetrahedral soft bodies that can join another body's world. */
+  DEG_PHYSICS_SOFTBODY_WORLD = 3,
+  DEG_PHYSICS_COLLISION_NUM = 4,
 };
 
 /* Get collision/effector relations from collection or entire scene. These
@@ -51,6 +53,17 @@ void DEG_add_collision_relations(DepsNodeHandle *handle,
                                  DEG_CollobjFilterFunction filter_function,
                                  const char *name,
                                  bool use_point_cache = true);
+/**
+ * Let an object read other objects with a \a modifier_type modifier as inputs of its own
+ * evaluation: their transforms and their object data (the base mesh), but not their evaluated
+ * geometry, so those objects may in turn read the result of this one. Also re-evaluates when
+ * objects are added or removed. #BKE_collision_objects_create lists the objects.
+ */
+void DEG_add_world_member_relations(DepsNodeHandle *handle,
+                                    Object *object,
+                                    unsigned int modifier_type,
+                                    DEG_CollobjFilterFunction filter_function,
+                                    const char *name);
 void DEG_add_forcefield_relations(DepsNodeHandle *handle,
                                   Object *object,
                                   EffectorWeights *eff,

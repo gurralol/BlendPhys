@@ -158,9 +158,19 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
 
 ## Phase 4: Shared world (several objects)
 
-- [ ] **4.1** Risk check first: a Physics World modifier on a host object and a Physics Body
+- [x] **4.1** Risk check first: a Physics World modifier on a host object and a Physics Body
   modifier on members, which only passes base meshes through the world and back. Confirm there
   are no dependency cycles, edits update, and scrubbing works.
+  Done 2026-11-26 without new modifier types: the Tetrahedral Soft Body modifier is both. A
+  body with **Simulate With** set is a member of that object's world. The host simulates
+  itself and its members, which copy their result back. The host reads members' own mesh
+  data and transforms through `DEG_add_world_member_relations` (new), never their evaluated
+  geometry, so there is no cycle. A member's settings edits also re-evaluate the host. The
+  host's timing, colliders and fields apply to the whole world. While a world has members it
+  skips Blender's point cache (4.3). A **Driver** object pointer was added in the same
+  settings batch for 4.4. `tetrahedral_softbody_world.py` checks that non-touching members
+  match standalone bodies bit for bit, scrubbing, edits, and leaving the world, with no cycle
+  warnings.
 - [ ] **4.2** Soft bodies and cloth as members, with two-way contact between members.
 - [ ] **4.3** World-level frame history and cache: replay after edits, and baking.
 - [ ] **4.4** Driver objects: pins and immovable body parts read hidden armature-deformed

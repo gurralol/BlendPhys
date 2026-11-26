@@ -42,6 +42,8 @@ static ePhysicsCollisionType modifier_to_collision_type(uint modifier_type)
       return DEG_PHYSICS_COLLISION;
     case eModifierType_Fluid:
       return DEG_PHYSICS_SMOKE_COLLISION;
+    case eModifierType_TetrahedralSoftbody:
+      return DEG_PHYSICS_SOFTBODY_WORLD;
     case eModifierType_DynamicPaint:
       return DEG_PHYSICS_DYNAMIC_BRUSH;
   }
@@ -210,6 +212,39 @@ void DEG_add_collision_relations(DepsNodeHandle *handle,
 
   if (use_recursive_parents) {
     MEM_delete(object_component_map);
+  }
+}
+
+void DEG_add_world_member_relations(DepsNodeHandle *handle,
+                                    Object *object,
+                                    const uint modifier_type,
+                                    DEG_CollobjFilterFunction filter_function,
+                                    const char *name)
+{
+  Depsgraph *depsgraph = DEG_get_graph_from_handle(handle);
+  deg::Depsgraph *deg_graph = reinterpret_cast<deg::Depsgraph *>(depsgraph);
+  ListBaseT<CollisionRelation> *relations = build_collision_relations(
+      deg_graph, nullptr, modifier_type);
+  auto *node = reinterpret_cast<deg::DepsNodeHandle *>(handle);
+  /* Membership can change while paused. A new member has no earlier link to flush. */
+  const deg::ComponentKey hierarchy(&deg_graph->scene->id, deg::NodeType::HIERARCHY);
+  node->builder->add_node_handle_relation(hierarchy, node, "World Membership");
+  for (CollisionRelation &relation : *relations) {
+    Object *member = relation.ob;
+    if (member == object || member->data == nullptr) {
+      continue;
+    }
+    if (filter_function &&
+        !filter_function(member, BKE_modifiers_findby_type(member, ModifierType(modifier_type))))
+    {
+      continue;
+    }
+    DEG_add_object_relation(handle, member, DEG_OB_COMP_TRANSFORM, name);
+    /* The member's object data, before its own modifiers. */
+    const deg::OperationKey data_key(static_cast<ID *>(member->data),
+                                     deg::NodeType::GEOMETRY,
+                                     deg::OperationCode::GEOMETRY_EVAL_DONE);
+    node->builder->add_node_handle_relation(data_key, node, name);
   }
 }
 

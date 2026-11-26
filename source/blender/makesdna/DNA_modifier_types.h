@@ -1992,6 +1992,13 @@ struct TetrahedralSoftbodyModifierData {
   float cloth_stretch_compliance = 0.001f;
   float cloth_bending_compliance = 100000.0f;
   char _pad_cloth[4] = {};
+  /**
+   * Simulate this body in the world of another soft body object, which then simulates both
+   * together. That object's settings decide the timing and the colliders.
+   */
+  struct Object *world_object = nullptr;
+  /** A copy of this body deformed by its rig. Pins follow it instead of the body's mesh. */
+  struct Object *driver_object = nullptr;
 };
 
 struct DeformPointsBinding {

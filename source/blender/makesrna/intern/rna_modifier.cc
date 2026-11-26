@@ -968,6 +968,18 @@ static std::optional<std::string> rna_Modifier_path(const PointerRNA *ptr)
 static void rna_Modifier_update(Main * /*bmain*/, Scene * /*scene*/, PointerRNA *ptr)
 {
   DEG_id_tag_update(ptr->owner_id, ID_RECALC_GEOMETRY);
+  if (ptr->owner_id && GS(ptr->owner_id->name) == ID_OB) {
+    /* A soft body in another body's world is simulated by that body. */
+    Object *object = reinterpret_cast<Object *>(ptr->owner_id);
+    for (ModifierData &md : object->modifiers) {
+      if (md.type == eModifierType_TetrahedralSoftbody) {
+        Object *world = reinterpret_cast<TetrahedralSoftbodyModifierData &>(md).world_object;
+        if (world) {
+          DEG_id_tag_update(&world->id, ID_RECALC_GEOMETRY);
+        }
+      }
+    }
+  }
   WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, ptr->owner_id);
 }
 
@@ -1267,6 +1279,21 @@ RNA_MOD_OBJECT_SET(NormalEdit, target, OB_EMPTY);
 RNA_MOD_OBJECT_SET(Shrinkwrap, target, OB_MESH);
 RNA_MOD_OBJECT_SET(Shrinkwrap, auxTarget, OB_MESH);
 RNA_MOD_OBJECT_SET(SurfaceDeform, target, OB_MESH);
+
+RNA_MOD_OBJECT_SET(TetrahedralSoftbody, world_object, OB_MESH);
+RNA_MOD_OBJECT_SET(TetrahedralSoftbody, driver_object, OB_MESH);
+
+/* A world is simulated by a soft body that is not itself in another world. */
+static bool rna_TetrahedralSoftbodyModifier_world_object_poll(PointerRNA *ptr, PointerRNA value)
+{
+  const Object *object = static_cast<const Object *>(value.data);
+  if (!object || object->type != OB_MESH || &object->id == ptr->owner_id) {
+    return false;
+  }
+  const auto *host = reinterpret_cast<const TetrahedralSoftbodyModifierData *>(
+      BKE_modifiers_findby_type(object, eModifierType_TetrahedralSoftbody));
+  return host && host->world_object == nullptr;
+}
 
 static void rna_DeformPointsModifier_target_set(
     PointerRNA *ptr, PointerRNA value, ReportList *reports)
@@ -7388,6 +7415,33 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
                            "Increase to let the cloth fold more easily (inverse newton-meters)");
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "world_object", PROP_POINTER, PROP_NONE);
+  RNA_def_property_ui_text(prop,
+                           "Simulate With",
+                           "Simulate this body together with another soft body object, so that "
+                           "they push each other. That object's timing and colliders apply to "
+                           "both");
+  RNA_def_property_pointer_funcs(prop,
+                                 nullptr,
+                                 "rna_TetrahedralSoftbodyModifier_world_object_set",
+                                 nullptr,
+                                 "rna_TetrahedralSoftbodyModifier_world_object_poll");
+  RNA_def_property_flag(prop, PROP_EDITABLE | PROP_ID_SELF_CHECK);
+  RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
+
+  prop = RNA_def_property(srna, "driver_object", PROP_POINTER, PROP_NONE);
+  RNA_def_property_ui_text(prop,
+                           "Driver",
+                           "A copy of this body with the same vertices, deformed by its rig. "
+                           "Pins follow it instead of this body's own mesh");
+  RNA_def_property_pointer_funcs(prop,
+                                 nullptr,
+                                 "rna_TetrahedralSoftbodyModifier_driver_object_set",
+                                 nullptr,
+                                 "rna_Mesh_object_poll");
+  RNA_def_property_flag(prop, PROP_EDITABLE | PROP_ID_SELF_CHECK);
+  RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
 
   prop = RNA_def_property(srna, "substeps", PROP_INT, PROP_NONE);
   RNA_def_property_range(prop, 1, 32);

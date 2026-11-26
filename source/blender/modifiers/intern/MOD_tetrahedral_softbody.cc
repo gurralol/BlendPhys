@@ -22,6 +22,7 @@
 #include "BLI_math_vector.hh"
 #include "BLI_rand.h"
 
+#include "BKE_collision.h"
 #include "BKE_deform.hh"
 #include "BKE_effect.h"
 #include "BKE_lib_id.hh"
@@ -266,11 +267,28 @@ class Evaluator final : public xpbd::FieldEvaluator {
 
 }  // namespace force_fields
 
+/** What a world body was built from, in the body's own vertex indices. */
+struct BodyKey {
+  /** The session UID of the body's original object. */
+  unsigned int object;
+  Vector<tetrahedralize::Cell> cells;
+  /** The mesh triangles. Those that belong to no cell are cloth. */
+  Array<int3> triangles;
+  Vector<int> pins;
+  contact::Surface surface;
+};
+
+/**
+ * The world of a soft body object. Its first body is the object itself, followed by the other
+ * soft bodies that are set to simulate with it.
+ */
 struct TetSoftbodyCache : xpbd::World {
   /* Runtime history belongs to one editable cache slot. */
   const PointCache *slot;
-  /** The mesh triangles the body was built from. Those that belong to no cell are cloth. */
-  Array<int3> triangles;
+  Vector<BodyKey> keys;
+  /** World-space positions of every point at the last evaluated time, for the members. */
+  Array<double3> output;
+  double output_time = -1.0;
 };
 
 /* The volume's cells, or none for a mesh without Tetrahedralize data, which is all cloth. */
@@ -423,6 +441,191 @@ static void required_data_mask(ModifierData *md, CustomData_MeshMasks *mask)
   }
 }
 
+/** One body of a world, read from its object and its soft body modifier. */
+struct BodySource {
+  const Object *object;
+  BodyKey key;
+  xpbd::BodySettings settings;
+  std::optional<xpbd::SkinSettings> skin;
+  /** World-space positions in meters at this time. */
+  Array<double3> input;
+  /** Pin strength per vertex, or -1 for vertices that no pin group holds. */
+  Array<double> strengths;
+  bool has_target_group = false;
+  xpbd::BodyInputs inputs;
+};
+
+static unsigned int original_uid(const Object &object)
+{
+  return DEG_get_original_id(&object.id)->session_uid;
+}
+
+static std::optional<xpbd::SkinSettings> skin_settings(const TetrahedralSoftbodyModifierData &data)
+{
+  if (!data.use_skin) {
+    return std::nullopt;
+  }
+  return xpbd::SkinSettings{data.skin_stretch_compliance, data.skin_bending_compliance};
+}
+
+/**
+ * Read a body from its mesh and the positions the mesh has at this point of the modifier
+ * stack. Returns an error message for a mesh the solver can't use.
+ */
+static const char *read_body(const Object &object,
+                             const Mesh &mesh,
+                             const Span<float3> positions,
+                             const TetrahedralSoftbodyModifierData &data,
+                             const double meters_per_unit,
+                             BodySource &r_body)
+{
+  r_body.object = &object;
+  r_body.key.object = original_uid(object);
+  r_body.settings = xpbd::BodySettings{
+      material_property(mesh, data.vertex_group_density, data.density, data.density_max),
+      material_property(
+          mesh, data.vertex_group_shear, data.edge_compliance, data.shear_compliance_max),
+      material_property(
+          mesh, data.vertex_group_volume, data.volume_compliance, data.volume_compliance_max),
+      material_property(mesh, data.vertex_group_damping, data.damping, data.damping_max),
+      data.floor_height * meters_per_unit,
+      data.floor_friction,
+      data.use_floor != 0,
+      std::clamp(data.iterations, 1, 32),
+      {data.cloth_density, data.cloth_stretch_compliance, data.cloth_bending_compliance},
+  };
+  auto cells = read_cells(mesh);
+  if (!cells) {
+    return "Invalid tetrahedral connectivity";
+  }
+  r_body.key.cells = std::move(*cells);
+  r_body.key.triangles = mesh_triangles(mesh);
+
+  const double4x4 local_to_world(object.object_to_world());
+  r_body.input.reinitialize(positions.size());
+  for (const int i : positions.index_range()) {
+    r_body.input[i] = math::transform_point(local_to_world, double3(positions[i])) *
+                      meters_per_unit;
+  }
+
+  Vector<int> &pins = r_body.key.pins;
+  Array<double> &strengths = r_body.strengths;
+  strengths = Array<double>(positions.size(), -1.0);
+  const Span<MDeformVert> weights = mesh.deform_verts();
+  for (const TetrahedralSoftbodyPinGroup &pin : data.pin_groups) {
+    const int group = pin.vertex_group[0] ?
+                          BKE_id_defgroup_name_index(&mesh.id, pin.vertex_group) :
+                          -1;
+    if (group < 0) {
+      continue;
+    }
+    r_body.has_target_group = true;
+    for (const int i : weights.index_range()) {
+      if (BKE_defvert_find_weight(&weights[i], group) > 0.0f) {
+        strengths[i] = std::max(strengths[i], double(std::clamp(pin.strength, 0.0f, 1.0f)));
+      }
+    }
+  }
+  for (const int i : strengths.index_range()) {
+    if (strengths[i] >= 0.0) {
+      /* Retain candidates even at zero strength: release and reattachment must not reset
+       * the rest state or erase the body's velocity. Overlapping groups use the maximum. */
+      pins.append(i);
+    }
+  }
+  Array<double> pin_strengths(pins.size());
+  for (const int i : pins.index_range()) {
+    pin_strengths[i] = strengths[pins[i]];
+  }
+  r_body.key.surface = collision::surface_from_mesh(mesh, data);
+  r_body.skin = skin_settings(data);
+  r_body.inputs = xpbd::BodyInputs{gather_pins(r_body.input, pins),
+                                   std::move(pin_strengths),
+                                   {std::clamp(data.collision_quality, 1, 32),
+                                    data.distance_min * meters_per_unit,
+                                    data.impulse_clamp,
+                                    data.self_distance_min * meters_per_unit,
+                                    data.self_friction * 0.01,
+                                    data.self_impulse_clamp}};
+  return nullptr;
+}
+
+static const TetrahedralSoftbodyModifierData *find_softbody(const Object &object)
+{
+  return reinterpret_cast<const TetrahedralSoftbodyModifierData *>(
+      BKE_modifiers_findby_type(&object, eModifierType_TetrahedralSoftbody));
+}
+
+/** The soft bodies that are set to simulate in the world of \a host, in a stable order. */
+static Vector<Object *> world_members(const ModifierEvalContext &ctx)
+{
+  Vector<Object *> result;
+  uint count = 0;
+  Object **objects = BKE_collision_objects_create(
+      ctx.depsgraph, ctx.object, nullptr, &count, eModifierType_TetrahedralSoftbody);
+  const Scene *scene = DEG_get_evaluated_scene(ctx.depsgraph);
+  const int mode = (ctx.flag & MOD_APPLY_RENDER) ? eModifierMode_Render : eModifierMode_Realtime;
+  const unsigned int host = original_uid(*ctx.object);
+  for (Object *object : Span(objects, count)) {
+    const TetrahedralSoftbodyModifierData *member = find_softbody(*object);
+    if (object->type == OB_MESH && member && member->world_object &&
+        original_uid(*member->world_object) == host &&
+        BKE_modifier_is_enabled(scene, const_cast<ModifierData *>(&member->modifier), mode))
+    {
+      result.append(object);
+    }
+  }
+  BKE_collision_objects_free(objects);
+  return result;
+}
+
+/* A member of another body's world copies its result from that body's world. */
+static void deform_member(ModifierData *md,
+                          const ModifierEvalContext *ctx,
+                          MutableSpan<float3> positions,
+                          const TetrahedralSoftbodyModifierData &data)
+{
+  clear_runtime(md);
+  const Object *host = DEG_get_evaluated(ctx->depsgraph,
+                                         DEG_get_original(data.world_object));
+  const TetrahedralSoftbodyModifierData *host_data = host ? find_softbody(*host) : nullptr;
+  const auto *world = host_data ? static_cast<const TetSoftbodyCache *>(host_data->modifier.runtime) :
+                                  nullptr;
+  if (!world || world->output_time < 0.0) {
+    /* Before the world's start frame, or before it has been simulated. */
+    return;
+  }
+  const unsigned int id = original_uid(*ctx->object);
+  const int64_t body = std::find_if(world->keys.begin(),
+                                    world->keys.end(),
+                                    [&](const BodyKey &key) { return key.object == id; }) -
+                       world->keys.begin();
+  if (body == world->keys.size()) {
+    BKE_modifier_set_warning(ctx->object, md, "Not simulated by the Simulate With object yet");
+    return;
+  }
+  const IndexRange points = world->bodies[body].points;
+  if (points.size() != positions.size()) {
+    BKE_modifier_set_error(ctx->object,
+                           md,
+                           "The world reads this object's own mesh. Apply the modifiers above "
+                           "this one");
+    return;
+  }
+  float4x4 world_to_object;
+  if (!invert_m4_m4(world_to_object.ptr(), ctx->object->object_to_world().ptr())) {
+    BKE_modifier_set_error(ctx->object, md, "The object transform must be invertible");
+    return;
+  }
+  const Scene &scene = *DEG_get_evaluated_scene(ctx->depsgraph);
+  const double meters_per_unit = BKE_unit_value_scale(scene.unit, B_UNIT_LENGTH, 1.0);
+  const double4x4 world_to_local(world_to_object);
+  for (const int i : positions.index_range()) {
+    positions[i] = float3(
+        math::transform_point(world_to_local, world->output[points[i]] / meters_per_unit));
+  }
+}
+
 static void deform_verts(ModifierData *md,
                          const ModifierEvalContext *ctx,
                          Mesh *mesh,
@@ -435,6 +638,18 @@ static void deform_verts(ModifierData *md,
     clear_runtime(md);
     return;
   }
+  if (data->world_object) {
+    deform_member(md, ctx, positions, *data);
+    return;
+  }
+  auto *cache = static_cast<TetSoftbodyCache *>(md->runtime);
+  if (cache) {
+    cache->output_time = -1.0;
+  }
+  const Vector<Object *> members = world_members(*ctx);
+  /* Blender's point cache holds one object's positions. A shared world replays from its
+   * recorded inputs instead. */
+  const bool shared = !members.is_empty();
 
   PointCache &point_cache = *data->point_cache;
   const float scene_time = DEG_get_ctime(ctx->depsgraph);
@@ -451,16 +666,18 @@ static void deform_verts(ModifierData *md,
   /* Preserve the timestep used to tune centimeter-scale contact at 60 fps. */
   const int steps_per_second = 60 * std::clamp(data->substeps, 1, 32);
   const double steps_per_frame = steps_per_second * double(scene.r.frs_sec_base) / scene.r.frs_sec;
-  auto *cache = static_cast<TetSoftbodyCache *>(md->runtime);
   const bool timing_changed = cache && cache->steps_per_frame != steps_per_frame;
-  std::optional<xpbd::SkinSettings> skin;
-  if (data->use_skin) {
-    skin = xpbd::SkinSettings{data->skin_stretch_compliance, data->skin_bending_compliance};
-  }
-  const bool skin_changed = cache && cache->bodies[0].skin != skin;
+  const bool skin_changed = cache && cache->bodies[0].skin != skin_settings(*data);
   const bool baked = point_cache.flag & PTCACHE_BAKED;
-  if (baked || (scene_time > end && !timing_changed && !skin_changed &&
-                !(point_cache.flag & PTCACHE_OUTDATED) && BKE_ptcache_id_exist(&pid, end)))
+  if (shared && baked) {
+    BKE_modifier_set_warning(ctx->object,
+                             md,
+                             "Baking does not include the objects that simulate with this one "
+                             "yet, so they are simulated again");
+  }
+  if (!shared &&
+      (baked || (scene_time > end && !timing_changed && !skin_changed &&
+                 !(point_cache.flag & PTCACHE_OUTDATED) && BKE_ptcache_id_exist(&pid, end))))
   {
     /* Replay the final evaluated local positions, including animated pins. No solver state,
      * rest mesh or collider sampling is needed, even on the first evaluation after loading. */
@@ -498,83 +715,45 @@ static void deform_verts(ModifierData *md,
                               double3(0);
   const xpbd::WorldSettings world_settings{
       1.0 / steps_per_second, gravity * meters_per_unit, start};
-  xpbd::BodySettings body_settings{
-      material_property(*mesh, data->vertex_group_density, data->density, data->density_max),
-      material_property(
-          *mesh, data->vertex_group_shear, data->edge_compliance, data->shear_compliance_max),
-      material_property(
-          *mesh, data->vertex_group_volume, data->volume_compliance, data->volume_compliance_max),
-      material_property(*mesh, data->vertex_group_damping, data->damping, data->damping_max),
-      data->floor_height * meters_per_unit,
-      data->floor_friction,
-      data->use_floor != 0,
-      std::clamp(data->iterations, 1, 32),
-      {data->cloth_density, data->cloth_stretch_compliance, data->cloth_bending_compliance},
-  };
 
-  const auto cells = read_cells(*mesh);
-  if (!cells) {
-    BKE_modifier_set_error(ctx->object, md, "Invalid tetrahedral connectivity");
+  /* This object is the first body, followed by the members. */
+  Array<BodySource> sources(1 + members.size());
+  if (const char *error = read_body(
+          *ctx->object, *mesh, positions, *data, meters_per_unit, sources[0]))
+  {
+    BKE_modifier_set_error(ctx->object, md, "%s", error);
     clear_runtime(md);
     return;
   }
-  Array<int3> triangles = mesh_triangles(*mesh);
+  for (const int i : members.index_range()) {
+    const Object &member = *members[i];
+    /* The member's own mesh data, evaluated before the member's modifiers. */
+    Mesh *member_data = reinterpret_cast<Mesh *>(DEG_get_original(members[i])->data);
+    const Mesh *member_mesh = DEG_get_evaluated(ctx->depsgraph, member_data);
+    if (const char *error = read_body(member,
+                                      *member_mesh,
+                                      member_mesh->vert_positions(),
+                                      *find_softbody(member),
+                                      meters_per_unit,
+                                      sources[1 + i]))
+    {
+      BKE_modifier_set_error(ctx->object, md, "%s: %s", member.id.name + 2, error);
+      clear_runtime(md);
+      return;
+    }
+  }
 
-  const double4x4 local_to_world(object_to_world);
-  Array<double3> input(positions.size());
-  for (const int i : input.index_range()) {
-    input[i] = math::transform_point(local_to_world, double3(positions[i])) * meters_per_unit;
-  }
-
-  Vector<int> pins;
-  Array<double> strengths(positions.size(), -1.0);
-  const Span<MDeformVert> weights = mesh->deform_verts();
-  bool has_target_group = false;
-  for (const TetrahedralSoftbodyPinGroup &pin : data->pin_groups) {
-    const int group = pin.vertex_group[0] ?
-                          BKE_id_defgroup_name_index(&mesh->id, pin.vertex_group) :
-                          -1;
-    if (group < 0) {
-      continue;
-    }
-    has_target_group = true;
-    for (const int i : weights.index_range()) {
-      if (BKE_defvert_find_weight(&weights[i], group) > 0.0f) {
-        strengths[i] = std::max(strengths[i], double(std::clamp(pin.strength, 0.0f, 1.0f)));
-      }
-    }
-  }
-  for (const int i : strengths.index_range()) {
-    if (strengths[i] >= 0.0) {
-      /* Retain candidates even at zero strength: release and reattachment must not reset
-       * the rest state or erase the body's velocity. Overlapping groups use the maximum. */
-      pins.append(i);
-    }
-  }
-  Array<double> pin_strengths(pins.size());
-  for (const int i : pins.index_range()) {
-    pin_strengths[i] = strengths[pins[i]];
-  }
-  /* The modifier's body is the only body in its world, so its points start at index 0 and
-   * the body's world indices match the mesh's vertex indices. */
-  const xpbd::Body *body = cache ? &cache->bodies[0] : nullptr;
-  contact::Surface surface = collision::surface_from_mesh(*mesh, *data);
   const xpbd::FrameInputs empty{};
   const xpbd::FrameInputs &known = cache && int(time) >= cache->settings.start_frame ?
                                        cache->inputs_at(int(time)) :
                                        empty;
   bool unsupported_fields = false;
-  const xpbd::FrameInputs inputs{
-      {xpbd::BodyInputs{gather_pins(input, pins),
-                        std::move(pin_strengths),
-                        {std::clamp(data->collision_quality, 1, 32),
-                         data->distance_min * meters_per_unit,
-                         data->impulse_clamp,
-                         data->self_distance_min * meters_per_unit,
-                         data->self_friction * 0.01,
-                         data->self_impulse_clamp}}},
-      collision::sample_colliders(*ctx, *data, meters_per_unit, known.colliders),
-      force_fields::sample(*ctx, known.fields, unsupported_fields)};
+  xpbd::FrameInputs inputs{{},
+                           collision::sample_colliders(*ctx, *data, meters_per_unit, known.colliders),
+                           force_fields::sample(*ctx, known.fields, unsupported_fields)};
+  for (const BodySource &source : sources) {
+    inputs.bodies.append(source.inputs);
+  }
   if (unsupported_fields) {
     BKE_modifier_set_warning(ctx->object,
                              md,
@@ -583,21 +762,34 @@ static void deform_verts(ModifierData *md,
   }
   /* With a target group the upstream pose is animated input. Capture the material reference
    * at the start of the run and allow editing that pose at the start frame. */
-  const bool can_write = DEG_is_active(ctx->depsgraph);
-  if (!body || !(cache->settings == world_settings) || !(body->settings == body_settings) ||
-      cache->particles.rest.size() != input.size() || !(body->surface == surface) ||
-      pins.as_span() != body->pins.as_span() ||
-      ((!has_target_group || time == world_settings.start_frame) &&
-       input.as_span() != cache->particles.rest.as_span()) ||
-      triangles.as_span() != cache->triangles.as_span() ||
-      !std::equal(cells->begin(),
-                  cells->end(),
-                  body->volume->cells.begin(),
-                  body->volume->cells.end(),
-                  [](const tetrahedralize::Cell &a, const xpbd::Tetrahedron &b) {
-                    return a == b.vertices;
-                  }))
-  {
+  const auto world_matches = [&]() {
+    if (!cache || !(cache->settings == world_settings) ||
+        cache->bodies.size() != sources.size())
+    {
+      return false;
+    }
+    for (const int b : sources.index_range()) {
+      const BodySource &source = sources[b];
+      const BodyKey &key = cache->keys[b];
+      const xpbd::Body &body = cache->bodies[b];
+      if (key.object != source.key.object || !(body.settings == source.settings) ||
+          body.points.size() != source.input.size() || !(key.surface == source.key.surface) ||
+          key.pins.as_span() != source.key.pins.as_span() ||
+          key.triangles.as_span() != source.key.triangles.as_span() ||
+          key.cells.as_span() != source.key.cells.as_span())
+      {
+        return false;
+      }
+      if ((!source.has_target_group || time == world_settings.start_frame) &&
+          cache->particles.rest.as_span().slice(body.points) != source.input.as_span())
+      {
+        return false;
+      }
+    }
+    return true;
+  };
+  const bool can_write = DEG_is_active(ctx->depsgraph) && !shared;
+  if (!world_matches()) {
     if (can_write && (cache || time == start || (point_cache.flag & PTCACHE_OUTDATED))) {
       BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
     }
@@ -607,28 +799,45 @@ static void deform_verts(ModifierData *md,
     md->runtime = cache;
     cache->settings = world_settings;
     cache->steps_per_frame = steps_per_frame;
-    const std::optional<int> added = xpbd::add_deformable_body(
-        *cache, std::move(body_settings), input, *cells, triangles, pins, std::move(surface));
-    if (!added) {
-      BKE_modifier_set_error(ctx->object,
-                             md,
-                             cells->is_empty() && triangles.is_empty() ?
-                                 "Expected tetrahedra from Tetrahedralize, or faces for cloth" :
-                                 "Every vertex needs a non-degenerate tetrahedron or face");
-      clear_runtime(md);
-      return;
+    for (BodySource &source : sources) {
+      const std::optional<int> added = xpbd::add_deformable_body(*cache,
+                                                                 source.settings,
+                                                                 source.input,
+                                                                 source.key.cells,
+                                                                 source.key.triangles,
+                                                                 source.key.pins,
+                                                                 source.key.surface);
+      if (!added) {
+        const char *error = source.key.cells.is_empty() && source.key.triangles.is_empty() ?
+                                "Expected tetrahedra from Tetrahedralize, or faces for cloth" :
+                                "Every vertex needs a non-degenerate tetrahedron or face";
+        if (source.object == ctx->object) {
+          BKE_modifier_set_error(ctx->object, md, "%s", error);
+        }
+        else {
+          BKE_modifier_set_error(ctx->object, md, "%s: %s", source.object->id.name + 2, error);
+        }
+        clear_runtime(md);
+        return;
+      }
+      xpbd::set_skin(*cache, cache->bodies[*added], source.skin);
+      cache->keys.append(source.key);
     }
-    cache->triangles = std::move(triangles);
-    xpbd::set_skin(*cache, cache->bodies[*added], skin);
     cache->reset();
     cache->history_end = cache->frame;
     cache->history.emplace(cache->frame, inputs);
   }
-  else if (timing_changed || skin_changed) {
+  else if (timing_changed ||
+           std::any_of(sources.index_range().begin(), sources.index_range().end(), [&](int b) {
+             return cache->bodies[b].skin != sources[b].skin;
+           }))
+  {
     /* Keep the original rest mesh and replay the recorded pin, collider and field
      * trajectories. */
-    if (skin_changed) {
-      xpbd::set_skin(*cache, cache->bodies[0], skin);
+    for (const int b : sources.index_range()) {
+      if (cache->bodies[b].skin != sources[b].skin) {
+        xpbd::set_skin(*cache, cache->bodies[b], sources[b].skin);
+      }
     }
     cache->steps_per_frame = steps_per_frame;
     cache->reset();
@@ -636,7 +845,7 @@ static void deform_verts(ModifierData *md,
       BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
     }
   }
-  else if (time == whole_frame && whole_frame <= cache->history_end) {
+  else if (time == whole_frame && whole_frame <= cache->history_end && !shared) {
     const xpbd::FrameInputs &saved = cache->inputs_at(whole_frame);
     if (saved == inputs) {
       if (!(point_cache.flag & PTCACHE_REDO_NEEDED) && BKE_ptcache_id_exist(&pid, whole_frame) &&
@@ -687,19 +896,23 @@ static void deform_verts(ModifierData *md,
 
   const Array<double3> &output = sampled_positions.is_empty() ? particles.positions :
                                                                 sampled_positions;
-  const double4x4 world_to_local(world_to_object);
-  for (const int i : positions.index_range()) {
-    input[i] = math::transform_point(world_to_local, output[i] / meters_per_unit);
-    const float3 local(input[i]);
-    if (!std::isfinite(local.x) || !std::isfinite(local.y) || !std::isfinite(local.z)) {
+  for (const double3 &position : output) {
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) {
       BKE_modifier_set_error(ctx->object, md, "The tetrahedral simulation diverged");
       clear_runtime(md);
       return;
     }
   }
+  if (shared) {
+    cache->output = output;
+    cache->output_time = time;
+  }
+  /* This object is the world's first body, so its points come first. */
+  const Span<double> strengths = sources[0].strengths;
+  const double4x4 world_to_local(world_to_object);
   for (const int i : positions.index_range()) {
     if (strengths[i] < 1.0) {
-      positions[i] = float3(input[i]);
+      positions[i] = float3(math::transform_point(world_to_local, output[i] / meters_per_unit));
     }
   }
   if (can_write && time == whole_frame) {
@@ -720,9 +933,21 @@ static bool depends_on_time(Scene * /*scene*/, ModifierData * /*md*/)
   return true;
 }
 
+static bool is_world_member(Object * /*object*/, ModifierData *md)
+{
+  return md && reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md)->world_object;
+}
+
 static void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ctx)
 {
   const auto *data = reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md);
+  if (data->world_object) {
+    /* The world object simulates this body and its colliders and fields. */
+    DEG_add_object_relation(
+        ctx->node, data->world_object, DEG_OB_COMP_GEOMETRY, "Tetrahedral Soft Body World");
+    DEG_add_depends_on_transform_relation(ctx->node, "Tetrahedral Soft Body");
+    return;
+  }
   if (data->use_collision) {
     DEG_add_collision_relations(ctx->node,
                                 ctx->object,
@@ -735,6 +960,11 @@ static void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphCont
   EffectorWeights weights = force_fields::full_weights();
   DEG_add_forcefield_relations(
       ctx->node, ctx->object, &weights, false, PFIELD_NULL, "Tetrahedral Soft Body Field");
+  DEG_add_world_member_relations(ctx->node,
+                                 ctx->object,
+                                 eModifierType_TetrahedralSoftbody,
+                                 is_world_member,
+                                 "Tetrahedral Soft Body Member");
   DEG_add_depends_on_transform_relation(ctx->node, "Tetrahedral Soft Body");
 }
 
@@ -742,6 +972,8 @@ static void foreach_ID_link(ModifierData *md, Object *object, IDWalkFunc walk, v
 {
   auto *data = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
   walk(user_data, object, reinterpret_cast<ID **>(&data->collision_collection), IDWALK_CB_NOP);
+  walk(user_data, object, reinterpret_cast<ID **>(&data->world_object), IDWALK_CB_NOP);
+  walk(user_data, object, reinterpret_cast<ID **>(&data->driver_object), IDWALK_CB_NOP);
 }
 
 static void panel_draw(const bContext * /*C*/, Panel *panel)
