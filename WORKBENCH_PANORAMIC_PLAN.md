@@ -131,10 +131,13 @@ Workbench paths are in `source/blender/draw/engines/workbench/`, EEVEE paths in
   Forward transparency lights in `frag_transparent` (`workbench_prepass.bsl.hh`);
   `workbench_transparent_accum_frag.glsl` is unused. No seams with Studio or Matcap lighting
   on the equirectangular, fisheye and mirror ball scenes.
-- [ ] **2.3** Anti-aliasing. Move the TAA jitter from the face views to the output pixel
+- [x] **2.3** Anti-aliasing. Move the TAA jitter from the face views to the output pixel
   direction in the resample pass. TAA accumulation and SMAA stay unchanged.
   *Done when:* 8- and 16-sample renders are smooth and seamless, and 1 sample (SMAA only)
   works.
+  Done 2026-11-26, with the code in 2.1. The faces keep a jitter too (in face pixels), since
+  without it edges stay aliased at the face resolution. With 1 sample the faces are read with
+  bilinear filtering. Checked on the fisheye scene with AA off, SMAA only, 8 and 16 samples.
 - [ ] **2.4** Z pass. Write the distance from the camera for panoramic cameras, as Cycles and
   EEVEE do, and skip the perspective conversion in `write_render_z_output`.
   *Done when:* the equirectangular scene's Z matches Cycles' Depth pass within a small
