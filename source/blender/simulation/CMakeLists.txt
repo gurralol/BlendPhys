@@ -16,12 +16,16 @@ set(SRC
   intern/hair_volume.cc
   intern/implicit_blender.cc
   intern/implicit_eigen.cc
+  intern/xpbd_contact.cc
+  intern/xpbd_softbody.cc
 
   intern/ConstrainedConjugateGradient.h
   intern/eigen_utils.h
   intern/implicit.h
 
   SIM_mass_spring.h
+  SIM_xpbd_contact.hh
+  SIM_xpbd_softbody.hh
 )
 
 set(LIB

@@ -8,6 +8,7 @@ set(INC
   intern/lineart
   ../editors/include
   ../makesrna
+  ../simulation
   ../../../intern/eigen
 
   # RNA_prototypes.hh
@@ -155,6 +156,7 @@ set(LIB
   PRIVATE bf::extern::tetgen
   PRIVATE bf::nodes
   PRIVATE bf::render
+  PRIVATE bf_simulation
   PRIVATE bf::windowmanager
   PRIVATE bf::dependencies::zlib
   PRIVATE bf::dependencies::optional::gmp

@@ -1,0 +1,85 @@
+/* SPDX-FileCopyrightText: 2026 Blender Authors
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+/** \file
+ * \ingroup sim
+ *
+ * Contacts for the XPBD solver: a body's surface against moving collider surfaces, and against
+ * itself. Plain data only, so any host can feed it.
+ */
+
+#pragma once
+
+#include <map>
+#include <memory>
+
+#include "BLI_array.hh"
+#include "BLI_kdopbvh.hh"
+#include "BLI_math_vector_types.hh"
+#include "BLI_span.hh"
+#include "BLI_vector.hh"
+
+namespace blender::xpbd::contact {
+
+struct Settings {
+  int quality;
+  double distance, impulse_clamp;
+  double self_distance, self_friction, self_impulse_clamp;
+  bool operator==(const Settings &) const = default;
+};
+
+/** The body's triangles that collide with colliders, and with each other. */
+struct Surface {
+  Vector<int3> object_faces, self_faces;
+  bool operator==(const Surface &) const = default;
+};
+
+using Tree = std::unique_ptr<BVHTree, BVHTreeDeleter>;
+
+/**
+ * A tree over the triangles, padded by \a margin. With \a previous positions, each box also
+ * covers the triangle's earlier position.
+ */
+Tree surface_tree(Span<int3> faces, Span<double3> positions, Span<double3> previous, double margin);
+
+/* Immutable samples can be shared between evaluations, including during a backward seek. */
+struct Collider {
+  Array<double3> positions;
+  std::shared_ptr<const Array<int3>> faces;
+  double thickness, friction;
+  Tree tree;
+};
+/** Keyed by a stable collider ID. An unchanged collider keeps sharing one sample. */
+using Colliders = std::map<unsigned int, std::shared_ptr<const Collider>>;
+
+Colliders interpolate(const Colliders &from, const Colliders &to, double factor);
+
+/* One swept tree per moving collider covers the whole frame. Static colliders reuse their tree. */
+class Frame {
+ private:
+  struct Motion {
+    const Collider *from, *to;
+    Tree swept;
+    Array<double3> previous, current;
+  };
+  Vector<Motion> colliders_;
+
+ public:
+  Frame(const Colliders &from, const Colliders &to);
+  bool has_contacts(const Surface &surface) const
+  {
+    return !surface.self_faces.is_empty() ||
+           (!colliders_.is_empty() && !surface.object_faces.is_empty());
+  }
+  void set_substep(double start, double end);
+  void solve(const Surface &surface,
+             const Settings &settings,
+             Span<double3> rest,
+             Span<double3> previous,
+             Span<double> inverse_masses,
+             MutableSpan<double3> positions,
+             double dt) const;
+};
+
+}  // namespace blender::xpbd::contact

@@ -80,10 +80,16 @@ Settings go in modifier and constraint structs, never in scene, object or pose c
 
 ## Phase 2: Extract the shared core
 
-- [ ] **2.1** Move the solver state, substep loop, material and skin constraints, contacts
+- [x] **2.1** Move the solver state, substep loop, material and skin constraints, contacts
   and frame history out of `MOD_tetrahedral_softbody.cc` and `MOD_tetrahedral_collision.cc`
   into a core library under `source/blender/simulation/`, as plain C++ with no DNA. The
   modifier becomes a thin adapter.
+  Done 2026-11-26: `SIM_xpbd_softbody.hh` and `SIM_xpbd_contact.hh` in `bf_simulation`
+  (namespace `blender::xpbd`). The modifier reads vertex groups, pins, Collision objects,
+  force fields and the point cache. Force fields reach the core through `FieldRecord` and
+  `FieldEvaluator`. A reference run of 21 position samples (floor, pins, moving collider,
+  self-collision, skin with weights, fields with noise, frame-rate replay, subframes) is
+  bit-identical before and after.
 - [ ] **2.2** Introduce the world, body and constraint structure: a world holds bodies, each
   body type adds its constraints, and corrections can be summed per body (needed later for
   rigid bodies).
