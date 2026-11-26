@@ -92,7 +92,59 @@ def check_leaving():
     np.testing.assert_array_equal(play([member], 20)[0], alone)
 
 
+def pad_host(edge_compliance=0.002):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    host, host_body = add_body("Pad", (0, 0, 0.02), size=0.04)
+    host.scale = (3.0, 3.0, 1.0)
+    bpy.ops.object.transform_apply(location=False, scale=True)
+    host_body.edge_compliance = edge_compliance
+    host_body.use_collision = True
+    return host, host_body
+
+
+def stack(member_density):
+    """Drop a box member onto the host's soft pad. Return the pad's and the box's positions."""
+    host, host_body = pad_host()
+    box, box_body = add_body("Box", (0, 0, 0.08), size=0.03)
+    box_body.world_object = host
+    box_body.use_collision = True
+    box_body.density = member_density
+    rest = world_coords(host, 1)
+    pad, top = play([host, box], 40)
+    return rest, pad, top, host_body
+
+
+def check_stacking():
+    """A member rests on its host instead of falling through, and pushes it down in turn."""
+    rest, pad, box, host_body = stack(1000.0)
+    gap = box[:, 2].min() - pad[:, 2].max()
+    assert abs(gap - host_body.distance_min) < 0.004, gap
+
+    top = np.flatnonzero((rest[:, 2] > 0.039) & (np.linalg.norm(rest[:, :2], axis=1) < 0.01))
+    light = (rest[top, 2] - pad[top, 2]).mean()
+    _, heavy_pad, _, _ = stack(8000.0)
+    heavy = (rest[top, 2] - heavy_pad[top, 2]).mean()
+    assert heavy - light > 0.001, (light, heavy)
+
+
+def check_cloth_member():
+    """A separate cloth object drapes over its host."""
+    host, host_body = pad_host()
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=9, y_subdivisions=9, size=0.2,
+                                    location=(0, 0, 0.065))
+    cloth = bpy.context.object
+    cloth_body = cloth.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    cloth_body.world_object = host
+    cloth_body.use_collision = True
+    pad, sheet = play([host, cloth], 30)
+    center = sheet[np.argmin(np.linalg.norm(sheet[:, :2], axis=1))]
+    assert abs(center[2] - (pad[:, 2].max() + host_body.distance_min)) < 0.004, center
+    assert sheet[:, 2].min() < pad[:, 2].max() - 0.02, sheet[:, 2].min()
+
+
 check_pass_through()
+check_stacking()
+check_cloth_member()
 check_scrubbing()
 check_edits()
 check_leaving()

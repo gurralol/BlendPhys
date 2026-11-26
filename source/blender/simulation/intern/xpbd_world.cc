@@ -216,6 +216,24 @@ static void advance_substep(World &world,
     quality[b] = colliders.has_contacts(body.surface) ? inputs.bodies[b].collision.quality : 0;
     passes = std::max({passes, body.settings.iterations, quality[b]});
   }
+  /* Bodies of one world collide with each other through their collision faces. */
+  Vector<contact::BodyFaces> between;
+  int between_quality = 0;
+  for (const int b : world.bodies.index_range()) {
+    const contact::Surface &surface = world.bodies[b].surface;
+    const contact::Settings &collision = inputs.bodies[b].collision;
+    between.append({surface.object_faces, collision.distance, collision.self_friction});
+    if (!surface.object_faces.is_empty()) {
+      between_quality = std::max(between_quality, collision.quality);
+    }
+  }
+  const int64_t colliding = std::count_if(between.begin(), between.end(), [](const auto &faces) {
+    return !faces.faces.is_empty();
+  });
+  if (colliding < 2) {
+    between_quality = 0;
+  }
+  passes = std::max(passes, between_quality);
 
   for (const int i : IndexRange(passes)) {
     for (const int b : world.bodies.index_range()) {
@@ -264,6 +282,31 @@ static void advance_substep(World &world,
                         dt,
                         apply);
       }
+    }
+    if ((i + 1) * between_quality / passes != i * between_quality / passes) {
+      const auto apply = [&](MutableSpan<double3> corrections,
+                             MutableSpan<int> counts,
+                             const double /*max_displacement*/) {
+        for (const int b : world.bodies.index_range()) {
+          contact::apply_average(world.bodies[b].points,
+                                 corrections,
+                                 counts,
+                                 sim.positions,
+                                 inputs.bodies[b].collision.impulse_clamp * dt);
+        }
+      };
+      contact::solve_between_bodies(between,
+                                    sim.rest,
+                                    sim.previous,
+                                    sim.inverse_masses,
+                                    sim.pieces,
+                                    sim.positions,
+                                    dt,
+                                    apply);
+    }
+    for (const int b : world.bodies.index_range()) {
+      Body &body = world.bodies[b];
+      const BodySettings &settings = body.settings;
       if (body.volume) {
         body.volume->preserve_orientation(sim);
       }

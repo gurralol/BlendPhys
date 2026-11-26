@@ -171,7 +171,13 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
   settings batch for 4.4. `tetrahedral_softbody_world.py` checks that non-touching members
   match standalone bodies bit for bit, scrubbing, edits, and leaving the world, with no cycle
   warnings.
-- [ ] **4.2** Soft bodies and cloth as members, with two-way contact between members.
+- [x] **4.2** Soft bodies and cloth as members, with two-way contact between members.
+  Done 2026-11-26 (`contact::solve_between_bodies`). Each pass, after the bodies' own
+  material and contacts, the collision faces of different bodies collide with each other.
+  Both sides move by their masses. A pair keeps the larger of the two Distances and averages
+  their Self Friction, and each body applies its own Impulse Clamp. The world test checks a
+  box resting on a soft pad, a heavy box denting the pad more, and a separate cloth object
+  draping over the pad.
 - [ ] **4.3** World-level frame history and cache: replay after edits, and baking.
 - [ ] **4.4** Driver objects: pins and immovable body parts read hidden armature-deformed
   copies of the body, plus an operator that creates the driver.

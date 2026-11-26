@@ -75,6 +75,28 @@ void apply_average(IndexRange points,
                    MutableSpan<double3> positions,
                    double max_displacement);
 
+/** One body's collision faces and settings, for contact between the bodies of a world. */
+struct BodyFaces {
+  /** In world point indices. */
+  Span<int3> faces;
+  double distance;
+  double friction;
+};
+
+/**
+ * Collide the faces of different bodies with each other. Both sides move, by their masses, and
+ * keep the larger of the two distances. Bodies that start a tick closer than that separate at
+ * a limited speed. Calls \a apply once, with no displacement limit.
+ */
+void solve_between_bodies(Span<BodyFaces> bodies,
+                          Span<double3> rest,
+                          Span<double3> previous,
+                          Span<double> inverse_masses,
+                          Span<int> pieces,
+                          MutableSpan<double3> positions,
+                          double dt,
+                          ApplyCorrections apply);
+
 /* One swept tree per moving collider covers the whole frame. Static colliders reuse their tree. */
 class Frame {
  private:

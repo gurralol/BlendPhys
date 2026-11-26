@@ -380,4 +380,55 @@ void Frame::solve(const Surface &surface,
   }
 }
 
+void solve_between_bodies(const Span<BodyFaces> bodies,
+                          const Span<double3> rest,
+                          const Span<double3> previous,
+                          const Span<double> inverse_masses,
+                          const Span<int> pieces,
+                          MutableSpan<double3> positions,
+                          const double dt,
+                          const ApplyCorrections apply)
+{
+  Vector<int3> faces;
+  Vector<int> owners;
+  double margin = 0.0;
+  int bodies_with_faces = 0;
+  for (const int b : bodies.index_range()) {
+    faces.extend(bodies[b].faces);
+    owners.append_n_times(b, bodies[b].faces.size());
+    margin = std::max(margin, bodies[b].distance);
+    bodies_with_faces += bodies[b].faces.is_empty() ? 0 : 1;
+  }
+  if (bodies_with_faces < 2) {
+    return;
+  }
+  const Tree tree = surface_tree(faces, positions, previous, margin * 0.5);
+  uint count = 0;
+  BVHTreeOverlap *pairs = BLI_bvhtree_overlap_ex(tree.get(),
+                                                 tree.get(),
+                                                 &count,
+                                                 nullptr,
+                                                 nullptr,
+                                                 0,
+                                                 BVH_OVERLAP_RETURN_PAIRS | BVH_OVERLAP_SELF);
+  Array<double3> corrections(positions.size(), double3(0));
+  Array<int> counts(positions.size(), 0);
+  const ContactMesh body{previous, positions, inverse_masses};
+  /* Different bodies never share a piece, so these contacts keep the full gap. */
+  ContactPass pass{body, rest, pieces, corrections, counts, 0.0, 0.0, true};
+  pass.push_out = push_out_speed * dt;
+  for (const BVHTreeOverlap &pair : Span(pairs, count)) {
+    const BodyFaces &a = bodies[owners[pair.indexA]];
+    const BodyFaces &b = bodies[owners[pair.indexB]];
+    if (&a == &b) {
+      continue;
+    }
+    pass.distance = std::max(a.distance, b.distance);
+    pass.friction = 0.5 * (a.friction + b.friction);
+    pass.triangles(faces[pair.indexA], faces[pair.indexB], body);
+  }
+  MEM_SAFE_DELETE(pairs);
+  apply(corrections, counts, 0.0);
+}
+
 }  // namespace blender::xpbd::contact
