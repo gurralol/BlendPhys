@@ -219,6 +219,7 @@ void DEG_add_world_member_relations(DepsNodeHandle *handle,
                                     Object *object,
                                     const uint modifier_type,
                                     DEG_CollobjFilterFunction filter_function,
+                                    DEG_MemberRelationsFunction member_relations,
                                     const char *name)
 {
   Depsgraph *depsgraph = DEG_get_graph_from_handle(handle);
@@ -234,9 +235,8 @@ void DEG_add_world_member_relations(DepsNodeHandle *handle,
     if (member == object || member->data == nullptr) {
       continue;
     }
-    if (filter_function &&
-        !filter_function(member, BKE_modifiers_findby_type(member, ModifierType(modifier_type))))
-    {
+    ModifierData *md = BKE_modifiers_findby_type(member, ModifierType(modifier_type));
+    if (filter_function && !filter_function(member, md)) {
       continue;
     }
     DEG_add_object_relation(handle, member, DEG_OB_COMP_TRANSFORM, name);
@@ -245,6 +245,9 @@ void DEG_add_world_member_relations(DepsNodeHandle *handle,
                                      deg::NodeType::GEOMETRY,
                                      deg::OperationCode::GEOMETRY_EVAL_DONE);
     node->builder->add_node_handle_relation(data_key, node, name);
+    if (member_relations) {
+      member_relations(handle, member, md);
+    }
   }
 }
 

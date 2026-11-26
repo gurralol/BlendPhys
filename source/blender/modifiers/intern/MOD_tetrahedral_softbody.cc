@@ -29,6 +29,7 @@
 #include "BKE_lib_query.hh"
 #include "BKE_mesh.hh"
 #include "BKE_modifier.hh"
+#include "BKE_object.hh"
 #include "BKE_object_types.hh"
 #include "BKE_pointcache.h"
 #include "BKE_unit.hh"
@@ -458,6 +459,8 @@ struct BodySource {
   /** Pin strength per vertex, or -1 for vertices that no pin group holds. */
   Array<double> strengths;
   bool has_target_group = false;
+  /** Fully pinned points follow a driver. Otherwise they keep their input positions. */
+  bool has_driver = false;
   xpbd::BodyInputs inputs;
 };
 
@@ -478,7 +481,8 @@ static std::optional<xpbd::SkinSettings> skin_settings(const TetrahedralSoftbody
  * Read a body from its mesh and the positions the mesh has at this point of the modifier
  * stack. Returns an error message for a mesh the solver can't use.
  */
-static const char *read_body(const Object &object,
+static const char *read_body(const Depsgraph &depsgraph,
+                             const Object &object,
                              const Mesh &mesh,
                              const Span<float3> positions,
                              const TetrahedralSoftbodyModifierData &data,
@@ -487,6 +491,7 @@ static const char *read_body(const Object &object,
 {
   r_body.object = &object;
   r_body.key.object = original_uid(object);
+  r_body.has_driver = data.driver_object != nullptr;
   r_body.settings = xpbd::BodySettings{
       material_property(mesh, data.vertex_group_density, data.density, data.density_max),
       material_property(
@@ -543,9 +548,29 @@ static const char *read_body(const Object &object,
   for (const int i : pins.index_range()) {
     pin_strengths[i] = strengths[pins[i]];
   }
+  /* With a driver, the pins follow its evaluated mesh, for example as its rig deforms it.
+   * Otherwise they hold on to this body's own positions at this time. */
+  Array<double3> targets;
+  if (data.driver_object) {
+    const Object *driver = DEG_get_evaluated(&depsgraph, DEG_get_original(data.driver_object));
+    const Mesh *driver_mesh = driver ? BKE_object_get_evaluated_mesh(driver) : nullptr;
+    if (!driver_mesh || driver_mesh->verts_num != positions.size()) {
+      return "The driver needs the same vertices as this body";
+    }
+    const double4x4 driver_to_world(driver->object_to_world());
+    const Span<float3> driver_positions = driver_mesh->vert_positions();
+    targets.reinitialize(pins.size());
+    for (const int i : pins.index_range()) {
+      targets[i] = math::transform_point(driver_to_world, double3(driver_positions[pins[i]])) *
+                   meters_per_unit;
+    }
+  }
+  else {
+    targets = gather_pins(r_body.input, pins);
+  }
   r_body.key.surface = collision::surface_from_mesh(mesh, data);
   r_body.skin = skin_settings(data);
-  r_body.inputs = xpbd::BodyInputs{gather_pins(r_body.input, pins),
+  r_body.inputs = xpbd::BodyInputs{std::move(targets),
                                    std::move(pin_strengths),
                                    {std::clamp(data.collision_quality, 1, 32),
                                     data.distance_min * meters_per_unit,
@@ -733,8 +758,13 @@ static void deform_verts(ModifierData *md,
 
   /* This object is the first body, followed by the members. */
   Array<BodySource> sources(1 + members.size());
-  if (const char *error = read_body(
-          *ctx->object, *mesh, positions, *data, meters_per_unit, sources[0]))
+  if (const char *error = read_body(*ctx->depsgraph,
+                                    *ctx->object,
+                                    *mesh,
+                                    positions,
+                                    *data,
+                                    meters_per_unit,
+                                    sources[0]))
   {
     BKE_modifier_set_error(ctx->object, md, "%s", error);
     clear_runtime(md);
@@ -745,7 +775,8 @@ static void deform_verts(ModifierData *md,
     /* The member's own mesh data, evaluated before the member's modifiers. */
     Mesh *member_data = reinterpret_cast<Mesh *>(DEG_get_original(members[i])->data);
     const Mesh *member_mesh = DEG_get_evaluated(ctx->depsgraph, member_data);
-    if (const char *error = read_body(member,
+    if (const char *error = read_body(*ctx->depsgraph,
+                                      member,
                                       *member_mesh,
                                       member_mesh->vert_positions(),
                                       *find_softbody(member),
@@ -926,7 +957,7 @@ static void deform_verts(ModifierData *md,
   const Span<double> strengths = sources[0].strengths;
   const double4x4 world_to_local(world_to_object);
   for (const int i : positions.index_range()) {
-    if (strengths[i] < 1.0) {
+    if (strengths[i] < 1.0 || sources[0].has_driver) {
       positions[i] = float3(math::transform_point(world_to_local, output[i] / meters_per_unit));
     }
   }
@@ -950,7 +981,7 @@ static void deform_verts(ModifierData *md,
       }
       const double4x4 member_local(member_to_object);
       for (const int i : points.index_range()) {
-        world_frame[points[i]] = source.strengths[i] < 1.0 ?
+        world_frame[points[i]] = source.strengths[i] < 1.0 || source.has_driver ?
                                      float3(math::transform_point(
                                          member_local, output[points[i]] / meters_per_unit)) :
                                      rest[i];
@@ -981,6 +1012,18 @@ static bool is_world_member(Object * /*object*/, ModifierData *md)
   return md && reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md)->world_object;
 }
 
+/* Whoever simulates a body reads its driver's evaluated mesh. */
+static void add_driver_relations(DepsNodeHandle *node, Object * /*object*/, ModifierData *md)
+{
+  const auto *data = reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md);
+  if (data && data->driver_object) {
+    DEG_add_object_relation(
+        node, data->driver_object, DEG_OB_COMP_GEOMETRY, "Tetrahedral Soft Body Driver");
+    DEG_add_object_relation(
+        node, data->driver_object, DEG_OB_COMP_TRANSFORM, "Tetrahedral Soft Body Driver");
+  }
+}
+
 static void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ctx)
 {
   const auto *data = reinterpret_cast<const TetrahedralSoftbodyModifierData *>(md);
@@ -1007,7 +1050,9 @@ static void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphCont
                                  ctx->object,
                                  eModifierType_TetrahedralSoftbody,
                                  is_world_member,
+                                 add_driver_relations,
                                  "Tetrahedral Soft Body Member");
+  add_driver_relations(ctx->node, ctx->object, md);
   DEG_add_depends_on_transform_relation(ctx->node, "Tetrahedral Soft Body");
 }
 

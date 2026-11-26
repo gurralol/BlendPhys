@@ -53,16 +53,21 @@ void DEG_add_collision_relations(DepsNodeHandle *handle,
                                  DEG_CollobjFilterFunction filter_function,
                                  const char *name,
                                  bool use_point_cache = true);
+/** Adds the relations of one member found by #DEG_add_world_member_relations. */
+using DEG_MemberRelationsFunction = void (*)(DepsNodeHandle *handle, Object *obj, ModifierData *md);
+
 /**
  * Let an object read other objects with a \a modifier_type modifier as inputs of its own
  * evaluation: their transforms and their object data (the base mesh), but not their evaluated
  * geometry, so those objects may in turn read the result of this one. Also re-evaluates when
  * objects are added or removed. #BKE_collision_objects_create lists the objects.
+ * \param member_relations: Optional, for further inputs the object reads through a member.
  */
 void DEG_add_world_member_relations(DepsNodeHandle *handle,
                                     Object *object,
                                     unsigned int modifier_type,
                                     DEG_CollobjFilterFunction filter_function,
+                                    DEG_MemberRelationsFunction member_relations,
                                     const char *name);
 void DEG_add_forcefield_relations(DepsNodeHandle *handle,
                                   Object *object,

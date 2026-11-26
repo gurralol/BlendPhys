@@ -185,8 +185,16 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
   positions they were simulated with. A single body's frames are unchanged. Members read the
   frame from the host whether it was simulated or read from the cache, and a baked host keeps
   only that frame in memory. Baking is done from the host.
-- [ ] **4.4** Driver objects: pins and immovable body parts read hidden armature-deformed
+- [x] **4.4** Driver objects: pins and immovable body parts read hidden armature-deformed
   copies of the body, plus an operator that creates the driver.
+  Done 2026-11-26. With **Driver** set, pin targets come from the driver's evaluated mesh, and
+  fully pinned points take the driver's positions. Whoever simulates the body depends on the
+  driver: a standalone body itself, or the host of its world through a callback of
+  `DEG_add_world_member_relations`. **Create Driver** (`object.tetrahedral_softbody_driver_add`,
+  in the Shape panel) links a hidden duplicate that shares the body's mesh, keeps the
+  modifiers above the soft body, and takes the body's deform-only ones such as its Armature.
+  `tetrahedral_softbody_driver.py` checks the operator and that pins follow a sliding bone,
+  alone and as a world member.
 - [ ] **4.5** Force fields at world level. Collision objects act as the one-way environment.
   *Done when:* two characters' flesh press into each other both ways, cloth on a character
   follows its driver, and replay after scrubbing matches.

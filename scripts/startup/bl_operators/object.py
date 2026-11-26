@@ -1013,6 +1013,49 @@ class OBJECT_OT_tetrahedral_softbody_pin_remove(Operator):
         return {'FINISHED'}
 
 
+class OBJECT_OT_tetrahedral_softbody_driver_add(Operator):
+    """Create a hidden copy of this soft body with the modifiers above the soft body, """ \
+        """such as its Armature, so that the pins follow the rig"""
+    bl_idname = "object.tetrahedral_softbody_driver_add"
+    bl_label = "Create Driver"
+    bl_options = {'UNDO', 'REGISTER'}
+
+    # Modifiers that only move vertices. The body hands these over to the driver.
+    deform_types = {
+        'ARMATURE', 'CAST', 'CORRECTIVE_SMOOTH', 'CURVE', 'DISPLACE', 'HOOK', 'LAPLACIANDEFORM',
+        'LATTICE', 'MESH_DEFORM', 'SHRINKWRAP', 'SIMPLE_DEFORM', 'SMOOTH', 'SURFACE_DEFORM',
+        'WARP', 'WAVE',
+    }
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.object
+        return (
+            obj is not None and obj.type == 'MESH' and obj.is_editable and
+            any(mod.type == 'TETRAHEDRAL_SOFT_BODY' for mod in obj.modifiers)
+        )
+
+    def execute(self, context):
+        body = context.object
+        index = next(i for i, mod in enumerate(body.modifiers) if mod.type == 'TETRAHEDRAL_SOFT_BODY')
+        softbody = body.modifiers[index]
+        # The copy shares the body's mesh, so its vertices always match.
+        driver = body.copy()
+        driver.name = body.name + " Driver"
+        for collection in body.users_collection:
+            collection.objects.link(driver)
+        for mod in list(driver.modifiers)[index:]:
+            driver.modifiers.remove(mod)
+        for mod in list(body.modifiers)[:index]:
+            if mod.type in self.deform_types:
+                body.modifiers.remove(mod)
+        driver.display_type = 'WIRE'
+        driver.hide_render = True
+        driver.hide_set(True)
+        softbody.driver_object = driver
+        return {'FINISHED'}
+
+
 class OBJECT_OT_assign_property_defaults(Operator):
     """Assign the current values of custom properties as their defaults, """ \
         """for use as part of the rest pose state in NLA track mixing"""
@@ -1075,4 +1118,5 @@ classes = (
     OBJECT_OT_assign_property_defaults,
     OBJECT_OT_tetrahedral_softbody_pin_add,
     OBJECT_OT_tetrahedral_softbody_pin_remove,
+    OBJECT_OT_tetrahedral_softbody_driver_add,
 )
