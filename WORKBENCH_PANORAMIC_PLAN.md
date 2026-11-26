@@ -138,10 +138,14 @@ Workbench paths are in `source/blender/draw/engines/workbench/`, EEVEE paths in
   Done 2026-11-26, with the code in 2.1. The faces keep a jitter too (in face pixels), since
   without it edges stay aliased at the face resolution. With 1 sample the faces are read with
   bilinear filtering. Checked on the fisheye scene with AA off, SMAA only, 8 and 16 samples.
-- [ ] **2.4** Z pass. Write the distance from the camera for panoramic cameras, as Cycles and
+- [x] **2.4** Z pass. Write the distance from the camera for panoramic cameras, as Cycles and
   EEVEE do, and skip the perspective conversion in `write_render_z_output`.
   *Done when:* the equirectangular scene's Z matches Cycles' Depth pass within a small
   tolerance.
+  Done 2026-11-26: the resolve pass writes the distance of the first (unjittered) sample, and
+  `write_render_z_output` reads it back. Against Cycles at 256 px, the median relative error is
+  0–0.2% and the 95th percentile 0.9–1.7% on the equirectangular, fisheye and mirror ball
+  scenes, with the same background pixels.
 
 ## Phase 3: Shadows and seams
 

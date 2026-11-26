@@ -625,6 +625,12 @@ class Instance : public DrawEngine {
     DRW_submission_end();
   }
 
+  /** Distance from the camera for the depth pass of panoramic cameras, or null. */
+  gpu::Texture *panoramic_distance_tx()
+  {
+    return panoramic_ps_.is_enabled() ? panoramic_ps_.distance_tx() : nullptr;
+  }
+
   void draw_image_render(Manager &manager,
                          gpu::Texture *depth_tx,
                          gpu::Texture *depth_in_front_tx,
@@ -761,10 +767,29 @@ static void write_render_z_output(RenderLayer *layer,
                                   const char *viewname,
                                   gpu::FrameBuffer *fb,
                                   const rcti *rect,
-                                  const float4x4 &winmat)
+                                  const float4x4 &winmat,
+                                  gpu::Texture *panoramic_distance_tx)
 {
   RenderPass *rp = RE_pass_find_by_name(layer, RE_PASSNAME_DEPTH, viewname);
-  if (rp) {
+  if (rp && panoramic_distance_tx) {
+    /* Panoramic cameras store the distance from the camera, like Cycles. */
+    gpu::FrameBuffer *distance_fb = nullptr;
+    GPU_framebuffer_ensure_config(&distance_fb,
+                                  {GPU_ATTACHMENT_NONE,
+                                   GPU_ATTACHMENT_TEXTURE(panoramic_distance_tx)});
+    GPU_framebuffer_bind(distance_fb);
+    GPU_framebuffer_read_color(distance_fb,
+                               rect->xmin,
+                               rect->ymin,
+                               BLI_rcti_size_x(rect),
+                               BLI_rcti_size_y(rect),
+                               1,
+                               0,
+                               GPU_DATA_FLOAT,
+                               rp->ibuf->float_data_for_write());
+    GPU_framebuffer_free(distance_fb);
+  }
+  else if (rp) {
     GPU_framebuffer_bind(fb);
     GPU_framebuffer_read_depth(fb,
                                rect->xmin,
@@ -862,7 +887,8 @@ static void workbench_render_to_image(RenderEngine *engine, RenderLayer *layer, 
   /* Write image */
   const char *viewname = RE_GetActiveRenderView(engine->re);
   write_render_color_output(layer, viewname, dfbl->default_fb, &rect);
-  write_render_z_output(layer, viewname, dfbl->default_fb, &rect, winmat);
+  write_render_z_output(
+      layer, viewname, dfbl->default_fb, &rect, winmat, instance.panoramic_distance_tx());
 }
 
 static void workbench_render_update_passes(RenderEngine *engine,
