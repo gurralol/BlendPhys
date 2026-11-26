@@ -20,6 +20,12 @@ contact and attachment pushes both ways, including between characters. Skeletons
 keyframes and the physics adds the secondary motion. Floors and props stay ordinary
 Collision objects that push but don't get pushed.
 
+**How it looks to the user:** one modifier per material, each with its own Physics tab
+button. A mesh becomes cloth with Blender's Cloth button, flesh with Tetrahedral Soft Body,
+and a string, necklace or hair with Strand. Each of them has an Attachments panel and a
+collision checkbox, and every body with that checkbox on interacts with every other one. There
+is no host object to choose.
+
 **Not the goal:** many rigid bodies, stacking, ragdolls, or characters knocking each other
 over. Bullet is not used.
 
@@ -235,17 +241,53 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
 - [ ] **6.3** Strand attachments (clasps, cord ends).
   *Done when:* a necklace rests on a moving neck without passing through, and a cord hangs and
   swings.
-- [ ] **6.4** Hair: Curves objects as strand members. Curves objects accept only Geometry Nodes
-  and Mesh Sequence Cache modifiers (`BKE_object_support_modifier_type_check` in
-  `blenkernel/intern/object.cc`), so add the Physics Body modifier to that list and give it a
-  `modify_geometry_set` that handles curves. Root points stay kinematic, taken from the
-  incoming curves (after Deform Curves on Surface). Children are still interpolated by the
-  hair node groups after the simulation.
-  *Done when:* hair guides on a moving head swing and settle, and rest on the shoulders and on
-  cloth without passing through.
+Hair (Curves objects) was 6.4. It moved to 6B.4, where strands get their own modifier.
 
-**Note on 6.4:** no Blender hair system collides with soft bodies and cloth in both directions,
-so this is the largest gain for its cost in the plan. It's only `.cc` changes.
+## Phase 6B: One modifier per material
+
+Until now cloth and strands were parts of a Tetrahedral Soft Body mesh (triangles and edges
+outside the cells), and bodies joined a world through a Simulate With object. The user-facing
+model changes to one modifier per material. The solver core stays as it is: these steps change
+the adapters, settings and panels.
+
+- [ ] **6B.1** Shared body front end. Split the adapter so one module reads any body from its
+  modifier: settings, pins, pin groups that follow bones, a driver, attachments, collision
+  settings and the cache. Move the attachment list into a struct that every physics modifier
+  can hold, and let attachment targets be any physics body.
+- [ ] **6B.2** Automatic worlds. Every body whose collision checkbox is on simulates in one world
+  with every other body that has it on. Bodies joined by an attachment share a world even with
+  the checkbox off. Contact between two bodies needs the checkbox on both. Nobody picks a host:
+  the adapter elects one in a fixed order, and both the depsgraph relations and the evaluation
+  use that order. The host's point cache stores the shared frames. The world uses the most
+  substeps and the earliest start frame of its bodies. Simulate With leaves the UI, and the
+  world tests move to the checkbox.
+- [ ] **6B.3** Blender's Cloth modifier on the unified solver, replacing the classic solver for
+  the modifier. Map the cloth settings onto a cloth body: vertex mass, tension, compression,
+  shear and bending stiffness, damping, air viscosity, quality steps, the pin group and its
+  stiffness, shrinking, collision and self-collision distances, friction and impulse clamps,
+  field weights and the cache. Hide what the unified solver doesn't do yet (pressure, internal
+  springs, dynamic base mesh); sewing becomes attachments. Add an Attachments panel to the
+  Cloth tab. Particle hair dynamics keep calling the classic solver directly. Update or retire
+  Blender's cloth regression tests whose expected results came from the classic solver.
+- [ ] **6B.4** A Strand modifier with its own Physics button, for meshes made of edges (strings,
+  necklaces, cords) and for hair Curves objects. Settings: density, stretch, bending, radius,
+  pins, attachments and collisions. Curves objects accept only Geometry Nodes and Mesh
+  Sequence Cache modifiers (`BKE_object_support_modifier_type_check` in
+  `blenkernel/intern/object.cc`), so add the Strand modifier there and give it a
+  `modify_geometry_set` that handles curves. Hair root points stay kinematic, taken from the
+  incoming curves (after Deform Curves on Surface). Children are still interpolated by the hair
+  node groups after the simulation.
+- [ ] **6B.5** Tetrahedral Soft Body is flesh only. Its cloth and strand settings leave the UI
+  and RNA (the DNA fields stay for old files). A mesh with faces or edges outside its cells
+  gets an error that points to the Cloth and Strand modifiers.
+  *Done when:* a flesh body, a shirt with the Cloth modifier and a necklace with the Strand
+  modifier, all with collisions on, interact with no other setup; turning collisions off on
+  one lets it pass through the others; the shirt's Attachments panel holds its collar to the
+  flesh; hair guides on a moving head swing, settle, and rest on the shoulders and the shirt
+  without passing through; and each tab shows only its own material's settings.
+
+**Note on 6B.4:** no Blender hair system collides with soft bodies and cloth in both
+directions, so hair is the largest gain for its cost in the plan.
 
 ## Phase 7: Rigid bodies and joints, through jiggle bones
 
@@ -258,6 +300,10 @@ so this is the largest gain for its cost in the plan. It's only `.cc` changes.
   influence fades smoothly, and scrubbing replays.
 
 ## Phase 8: Rigid bodies and jiggle bones in the world
+
+Rigid bodies follow the 6B model: their own Physics tab button, an Attachments panel and the
+collision checkbox. Decide at the start of this phase whether that button is Blender's Rigid
+Body button on the unified solver or a new modifier.
 
 - [ ] **8.1** Rigid body members (gun, pendant, buckle) with two-way contact against flesh,
   cloth and strands, and mesh contact between rigid bodies.
