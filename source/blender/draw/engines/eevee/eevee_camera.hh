@@ -17,6 +17,11 @@
 
 #include "eevee_camera_shared.hh"
 
+namespace blender {
+struct Camera;
+struct RenderData;
+}  // namespace blender
+
 namespace blender::eevee {
 
 class Instance;
@@ -100,6 +105,67 @@ inline bool operator!=(const CameraData &a, const CameraData &b)
 /** \} */
 
 /* -------------------------------------------------------------------- */
+/** \name Panoramic Cameras
+ *
+ * Panoramic cameras are rendered as up to 6 perspective cube-face views (see #cubeface_mat),
+ * which the film resamples into the panorama. Shared with the Workbench engine.
+ * \{ */
+
+/** Camera type of a camera object, following Cycles' panorama types. */
+eCameraType camera_type_get(const blender::Camera &cam);
+
+/** Sensor size in millimeters for fisheye equisolid and lens polynomial, after sensor fit. */
+float2 panoramic_sensor_size_get(const blender::Camera &cam, const RenderData &r);
+
+/**
+ * Set the panorama parameters of \a data from \a cam. `data.type` must be set, as well as
+ * `data.uv_scale` and `data.uv_bias`, which map film UVs to camera frame UVs. Camera shift is
+ * added to `data.uv_bias`. Also resets the parameters of non panoramic cameras.
+ */
+void panoramic_data_set(CameraData &data, const blender::Camera &cam, const RenderData &r);
+
+/**
+ * Resolution (in film pixels) of each cube-face view so that a panoramic camera keeps the film
+ * pixel density. \a frame_extent is the size of the camera frame in film pixels.
+ */
+float panoramic_face_size_get(eCameraType type,
+                              const blender::Camera &cam,
+                              const RenderData &r,
+                              float2 frame_extent);
+
+/** Cube-face views needed by a panoramic camera, indexed like #cubeface_mat. */
+class PanoramicFaces {
+ private:
+  std::array<bool, 6> visible_ = {true, true, true, true, true, true};
+  /** Projection parameters `visible_` was computed for. */
+  std::array<float, 20> key_ = {};
+
+ public:
+  /**
+   * Find which cube-face views see at least one film pixel of \a film_extent. Results are cached
+   * on the projection parameters, which do not include the camera transform. Returns true if
+   * they were recomputed.
+   */
+  bool update(const CameraData &cam, int2 film_extent);
+
+  bool visible(int face) const
+  {
+    return visible_[face];
+  }
+
+  int visible_count() const
+  {
+    int count = 0;
+    for (bool visible : visible_) {
+      count += int(visible);
+    }
+    return count;
+  }
+};
+
+/** \} */
+
+/* -------------------------------------------------------------------- */
 /** \name Camera
  * \{ */
 
@@ -124,10 +190,7 @@ class Camera {
   /** Just for tracking camera changes, use Instance::camera_orig_object for data access. */
   Object *last_camera_object_ = nullptr;
   bool camera_changed_ = false;
-  /** Cube-face views needed by a panoramic camera, indexed like #cubeface_mat. */
-  std::array<bool, 6> panoramic_faces_ = {true, true, true, true, true, true};
-  /** Projection parameters `panoramic_faces_` was computed for. */
-  std::array<float, 20> panoramic_faces_key_ = {};
+  PanoramicFaces panoramic_faces_;
 
  public:
   Camera(Instance &inst, CameraData &data) : inst_(inst), data_(data) {};
@@ -198,17 +261,11 @@ class Camera {
   /** Whether a panoramic camera needs the cube-face view \a face (see #cubeface_mat). */
   bool panoramic_face_visible(int face) const
   {
-    return panoramic_faces_[face];
+    return panoramic_faces_.visible(face);
   }
 
  private:
   void update_bounds();
-
-  /** Find which cube-face views see at least one film pixel. */
-  void panoramic_faces_update(int2 film_extent);
-
-  /** Sensor size in millimeters for fisheye equisolid and lens polynomial, after sensor fit. */
-  float2 panoramic_sensor_size_get(const blender::Camera &cam) const;
 
   float4x4 projection_crop_matrix(int2 film_offset, int2 film_extent, int2 display_extent);
   float4x4 projection_overscan_matrix(int2 film_extent, int2 film_overscan);
