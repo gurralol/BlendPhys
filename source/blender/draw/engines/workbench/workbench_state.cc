@@ -119,6 +119,12 @@ void SceneState::init(const DRWContext *context,
                &DRW_object_get_data_for_drawing<Camera>(*camera_object) :
                nullptr;
 
+  /* Final renders cover the whole camera frame, also with a render region. */
+  is_panoramic = camera && context->is_scene_render() &&
+                 eevee::is_panoramic(eevee::camera_type_get(*camera));
+  frame_extent = resolution;
+  film_offset = int2(0);
+
   object_mode = CTX_data_mode_enum_ex(context->object_edit, context->obact, context->object_mode);
 
   /* TODO(@pragma37):
@@ -246,10 +252,11 @@ void SceneState::init(const DRWContext *context,
   draw_curvature = shading.flag & V3D_SHADING_CAVITY && ELEM(shading.cavity_type,
                                                              V3D_SHADING_CAVITY_CURVATURE,
                                                              V3D_SHADING_CAVITY_BOTH);
-  draw_shadows = shading.flag & V3D_SHADING_SHADOW;
+  /* TODO: Shadows and depth of field for panoramic cameras. */
+  draw_shadows = shading.flag & V3D_SHADING_SHADOW && !is_panoramic;
   draw_outline = shading.flag & V3D_SHADING_OBJECT_OUTLINE;
   draw_dof = camera && camera->dof.flag & CAM_DOF_ENABLED &&
-             shading.flag & V3D_SHADING_DEPTH_OF_FIELD;
+             shading.flag & V3D_SHADING_DEPTH_OF_FIELD && !is_panoramic;
 
   draw_object_id = (draw_outline || draw_curvature);
 

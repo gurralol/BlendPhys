@@ -202,6 +202,7 @@ void AntiAliasingPass::setup_view(View &view, const SceneState &scene_state)
   float4x4 winmat = default_view.winmat();
   float4x4 persmat = default_view.persmat();
 
+  sample_offset_ = float2(0.0f);
   if (!enabled_) {
     view.sync(viewmat, winmat);
     return;
@@ -230,6 +231,7 @@ void AntiAliasingPass::setup_view(View &view, const SceneState &scene_state)
   }
 
   setup_taa_weights(sample_offset, weights_, weights_sum_);
+  sample_offset_ = sample_offset;
 
   window_translate_m4(winmat.ptr(),
                       persmat.ptr(),

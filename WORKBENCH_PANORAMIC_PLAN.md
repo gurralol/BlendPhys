@@ -105,7 +105,7 @@ Workbench paths are in `source/blender/draw/engines/workbench/`, EEVEE paths in
 
 ## Phase 2: F12 render
 
-- [ ] **2.1** Faces and resample. When the render camera is panoramic, `Instance::draw` renders
+- [x] **2.1** Faces and resample. When the render camera is panoramic, `Instance::draw` renders
   each needed face with its own `View` and face-sized buffers, then runs the resample pass.
   Pass the face view to code that reads `View::default_get()` (volumes, world-oriented
   lights). Shadows, depth of field and anti-aliasing stay off for panoramic cameras in this
@@ -113,6 +113,14 @@ Workbench paths are in `source/blender/draw/engines/workbench/`, EEVEE paths in
   `'BLENDER_WORKBENCH'` to the `PANO` engine check).
   *Done when:* with Flat lighting, every panoramic scene puts objects where Cycles' references
   do, with no visible seams.
+  Done 2026-11-26 in new files `workbench_panoramic.cc` and `shaders/workbench_panoramic.bsl.hh`
+  (CMake re-run: 87 s). Each face is accumulated into the film right after it renders (color and
+  distance times weight, then a resolve pass divides by the weight), so only one set of face
+  targets exists. The anti-aliasing jitter was simple to keep, so it is already in: faces are
+  jittered in face pixels and the film samples move like in a regular render. Volumes and
+  world-oriented lights needed no change: they only read the camera orientation, which is
+  right. Checked at 512 px with Random colors and outlines; perspective and orthographic renders
+  still match `workbench_renders/`.
 - [ ] **2.2** Lighting across faces. Rotate normals and view vectors into the camera's frame
   in `workbench_composite.bsl.hh` and `workbench_transparent_accum_frag.glsl` (a per-face
   rotation, identity otherwise). This covers Studio lighting in camera and world

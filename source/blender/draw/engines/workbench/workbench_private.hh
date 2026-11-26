@@ -15,6 +15,8 @@
 #include "workbench_enums.hh"
 #include "workbench_shader_shared.hh"
 
+#include "../eevee/eevee_camera.hh"
+
 #include "GPU_capabilities.hh"
 
 namespace blender::workbench {
@@ -104,6 +106,10 @@ class ShaderCache {
   StaticShader smaa_aa_weight = {"workbench_smaa_stage_1"};
   StaticShader smaa_resolve = {"workbench_smaa_stage_2"};
   StaticShader overlay_depth = {"workbench_overlay_depth"};
+
+  /* Panoramic cameras */
+  StaticShader panoramic_accumulate = {"workbench_panoramic_accumulate"};
+  StaticShader panoramic_resolve = {"workbench_panoramic_resolve"};
 };
 
 struct Material {
@@ -150,6 +156,12 @@ struct SceneState {
   Camera *camera = nullptr;
   float4x4 view_projection_matrix = float4x4::identity();
   int2 resolution = int2(0);
+
+  /** The camera is panoramic and is rendered as cube faces (see #PanoramicPass). */
+  bool is_panoramic = false;
+  /** Size of the camera frame in pixels, and where the render target starts inside of it. */
+  int2 frame_extent = int2(0);
+  int2 film_offset = int2(0);
 
   eContextObjectMode object_mode = CTX_MODE_OBJECT;
 
@@ -583,6 +595,8 @@ class AntiAliasingPass {
 
   float4 smaa_viewport_metrics_ = float4(0);
   float smaa_mix_factor_ = 0;
+  /** Jitter of the current sample, see #setup_view. */
+  float2 sample_offset_ = float2(0);
 
   PassSimple taa_accumulation_ps_ = {"TAA.Accumulation"};
   PassSimple smaa_edge_detect_ps_ = {"SMAA.EdgeDetect"};
@@ -596,6 +610,14 @@ class AntiAliasingPass {
   void init(const SceneState &scene_state);
   void sync(const SceneState &scene_state, SceneResources &resources);
   void setup_view(View &view, const SceneState &scene_state);
+  /**
+   * Jitter of the current sample, set by #setup_view. The projection is offset by
+   * `sample_offset / resolution` in NDC, which moves the image by half of it in pixels.
+   */
+  float2 sample_offset_get() const
+  {
+    return sample_offset_;
+  }
   void draw(
       const DRWContext *draw_ctx,
       Manager &manager,
@@ -605,6 +627,93 @@ class AntiAliasingPass {
       /** Passed directly since we may need to copy back the results from the first sample,
        * and resources.depth_in_front_tx is only valid when mesh passes have to draw to it. */
       gpu::Texture *depth_in_front_tx);
+};
+
+/**
+ * Panoramic cameras are rendered like in EEVEE (see `eevee_camera.hh`): up to 6 perspective
+ * cube-face views share the camera origin. Each face goes through the regular passes at the face
+ * resolution, then is accumulated into the film. The film then goes through anti-aliasing like a
+ * regular render.
+ */
+class PanoramicPass {
+ private:
+  bool enabled_ = false;
+
+  UniformBuffer<eevee::CameraData> camera_buf_ = {};
+  eevee::PanoramicFaces faces_;
+  int2 face_extent_ = int2(0);
+  int2 film_extent_ = int2(0);
+
+  /* Render targets of the faces, reused by all faces. */
+  Texture face_color_tx_ = {"panoramic_face_color_tx"};
+  Texture face_depth_tx_ = {"panoramic_face_depth_tx"};
+  Texture face_depth_in_front_tx_ = {"panoramic_face_depth_in_front_tx"};
+
+  TextureFromPool accum_color_tx_ = {"panoramic_accum_color_tx"};
+  TextureFromPool accum_weight_tx_ = {"panoramic_accum_weight_tx"};
+  /** Distance from the camera of each film pixel, for the depth pass. */
+  Texture distance_tx_ = {"panoramic_distance_tx"};
+
+  PassSimple accumulate_ps_ = {"Panoramic.Accumulate"};
+  PassSimple resolve_ps_ = {"Panoramic.Resolve"};
+  Framebuffer accumulate_fb_ = {"Panoramic.Accumulate"};
+  Framebuffer resolve_fb_ = {"Panoramic.Resolve"};
+
+  /* Push constants of the face being accumulated. */
+  float4x4 face_from_camera_ = float4x4::identity();
+  float2 face_jitter_ = float2(0.0f);
+  float2 film_offset_ = float2(0.0f);
+  float2 film_extent_f_ = float2(0.0f);
+  int use_bilinear_ = 0;
+
+ public:
+  void init(const SceneState &scene_state);
+  void sync();
+
+  bool is_enabled() const
+  {
+    return enabled_;
+  }
+  bool face_visible(int face) const
+  {
+    return faces_.visible(face);
+  }
+  int2 face_extent() const
+  {
+    return face_extent_;
+  }
+  gpu::Texture *face_color_tx()
+  {
+    return face_color_tx_;
+  }
+  gpu::Texture *face_depth_tx()
+  {
+    return face_depth_tx_;
+  }
+  gpu::Texture *face_depth_in_front_tx()
+  {
+    return face_depth_in_front_tx_;
+  }
+  gpu::Texture *distance_tx()
+  {
+    return distance_tx_;
+  }
+
+  /**
+   * View and projection matrices of a face. \a sample_offset is the anti-aliasing jitter (see
+   * #AntiAliasingPass::sample_offset_get), applied in face pixels.
+   */
+  void face_matrices_get(int face,
+                         float2 sample_offset,
+                         float4x4 &r_viewmat,
+                         float4x4 &r_winmat) const;
+
+  /** Allocate the face render targets and clear the film accumulation. */
+  void begin_sample();
+  /** Add the face that was just rendered to the film. */
+  void accumulate(Manager &manager, int face, float2 sample_offset, bool use_bilinear);
+  /** Write the film color into `resources.color_tx`, and the distance if \a write_distance. */
+  void resolve(Manager &manager, SceneResources &resources, bool write_distance);
 };
 
 }  // namespace blender::workbench

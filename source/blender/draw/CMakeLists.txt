@@ -130,6 +130,7 @@ set(SRC
   engines/workbench/workbench_engine.cc
   engines/workbench/workbench_materials.cc
   engines/workbench/workbench_mesh_passes.cc
+  engines/workbench/workbench_panoramic.cc
   engines/workbench/workbench_resources.cc
   engines/workbench/workbench_shader_cache.cc
   engines/workbench/workbench_shadow.cc
@@ -532,6 +533,7 @@ set(GLSL_SRC
   engines/workbench/shaders/workbench_material.bsl.hh
   engines/workbench/shaders/workbench_merge_depth_frag.glsl
   engines/workbench/shaders/workbench_overlay_depth_frag.glsl
+  engines/workbench/shaders/workbench_panoramic.bsl.hh
   engines/workbench/shaders/workbench_prepass.bsl.hh
   engines/workbench/shaders/workbench_shadow.bsl.hh
   engines/workbench/shaders/workbench_shadow_visibility.bsl.hh

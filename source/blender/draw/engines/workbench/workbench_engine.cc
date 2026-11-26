@@ -63,6 +63,10 @@ class Instance : public DrawEngine {
   DofPass dof_ps_;
   AntiAliasingPass anti_aliasing_ps_;
 
+  PanoramicPass panoramic_ps_;
+  /** View of the panoramic cube face being rendered. */
+  View face_view_ = {"PanoramicFaceView"};
+
   /* An array of nullptr GPUMaterial pointers so we can call DRW_cache_object_surface_material_get.
    * They never get actually used. */
   Vector<GPUMaterial *> dummy_gpu_materials_ = {1, nullptr, {}};
@@ -107,6 +111,7 @@ class Instance : public DrawEngine {
     outline_ps_.init(scene_state_);
     dof_ps_.init(scene_state_, this->draw_ctx);
     anti_aliasing_ps_.init(scene_state_);
+    panoramic_ps_.init(scene_state_);
   }
 
   void begin_sync() final
@@ -122,6 +127,7 @@ class Instance : public DrawEngine {
     outline_ps_.sync(resources_);
     dof_ps_.sync(resources_, this->draw_ctx);
     anti_aliasing_ps_.sync(scene_state_, resources_);
+    panoramic_ps_.sync();
 
     hair_buffer_overflow_error_ = nullptr;
   }
@@ -446,18 +452,21 @@ class Instance : public DrawEngine {
     });
   }
 
-  void draw(Manager &manager,
-            gpu::Texture *depth_tx,
-            gpu::Texture *depth_in_front_tx,
-            gpu::Texture *color_tx)
+  /**
+   * Render into these targets. \a use_in_front: In-front objects can use \a depth_in_front_tx.
+   * It is cleared otherwise.
+   */
+  void bind_targets(gpu::Texture *depth_tx,
+                    gpu::Texture *depth_in_front_tx,
+                    gpu::Texture *color_tx,
+                    bool use_in_front = true)
   {
-    int2 resolution = scene_state_.resolution;
-
     /** Always setup in-front depth, since Overlays can be updated without causing a Workbench
      * re-sync (See #113580). */
-    bool needs_depth_in_front = !transparent_ps_.accumulation_in_front_ps_.is_empty() ||
-                                (!opaque_ps_.gbuffer_in_front_ps_.is_empty() &&
-                                 scene_state_.sample == 0);
+    bool needs_depth_in_front = use_in_front &&
+                                (!transparent_ps_.accumulation_in_front_ps_.is_empty() ||
+                                 (!opaque_ps_.gbuffer_in_front_ps_.is_empty() &&
+                                  scene_state_.sample == 0));
     resources_.depth_in_front_tx.wrap(needs_depth_in_front ? depth_in_front_tx : nullptr);
     if (!needs_depth_in_front || opaque_ps_.gbuffer_in_front_ps_.is_empty()) {
       resources_.clear_in_front_fb.ensure(GPU_ATTACHMENT_TEXTURE(depth_in_front_tx));
@@ -467,16 +476,11 @@ class Instance : public DrawEngine {
 
     resources_.depth_tx.wrap(depth_tx);
     resources_.color_tx.wrap(color_tx);
+  }
 
-    if (scene_state_.render_finished) {
-      /* Just copy back the already rendered result */
-      anti_aliasing_ps_.draw(
-          draw_ctx, manager, View::default_get(), scene_state_, resources_, depth_in_front_tx);
-      return;
-    }
-
-    anti_aliasing_ps_.setup_view(view_, scene_state_);
-
+  /** Draw the scene into the bound targets, before depth of field and anti-aliasing. */
+  void draw_scene(Manager &manager, View &view, int2 resolution)
+  {
     GPUAttachment id_attachment = GPU_ATTACHMENT_NONE;
     if (scene_state_.draw_object_id) {
       resources_.object_id_tx.acquire_2d(resolution,
@@ -494,13 +498,90 @@ class Instance : public DrawEngine {
     GPU_framebuffer_clear_depth_stencil(resources_.clear_fb, 1.0f, 0x00);
 
     opaque_ps_.draw(
-        manager, view_, resources_, resolution, scene_state_.draw_shadows ? &shadow_ps_ : nullptr);
-    transparent_ps_.draw(manager, view_, resources_, resolution);
-    transparent_depth_ps_.draw(manager, view_, resources_);
+        manager, view, resources_, resolution, scene_state_.draw_shadows ? &shadow_ps_ : nullptr);
+    transparent_ps_.draw(manager, view, resources_, resolution);
+    transparent_depth_ps_.draw(manager, view, resources_);
 
-    volume_ps_.draw(manager, view_, resources_);
+    volume_ps_.draw(manager, view, resources_);
     outline_ps_.draw(manager, resources_);
-    dof_ps_.draw(manager, view_, resources_, resolution);
+  }
+
+  /**
+   * Draw each cube face of a panoramic camera and resample them into the targets (see
+   * #PanoramicPass).
+   */
+  void draw_panoramic(Manager &manager,
+                      gpu::Texture *depth_tx,
+                      gpu::Texture *depth_in_front_tx,
+                      gpu::Texture *color_tx)
+  {
+    const int2 face_extent = panoramic_ps_.face_extent();
+    const float2 sample_offset = anti_aliasing_ps_.sample_offset_get();
+
+    panoramic_ps_.begin_sample();
+
+    /* Screen-space effects run at the face resolution. */
+    resources_.world_buf.viewport_size = float2(face_extent);
+    resources_.world_buf.viewport_size_inv = 1.0f / float2(face_extent);
+    resources_.world_buf.push_update();
+
+    for (int face : IndexRange(6)) {
+      if (!panoramic_ps_.face_visible(face)) {
+        continue;
+      }
+      float4x4 viewmat, winmat;
+      panoramic_ps_.face_matrices_get(face, sample_offset, viewmat, winmat);
+      face_view_.sync(viewmat, winmat);
+
+      this->bind_targets(panoramic_ps_.face_depth_tx(),
+                         panoramic_ps_.face_depth_in_front_tx(),
+                         panoramic_ps_.face_color_tx());
+      this->draw_scene(manager, face_view_, face_extent);
+      resources_.object_id_tx.release();
+
+      /* Without accumulation, interpolate to avoid blocky resampling. */
+      panoramic_ps_.accumulate(manager, face, sample_offset, scene_state_.samples_len <= 1);
+    }
+
+    resources_.world_buf.viewport_size = float2(scene_state_.resolution);
+    resources_.world_buf.viewport_size_inv = 1.0f / float2(scene_state_.resolution);
+    resources_.world_buf.push_update();
+
+    /* The panorama does not match the viewport projection. Draw overlays on top, like Cycles. */
+    this->bind_targets(depth_tx, depth_in_front_tx, color_tx, false);
+    resources_.clear_depth_only_fb.ensure(GPU_ATTACHMENT_TEXTURE(resources_.depth_tx));
+    resources_.clear_depth_only_fb.bind();
+    GPU_framebuffer_clear_depth_stencil(resources_.clear_depth_only_fb, 1.0f, 0x00);
+
+    /* Keep the distance of the first sample, which has no jitter. */
+    panoramic_ps_.resolve(manager, resources_, scene_state_.sample == 0);
+  }
+
+  void draw(Manager &manager,
+            gpu::Texture *depth_tx,
+            gpu::Texture *depth_in_front_tx,
+            gpu::Texture *color_tx)
+  {
+    int2 resolution = scene_state_.resolution;
+
+    if (scene_state_.render_finished) {
+      this->bind_targets(depth_tx, depth_in_front_tx, color_tx, !panoramic_ps_.is_enabled());
+      /* Just copy back the already rendered result */
+      anti_aliasing_ps_.draw(
+          draw_ctx, manager, View::default_get(), scene_state_, resources_, depth_in_front_tx);
+      return;
+    }
+
+    anti_aliasing_ps_.setup_view(view_, scene_state_);
+
+    if (panoramic_ps_.is_enabled()) {
+      this->draw_panoramic(manager, depth_tx, depth_in_front_tx, color_tx);
+    }
+    else {
+      this->bind_targets(depth_tx, depth_in_front_tx, color_tx);
+      this->draw_scene(manager, view_, resolution);
+      dof_ps_.draw(manager, view_, resources_, resolution);
+    }
     anti_aliasing_ps_.draw(draw_ctx, manager, view_, scene_state_, resources_, depth_in_front_tx);
 
     resources_.object_id_tx.release();
