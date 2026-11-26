@@ -275,15 +275,19 @@ void BKE_ptcache_id_from_softbody(PTCacheID *pid, struct Object *ob, struct Soft
 void BKE_ptcache_id_from_particles(PTCacheID *pid, struct Object *ob, struct ParticleSystem *psys);
 void BKE_ptcache_id_from_cloth(PTCacheID *pid, struct Object *ob, struct ClothModifierData *clmd);
 /* Evaluated object-space vertices. Only attached to the ID while reading or writing a frame. */
-struct TetrahedralSoftbodyCacheFrame {
+struct PhysicsBodyCacheFrame {
   MutableSpan<float3> positions;
   const char *error = nullptr;
   bool has_positions = false;
 };
-void BKE_ptcache_id_from_tetrahedral_softbody(PTCacheID *pid,
-                                              Object *ob,
-                                              TetrahedralSoftbodyModifierData *body,
-                                              TetrahedralSoftbodyCacheFrame *frame = nullptr);
+/**
+ * The cache of a modifier that simulates a physics body in a shared world: Tetrahedral Soft Body
+ * or Cloth. It stores the positions of every body of the world that the modifier's object hosts.
+ */
+void BKE_ptcache_id_from_physics_body(PTCacheID *pid,
+                                      Object *ob,
+                                      ModifierData *md,
+                                      PhysicsBodyCacheFrame *frame = nullptr);
 /**
  * The fluid modifier does not actually use this anymore, but some parts of Blender expect that it
  * still has a point cache currently. For example, the fluid modifier uses

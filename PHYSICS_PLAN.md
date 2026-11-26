@@ -272,10 +272,17 @@ outside the cells), and bodies joined a world through a Simulate With object. Th
 model changes to one modifier per material. The solver core stays as it is: these steps change
 the adapters, settings and panels.
 
-- [ ] **6B.1** Shared body front end. Split the adapter so one module reads any body from its
+- [x] **6B.1** Shared body front end. Split the adapter so one module reads any body from its
   modifier: settings, pins, pin groups that follow bones, a driver, attachments, collision
   settings and the cache. Move the attachment list into a struct that every physics modifier
   can hold, and let attachment targets be any physics body.
+  Done 2026-11-26. `MOD_physics_world.cc` now holds the world: force fields, reading a body,
+  the host and member paths and the relations. A small `ModifierSettings` reads what every body
+  modifier has (collisions, substeps, pins, attachments, cache), and each modifier type adds its
+  own material. `TetrahedralSoftbodyPinGroup` and `TetrahedralSoftbodyAttachment` became
+  `PhysicsPinGroup` and `PhysicsAttachment` (renamed for old files), the Cloth modifier got an
+  attachment list, and the cache ID works for any body modifier. No behavior change: the tests
+  pass and the reference scenarios are bit-identical.
 - [ ] **6B.2** Automatic worlds. Every body whose collision checkbox is on simulates in one world
   with every other body that has it on. Bodies joined by an attachment share a world even with
   the checkbox off. Contact between two bodies needs the checkbox on both. Nobody picks a host:

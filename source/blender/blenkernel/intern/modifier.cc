@@ -1154,6 +1154,7 @@ void BKE_modifier_blend_write(BlendWriter *writer,
       writer->write_struct(clmd->coll_parms);
       writer->write_struct(clmd->sim_parms->effector_weights);
       BKE_ptcache_blend_write(writer, &clmd->ptcaches);
+      writer->write_struct_list(&clmd->attachments);
     }
     else if (md.type == eModifierType_Fluid) {
       FluidModifierData *fmd = reinterpret_cast<FluidModifierData *>(&md);
@@ -1431,6 +1432,7 @@ void BKE_modifier_blend_read_data(BlendDataReader *reader, ListBaseT<ModifierDat
       BLO_read_struct(reader, ClothCollSettings, &clmd->coll_parms);
 
       BKE_ptcache_blend_read_data(reader, &clmd->ptcaches, &clmd->point_cache, 0);
+      BLO_read_struct_list(reader, PhysicsAttachment, &clmd->attachments);
 
       if (clmd->sim_parms) {
         if (clmd->sim_parms->presets > 10) {

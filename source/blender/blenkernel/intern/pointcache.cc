@@ -1040,18 +1040,26 @@ void BKE_ptcache_id_from_cloth(PTCacheID *pid, Object *ob, ClothModifierData *cl
   pid->file_type = PTCACHE_FILE_PTCACHE;
 }
 
-void BKE_ptcache_id_from_tetrahedral_softbody(PTCacheID *pid,
-                                              Object *ob,
-                                              TetrahedralSoftbodyModifierData *body,
-                                              TetrahedralSoftbodyCacheFrame *frame)
+void BKE_ptcache_id_from_physics_body(PTCacheID *pid,
+                                      Object *ob,
+                                      ModifierData *md,
+                                      PhysicsBodyCacheFrame *frame)
 {
   *pid = {};
   pid->owner_id = &ob->id;
   pid->type = PTCACHE_TYPE_TETRAHEDRAL_SOFTBODY;
-  pid->cache = body->point_cache;
+  if (md->type == eModifierType_Cloth) {
+    auto *cloth = reinterpret_cast<ClothModifierData *>(md);
+    pid->cache_ptr = &cloth->point_cache;
+    pid->ptcaches = &cloth->ptcaches;
+  }
+  else {
+    auto *body = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
+    pid->cache_ptr = &body->point_cache;
+    pid->ptcaches = &body->ptcaches;
+  }
+  pid->cache = *pid->cache_ptr;
   pid->stack_index = pid->cache->index;
-  pid->cache_ptr = &body->point_cache;
-  pid->ptcaches = &body->ptcaches;
   pid->default_step = pid->max_step = 1;
   pid->file_type = PTCACHE_FILE_PTCACHE;
   pid->write_header = ptcache_basic_header_write;
@@ -1059,19 +1067,19 @@ void BKE_ptcache_id_from_tetrahedral_softbody(PTCacheID *pid,
   pid->data_types = (1 << BPHYS_DATA_LOCATION);
   pid->calldata = frame;
   pid->totpoint = pid->totwrite = [](void *userdata, int /*cfra*/) {
-    const auto *frame = static_cast<TetrahedralSoftbodyCacheFrame *>(userdata);
+    const auto *frame = static_cast<PhysicsBodyCacheFrame *>(userdata);
     return frame ? int(frame->positions.size()) : 0;
   };
   pid->write_point = [](int index, void *userdata, void **data, int /*cfra*/) {
-    const auto &frame = *static_cast<TetrahedralSoftbodyCacheFrame *>(userdata);
+    const auto &frame = *static_cast<PhysicsBodyCacheFrame *>(userdata);
     PTCACHE_DATA_FROM(data, BPHYS_DATA_LOCATION, frame.positions[index]);
     return 1;
   };
   pid->error = [](const ID * /*id*/, void *userdata, const char *message) {
-    static_cast<TetrahedralSoftbodyCacheFrame *>(userdata)->error = message;
+    static_cast<PhysicsBodyCacheFrame *>(userdata)->error = message;
   };
   pid->read_point = [](int index, void *userdata, void **data, float /*cfra*/, const float *) {
-    auto &frame = *static_cast<TetrahedralSoftbodyCacheFrame *>(userdata);
+    auto &frame = *static_cast<PhysicsBodyCacheFrame *>(userdata);
     if (data[BPHYS_DATA_LOCATION]) {
       PTCACHE_DATA_TO(data, BPHYS_DATA_LOCATION, 0, frame.positions[index]);
       frame.has_positions = true;
@@ -1084,7 +1092,7 @@ void BKE_ptcache_id_from_tetrahedral_softbody(PTCacheID *pid,
                               float first,
                               float last,
                               const float *) {
-    auto &frame = *static_cast<TetrahedralSoftbodyCacheFrame *>(userdata);
+    auto &frame = *static_cast<PhysicsBodyCacheFrame *>(userdata);
     if (const float *next = static_cast<const float *>(data[BPHYS_DATA_LOCATION])) {
       interp_v3_v3v3(frame.positions[index], frame.positions[index], next,
                      (cfra - first) / (last - first));
@@ -1260,8 +1268,7 @@ static bool foreach_object_modifier_ptcache(Object *object, PointCacheIdFn callb
       }
     }
     else if (md->type == eModifierType_TetrahedralSoftbody) {
-      BKE_ptcache_id_from_tetrahedral_softbody(
-          &pid, object, reinterpret_cast<TetrahedralSoftbodyModifierData *>(md));
+      BKE_ptcache_id_from_physics_body(&pid, object, md);
       if (!callback(pid, md)) {
         return false;
       }
@@ -3041,8 +3048,7 @@ int BKE_ptcache_object_reset(Scene *scene, Object *ob, int mode)
       reset |= BKE_ptcache_id_reset(scene, &pid, mode);
     }
     if (md.type == eModifierType_TetrahedralSoftbody) {
-      BKE_ptcache_id_from_tetrahedral_softbody(
-          &pid, ob, reinterpret_cast<TetrahedralSoftbodyModifierData *>(&md));
+      BKE_ptcache_id_from_physics_body(&pid, ob, &md);
       reset |= BKE_ptcache_id_reset(scene, &pid, mode);
     }
     if (md.type == eModifierType_DynamicPaint) {

@@ -185,6 +185,8 @@ static void copy_data(const ModifierData *md, ModifierData *target, const int fl
         MEM_dupalloc(clmd->sim_parms->effector_weights));
   }
   tclmd->coll_parms = MEM_dupalloc(clmd->coll_parms);
+  tclmd->attachments.free_no_destruct();
+  BLI_duplicatelist(&tclmd->attachments, &clmd->attachments);
   tclmd->clothObject = nullptr;
   tclmd->hairdata = nullptr;
   tclmd->solver_result = nullptr;
@@ -215,6 +217,7 @@ static void free_data(ModifierData *md)
     if (clmd->coll_parms) {
       MEM_delete(clmd->coll_parms);
     }
+    clmd->attachments.free_no_destruct();
 
     if (md->flag & eModifierFlag_SharedCaches) {
       clmd->ptcaches.clear_no_delete();
@@ -247,6 +250,9 @@ static void foreach_ID_link(ModifierData *md, Object *ob, IDWalkFunc walk, void 
          ob,
          reinterpret_cast<ID **>(&clmd->sim_parms->effector_weights->group),
          IDWALK_CB_USER);
+  }
+  for (PhysicsAttachment &attachment : clmd->attachments) {
+    walk(user_data, ob, reinterpret_cast<ID **>(&attachment.target), IDWALK_CB_NOP);
   }
 }
 

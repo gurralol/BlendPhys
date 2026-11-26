@@ -915,6 +915,34 @@ struct SoftbodyModifierData {
   ModifierData modifier;
 };
 
+/** Independently animated attachment to the evaluated upstream mesh. */
+struct PhysicsPinGroup {
+  PhysicsPinGroup *next = nullptr, *prev = nullptr;
+  char name[64] = "Pin";
+  char vertex_group[/*MAX_VGROUP_NAME*/ 64] = "";
+  float strength = 1.0f;
+  char _pad[4] = {};
+  /** An armature whose bone the vertices follow, instead of their own animated positions. */
+  struct Object *object = nullptr;
+  char bone[/*MAXBONENAME*/ 64] = "";
+};
+
+/**
+ * Holds a vertex group of a physics body (flesh, cloth or strand) to the nearest surface of
+ * another body in its world, or of the body itself, as found at the start of the simulation.
+ */
+struct PhysicsAttachment {
+  PhysicsAttachment *next = nullptr, *prev = nullptr;
+  char name[64] = "Attachment";
+  char vertex_group[/*MAX_VGROUP_NAME*/ 64] = "";
+  /** The soft body to attach to. The body itself when unset. */
+  struct Object *target = nullptr;
+  /** Zero lets the vertices go, one holds them rigidly. */
+  float strength = 1.0f;
+  /** Vertices farther than this from the target's surface at rest stay free. */
+  float max_distance = 0.02f;
+};
+
 struct ClothModifierData {
   ModifierData modifier;
 
@@ -944,6 +972,8 @@ struct ClothModifierData {
   float hair_grid_cellsize = 0.0f;
 
   struct ClothSolverResult *solver_result = nullptr;
+  /** Vertex groups held to other physics bodies or to this cloth's other pieces. */
+  struct ListBaseT<PhysicsAttachment> attachments = {nullptr, nullptr};
 };
 
 struct CollisionModifierData {
@@ -1935,34 +1965,6 @@ enum TriangulateModifierQuadMethod : int {
   MOD_TRIANGULATE_QUAD_LONGEDGE = 4,
 };
 
-/** Independently animated attachment to the evaluated upstream mesh. */
-struct TetrahedralSoftbodyPinGroup {
-  TetrahedralSoftbodyPinGroup *next = nullptr, *prev = nullptr;
-  char name[64] = "Pin";
-  char vertex_group[/*MAX_VGROUP_NAME*/ 64] = "";
-  float strength = 1.0f;
-  char _pad[4] = {};
-  /** An armature whose bone the vertices follow, instead of their own animated positions. */
-  struct Object *object = nullptr;
-  char bone[/*MAXBONENAME*/ 64] = "";
-};
-
-/**
- * Holds a vertex group of a soft body to the nearest surface of another body in its world, or
- * of the body itself, as found at the start of the simulation.
- */
-struct TetrahedralSoftbodyAttachment {
-  TetrahedralSoftbodyAttachment *next = nullptr, *prev = nullptr;
-  char name[64] = "Attachment";
-  char vertex_group[/*MAX_VGROUP_NAME*/ 64] = "";
-  /** The soft body to attach to. The body itself when unset. */
-  struct Object *target = nullptr;
-  /** Zero lets the vertices go, one holds them rigidly. */
-  float strength = 1.0f;
-  /** Vertices farther than this from the target's surface at rest stay free. */
-  float max_distance = 0.02f;
-};
-
 /** Tetrahedral soft body modifier. */
 struct TetrahedralSoftbodyModifierData {
   ModifierData modifier;
@@ -2004,7 +2006,7 @@ struct TetrahedralSoftbodyModifierData {
   /** Inverse membrane modulus (m/N) and inverse bending rigidity (1/(N m)). */
   float skin_stretch_compliance = 0.02f;
   float skin_bending_compliance = 100000.0f;
-  struct ListBaseT<TetrahedralSoftbodyPinGroup> pin_groups = {nullptr, nullptr};
+  struct ListBaseT<PhysicsPinGroup> pin_groups = {nullptr, nullptr};
   /** Faces that belong to no tetrahedron are cloth: mass per area (kg/m^2), inverse membrane
    * modulus (m/N) and inverse bending rigidity (1/(N m)). Zero in older files. */
   float cloth_density = 0.2f;
@@ -2018,7 +2020,7 @@ struct TetrahedralSoftbodyModifierData {
   struct Object *world_object = nullptr;
   /** A copy of this body deformed by its rig. Pins follow it instead of the body's mesh. */
   struct Object *driver_object = nullptr;
-  struct ListBaseT<TetrahedralSoftbodyAttachment> attachments = {nullptr, nullptr};
+  struct ListBaseT<PhysicsAttachment> attachments = {nullptr, nullptr};
   /**
    * Edges that belong to no face and no tetrahedron are strands, like a necklace or a cord:
    * mass per length (kg/m), inverse axial stiffness 1/(EA) in 1/N, inverse bending stiffness

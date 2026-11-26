@@ -100,6 +100,8 @@ set(SRC
   intern/MOD_subsurf.cc
   intern/MOD_surface.cc
   intern/MOD_surfacedeform.cc
+  intern/MOD_physics_world.cc
+  intern/MOD_physics_world.hh
   intern/MOD_tetrahedral_softbody.cc
   intern/MOD_tetrahedral_collision.cc
   intern/MOD_tetrahedral_collision.hh

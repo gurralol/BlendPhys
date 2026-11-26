@@ -23,7 +23,7 @@ namespace blender::tetrahedral_collision {
 using namespace xpbd::contact;
 
 Surface surface_from_mesh(const Mesh &mesh,
-                          const TetrahedralSoftbodyModifierData &data,
+                          const CollisionSettings &data,
                           const Span<int2> strands)
 {
   Surface result;
@@ -32,8 +32,8 @@ Surface surface_from_mesh(const Mesh &mesh,
   }
   const Span<MDeformVert> weights = mesh.deform_verts();
   const int object_group = BKE_id_defgroup_name_index(&mesh.id,
-                                                      data.vertex_group_object_collisions);
-  const int self_group = BKE_id_defgroup_name_index(&mesh.id, data.vertex_group_self_collisions);
+                                                      data.object_collision_group.c_str());
+  const int self_group = BKE_id_defgroup_name_index(&mesh.id, data.self_collision_group.c_str());
   const auto excluded = [&](const int3 &face, int group) {
     if (group < 0 || weights.is_empty()) {
       return false;
@@ -70,7 +70,7 @@ Surface surface_from_mesh(const Mesh &mesh,
 }
 
 Colliders sample_colliders(const ModifierEvalContext &ctx,
-                           const TetrahedralSoftbodyModifierData &data,
+                           const CollisionSettings &data,
                            const double meters_per_unit,
                            const Colliders &known)
 {
@@ -80,7 +80,7 @@ Colliders sample_colliders(const ModifierEvalContext &ctx,
   }
   unsigned int count;
   Object **objects = BKE_collision_objects_create(
-      ctx.depsgraph, ctx.object, data.collision_collection, &count, eModifierType_Collision);
+      ctx.depsgraph, ctx.object, data.collection, &count, eModifierType_Collision);
   for (Object *object : Span(objects, count)) {
     auto *md = reinterpret_cast<CollisionModifierData *>(
         BKE_modifiers_findby_type(object, eModifierType_Collision));

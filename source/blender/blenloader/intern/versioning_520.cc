@@ -554,7 +554,7 @@ void blo_do_versions_520(FileData *fd, Library * /*lib*/, Main *bmain)
       for (ModifierData &md : object.modifiers) {
         if (md.type == eModifierType_TetrahedralSoftbody) {
           auto &body = reinterpret_cast<TetrahedralSoftbodyModifierData &>(md);
-          auto *pin = MEM_new<TetrahedralSoftbodyPinGroup>(__func__);
+          auto *pin = MEM_new<PhysicsPinGroup>(__func__);
           STRNCPY(pin->vertex_group, body.pin_vertex_group);
           BLI_addtail(&body.pin_groups, pin);
         }
