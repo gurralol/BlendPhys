@@ -164,7 +164,44 @@ def check_cache():
         np.testing.assert_allclose(world_coords(member, frame), live[frame][1], rtol=0, atol=1e-6)
 
 
+def check_world_fields():
+    """The host's force fields push every body of the world."""
+    import math
+    host, member, host_body, member_body = two_bodies(True)
+    bpy.context.scene.use_gravity = False
+    bpy.ops.object.effector_add(type='WIND', rotation=(0.0, math.pi / 2, 0.0))
+    field = bpy.context.object.field
+    field.strength = 2.0
+    field.wind_factor = 0.0
+    field.flow = 0.0
+    host_body.damping = 0.0
+    member_body.damping = 0.0
+    rest = [world_coords(host, 1), world_coords(member, 1)]
+    final = play([host, member], 25)
+    t = 24 / bpy.context.scene.render.fps
+    dt = 1 / (60 * host_body.substeps)
+    for start, end in zip(rest, final):
+        np.testing.assert_allclose(end[:, 0] - start[:, 0], 0.5 * 2.0 * t * (t + dt), atol=1e-6)
+
+
+def check_world_collider():
+    """A member rests on a Collision object that the host collides with."""
+    host, member, host_body, member_body = two_bodies(True)
+    bpy.ops.mesh.primitive_plane_add(size=0.3, location=(0.3, 0, 0.06))
+    plane = bpy.context.object
+    plane.modifiers.new("Collision", 'COLLISION')
+    plane.collision.thickness_outer = 0.001
+    host_body.use_collision = True
+    member_body.use_collision = True
+    member_body.use_floor = False
+    final = play([host, member], 30)[1]
+    expected = 0.06 + plane.collision.thickness_outer + member_body.distance_min
+    assert abs(final[:, 2].min() - expected) < 0.003, final[:, 2].min()
+
+
 check_pass_through()
+check_world_fields()
+check_world_collider()
 check_cache()
 check_stacking()
 check_cloth_member()

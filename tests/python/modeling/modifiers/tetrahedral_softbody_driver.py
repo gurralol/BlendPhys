@@ -93,7 +93,56 @@ def check_follow(shared):
     assert world_coords(body, 20)[free, 2].min() < 0.3 - 0.02
 
 
+def check_cloth_member():
+    """A cloth member pinned to its driver along one edge follows the rig in another body's
+    world, and drapes over that body."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.mesh.primitive_cube_add(size=0.04, location=(0, 0, 0.2))
+    host = bpy.context.object
+    host.scale = (2.0, 2.0, 1.0)
+    bpy.ops.object.transform_apply(location=False, scale=True)
+    host.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = 0.02
+    bpy.ops.object.modifier_apply(modifier="Volume")
+    host_body = host.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    host_body.use_floor = False
+    host_body.use_collision = True
+    held = host.vertex_groups.new(name="All")
+    held.add(range(len(host.data.vertices)), 1.0, 'REPLACE')
+    host_body.pin_groups[0].vertex_group = "All"
+
+    bpy.ops.object.armature_add(location=(0, 0, 0.25))
+    rig = bpy.context.object
+    bone = rig.pose.bones["Bone"]
+    bone.keyframe_insert("location", frame=1)
+    bone.location.x = 0.02
+    bone.keyframe_insert("location", frame=20)
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=7, y_subdivisions=7, size=0.12,
+                                    location=(0, 0, 0.25))
+    cloth = bpy.context.object
+    group = cloth.vertex_groups.new(name="Bone")
+    group.add(range(len(cloth.data.vertices)), 1.0, 'REPLACE')
+    edge = cloth.vertex_groups.new(name="Edge")
+    top = [v.index for v in cloth.data.vertices if v.co.y > 0.059]
+    edge.add(top, 1.0, 'REPLACE')
+    cloth.modifiers.new("Rig", 'ARMATURE').object = rig
+    cloth_body = cloth.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    cloth_body.use_floor = False
+    cloth_body.use_collision = True
+    cloth_body.pin_groups[0].vertex_group = "Edge"
+    driver = create_driver(cloth)
+    cloth_body.world_object = host
+    for frame in range(1, 21):
+        bpy.context.scene.frame_set(frame)
+    sheet = world_coords(cloth, 20)
+    np.testing.assert_allclose(sheet[top], world_coords(driver, 20)[top], rtol=0, atol=1e-6)
+    # The free part rests on the held body instead of falling through it.
+    host_top = world_coords(host, 20)[:, 2].max()
+    middle = np.flatnonzero(np.linalg.norm(sheet[:, :2] - [0.02, 0], axis=1) < 0.02)
+    assert (sheet[middle, 2] > host_top).all(), (sheet[middle, 2].min(), host_top)
+
+
 check_operator()
 check_follow(False)
 check_follow(True)
+check_cloth_member()
 print("Tetrahedral soft body driver checks passed")

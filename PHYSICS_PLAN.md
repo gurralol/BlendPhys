@@ -195,9 +195,14 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
   modifiers above the soft body, and takes the body's deform-only ones such as its Armature.
   `tetrahedral_softbody_driver.py` checks the operator and that pins follow a sliding bone,
   alone and as a world member.
-- [ ] **4.5** Force fields at world level. Collision objects act as the one-way environment.
+- [x] **4.5** Force fields at world level. Collision objects act as the one-way environment.
   *Done when:* two characters' flesh press into each other both ways, cloth on a character
   follows its driver, and replay after scrubbing matches.
+  Done 2026-11-26. The host samples fields and Collision objects once for the whole world:
+  fields push every body, and each body's collision faces meet the colliders. Tests: a wind
+  field moves host and member by the same closed-form amount, a member rests on a Collision
+  plane, bodies press into each other both ways (4.2), a rigged cloth member follows its
+  driver while resting on its host, and cached replay and scrubbing match (4.3).
 
 ## Phase 5: Attachments
 
