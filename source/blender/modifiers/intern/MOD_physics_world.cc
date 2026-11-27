@@ -24,6 +24,7 @@
 #include "BLI_math_vector.h"
 #include "BLI_math_vector.hh"
 #include "BLI_rand.h"
+#include "BLI_set.hh"
 
 #include "BKE_action.hh"
 #include "BKE_collection.hh"
@@ -309,6 +310,8 @@ struct RigidKey {
   Array<float3> positions;
   float3 bounds_min, bounds_max;
   float3 scale;
+  /** In the vertices of the object's own mesh. */
+  Vector<AttachmentSpec> attachments;
 
   bool operator==(const RigidKey &other) const
   {
@@ -316,7 +319,7 @@ struct RigidKey {
            std::memcmp(&this->settings, &other.settings, sizeof(RigidBodyOb)) == 0 &&
            this->positions.as_span() == other.positions.as_span() &&
            this->bounds_min == other.bounds_min && this->bounds_max == other.bounds_max &&
-           this->scale == other.scale;
+           this->scale == other.scale && this->attachments == other.attachments;
   }
 };
 
@@ -987,6 +990,12 @@ static Vector<Object *> world_of(const Span<Object *> bodies, const Scene *scene
     }
     const ModifierData *md = find_body_modifier(*sorted[i]);
     if (!md) {
+      for (const PhysicsAttachment &attachment : sorted[i]->rigidbody_object->attachments) {
+        const int target = index_of(attachment.target);
+        if (target != -1) {
+          unite(i, target);
+        }
+      }
       continue;
     }
     const ModifierSettings settings = modifier_settings(*md);
@@ -1194,8 +1203,26 @@ static RigidKey rigid_key(const Object &object)
   zero_v3(key.settings.pos);
   zero_v4(key.settings.orn);
   key.settings.flag &= ~(RBO_FLAG_NEEDS_VALIDATE | RBO_FLAG_NEEDS_RESHAPE);
+  key.settings.attachments = {nullptr, nullptr};
   if (const Mesh *mesh = rigid_shape_mesh(object)) {
     key.positions = mesh->vert_positions();
+  }
+  const Mesh *data = reinterpret_cast<const Mesh *>(object.runtime->data_orig);
+  for (const PhysicsAttachment &attachment : object.rigidbody_object->attachments) {
+    AttachmentSpec spec;
+    const int group = data ? BKE_id_defgroup_name_index(&data->id, attachment.vertex_group) : -1;
+    if (group >= 0) {
+      const Span<MDeformVert> weights = data->deform_verts();
+      for (const int i : weights.index_range()) {
+        if (BKE_defvert_find_weight(&weights[i], group) > 0.0f) {
+          spec.points.append(i);
+        }
+      }
+    }
+    spec.target = attachment.target ? original_uid(*attachment.target) : key.object;
+    spec.strength = std::clamp(attachment.strength, 0.0f, 1.0f);
+    spec.max_distance = attachment.max_distance;
+    key.attachments.append(std::move(spec));
   }
   const std::optional<Bounds<float3>> bounds = BKE_object_boundbox_get(&object);
   key.bounds_min = bounds ? bounds->min : float3(0);
@@ -1585,10 +1612,16 @@ static void simulate(ModifierData *md,
       xpbd::set_skin(*cache, cache->bodies[*added], source.skin);
       cache->keys.append(source.key);
     }
-    /* Bind attachments once every body of the world is in place. */
+    /* Bind attachments once every body of the world is in place. Those to rigid bodies wait for
+     * the rigid bodies. */
+    Vector<std::pair<int, const AttachmentSpec *>> rigid_specs;
     for (const int b : sources.index_range()) {
       for (const AttachmentSpec &spec : sources[b].key.attachments) {
         const int64_t target = layout_objects.first_index_of_try(spec.target);
+        if (target == -1 && rigid_objects.contains(spec.target)) {
+          rigid_specs.append({b, &spec});
+          continue;
+        }
         if (target == -1) {
           BKE_modifier_set_warning(ctx->object,
                                    md,
@@ -1654,6 +1687,72 @@ static void simulate(ModifierData *md,
         xpbd::rigid::RigidJoint &solver_joint = RB_xpbd_joint(con);
         solver_joint.disable_collisions = rbc.flag & RBC_FLAG_DISABLE_COLLISIONS;
         rigid.world.add_joint(solver_joint);
+      }
+    }
+    /* A point near a rigid body's surface at rest is glued to the body where it is. */
+    for (const auto &[b, spec] : rigid_specs) {
+      const int member = int(rigid_objects.first_index_of(spec->target));
+      xpbd::rigid::RigidBody &body = cache->rigid->body(member);
+      body.update_geometry();
+      const int64_t offset = cache->bodies[b].points.start();
+      for (const int point : spec->points) {
+        const int index = int(point + offset);
+        const double3 &position = cache->particles.rest[index];
+        double side = 0.0;
+        double3 normal;
+        if (xpbd::rigid::surface_distance(body, position, side, normal) > spec->max_distance) {
+          continue;
+        }
+        const double3 local = xpbd::rigid::rotate(
+            xpbd::rigid::conjugate(body.state.rotation), position - body.state.position);
+        cache->rigid->attachments.append({member, index, local, spec->strength});
+      }
+    }
+    /* A rigid body's attached vertex holds the nearest point of the target at rest. */
+    for (const int r : rigid_members.index_range()) {
+      const Object &member = *rigid_members[r];
+      const Mesh *data = reinterpret_cast<const Mesh *>(member.runtime->data_orig);
+      if (!data) {
+        continue;
+      }
+      xpbd::rigid::RigidBody &body = cache->rigid->body(r);
+      const double4x4 to_world(member.object_to_world());
+      for (const AttachmentSpec &spec : rigid_keys[r].attachments) {
+        const int64_t target = layout_objects.first_index_of_try(spec.target);
+        if (target == -1) {
+          BKE_modifier_set_warning(ctx->object,
+                                   md,
+                                   "%s: A rigid body attaches to flesh, cloth or strands in its "
+                                   "world. Join rigid bodies with a Rigid Body Constraint",
+                                   member.id.name + 2);
+          continue;
+        }
+        const IndexRange points = cache->bodies[target].points;
+        const double max_distance = spec.max_distance * meters_per_unit;
+        Set<int> held;
+        for (const int vertex : spec.points) {
+          const double3 position = math::transform_point(
+                                       to_world, double3(data->vert_positions()[vertex])) *
+                                   meters_per_unit;
+          int nearest = -1;
+          double best = max_distance;
+          for (const int point : points) {
+            const double distance = math::distance(cache->particles.rest[point], position);
+            if (distance <= best) {
+              best = distance;
+              nearest = point;
+            }
+          }
+          if (nearest == -1 || held.contains(nearest)) {
+            continue;
+          }
+          /* The target's point is glued to the rigid body where it is at rest. */
+          held.add(nearest);
+          const double3 local = xpbd::rigid::rotate(
+              xpbd::rigid::conjugate(body.state.rotation),
+              cache->particles.rest[nearest] - body.state.position);
+          cache->rigid->attachments.append({r, nearest, local, spec.strength});
+        }
       }
     }
     cache->rigid_keys = rigid_keys;

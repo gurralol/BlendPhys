@@ -19,6 +19,7 @@ namespace blender {
 struct Collection;
 
 struct EffectorWeights;
+struct PhysicsAttachment;
 struct RigidBodyWorld_Runtime;
 
 /** RigidBodyWorld.flag */
@@ -282,6 +283,9 @@ struct RigidBodyOb {
   /** Rigid body position. */
   float pos[3] = {};
   char _pad1[4] = {};
+
+  /** Hold vertex groups to flesh, cloth or strand bodies that share the body's world. */
+  ListBaseT<PhysicsAttachment> attachments = {nullptr, nullptr};
 
   /** This pointer is shared between all evaluated copies. */
   struct RigidBodyOb_Shared *shared = nullptr;

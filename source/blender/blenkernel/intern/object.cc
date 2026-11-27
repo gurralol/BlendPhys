@@ -42,6 +42,7 @@
 #include "DNA_object_fluidsim_types.h"
 #include "DNA_object_types.h"
 #include "DNA_pointcloud_types.h"
+#include "DNA_modifier_types.h"
 #include "DNA_rigidbody_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_shader_fx_types.h"
@@ -445,6 +446,11 @@ static void object_foreach_id(ID *id, LibraryForeachIDData *data)
     }
   }
 
+  if (object->rigidbody_object) {
+    for (PhysicsAttachment &attachment : object->rigidbody_object->attachments) {
+      BKE_LIB_FOREACHID_PROCESS_IDSUPER(data, attachment.target, IDWALK_CB_NOP);
+    }
+  }
   if (object->rigidbody_constraint) {
     BKE_LIB_FOREACHID_PROCESS_IDSUPER(
         data, object->rigidbody_constraint->ob1, IDWALK_CB_NEVER_SELF);
@@ -827,6 +833,7 @@ static void object_blend_write(BlendWriter *writer, ID *id, const void *id_addre
   if (ob->rigidbody_object) {
     /* TODO: if any extra data is added to handle duplis, will need separate function then */
     writer->write_struct(ob->rigidbody_object);
+    writer->write_struct_list(&ob->rigidbody_object->attachments);
   }
   if (ob->rigidbody_constraint) {
     writer->write_struct(ob->rigidbody_constraint);
@@ -1005,6 +1012,7 @@ static void object_blend_read_data(BlendDataReader *reader, ID *id)
     RigidBodyOb *rbo = ob->rigidbody_object;
     /* Allocate runtime-only struct */
     rbo->shared = MEM_new<RigidBodyOb_Shared>("RigidBodyObShared");
+    BLO_read_struct_list(reader, PhysicsAttachment, &rbo->attachments);
   }
   BLO_read_struct(reader, RigidBodyCon, &ob->rigidbody_constraint);
   if (ob->rigidbody_constraint) {

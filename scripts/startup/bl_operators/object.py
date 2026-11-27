@@ -1025,21 +1025,44 @@ def _physics_body_modifier(obj):
     return next((mod for mod in obj.modifiers if hasattr(mod, "attachments")), None)
 
 
+def _attachment_holder(obj, rigid_body):
+    """The physics body modifier or the rigid body whose attachments the operators edit."""
+    if obj is None:
+        return None
+    if rigid_body:
+        return obj.rigid_body
+    return _physics_body_modifier(obj)
+
+
 class OBJECT_OT_physics_attachment_add(Operator):
     """Hold a vertex group to the nearest surface of this or another physics body"""
     bl_idname = "object.physics_attachment_add"
     bl_label = "Add Attachment"
     bl_options = {'UNDO', 'REGISTER'}
 
+    rigid_body: BoolProperty(
+        name="Rigid Body",
+        description="Add the attachment to the object's rigid body instead of its physics modifier",
+        options={'HIDDEN'},
+    )
+
     @classmethod
     def poll(cls, context):
         obj = context.object
-        modifier = _physics_body_modifier(obj)
-        return (obj is not None and obj.is_editable and modifier is not None and
-                not modifier.point_cache.is_baked)
+        return (obj is not None and obj.is_editable and
+                (obj.rigid_body is not None or _physics_body_modifier(obj) is not None))
 
     def execute(self, context):
-        _physics_body_modifier(context.object).attachments.new()
+        holder = _attachment_holder(context.object, self.rigid_body)
+        if holder is None:
+            return {'CANCELLED'}
+        if self.rigid_body:
+            holder.new_attachment()
+        else:
+            if holder.point_cache.is_baked:
+                self.report({'ERROR'}, "Delete the bake before adding attachments")
+                return {'CANCELLED'}
+            holder.attachments.new()
         return {'FINISHED'}
 
 
@@ -1050,16 +1073,25 @@ class OBJECT_OT_physics_attachment_remove(Operator):
     bl_options = {'UNDO', 'REGISTER'}
 
     index: IntProperty(options={'HIDDEN'})
+    rigid_body: BoolProperty(
+        name="Rigid Body",
+        description="Remove the attachment from the object's rigid body",
+        options={'HIDDEN'},
+    )
 
     @classmethod
     def poll(cls, context):
         return OBJECT_OT_physics_attachment_add.poll(context)
 
     def execute(self, context):
-        modifier = _physics_body_modifier(context.object)
-        if not 0 <= self.index < len(modifier.attachments):
+        holder = _attachment_holder(context.object, self.rigid_body)
+        if holder is None or not 0 <= self.index < len(holder.attachments):
             return {'CANCELLED'}
-        modifier.attachments.remove(modifier.attachments[self.index])
+        attachment = holder.attachments[self.index]
+        if self.rigid_body:
+            holder.remove_attachment(attachment)
+        else:
+            holder.attachments.remove(attachment)
         return {'FINISHED'}
 
 

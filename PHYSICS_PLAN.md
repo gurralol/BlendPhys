@@ -581,8 +581,25 @@ cloth and strands they touch.
     bodies' own floors, so give them a rigid ground. The world's frame range and substeps are
     its host's. Deciding membership costs a search over the view layer's physics bodies for
     each rigid body on each frame.
-- [ ] **8.5** Attachments involving rigid bodies: an Attachments panel on Rigid Body, and rigid
+- [x] **8.5** Attachments involving rigid bodies: an Attachments panel on Rigid Body, and rigid
   bodies as attachment targets (a pendant glued to a strand, a holster clip).
+  Done 2026-11-27.
+  - **Solver.** A new constraint in the world holds a deformable point to a point fixed on a
+    rigid body, with the attachments' normalized strength. Both move by their masses.
+  - **Rigid body as target.** Flesh, cloth and strand attachments can target a rigid body. Each
+    attached point that lies within the max distance of its surface at rest is glued to the
+    body where it is.
+  - **Rigid Body panel.** Rigid Body got an Attachments panel: `RigidBodyOb.attachments`, read,
+    written, copied and freed with the object, with `new_attachment` and `remove_attachment`.
+    The attachment operators take a hidden `rigid_body` option. Each vertex of the group holds
+    the nearest point of the target body, which stays where it was at rest relative to the
+    rigid body. Each target point is held only once.
+  - **Worlds.** Attachments from either side join worlds. A rigid body attached to another
+    rigid body gets a warning that points to Rigid Body Constraints.
+  - **Tests.** `physics_body_rigid_attachments.py` hangs a pendant on a slack necklace, attached
+    from the pendant's side and from the necklace's: either way it pulls the middle down and
+    stays at it. It also checks that a cloth strip held to an animated passive rigid body
+    follows it while the rest of the strip hangs.
 - [ ] **8.6** Jiggle bones as world members, using a control rig and deform rig split, with
   flesh attached to the simulated bones.
   *Done when:* a gun settles in its holster and rattles when the character runs, a pendant

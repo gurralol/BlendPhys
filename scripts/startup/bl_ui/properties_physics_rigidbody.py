@@ -331,6 +331,40 @@ class PHYSICS_PT_rigid_body_dynamics_deactivation(PHYSICS_PT_rigidbody_panel, Pa
         # TODO: other parameters such as time?
 
 
+class PHYSICS_PT_rigid_body_attachments(PHYSICS_PT_rigidbody_panel, Panel):
+    bl_label = "Attachments"
+    bl_parent_id = 'PHYSICS_PT_rigid_body'
+    bl_options = {'DEFAULT_CLOSED'}
+    COMPAT_ENGINES = {
+        'BLENDER_RENDER',
+        'BLENDER_EEVEE',
+        'BLENDER_WORKBENCH',
+    }
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.object
+        return (obj and obj.rigid_body and (context.engine in cls.COMPAT_ENGINES))
+
+    def draw(self, context):
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        obj = context.object
+        for index, attachment in enumerate(obj.rigid_body.attachments):
+            box = layout.box()
+            row = box.row()
+            row.label(text=attachment.name, icon='CONSTRAINT')
+            props = row.operator("object.physics_attachment_remove", text="", icon='X')
+            props.index = index
+            props.rigid_body = True
+            box.prop_search(attachment, "vertex_group", obj, "vertex_groups")
+            box.prop(attachment, "target")
+            box.prop(attachment, "strength", slider=True)
+            box.prop(attachment, "max_distance")
+        layout.operator("object.physics_attachment_add", icon='ADD').rigid_body = True
+
+
 classes = (
     PHYSICS_PT_rigid_body,
     PHYSICS_PT_rigid_body_settings,
@@ -340,6 +374,7 @@ classes = (
     PHYSICS_PT_rigid_body_collisions_collections,
     PHYSICS_PT_rigid_body_dynamics,
     PHYSICS_PT_rigid_body_dynamics_deactivation,
+    PHYSICS_PT_rigid_body_attachments,
 )
 
 

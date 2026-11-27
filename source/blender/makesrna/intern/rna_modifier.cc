@@ -1307,7 +1307,7 @@ static bool rna_PhysicsAttachment_target_poll(PointerRNA * /*ptr*/, PointerRNA v
   return object && object->type == OB_MESH &&
          (BKE_modifiers_findby_type(object, eModifierType_TetrahedralSoftbody) ||
           BKE_modifiers_findby_type(object, eModifierType_Cloth) ||
-          BKE_modifiers_findby_type(object, eModifierType_Strand));
+          BKE_modifiers_findby_type(object, eModifierType_Strand) || object->rigidbody_object);
 }
 
 static bool rna_PhysicsPinGroup_object_poll(PointerRNA * /*ptr*/, PointerRNA value)

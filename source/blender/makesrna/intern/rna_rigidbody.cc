@@ -17,6 +17,7 @@
 
 #include "rna_internal.hh"
 
+#include "DNA_modifier_types.h"
 #include "DNA_rigidbody_types.h"
 
 #include "WM_types.hh"
@@ -137,6 +138,11 @@ static const EnumPropertyItem rigidbody_mesh_source_items[] = {
 #    include "RBI_api.h"
 #  endif
 
+#  include "BLI_listbase.h"
+#  include "BLI_string_utf8.h"
+#  include "BLI_string_utils.hh"
+
+#  include "BKE_report.hh"
 #  include "BKE_rigidbody.h"
 
 #  include "DEG_depsgraph.hh"
@@ -218,6 +224,42 @@ static void rna_RigidBodyOb_reset(Main * /*bmain*/, Scene *scene, PointerRNA *pt
   if (ptr && ptr->owner_id) {
     DEG_id_tag_update(ptr->owner_id, ID_RECALC_TRANSFORM);
   }
+}
+
+static PhysicsAttachment *rna_RigidBodyOb_new_attachment(ID *id,
+                                                         RigidBodyOb *rbo,
+                                                         Main *bmain,
+                                                         const char *name)
+{
+  auto *attachment = MEM_new<PhysicsAttachment>(__func__);
+  STRNCPY_UTF8(attachment->name, name[0] ? name : "Attachment");
+  BLI_addtail(&rbo->attachments, attachment);
+  BLI_uniquename(&rbo->attachments,
+                 attachment,
+                 "Attachment",
+                 '.',
+                 offsetof(PhysicsAttachment, name),
+                 sizeof(attachment->name));
+  DEG_id_tag_update(id, ID_RECALC_TRANSFORM);
+  DEG_relations_tag_update(bmain);
+  WM_main_add_notifier(NC_OBJECT | ND_POINTCACHE, id);
+  return attachment;
+}
+
+static void rna_RigidBodyOb_remove_attachment(
+    ID *id, RigidBodyOb *rbo, Main *bmain, ReportList *reports, PointerRNA *attachment_ptr)
+{
+  auto *attachment = static_cast<PhysicsAttachment *>(attachment_ptr->data);
+  if (BLI_findindex(&rbo->attachments, attachment) < 0) {
+    BKE_report(reports, RPT_ERROR, "Attachment does not belong to this rigid body");
+    return;
+  }
+  BLI_remlink(&rbo->attachments, attachment);
+  MEM_delete(attachment);
+  attachment_ptr->invalidate();
+  DEG_id_tag_update(id, ID_RECALC_TRANSFORM);
+  DEG_relations_tag_update(bmain);
+  WM_main_add_notifier(NC_OBJECT | ND_POINTCACHE, id);
 }
 
 static void rna_RigidBodyOb_collision_update(Main *bmain, Scene *scene, PointerRNA *ptr)
@@ -1232,6 +1274,32 @@ static void rna_def_rigidbody_object(BlenderRNA *brna)
                            "Collide with other rigid bodies, and with flesh, cloth and strands "
                            "that have their collisions on");
   RNA_def_property_update(prop, NC_OBJECT | ND_POINTCACHE, "rna_RigidBodyOb_collision_update");
+
+  prop = RNA_def_property(srna, "attachments", PROP_COLLECTION, PROP_NONE);
+  RNA_def_property_collection_sdna(prop, nullptr, "attachments", nullptr);
+  RNA_def_property_struct_type(prop, "PhysicsAttachment");
+  RNA_def_property_ui_text(prop,
+                           "Attachments",
+                           "Hold vertex groups of this body to the nearest points of flesh, cloth "
+                           "or strand bodies, which then simulate together with it");
+
+  {
+    FunctionRNA *func = RNA_def_function(
+        srna, "new_attachment", "rna_RigidBodyOb_new_attachment");
+    RNA_def_function_flag(func, FUNC_USE_SELF_ID | FUNC_USE_MAIN);
+    RNA_def_function_ui_description(func, "Add an attachment");
+    RNA_def_string(func, "name", "Attachment", 64, "Name", "Name for the new attachment");
+    PropertyRNA *parm = RNA_def_pointer(
+        func, "attachment", "PhysicsAttachment", "", "New attachment");
+    RNA_def_function_return(func, parm);
+
+    func = RNA_def_function(srna, "remove_attachment", "rna_RigidBodyOb_remove_attachment");
+    RNA_def_function_flag(func, FUNC_USE_SELF_ID | FUNC_USE_MAIN | FUNC_USE_REPORTS);
+    RNA_def_function_ui_description(func, "Remove an attachment");
+    parm = RNA_def_pointer(func, "attachment", "PhysicsAttachment", "", "Attachment to remove");
+    RNA_def_parameter_flags(parm, PROP_NEVER_NULL, PARM_REQUIRED | PARM_RNAPTR);
+    RNA_def_parameter_clear_flags(parm, PROP_THICK_WRAP, ParameterFlag(0));
+  }
 
   prop = RNA_def_property(srna, "collision_collections", PROP_BOOLEAN, PROP_LAYER_MEMBER);
   RNA_def_property_boolean_bitset_array_sdna(prop, nullptr, "col_groups", 1 << 0, 20);

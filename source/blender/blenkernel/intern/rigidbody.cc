@@ -31,6 +31,7 @@
 #include "DNA_collection_types.h"
 #include "DNA_mesh_types.h"
 #include "DNA_object_force_types.h"
+#include "DNA_modifier_types.h"
 #include "DNA_object_types.h"
 #include "DNA_rigidbody_types.h"
 #include "DNA_scene_types.h"
@@ -222,6 +223,7 @@ void BKE_rigidbody_free_object(Object *ob, RigidBodyWorld *rbw)
   }
 
   /* free data itself */
+  BLI_freelistN(&rbo->attachments);
   MEM_delete(rbo);
   ob->rigidbody_object = nullptr;
 }
@@ -2507,6 +2509,7 @@ static RigidBodyOb *rigidbody_copy_object(const Object *ob, const int flag)
 
     /* just duplicate the whole struct first (to catch all the settings) */
     rboN = MEM_dupalloc(ob->rigidbody_object);
+    BLI_duplicatelist(&rboN->attachments, &ob->rigidbody_object->attachments);
 
     if (is_orig) {
       /* This is a regular copy, and not an evaluated copy for depsgraph evaluation */
