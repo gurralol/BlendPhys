@@ -41,6 +41,7 @@
 #include "DEG_depsgraph_physics.hh"
 #include "DEG_depsgraph_query.hh"
 
+#include "MOD_physics_world.hh"
 #include "MOD_ui_common.hh"
 
 namespace blender {
@@ -75,7 +76,6 @@ static void deform_verts(ModifierData *md,
                          MutableSpan<float3> positions)
 {
   ClothModifierData *clmd = reinterpret_cast<ClothModifierData *>(md);
-  Scene *scene = DEG_get_evaluated_scene(ctx->depsgraph);
 
   /* check for alloc failing */
   if (!clmd->sim_parms || !clmd->coll_parms) {
@@ -86,61 +86,20 @@ static void deform_verts(ModifierData *md,
     }
   }
 
-  /* TODO(sergey): For now it actually duplicates logic from mesh_data_update.cc
-   * and needs some more generic solution. But starting experimenting with
-   * this so close to the release is not that nice..
-   *
-   * Also hopefully new cloth system will arrive soon..
-   */
-  if (mesh == nullptr && clmd->sim_parms->shapekey_rest) {
-    KeyBlock *kb = BKE_keyblock_find_by_index(BKE_key_from_object(ctx->object),
-                                              clmd->sim_parms->shapekey_rest);
-    if (kb && kb->data != nullptr) {
-      float (*layerorco)[3] = static_cast<float (*)[3]>(
-          CustomData_get_layer_for_write(&mesh->vert_data, CD_CLOTH_ORCO, mesh->verts_num));
-      if (!layerorco) {
-        layerorco = static_cast<float (*)[3]>(CustomData_add_layer(
-            &mesh->vert_data, CD_CLOTH_ORCO, CD_SET_DEFAULT, mesh->verts_num));
-      }
-
-      memcpy(layerorco, kb->data, sizeof(float[3]) * positions.size());
-    }
-  }
-
-  mesh->vert_positions_for_write().copy_from(positions);
-  mesh->tag_positions_changed();
-
-  clothModifier_do(clmd,
-                   ctx->depsgraph,
-                   scene,
-                   ctx->object,
-                   mesh,
-                   reinterpret_cast<float (*)[3]>(positions.data()));
+  /* The cloth simulates in the unified physics world, with the other physics bodies. */
+  physics_world::deform(md, ctx, mesh, positions);
 }
 
 static void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ctx)
 {
-  ClothModifierData *clmd = reinterpret_cast<ClothModifierData *>(md);
-  if (clmd != nullptr) {
-    if (clmd->coll_parms->flags & CLOTH_COLLSETTINGS_FLAG_ENABLED) {
-      DEG_add_collision_relations(ctx->node,
-                                  ctx->object,
-                                  clmd->coll_parms->group,
-                                  eModifierType_Collision,
-                                  nullptr,
-                                  "Cloth Collision");
-    }
-    DEG_add_forcefield_relations(
-        ctx->node, ctx->object, clmd->sim_parms->effector_weights, true, 0, "Cloth Field");
-  }
-  DEG_add_depends_on_transform_relation(ctx->node, "Cloth Modifier");
+  physics_world::update_depsgraph(md, ctx);
 }
 
 static void required_data_mask(ModifierData *md, CustomData_MeshMasks *r_cddata_masks)
 {
   ClothModifierData *clmd = reinterpret_cast<ClothModifierData *>(md);
 
-  if (cloth_uses_vgroup(clmd)) {
+  if (cloth_uses_vgroup(clmd) || !BLI_listbase_is_empty(&clmd->attachments)) {
     r_cddata_masks->vmask |= CD_MASK_MDEFORMVERT;
   }
 
@@ -197,6 +156,11 @@ static bool depends_on_time(Scene * /*scene*/, ModifierData * /*md*/)
   return true;
 }
 
+static void free_runtime_data(void *runtime)
+{
+  physics_world::free_runtime(runtime);
+}
+
 static void free_data(ModifierData *md)
 {
   ClothModifierData *clmd = reinterpret_cast<ClothModifierData *>(md);
@@ -207,6 +171,9 @@ static void free_data(ModifierData *md)
     }
 
     cloth_free_modifier_extern(clmd);
+    /* The unified physics world this cloth hosts, if it hosts one. */
+    physics_world::free_runtime(md->runtime);
+    md->runtime = nullptr;
 
     if (clmd->sim_parms) {
       if (clmd->sim_parms->effector_weights) {
@@ -301,7 +268,7 @@ ModifierTypeInfo modifierType_Cloth = {
     /*depends_on_normals*/ nullptr,
     /*foreach_ID_link*/ foreach_ID_link,
     /*foreach_tex_link*/ nullptr,
-    /*free_runtime_data*/ nullptr,
+    /*free_runtime_data*/ free_runtime_data,
     /*panel_register*/ panel_register,
     /*blend_write*/ nullptr,
     /*blend_read*/ nullptr,

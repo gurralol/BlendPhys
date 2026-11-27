@@ -8,8 +8,8 @@ from bpy.types import (
 from bl_ui.utils import PresetPanel
 
 from bl_ui.properties_physics_common import (
+    attachments_ui,
     point_cache_ui,
-    effector_weights_ui,
 )
 
 
@@ -58,9 +58,8 @@ class PHYSICS_PT_cloth(PhysicButtonsPanel, Panel):
         flow = layout.grid_flow(row_major=False, columns=0, even_columns=True, even_rows=False, align=True)
 
         col = flow.column()
-        col.prop(cloth, "quality", text="Quality Steps")
-        col = flow.column()
-        col.prop(cloth, "time_scale", text="Speed Multiplier")
+        # Cloth simulates with the other physics bodies, in steps of 1/60 s divided by this.
+        col.prop(cloth, "quality", text="Substeps")
 
 
 class PHYSICS_PT_cloth_physical_properties(PhysicButtonsPanel, Panel):
@@ -84,11 +83,9 @@ class PHYSICS_PT_cloth_physical_properties(PhysicButtonsPanel, Panel):
         flow = layout.grid_flow(row_major=False, columns=0, even_columns=True, even_rows=False, align=True)
 
         col = flow.column()
-        col.prop(cloth, "mass", text="Vertex Mass")
+        col.prop(cloth, "density", text="Density (kg/m²)")
         col = flow.column()
         col.prop(cloth, "air_damping", text="Air Viscosity")
-        col = flow.column()
-        col.prop(cloth, "bending_model")
 
 
 class PHYSICS_PT_cloth_stiffness(PhysicButtonsPanel, Panel):
@@ -294,33 +291,7 @@ class PHYSICS_PT_cloth_shape(PhysicButtonsPanel, Panel):
         col = flow.column(align=True)
         col.prop_search(cloth, "vertex_group_mass", ob, "vertex_groups", text="Pin Group")
 
-        sub = col.column(align=True)
-        sub.active = cloth.vertex_group_mass != ""
-        sub.prop(cloth, "pin_stiffness", text="Stiffness")
 
-        col.separator()
-
-        col = flow.column(align=True)
-        col.prop(cloth, "use_sewing_springs", text="Sewing")
-
-        sub = col.column(align=True)
-        sub.active = cloth.use_sewing_springs
-        sub.prop(cloth, "sewing_force_max", text="Max Sewing Force")
-
-        col.separator()
-
-        col = flow.column()
-        col.prop(cloth, "shrink_min", text="Shrinking Factor")
-
-        col = flow.column()
-        col.prop(cloth, "use_dynamic_mesh", text="Dynamic Mesh")
-
-        key = ob.data.shape_keys
-
-        if key:
-            col = flow.column()
-            col.active = not cloth.use_dynamic_mesh
-            col.prop_search(cloth, "rest_shape_key", key, "key_blocks", text="Rest Shape Key")
 
 
 class PHYSICS_PT_cloth_collision(PhysicButtonsPanel, Panel):
@@ -486,8 +457,9 @@ class PHYSICS_PT_cloth_property_weights(PhysicButtonsPanel, Panel):
         col.prop(cloth, "shrink_max", text="Max Shrinking")
 
 
-class PHYSICS_PT_cloth_field_weights(PhysicButtonsPanel, Panel):
-    bl_label = "Field Weights"
+class PHYSICS_PT_cloth_attachments(PhysicButtonsPanel, Panel):
+    """Vertex groups held to the surface of another physics body or of this cloth's other pieces."""
+    bl_label = "Attachments"
     bl_parent_id = "PHYSICS_PT_cloth"
     bl_options = {'DEFAULT_CLOSED'}
     COMPAT_ENGINES = {
@@ -497,8 +469,7 @@ class PHYSICS_PT_cloth_field_weights(PhysicButtonsPanel, Panel):
     }
 
     def draw(self, context):
-        cloth = context.cloth.settings
-        effector_weights_ui(self, cloth.effector_weights, 'CLOTH')
+        attachments_ui(self.layout, context.object, context.cloth)
 
 
 classes = (
@@ -506,16 +477,12 @@ classes = (
     PHYSICS_PT_cloth,
     PHYSICS_PT_cloth_physical_properties,
     PHYSICS_PT_cloth_stiffness,
-    PHYSICS_PT_cloth_damping,
-    PHYSICS_PT_cloth_internal_springs,
-    PHYSICS_PT_cloth_pressure,
     PHYSICS_PT_cloth_cache,
     PHYSICS_PT_cloth_shape,
     PHYSICS_PT_cloth_collision,
     PHYSICS_PT_cloth_object_collision,
     PHYSICS_PT_cloth_self_collision,
-    PHYSICS_PT_cloth_property_weights,
-    PHYSICS_PT_cloth_field_weights,
+    PHYSICS_PT_cloth_attachments,
 )
 
 if __name__ == "__main__":  # only for live edit.

@@ -44,11 +44,29 @@
 
 namespace blender {
 
-static void rna_cloth_update(Main * /*bmain*/, Scene * /*scene*/, PointerRNA *ptr)
+static bool rna_is_physics_body(const Object &object)
+{
+  for (const ModifierData &md : object.modifiers) {
+    if (ELEM(md.type, eModifierType_TetrahedralSoftbody, eModifierType_Cloth)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void rna_cloth_update(Main *bmain, Scene * /*scene*/, PointerRNA *ptr)
 {
   Object *ob = id_cast<Object *>(ptr->owner_id);
 
   DEG_id_tag_update(&ob->id, ID_RECALC_GEOMETRY);
+  if (bmain && rna_is_physics_body(*ob)) {
+    /* One of the physics bodies hosts the world that simulates them. */
+    for (Object &object : bmain->objects) {
+      if (&object != ob && rna_is_physics_body(object)) {
+        DEG_id_tag_update(&object.id, ID_RECALC_GEOMETRY);
+      }
+    }
+  }
   WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, ob);
 }
 
@@ -657,6 +675,14 @@ static void rna_def_cloth_sim_settings(BlenderRNA *brna)
   prop = RNA_def_property(srna, "mass", PROP_FLOAT, PROP_MASS);
   RNA_def_property_range(prop, 0.0f, FLT_MAX);
   RNA_def_property_ui_text(prop, "Vertex Mass", "The mass of each vertex on the cloth material");
+  RNA_def_property_update(prop, 0, "rna_cloth_update");
+
+  prop = RNA_def_property(srna, "density", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_float_sdna(prop, nullptr, "surface_density");
+  RNA_def_property_range(prop, 0.0001f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.01f, 10.0f, 1, 3);
+  RNA_def_property_ui_text(
+      prop, "Density", "Mass per area of the cloth in kg/m², for example 0.2 for a cotton shirt");
   RNA_def_property_update(prop, 0, "rna_cloth_update");
 
   prop = RNA_def_property(srna, "vertex_group_mass", PROP_STRING, PROP_NONE);

@@ -1229,6 +1229,10 @@ static void add_collision_object(ListBaseT<CollisionRelation> *relations,
 {
   /* only get objects with collision modifier */
   ModifierData *cmd = BKE_modifiers_findby_type(ob, modifier_type);
+  if (!cmd && modifier_type == eModifierType_TetrahedralSoftbody) {
+    /* The list of physics bodies that can share a world holds every body modifier. */
+    cmd = BKE_modifiers_findby_type(ob, eModifierType_Cloth);
+  }
 
   if (cmd) {
     CollisionRelation *relation = MEM_new_zeroed<CollisionRelation>(__func__);

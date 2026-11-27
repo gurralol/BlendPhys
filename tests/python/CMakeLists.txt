@@ -672,6 +672,11 @@ add_blender_test(
 )
 
 add_blender_test(
+  modifier_physics_body_cloth
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_body_cloth.py
+)
+
+add_blender_test(
   modifier_tetrahedral_softbody_framerate
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_framerate.py
 )
@@ -721,13 +726,8 @@ if(TEST_SRC_DIR_EXISTS)
     --python ${TEST_PYTHON_DIR}/modeling/modifiers/armature_modifier.py
   )
 
-  add_blender_test(
-    physics_cloth
-    ${TEST_SRC_DIR}/physics/cloth_test.blend
-    --python ${TEST_PYTHON_DIR}/physics_cloth.py
-    --
-    --run-all-tests
-  )
+  # The Cloth modifier runs on the unified physics solver in BlendPhys, so the classic solver's
+  # expected meshes no longer apply. modifier_physics_body_cloth tests it instead.
 
   add_blender_test(
     physics_softbody

@@ -5271,6 +5271,14 @@ static void rna_def_modifier_cloth(BlenderRNA *brna)
   RNA_def_property_flag(prop, PROP_NEVER_NULL);
   RNA_def_property_ui_text(prop, "Point Cache", "");
 
+  prop = RNA_def_property(srna, "attachments", PROP_COLLECTION, PROP_NONE);
+  RNA_def_property_struct_type(prop, "PhysicsAttachment");
+  RNA_def_property_srna(prop, "PhysicsAttachments");
+  RNA_def_property_ui_text(prop,
+                           "Attachments",
+                           "Vertex groups held to the nearest surface of another physics body, "
+                           "or of this cloth's other pieces");
+
   prop = RNA_def_property(srna, "hair_grid_min", PROP_FLOAT, PROP_NONE);
   RNA_def_property_float_sdna(prop, nullptr, "hair_grid_min");
   RNA_def_property_clear_flag(prop, PROP_EDITABLE);

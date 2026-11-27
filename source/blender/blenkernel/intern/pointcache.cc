@@ -1261,13 +1261,7 @@ static bool foreach_object_modifier_ptcache(Object *object, PointCacheIdFn callb
   for (ModifierData *md = static_cast<ModifierData *>(object->modifiers.first); md != nullptr;
        md = md->next)
   {
-    if (md->type == eModifierType_Cloth) {
-      BKE_ptcache_id_from_cloth(&pid, object, reinterpret_cast<ClothModifierData *>(md));
-      if (!callback(pid, md)) {
-        return false;
-      }
-    }
-    else if (md->type == eModifierType_TetrahedralSoftbody) {
+    if (ELEM(md->type, eModifierType_Cloth, eModifierType_TetrahedralSoftbody)) {
       BKE_ptcache_id_from_physics_body(&pid, object, md);
       if (!callback(pid, md)) {
         return false;
@@ -3043,11 +3037,7 @@ int BKE_ptcache_object_reset(Scene *scene, Object *ob, int mode)
   }
 
   for (ModifierData &md : ob->modifiers) {
-    if (md.type == eModifierType_Cloth) {
-      BKE_ptcache_id_from_cloth(&pid, ob, reinterpret_cast<ClothModifierData *>(&md));
-      reset |= BKE_ptcache_id_reset(scene, &pid, mode);
-    }
-    if (md.type == eModifierType_TetrahedralSoftbody) {
+    if (ELEM(md.type, eModifierType_Cloth, eModifierType_TetrahedralSoftbody)) {
       BKE_ptcache_id_from_physics_body(&pid, ob, &md);
       reset |= BKE_ptcache_id_reset(scene, &pid, mode);
     }

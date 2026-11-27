@@ -1013,25 +1013,34 @@ class OBJECT_OT_tetrahedral_softbody_pin_remove(Operator):
         return {'FINISHED'}
 
 
-class OBJECT_OT_tetrahedral_softbody_attachment_add(Operator):
-    """Hold a vertex group to the nearest surface of this or another soft body"""
-    bl_idname = "object.tetrahedral_softbody_attachment_add"
+def _physics_body_modifier(obj):
+    """The object's physics body modifier, whose attachments the operators edit."""
+    if obj is None:
+        return None
+    return next((mod for mod in obj.modifiers if hasattr(mod, "attachments")), None)
+
+
+class OBJECT_OT_physics_attachment_add(Operator):
+    """Hold a vertex group to the nearest surface of this or another physics body"""
+    bl_idname = "object.physics_attachment_add"
     bl_label = "Add Attachment"
     bl_options = {'UNDO', 'REGISTER'}
 
     @classmethod
     def poll(cls, context):
-        return OBJECT_OT_tetrahedral_softbody_pin_add.poll(context)
+        obj = context.object
+        modifier = _physics_body_modifier(obj)
+        return (obj is not None and obj.is_editable and modifier is not None and
+                not modifier.point_cache.is_baked)
 
     def execute(self, context):
-        modifier = next(mod for mod in context.object.modifiers if mod.type == 'TETRAHEDRAL_SOFT_BODY')
-        modifier.attachments.new()
+        _physics_body_modifier(context.object).attachments.new()
         return {'FINISHED'}
 
 
-class OBJECT_OT_tetrahedral_softbody_attachment_remove(Operator):
-    """Remove this soft body attachment"""
-    bl_idname = "object.tetrahedral_softbody_attachment_remove"
+class OBJECT_OT_physics_attachment_remove(Operator):
+    """Remove this attachment"""
+    bl_idname = "object.physics_attachment_remove"
     bl_label = "Remove Attachment"
     bl_options = {'UNDO', 'REGISTER'}
 
@@ -1039,10 +1048,10 @@ class OBJECT_OT_tetrahedral_softbody_attachment_remove(Operator):
 
     @classmethod
     def poll(cls, context):
-        return OBJECT_OT_tetrahedral_softbody_pin_add.poll(context)
+        return OBJECT_OT_physics_attachment_add.poll(context)
 
     def execute(self, context):
-        modifier = next(mod for mod in context.object.modifiers if mod.type == 'TETRAHEDRAL_SOFT_BODY')
+        modifier = _physics_body_modifier(context.object)
         if not 0 <= self.index < len(modifier.attachments):
             return {'CANCELLED'}
         modifier.attachments.remove(modifier.attachments[self.index])
@@ -1155,6 +1164,6 @@ classes = (
     OBJECT_OT_tetrahedral_softbody_pin_add,
     OBJECT_OT_tetrahedral_softbody_pin_remove,
     OBJECT_OT_tetrahedral_softbody_driver_add,
-    OBJECT_OT_tetrahedral_softbody_attachment_add,
-    OBJECT_OT_tetrahedral_softbody_attachment_remove,
+    OBJECT_OT_physics_attachment_add,
+    OBJECT_OT_physics_attachment_remove,
 )

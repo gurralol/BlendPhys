@@ -56,6 +56,23 @@ def tetrahedral_soft_body_modifier(obj):
     return next((md for md in obj.modifiers if md.type == 'TETRAHEDRAL_SOFT_BODY'), None)
 
 
+def attachments_ui(layout, obj, modifier):
+    """The attachments of a physics body modifier: Tetrahedral Soft Body, Cloth or Strand."""
+    layout.use_property_split = True
+    layout.use_property_decorate = False
+    layout.active = not modifier.point_cache.is_baked
+    for index, attachment in enumerate(modifier.attachments):
+        box = layout.box()
+        row = box.row()
+        row.label(text=attachment.name, icon='CONSTRAINT')
+        row.operator("object.physics_attachment_remove", text="", icon='X').index = index
+        box.prop_search(attachment, "vertex_group", obj, "vertex_groups")
+        box.prop(attachment, "target")
+        box.prop(attachment, "strength", slider=True)
+        box.prop(attachment, "max_distance")
+    layout.operator("object.physics_attachment_add", icon='ADD')
+
+
 class PHYSICS_PT_add(PhysicButtonsPanel, Panel):
     bl_label = ""
     bl_options = {'HIDE_HEADER'}
@@ -515,27 +532,13 @@ class PHYSICS_PT_tetrahedral_soft_body_shape(TetrahedralSoftBodyPanel, Panel):
 
 
 class PHYSICS_PT_tetrahedral_soft_body_attachments(TetrahedralSoftBodyPanel, Panel):
-    """Vertex groups held to the surface of this or another soft body."""
+    """Vertex groups held to the surface of this or another physics body."""
     bl_label = "Attachments"
     bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
     bl_options = {'DEFAULT_CLOSED'}
 
     def draw(self, context):
-        modifier = tetrahedral_soft_body_modifier(context.object)
-        layout = self.layout
-        layout.use_property_split = True
-        layout.use_property_decorate = False
-        layout.active = not modifier.point_cache.is_baked
-        for index, attachment in enumerate(modifier.attachments):
-            box = layout.box()
-            row = box.row()
-            row.label(text=attachment.name, icon='CONSTRAINT')
-            row.operator("object.tetrahedral_softbody_attachment_remove", text="", icon='X').index = index
-            box.prop_search(attachment, "vertex_group", context.object, "vertex_groups")
-            box.prop(attachment, "target")
-            box.prop(attachment, "strength", slider=True)
-            box.prop(attachment, "max_distance")
-        layout.operator("object.tetrahedral_softbody_attachment_add", icon='ADD')
+        attachments_ui(self.layout, context.object, tetrahedral_soft_body_modifier(context.object))
 
 
 class PHYSICS_PT_tetrahedral_soft_body_collisions(TetrahedralSoftBodyPanel, Panel):

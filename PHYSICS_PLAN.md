@@ -290,7 +290,7 @@ the adapters, settings and panels.
   use that order. The host's point cache stores the shared frames. The world uses the most
   substeps and the earliest start frame of its bodies. Simulate With leaves the UI, and the
   world tests move to the checkbox.
-  Done 2026-11-26. The host is the first body of the world by object name. The world uses the
+  Done 2026-11-27. The host is the first body of the world by object name. The world uses the
   most substeps of its bodies and the host's cache frame range (not the earliest start frame),
   and collides with the Collision objects that its first colliding body is set to. **The host
   now runs each member's own modifiers above its body modifier** (an Armature, a Tetrahedralize
@@ -300,7 +300,7 @@ the adapters, settings and panels.
   relations, since the order decides what the host reads. New checks: an attachment joins two
   worlds with collisions off, and a member's Armature moves its pins while another body hosts.
   The cache test's two bodies turn collisions off to keep separate worlds.
-- [ ] **6B.3** Blender's Cloth modifier on the unified solver, replacing the classic solver for
+- [x] **6B.3** Blender's Cloth modifier on the unified solver, replacing the classic solver for
   the modifier. Map the cloth settings onto a cloth body: vertex mass, tension, compression,
   shear and bending stiffness, damping, air viscosity, quality steps, the pin group and its
   stiffness, shrinking, collision and self-collision distances, friction and impulse clamps,
@@ -308,6 +308,20 @@ the adapters, settings and panels.
   springs, dynamic base mesh); sewing becomes attachments. Add an Attachments panel to the
   Cloth tab. Particle hair dynamics keep calling the classic solver directly. Update or retire
   Blender's cloth regression tests whose expected results came from the classic solver.
+  Done 2026-11-27. The Cloth modifier's evaluation, relations and cache go through
+  `MOD_physics_world.cc`. Its settings map as: a new **Density** (kg/m², in the padding at the
+  end of the cloth settings, 0.2 by default and for older files) replaces Vertex Mass;
+  Quality Steps are substeps per 1/60 s; Air Viscosity is the damping per second; Tension and
+  Bending scale the solver's compliances (0.015/tension and 50000/bending, so Blender's defaults
+  give the soft body's default cloth); the pin group's weights are pin strengths; and the
+  collision settings map one to one. The Cloth tab hides speed, bending model, spring damping,
+  internal springs, pressure, sewing, shrinking, dynamic mesh, property weights and field
+  weights, and gets an Attachments panel shared with the other body modifiers.
+  `physics_body_cloth.py` checks hanging from the pin group, lying on a Collision plane,
+  draping over a soft body with collisions on and falling through it with them off, being
+  pushed out of a soft body it starts inside, a heavy sheet denting the soft body, bending
+  stiffness, wind from either side, an attachment to a soft body, and the panels. The classic
+  `physics_cloth` regression test is retired.
 - [ ] **6B.4** A Strand modifier with its own Physics button, for meshes made of edges (strings,
   necklaces, cords) and for hair Curves objects. Settings: density, stretch, bending, radius,
   pins, attachments and collisions. Curves objects accept only Geometry Nodes and Mesh

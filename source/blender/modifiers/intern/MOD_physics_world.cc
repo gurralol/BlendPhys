@@ -41,6 +41,7 @@
 #include "DEG_depsgraph_query.hh"
 #include "DNA_action_types.h"
 #include "DNA_armature_types.h"
+#include "DNA_cloth_types.h"
 #include "DNA_meshdata_types.h"
 #include "DNA_object_force_types.h"
 #include "DNA_object_types.h"
@@ -393,6 +394,11 @@ static std::optional<xpbd::SkinSettings> skin_settings(const ModifierData &md)
   return skin_settings(reinterpret_cast<const TetrahedralSoftbodyModifierData &>(md));
 }
 
+/* Blender's default cloth stiffness (15 for tension, 0.5 for bending) gives the default cloth
+ * compliances of a Tetrahedral Soft Body. */
+constexpr double cloth_stretch_scale = 0.015;
+constexpr double cloth_bending_scale = 50000.0;
+
 /** What every physics body modifier has, read the same way whatever its type. */
 struct ModifierSettings {
   collision::CollisionSettings collision;
@@ -406,6 +412,9 @@ struct ModifierSettings {
   /** A copy of this body deformed by its rig. Pins follow it instead of the body's mesh. */
   Object *driver_object = nullptr;
   const ListBaseT<PhysicsPinGroup> *pin_groups = nullptr;
+  /** Pins whose strength is each vertex's weight, as Blender's cloth pins: a 1-based vertex group
+   * index, or zero for none. */
+  int weighted_pin_group = 0;
   const ListBaseT<PhysicsAttachment> *attachments = nullptr;
   PointCache *point_cache = nullptr;
 };
@@ -432,7 +441,35 @@ static ModifierSettings modifier_settings(const ModifierData &md)
     result.attachments = &data.attachments;
     result.point_cache = data.point_cache;
   }
+  else if (md.type == eModifierType_Cloth) {
+    const auto &cloth = reinterpret_cast<const ClothModifierData &>(md);
+    const ClothCollSettings &collision = *cloth.coll_parms;
+    result.collision.use_collision = collision.flags & CLOTH_COLLSETTINGS_FLAG_ENABLED;
+    result.collision.use_self_collision = collision.flags & CLOTH_COLLSETTINGS_FLAG_SELF;
+    result.collision.collection = collision.group;
+    result.collision_quality = collision.loop_count;
+    result.distance_min = collision.epsilon;
+    result.impulse_clamp = collision.clamp;
+    result.self_distance_min = collision.selfepsilon;
+    result.self_friction = collision.self_friction;
+    result.self_impulse_clamp = collision.self_clamp;
+    result.substeps = cloth.sim_parms->stepsPerFrame;
+    result.weighted_pin_group = cloth.sim_parms->vgroup_mass;
+    result.attachments = &cloth.attachments;
+    result.point_cache = cloth.point_cache;
+  }
   return result;
+}
+
+/** The name of a 1-based vertex group index, as Blender's cloth stores its groups. */
+static std::string vertex_group_name(const Mesh &mesh, const int index)
+{
+  const ListBaseT<bDeformGroup> *groups = BKE_id_defgroup_list_get(&mesh.id);
+  const bDeformGroup *group = index > 0 && groups ?
+                                  static_cast<const bDeformGroup *>(BLI_findlink(groups,
+                                                                                 index - 1)) :
+                                  nullptr;
+  return group ? group->name : "";
 }
 
 /**
@@ -487,6 +524,36 @@ static const char *read_flesh(const Mesh &mesh,
 
 
 /**
+ * Blender's Cloth settings as a cloth body. Its stiffness values scale the solver's compliances
+ * so that the defaults match the cloth of a Tetrahedral Soft Body.
+ */
+static const char *read_cloth(const Mesh &mesh, const ClothModifierData &cloth, BodySource &r_body)
+{
+  const ClothSimSettings &sim = *cloth.sim_parms;
+  r_body.key.triangles = mesh_triangles(mesh);
+  if (r_body.key.triangles.is_empty()) {
+    return "Cloth needs faces";
+  }
+  const double density = std::max(double(sim.surface_density), 1e-6);
+  r_body.settings = xpbd::BodySettings{
+      {1000.0, {}},
+      {0.0, {}},
+      {0.0, {}},
+      /* Air viscosity damps the cloth's motion, per second. */
+      {std::max(double(sim.Cvi), 0.0), {}},
+      0.0,
+      0.0,
+      false,
+      8,
+      {density,
+       cloth_stretch_scale / std::max(double(sim.tension), 1e-6),
+       cloth_bending_scale / std::max(double(sim.bending), 1e-6)},
+      {0.01, 0.0001, 1000.0, 0.0},
+  };
+  return nullptr;
+}
+
+/**
  * Read a body from its mesh and the positions the mesh has at this point of the modifier
  * stack. Returns an error message for a mesh the solver can't use.
  */
@@ -498,29 +565,36 @@ static const char *read_body(const Depsgraph &depsgraph,
                              const double meters_per_unit,
                              BodySource &r_body)
 {
-  const ModifierSettings settings = modifier_settings(md);
+  ModifierSettings settings = modifier_settings(md);
   r_body.object = &object;
   r_body.key.object = original_uid(object);
   r_body.has_driver = settings.driver_object != nullptr;
-  if (md.type == eModifierType_TetrahedralSoftbody) {
-    if (const char *error = read_flesh(
-            mesh,
-            reinterpret_cast<const TetrahedralSoftbodyModifierData &>(md),
-            meters_per_unit,
-            r_body))
-    {
-      return error;
-    }
-  }
-  else {
-    return "Unsupported physics modifier";
-  }
-
   const double4x4 local_to_world(object.object_to_world());
   r_body.input.reinitialize(positions.size());
   for (const int i : positions.index_range()) {
     r_body.input[i] = math::transform_point(local_to_world, double3(positions[i])) *
                       meters_per_unit;
+  }
+  const char *error = nullptr;
+  if (md.type == eModifierType_TetrahedralSoftbody) {
+    error = read_flesh(mesh,
+                       reinterpret_cast<const TetrahedralSoftbodyModifierData &>(md),
+                       meters_per_unit,
+                       r_body);
+  }
+  else if (md.type == eModifierType_Cloth) {
+    const auto &cloth = reinterpret_cast<const ClothModifierData &>(md);
+    error = read_cloth(mesh, cloth, r_body);
+    settings.collision.object_collision_group = vertex_group_name(
+        mesh, cloth.coll_parms->vgroup_objcol);
+    settings.collision.self_collision_group = vertex_group_name(mesh,
+                                                                cloth.coll_parms->vgroup_selfcol);
+  }
+  else {
+    error = "Unsupported physics modifier";
+  }
+  if (error) {
+    return error;
   }
 
   Vector<int> &pins = r_body.key.pins;
@@ -541,6 +615,16 @@ static const char *read_body(const Depsgraph &depsgraph,
     for (const int i : weights.index_range()) {
       if (BKE_defvert_find_weight(&weights[i], group) > 0.0f) {
         strengths[i] = std::max(strengths[i], double(std::clamp(pin.strength, 0.0f, 1.0f)));
+      }
+    }
+  }
+  if (settings.weighted_pin_group > 0) {
+    const int group = settings.weighted_pin_group - 1;
+    r_body.has_target_group = true;
+    for (const int i : weights.index_range()) {
+      const float weight = BKE_defvert_find_weight(&weights[i], group);
+      if (weight > 0.0f) {
+        strengths[i] = std::max(strengths[i], double(std::min(weight, 1.0f)));
       }
     }
   }
@@ -642,7 +726,7 @@ static const char *read_body(const Depsgraph &depsgraph,
 
 bool is_body_modifier(const ModifierData &md)
 {
-  return md.type == eModifierType_TetrahedralSoftbody;
+  return ELEM(md.type, eModifierType_TetrahedralSoftbody, eModifierType_Cloth);
 }
 
 const ModifierData *find_body_modifier(const Object &object)

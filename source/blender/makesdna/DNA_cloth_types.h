@@ -210,7 +210,8 @@ struct ClothSimSettings {
   float internal_compression = 15.0f;
   float max_internal_tension = 15.0f;
   float max_internal_compression = 15.0f;
-  char _pad0[4] = {};
+  /** Mass per area in kg/m^2, for the unified solver. Zero in older files. */
+  float surface_density = 0.2f;
 };
 
 struct ClothCollSettings {

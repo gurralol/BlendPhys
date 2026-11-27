@@ -1438,6 +1438,10 @@ void BKE_modifier_blend_read_data(BlendDataReader *reader, ListBaseT<ModifierDat
         if (clmd->sim_parms->presets > 10) {
           clmd->sim_parms->presets = 0;
         }
+        /* Files from before the unified solver have padding here. */
+        if (!(clmd->sim_parms->surface_density > 0.0f)) {
+          clmd->sim_parms->surface_density = ClothSimSettings().surface_density;
+        }
 
         clmd->sim_parms->reset = 0;
 
