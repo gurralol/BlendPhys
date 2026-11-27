@@ -131,6 +131,8 @@ Colliders sample_colliders(const ModifierEvalContext &ctx,
     for (const int i : sample->positions.index_range()) {
       sample->positions[i] = point(i);
     }
+    sample->outward = same_topology ? prior->outward :
+                                      closed_outward(faces, sample->positions);
     sample->friction = friction;
     sample->thickness = thickness;
     sample->tree = surface_tree(faces, sample->positions, {}, thickness);

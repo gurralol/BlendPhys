@@ -55,9 +55,20 @@ Tree surface_tree(Span<int3> faces, Span<double3> positions, Span<double3> previ
 struct Collider {
   Array<double3> positions;
   std::shared_ptr<const Array<int3>> faces;
+  /**
+   * The same faces wound so that their normals point out, when they close a volume, else null.
+   * A point that is pushed into a closed collider then still knows the side it belongs on.
+   */
+  std::shared_ptr<const Array<int3>> outward;
   double thickness, friction;
   Tree tree;
 };
+
+/**
+ * \a faces wound so that their normals point out of the volume they close, or null when they
+ * don't close one: every edge must join two faces that run along it in opposite directions.
+ */
+std::shared_ptr<const Array<int3>> closed_outward(Span<int3> faces, Span<double3> positions);
 /** Keyed by a stable collider ID. An unchanged collider keeps sharing one sample. */
 using Colliders = std::map<unsigned int, std::shared_ptr<const Collider>>;
 

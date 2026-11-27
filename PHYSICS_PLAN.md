@@ -674,7 +674,37 @@ cloth and strands they touch.
     soft blocks slide off each other. The test uses 0.5, and 9.3's presets should too. A soft
     block stacked off-center on another one still slides off. The contact distance defaults
     to 1.5 cm, which suits human-sized bodies, not these small test blocks.
-- [ ] **9.2** Pinch handling: contacts give up softly when animated parts crush flesh or cloth.
+- [x] **9.2** Pinch handling: contacts give up softly when animated parts crush flesh or cloth.
+  Done 2026-11-27. Before, a crushed point that ended up inside a collider lost track of its
+  side: a sheet clamped between two boxes kept points stuck inside the lower one, and flesh
+  crushed by a press stayed tangled with it, 1.5 cm off its rest shape, after the press left.
+  - **Closed colliders.** A Collision object whose triangles close a volume, every edge
+    joining two faces that run along it in opposite directions, is wound outward
+    (`closed_outward`, once per topology). Points against it are held out by their signed
+    distance, like those against closed flesh in 9.1.
+  - **Pinched points.** A point that was already inside a closed surface at the start of the
+    tick is pinched: something keeps pushing it in. It comes back out only over the nearest
+    face it faces, and only by a quarter of its depth in each pass. The contact gives way
+    gradually under a crush, and once the crush lets go the point comes back out over a few
+    ticks. A point that can't move, like a collider's corner pressed into flesh, doesn't push
+    the face away, since that would hold the flesh up inside the collider.
+  - **Signs for the other contacts.** Edge-to-edge contacts and contacts against open sheets
+    have no inside of their own. Where a closed surface takes part and nothing crossed during
+    the tick, they may no longer push toward its inside, judged by its points' outward
+    normals. Without that, an edge that crossed into the press kept pushing the flesh on into
+    it. A crossing during the tick still restores the side it had at the start of the tick,
+    so a wall sweeping through a body in one tick carries it along.
+  - **Test.** `physics_body_pinch.py` clamps a sheet between two boxes until they touch, and
+    the sheet ends up lying on the lower box again. A press crushes pinned flesh by a quarter
+    (it moves at most 6 mm per frame) and by half, and the flesh recovers both times. Two
+    characters squeeze into each other by a third and step back, and they let go.
+  - **Limits.** Crushed by half, nearly incompressible flesh can't flow aside, and the contact
+    gives way in a burst, moving points up to 2 cm in a frame. After release, its corners ring
+    for about 20 frames. Crushed further, the flesh
+    closes over the press and is carried up with it, which is what that much displaced volume
+    does. A point that ends up more than two contact distances inside a collider is lost until
+    the collider moves away. Open colliders, like a plane, still track sides only within a
+    tick.
 - [ ] **9.3** Performance (parallel contacts, reusing collision trees; constraint threading is
   in 2.3), UI polish, presets and docs.
   *Done when:* a test scene with two dressed characters hugging plays back stably.

@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <array>
 
+#include "BLI_map.hh"
 #include "BLI_math_vector.hh"
+#include "BLI_set.hh"
 #include "MEM_guardedalloc.h"
 
 #include "SIM_xpbd_contact.hh"
@@ -36,6 +38,63 @@ Tree surface_tree(const Span<int3> faces,
   return tree;
 }
 
+std::shared_ptr<const Array<int3>> closed_outward(const Span<int3> faces,
+                                                  const Span<double3> positions)
+{
+  if (faces.is_empty()) {
+    return nullptr;
+  }
+  Set<int2> edges;
+  for (const int3 &face : faces) {
+    for (const int i : IndexRange(3)) {
+      const int2 edge(face[i], face[(i + 1) % 3]);
+      if (edge.x == edge.y || !edges.add(edge)) {
+        return nullptr;
+      }
+    }
+  }
+  for (const int2 &edge : edges) {
+    if (!edges.contains(int2(edge.y, edge.x))) {
+      return nullptr;
+    }
+  }
+  double volume = 0.0;
+  for (const int3 &face : faces) {
+    volume += math::dot(positions[face.x], math::cross(positions[face.y], positions[face.z]));
+  }
+  if (volume == 0.0) {
+    return nullptr;
+  }
+  auto result = std::make_shared<Array<int3>>(faces);
+  if (volume < 0.0) {
+    for (int3 &face : *result) {
+      std::swap(face.y, face.z);
+    }
+  }
+  return result;
+}
+
+/** The outward normals of the points of faces wound outward, weighted by the faces' areas. */
+static Array<double3> point_normals(const Span<int3> faces,
+                                    const Span<double3> positions,
+                                    const int size)
+{
+  Array<double3> normals(size, double3(0));
+  for (const int3 &face : faces) {
+    const double3 normal = math::cross(positions[face.y] - positions[face.x],
+                                       positions[face.z] - positions[face.x]);
+    normals[face.x] += normal;
+    normals[face.y] += normal;
+    normals[face.z] += normal;
+  }
+  for (double3 &normal : normals) {
+    if (!math::is_zero(normal)) {
+      normal = math::normalize(normal);
+    }
+  }
+  return normals;
+}
+
 static void interpolate_positions(MutableSpan<double3> result,
                                   const Collider &a,
                                   const Collider &b,
@@ -59,6 +118,7 @@ Colliders interpolate(const Colliders &from, const Colliders &to, const double f
     }
     auto mid = std::make_shared<Collider>();
     mid->faces = sample->faces;
+    mid->outward = sample->outward;
     mid->friction = sample->friction;
     mid->thickness = sample->thickness;
     mid->positions.reinitialize(sample->positions.size());
@@ -102,6 +162,8 @@ void Frame::set_substep(const double start, const double end)
 struct ContactMesh {
   Span<double3> previous, positions;
   Span<double> inverse_masses;
+  /** For a closed surface, the outward normals of its points, else empty. */
+  Span<double3> normals = {};
 };
 
 using Points = std::array<double3, 4>;
@@ -211,6 +273,14 @@ constexpr double closed_depth = 2.0;
  * that rest would add up over the ticks.
  */
 constexpr int between_sweeps = 4;
+/**
+ * The share of its depth by which a pinched point is moved back out in each pass: a point that
+ * was already inside a closed surface at the start of the tick, because something keeps pushing
+ * it in, like a moving collider crushing it against pinned points. The contact gives way
+ * gradually instead of holding until the point snaps through, and once the push lets go, the
+ * point comes back out over a few ticks.
+ */
+constexpr double pinched_share = 0.25;
 
 /** A contact as a pass found it, to project again with the same weights and normal. */
 struct KeptContact {
@@ -219,6 +289,20 @@ struct KeptContact {
   double3 normal;
   double clearance;
   double friction;
+  double share;
+};
+
+/** A pinched point against one face of a closed surface. */
+struct PinchedContact {
+  Points old, now;
+  double4 masses;
+  int4 indices;
+  double4 weights;
+  double3 normal;
+  double friction;
+  double clearance;
+  /** Its signed distance to the face, below zero. */
+  double depth;
 };
 
 struct ContactPass {
@@ -237,8 +321,11 @@ struct ContactPass {
   /** Whether the triangles of the current pair belong to closed volumes wound outward. */
   bool closed_a = false;
   bool closed_b = false;
-  /** The outward normal at each point of a closed volume's surface, else zero. */
-  Span<double3> vertex_normals;
+  /**
+   * Each pinched point's contact with the face it lies least deep under, keyed by its mesh and
+   * index. A pinched point comes back out over its nearest face only.
+   */
+  Map<int64_t, PinchedContact> pinched;
   /** Between bodies: the body each point is attached to, and the bodies of the current pair. */
   Span<int> attached_to;
   int body_a = -1;
@@ -279,7 +366,10 @@ struct ContactPass {
       if (signed_now >= distance) {
         return;
       }
-      this->closed_feature(old, now, masses, indices, w, normal, signed_now, signed_old);
+      const double3 own = a.normals.is_empty() ? double3(0) : a.normals[indices[0]];
+      const int64_t key = (int64_t(&a == &body ? 0 : 1) << 32) | int64_t(indices[0]);
+      this->closed_feature(
+          old, now, masses, indices, w, normal, signed_now, signed_old, own, key);
       return;
     }
     if (!crossing(old, now, edges, w, normal)) {
@@ -299,6 +389,11 @@ struct ContactPass {
         if (math::is_zero(normal)) {
           return;
         }
+      }
+      /* Without a crossing in this tick, the side is only a guess from where the feature is
+       * now. A crossing keeps the side it had at the start of the tick. */
+      if ((closed_a || closed_b) && !keeps_outside(a, b, indices, w, first_count, normal)) {
+        return;
       }
     }
     /* A contact point that lies mostly on points that cannot move, like the pinned root of a hair
@@ -333,24 +428,28 @@ struct ContactPass {
     this->project(old, now, masses, indices, w, normal, clearance);
   }
 
-  /** Move the feature out to \a clearance along \a normal, with friction against its slip. */
+  /**
+   * Move the feature out to \a clearance along \a normal, or \a share of the way there, with
+   * friction against its slip.
+   */
   void project(const Points &old,
                const Points &now,
                const double4 &masses,
                const int4 indices,
                const double4 &w,
                const double3 &normal,
-               const double clearance)
+               const double clearance,
+               const double share = 1.0)
   {
     const double denominator = math::dot(masses, w * w);
     if (denominator == 0.0) {
       return;
     }
     if (kept) {
-      kept->append({indices, w, normal, clearance, friction});
+      kept->append({indices, w, normal, clearance, friction, share});
     }
     const double3 delta = separation(now, w);
-    const double depth = clearance - math::dot(delta, normal);
+    const double depth = share * (clearance - math::dot(delta, normal));
     if (depth <= 0.0) {
       return;
     }
@@ -381,9 +480,60 @@ struct ContactPass {
         masses[i] = body.inverse_masses[contact.indices[i]];
       }
       friction = contact.friction;
-      this->project(
-          old, now, masses, contact.indices, contact.weights, contact.normal, contact.clearance);
+      this->project(old,
+                    now,
+                    masses,
+                    contact.indices,
+                    contact.weights,
+                    contact.normal,
+                    contact.clearance,
+                    contact.share);
     }
+  }
+
+  /** Move each pinched point out over its nearest face, by a share of its depth. */
+  void flush_pinched()
+  {
+    for (const PinchedContact &contact : pinched.values()) {
+      friction = contact.friction;
+      this->project(contact.old,
+                    contact.now,
+                    contact.masses,
+                    contact.indices,
+                    contact.weights,
+                    contact.normal,
+                    contact.clearance,
+                    pinched_share);
+    }
+    pinched.clear();
+  }
+
+  /**
+   * Whether moving the feature's first side along \a normal, and its second side against it,
+   * moves neither into a closed surface among them. Without a sign, an edge that crossed into a
+   * closed surface, or a point that went through a sheet lying on one, would be pushed on to the
+   * inside and held there.
+   */
+  static bool keeps_outside(const ContactMesh &a,
+                            const ContactMesh &b,
+                            const int4 indices,
+                            const double4 &w,
+                            const int first_count,
+                            const double3 &normal)
+  {
+    const auto outward = [&](const ContactMesh &mesh, const int begin, const int end) {
+      double3 sum(0);
+      if (!mesh.normals.is_empty()) {
+        for (int i = begin; i < end; i++) {
+          sum += mesh.normals[indices[i]] * std::abs(w[i]);
+        }
+      }
+      return sum;
+    };
+    /* The first side moves along the normal, so out of the second side's surface along its
+     * outward normal, and the second side moves out of the first's against it. */
+    return math::dot(normal, outward(b, first_count, 4)) >= 0.0 &&
+           math::dot(normal, outward(a, 0, first_count)) <= 0.0;
   }
 
   /** A point against the outward face of a closed volume, from another piece. */
@@ -394,7 +544,9 @@ struct ContactPass {
                       const double4 &w,
                       const double3 &normal,
                       const double signed_now,
-                      const double signed_old)
+                      const double signed_old,
+                      const double3 &own,
+                      const int64_t key)
   {
     const auto movable_share = [&](const int begin, const int end) {
       double total = 0.0;
@@ -410,24 +562,48 @@ struct ContactPass {
     }
     if (signed_now < 0.0 && signed_old < 0.0) {
       /* The point was inside at the start of the tick too, so it didn't come in over this face
-       * just now. One that was deep inside lies beyond another of the volume's faces, or is
-       * lost. Otherwise it belongs out over a face it faces, as surfaces in contact face each
-       * other: a point near the edge of the other volume also lies under its side faces. */
+       * just now: it is pinched. One that was deep inside lies beyond another of the volume's
+       * faces, or is lost. Otherwise it belongs out over a face it faces, as surfaces in
+       * contact face each other: a point near the edge of the other volume also lies under its
+       * side faces. */
       if (signed_old < -closed_depth * distance) {
         return;
       }
-      if (!vertex_normals.is_empty()) {
-        const double3 &own = vertex_normals[indices[0]];
-        if (!math::is_zero(own) && math::dot(own, normal) > -0.25) {
-          return;
-        }
+      if (!math::is_zero(own) && math::dot(own, normal) > -0.25) {
+        return;
       }
+      if (masses[0] == 0.0) {
+        /* A point that can't move, like a collider's, doesn't come out by itself. Pushing the
+         * face away from it would hold the face's body up inside the point's: only the points
+         * of the face's body coming out of the other one resolve the two. */
+        return;
+      }
+      const PinchedContact contact{
+          old, now, masses, indices, w, normal, friction, this->clearance_from(0.0), signed_now};
+      pinched.add_or_modify(
+          key,
+          [&](PinchedContact *value) { new (value) PinchedContact(contact); },
+          [&](PinchedContact *value) {
+            if (contact.depth > value->depth) {
+              *value = contact;
+            }
+          });
+      return;
     }
-    /* Pieces closer than the contact distance at the start of a tick, for example placed that
-     * way, separate at a limited speed instead of jumping apart. But a point that ended a tick
-     * inside is always brought back to the surface, so a load can't sink it through. */
     const double start_gap = std::max(0.0, math::dot(separation(old, w), normal));
-    this->project(old, now, masses, indices, w, normal, std::min(distance, start_gap + push_out));
+    this->project(old, now, masses, indices, w, normal, this->clearance_from(start_gap));
+  }
+
+  /**
+   * The gap a point against a closed surface is held to, after starting the tick  start_gap
+   * from it. Separate pieces and bodies closer than the contact distance at the start of a tick,
+   * for example placed that way, separate at a limited speed instead of jumping apart. But a
+   * point that ended a tick inside is always brought back to the surface, so a load can't sink
+   * it through. Colliders don't move, so points keep the whole distance from them.
+   */
+  double clearance_from(const double start_gap) const
+  {
+    return self ? std::min(distance, start_gap + push_out) : distance;
   }
 
   void triangles(const int3 a, const int3 b, const ContactMesh &other)
@@ -504,9 +680,17 @@ void Frame::solve(const Surface &surface,
   const bool objects = !surface.object_faces.is_empty() && !colliders_.is_empty();
   Array<double3> corrections(positions.size(), double3(0));
   Array<int> counts(positions.size(), 0);
-  const ContactMesh body{previous, positions, inverse_masses};
+  /* A closed body and closed colliders keep the points of the other on their outside. */
+  const bool body_closed = objects && !surface.outward_faces.is_empty();
+  const Array<double3> body_normals = body_closed ? point_normals(surface.outward_faces,
+                                                                  positions,
+                                                                  int(positions.size())) :
+                                                    Array<double3>();
+  const ContactMesh body{previous, positions, inverse_masses, body_normals};
   ContactPass pass{body, rest, pieces, corrections, counts, settings.distance, 0.0, false};
   if (objects) {
+    const Span<int3> body_faces = body_closed ? surface.outward_faces.as_span() :
+                                                surface.object_faces.as_span();
     const Tree body_tree = surface_tree(
         surface.object_faces, positions, previous, settings.distance);
     for (const Motion &motion : colliders_) {
@@ -515,16 +699,35 @@ void Frame::solve(const Surface &surface,
       uint count = 0;
       BVHTreeOverlap *pairs = BLI_bvhtree_overlap_ex(
           body_tree.get(), tree, &count, nullptr, nullptr, 0, BVH_OVERLAP_RETURN_PAIRS);
-      const ContactMesh other = motion.from ?
-                                    ContactMesh{motion.previous, motion.current, {}} :
-                                    ContactMesh{collider.positions, collider.positions, {}};
+      if (count == 0) {
+        MEM_SAFE_DELETE(pairs);
+        continue;
+      }
+      const Span<double3> collider_previous = motion.from ? motion.previous.as_span() :
+                                                            collider.positions.as_span();
+      const Span<double3> collider_positions = motion.from ? motion.current.as_span() :
+                                                             collider.positions.as_span();
+      const bool collider_closed = collider.outward != nullptr;
+      const Array<double3> collider_normals = collider_closed ?
+                                                  point_normals(*collider.outward,
+                                                                collider_positions,
+                                                                int(collider_positions.size())) :
+                                                  Array<double3>();
+      const ContactMesh other{collider_previous, collider_positions, {}, collider_normals};
+      const Span<int3> collider_faces = collider_closed ? collider.outward->as_span() :
+                                                          collider.faces->as_span();
       pass.distance = settings.distance + collider.thickness;
       pass.friction = collider.friction;
+      pass.closed_a = body_closed;
+      pass.closed_b = collider_closed;
       for (const BVHTreeOverlap &pair : Span(pairs, count)) {
-        pass.triangles(surface.object_faces[pair.indexA], (*collider.faces)[pair.indexB], other);
+        pass.triangles(body_faces[pair.indexA], collider_faces[pair.indexB], other);
       }
+      pass.flush_pinched();
       MEM_SAFE_DELETE(pairs);
     }
+    pass.closed_a = false;
+    pass.closed_b = false;
     apply(corrections, counts, settings.impulse_clamp * dt);
   }
   if (!surface.self_faces.is_empty()) {
@@ -587,33 +790,18 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
                                                  BVH_OVERLAP_RETURN_PAIRS | BVH_OVERLAP_SELF);
   Array<double3> corrections(positions.size(), double3(0));
   Array<int> counts(positions.size(), 0);
-  const ContactMesh body{previous, positions, inverse_masses};
+  /* The outward normals of the closed volumes' points. */
+  Vector<int3> closed_faces;
+  for (const BodyFaces &faces : bodies) {
+    closed_faces.extend(faces.outward);
+  }
+  const Array<double3> normals = closed_faces.is_empty() ?
+                                     Array<double3>() :
+                                     point_normals(closed_faces, positions, int(positions.size()));
+  const ContactMesh body{previous, positions, inverse_masses, normals};
   /* Different bodies never share a piece, so these contacts keep the full gap. */
   ContactPass pass{body, rest, pieces, corrections, counts, 0.0, 0.0, true};
   pass.push_out = push_out_speed * dt;
-  /* Outward normals of the closed volumes' points, weighted by the faces' areas. */
-  Array<double3> vertex_normals;
-  for (const int b : bodies.index_range()) {
-    if (bodies[b].outward.is_empty()) {
-      continue;
-    }
-    if (vertex_normals.is_empty()) {
-      vertex_normals = Array<double3>(positions.size(), double3(0));
-    }
-    for (const int3 &face : bodies[b].outward) {
-      const double3 normal = math::cross(positions[face.y] - positions[face.x],
-                                         positions[face.z] - positions[face.x]);
-      vertex_normals[face.x] += normal;
-      vertex_normals[face.y] += normal;
-      vertex_normals[face.z] += normal;
-    }
-  }
-  for (double3 &normal : vertex_normals) {
-    if (!math::is_zero(normal)) {
-      normal = math::normalize(normal);
-    }
-  }
-  pass.vertex_normals = vertex_normals;
   pass.attached_to = attached_to;
   Vector<KeptContact> kept;
   pass.kept = &kept;
@@ -636,6 +824,7 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
       pass.triangles(faces[pair.indexA], faces[pair.indexB], body);
     }
   }
+  pass.flush_pinched();
   MEM_SAFE_DELETE(pairs);
   apply(corrections, counts, 0.0);
   pass.kept = nullptr;
