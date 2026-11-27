@@ -12,8 +12,9 @@ set(INC_SYS
   ${BULLET_INCLUDE_DIRS}
 )
 
+# The rigid body API (RBI_api.h) is implemented by the XPBD solver in bf_simulation. Bullet only
+# computes convex hulls.
 set(SRC
-  rb_bullet_api.cpp
   rb_convex_hull_api.cpp
 
   RBI_hull_api.h

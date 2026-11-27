@@ -445,7 +445,7 @@ solver simulates them instead of Bullet. On top of that, rigid bodies follow the
 they get a collision checkbox and an Attachments panel, and they share a world with the flesh,
 cloth and strands they touch.
 
-- [ ] **8.1** Rigid bodies in the solver core. Each body has a position, rotation and inertia
+- [x] **8.1** Rigid bodies in the solver core. Each body has a position, rotation and inertia
   from its shape: box, sphere, capsule, cylinder, cone, convex hull or mesh, with a compound as
   the union of its children's shapes. Rigid bodies step in the same substeps as the deformable
   bodies. Covers:
@@ -454,7 +454,33 @@ cloth and strands they touch.
   - damping and sleeping;
   - passive and animated bodies;
   - collision collections.
-- [ ] **8.2** Blender's Rigid Body on the unified solver. The scene's Rigid Body World steps a
+  Done 2026-11-27, together with 8.2. `SIM_xpbd_rigid_world.hh` and
+  `intern/xpbd_rigid_world.cc` hold a `RigidWorld` built on the 7.1 bodies.
+  - **Surface points.** Each shape gets points on its surface: a sphere is its center with its
+    radius (so it rolls smoothly), a capsule is points along its axis, a box is its corners and
+    points along its edges, a cylinder or cone is its rims and lines along its side, a hull is
+    its corners and edges, and a mesh is its vertices and edges.
+  - **Contacts.** Contacts are the points of one shape tested against the distance field of
+    the other, both ways.
+  - **Flat shapes.** A flat box or hull (a plane) and a mesh have two sides, and a body stays on
+    the side its center was on at the start of the step. Points that went past a flat shape are
+    caught at any depth.
+  - **Stacked boxes.** Where faces of a box are nearly tied for the nearest, the one facing the
+    touching point wins. That way equal boxes stack instead of slipping through each other's
+    edges.
+  - **Each substep:**
+    1. Integrate, with gravity, the central forces, Bullet's damping, the axis locks and the
+       gyroscopic term.
+    2. Project joints and contacts for the world's solver iterations. Static friction holds
+       each point up to its own share of the load.
+    3. Derive the velocities.
+    4. Run the same number of passes for bounciness and dynamic friction, so that an impact on
+       many points stays even, then joint damping and motors.
+  - **Sleeping.** A body sleeps after two seconds below its thresholds. It wakes when something
+    hits it faster than its thresholds, or when an animated body moves into it.
+  - **Overlaps.** Bodies that already overlap separate at most at 1 unit/s instead of
+    exploding apart.
+- [x] **8.2** Blender's Rigid Body on the unified solver. The scene's Rigid Body World steps a
   world of its rigid bodies instead of a Bullet world. Its substeps, solver iterations, time
   scale, frame range, cache and effector weights carry over, and Bake to Keyframes, Calculate
   Mass and Copy from Active keep working. Bullet is no longer used for rigid bodies.
@@ -462,6 +488,29 @@ cloth and strands they touch.
   pushes others, collision collections and the friction and bounciness settings behave, a
   deactivated body wakes when hit, scrubbing replays, and Bake to Keyframes reproduces the
   simulation.
+  Done 2026-11-27.
+  - **Backend.** `intern/rb_xpbd_api.cc` in bf_simulation implements Blender's rigid body API
+    (`RBI_api.h`) on the `RigidWorld`, and `rb_bullet_api.cpp` left the build. So the kernel's
+    rigid body code, its RNA, operators and point cache are unchanged and now drive the
+    unified solver. Bullet only computes the convex hull of a mesh, as Blender's Convex Hull
+    node does.
+  - **Bullet's rules kept.** Friction and bounciness of two bodies multiply. The Animated and
+    Passive types and the axis locks behave as before. Cones, meshes and hulls with a custom
+    margin get it as a skin around them. Inertia is exact for boxes, spheres and cylinders and
+    taken from the bounds otherwise. Unlike Bullet, it follows the object's scale.
+  - **Sweep test.** The world's convex sweep test sweeps the shape's points and narrows down
+    the first touch.
+  - **Tests.** `physics_rigid_body.py` covers each *done when*, plus a dropped cube, five
+    stacked cubes, the sweep test, and baking by reading the cached frames from the start
+    (the Bake to Keyframes operator itself inserts keys through an editor, which a background
+    test doesn't have).
+  - **Limits:**
+    - Exporting a `.bullet` file is no longer possible.
+    - Per-constraint solver iterations and split impulses are ignored.
+    - Equal boxes placed overlapping by more than an eighth of their size aren't pushed apart.
+    - Contacts are found after each substep's motion, so a very fast body can pass through a
+      thin one.
+    - 200 cubes in a pile take about 60 ms per frame, slower than Bullet.
 - [ ] **8.3** Rigid Body Constraints on the unified joints: Fixed, Point, Hinge, Slider,
   Piston, Generic, Generic Spring and Motor, with limits, springs, motors, breaking and
   disabled collisions.
