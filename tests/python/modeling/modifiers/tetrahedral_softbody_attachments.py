@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-"""Soft body attachments, and pin groups that follow a bone."""
+"""Attachments between physics bodies, and soft body pin groups that follow a bone."""
 
 import math
 
@@ -52,11 +52,10 @@ def stitched(strength):
     seam = [v.index for v in obj.data.vertices if 0.44 < v.co.z < 0.46]
     group = obj.vertex_groups.new(name="Seam")
     group.add(seam, 1.0, 'REPLACE')
-    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
-    body.use_floor = False
-    body.pin_groups[0].vertex_group = "Held"
+    cloth = obj.modifiers.new("Cloth", 'CLOTH')
+    cloth.settings.vertex_group_mass = "Held"
     if strength > 0.0:
-        attachment = body.attachments.new()
+        attachment = cloth.attachments.new()
         attachment.vertex_group = "Seam"
         attachment.strength = strength
         attachment.max_distance = 0.005
@@ -91,8 +90,8 @@ def add_rig(location, offset):
 
 
 def pad_lift(strength):
-    """A strip lying on a soft pad, attached to it, with its ends pinned to a bone that rises.
-    Return how far the middle of the pad's top rises."""
+    """A cloth strip lying on a soft pad, attached to it, with its ends carried up by its
+    Armature. Return how far the middle of the pad's top rises."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, 0.02))
     pad = bpy.context.object
@@ -105,30 +104,33 @@ def pad_lift(strength):
     strip = bpy.context.object
     strip.scale = (0.14, 0.02, 1)
     bpy.ops.object.transform_apply(location=True, scale=True)
-    pad_count = len(pad.data.vertices)
-    obj = join([pad, strip])
-    ends = obj.vertex_groups.new(name="Ends")
-    ends.add([v.index for v in obj.data.vertices if v.index >= pad_count and abs(v.co.x) > 0.069],
-             1.0, 'REPLACE')
-    band = obj.vertex_groups.new(name="Band")
-    band.add([v.index for v in obj.data.vertices if v.index >= pad_count and abs(v.co.x) < 0.05],
-             1.0, 'REPLACE')
+    ends = strip.vertex_groups.new(name="Ends")
+    ends.add([v.index for v in strip.data.vertices if abs(v.co.x) > 0.069], 1.0, 'REPLACE')
+    band = strip.vertex_groups.new(name="Band")
+    band.add([v.index for v in strip.data.vertices if abs(v.co.x) < 0.05], 1.0, 'REPLACE')
     # The bone points along Z, so its local Y is the world's Z.
     rig = add_rig((0, 0, 0), (0, 0.01, 0))
-    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    bone_group = strip.vertex_groups.new(name="Bone")
+    bone_group.add([v.index for v in strip.data.vertices if abs(v.co.x) > 0.069], 1.0, 'REPLACE')
+    strip.modifiers.new("Rig", 'ARMATURE').object = rig
+    body = pad.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
     body.edge_compliance = 0.002
     # A light strip passes little of its tension to a heavy pad at the default 8 substeps:
     # 0.13 mm of lift, against 1.1 mm at 32 and 1.5 mm at 32 with 32 iterations.
     body.substeps = 32
-    body.pin_groups[0].vertex_group = "Ends"
-    body.pin_groups[0].object = rig
-    body.pin_groups[0].bone = "Bone"
-    attachment = body.attachments.new()
+    cloth = strip.modifiers.new("Cloth", 'CLOTH')
+    cloth.settings.vertex_group_mass = "Ends"
+    # The strip lies on the pad, held by the attachment rather than by contact. The attachment
+    # puts both in one world.
+    body.use_collision = False
+    cloth.collision_settings.use_collision = False
+    attachment = cloth.attachments.new()
     attachment.vertex_group = "Band"
+    attachment.target = pad
     attachment.strength = strength
     attachment.max_distance = 0.002
-    rest = coords(obj, 1)[:pad_count]
-    final = play(obj, 30)[:pad_count]
+    rest = coords(pad, 1)
+    final = play(pad, 30)
     top = np.flatnonzero((rest[:, 2] > 0.039) & (np.linalg.norm(rest[:, :2], axis=1) < 0.02))
     return (final[top, 2] - rest[top, 2]).mean()
 

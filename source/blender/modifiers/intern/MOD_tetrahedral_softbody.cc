@@ -117,21 +117,6 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
     data->self_friction = defaults.self_friction;
     data->use_collision = false;
   }
-  /* Strand density is positive in every file with strand settings. */
-  if (data->strand_density == 0.0f) {
-    const TetrahedralSoftbodyModifierData defaults{};
-    data->strand_density = defaults.strand_density;
-    data->strand_stretch_compliance = defaults.strand_stretch_compliance;
-    data->strand_bending_compliance = defaults.strand_bending_compliance;
-    data->strand_radius = defaults.strand_radius;
-  }
-  /* Cloth density is positive in every file with cloth settings. */
-  if (data->cloth_density == 0.0f) {
-    const TetrahedralSoftbodyModifierData defaults{};
-    data->cloth_density = defaults.cloth_density;
-    data->cloth_stretch_compliance = defaults.cloth_stretch_compliance;
-    data->cloth_bending_compliance = defaults.cloth_bending_compliance;
-  }
   /* Density at full weight is positive in every file with property weights. */
   if (data->density_max == 0.0f) {
     data->density_max = data->density;

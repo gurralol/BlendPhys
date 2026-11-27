@@ -93,7 +93,7 @@ def check_follow(shared):
 
 
 def check_cloth_member():
-    """A cloth member pinned to its driver along one edge follows the rig in another body's
+    """A Cloth member pinned along one edge follows its own Armature while a soft body hosts the
     world, and drapes over that body."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.mesh.primitive_cube_add(size=0.04, location=(0, 0, 0.2))
@@ -124,15 +124,14 @@ def check_cloth_member():
     top = [v.index for v in cloth.data.vertices if v.co.y > 0.059]
     edge.add(top, 1.0, 'REPLACE')
     cloth.modifiers.new("Rig", 'ARMATURE').object = rig
-    cloth_body = cloth.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
-    cloth_body.use_floor = False
-    cloth_body.use_collision = True
-    cloth_body.pin_groups[0].vertex_group = "Edge"
-    driver = create_driver(cloth)
+    # "Cube" sorts before "Grid", so the soft body hosts the world.
+    cloth_body = cloth.modifiers.new("Cloth", 'CLOTH')
+    cloth_body.settings.vertex_group_mass = "Edge"
+    rest = world_coords(cloth, 1)
     for frame in range(1, 21):
         bpy.context.scene.frame_set(frame)
     sheet = world_coords(cloth, 20)
-    np.testing.assert_allclose(sheet[top], world_coords(driver, 20)[top], rtol=0, atol=1e-6)
+    np.testing.assert_allclose(sheet[top] - rest[top], [[0.02, 0, 0]] * len(top), atol=1e-6)
     # The free part rests on the held body instead of falling through it.
     host_top = world_coords(host, 20)[:, 2].max()
     middle = np.flatnonzero(np.linalg.norm(sheet[:, :2] - [0.02, 0], axis=1) < 0.02)

@@ -132,11 +132,13 @@ def check_cloth_member():
     bpy.ops.mesh.primitive_grid_add(x_subdivisions=9, y_subdivisions=9, size=0.2,
                                     location=(0, 0, 0.065))
     cloth = bpy.context.object
-    cloth_body = cloth.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
-    cloth_body.use_collision = True
+    cloth_body = cloth.modifiers.new("Cloth", 'CLOTH')
+    # With Blender's default friction of 0.05, the draped sheet slowly slides off the pad.
+    cloth_body.collision_settings.self_friction = 20.0
     pad, sheet = play([host, cloth], 30)
     center = sheet[np.argmin(np.linalg.norm(sheet[:, :2], axis=1))]
-    assert abs(center[2] - (pad[:, 2].max() + host_body.distance_min)) < 0.004, center
+    distance = max(host_body.distance_min, cloth_body.collision_settings.distance_min)
+    assert abs(center[2] - (pad[:, 2].max() + distance)) < 0.004, center
     assert sheet[:, 2].min() < pad[:, 2].max() - 0.02, sheet[:, 2].min()
 
 
@@ -251,7 +253,47 @@ def check_member_upstream():
     np.testing.assert_allclose(final[top] - rest[top], [[0.1, 0, 0]] * len(top), atol=1e-5)
 
 
+def three_materials(necklace_collides):
+    """A held soft pad, a Cloth sheet over it and a Strand necklace over the sheet, with no
+    setup beyond their own modifiers. Return their final world positions."""
+    import math
+    host, host_body = pad_host()
+    held = host.vertex_groups.new(name="All")
+    held.add(range(len(host.data.vertices)), 1.0, 'REPLACE')
+    host_body.pin_groups[0].vertex_group = "All"
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=11, y_subdivisions=11, size=0.2,
+                                    location=(0, 0, 0.07))
+    sheet = bpy.context.object
+    sheet.modifiers.new("Cloth", 'CLOTH')
+    ring = [(0.03 * math.cos(2 * math.pi * i / 24), 0.03 * math.sin(2 * math.pi * i / 24), 0.1)
+            for i in range(24)]
+    mesh = bpy.data.meshes.new("Necklace")
+    mesh.from_pydata(ring, [(i, (i + 1) % 24) for i in range(24)], [])
+    necklace = bpy.data.objects.new("Necklace", mesh)
+    bpy.context.collection.objects.link(necklace)
+    strand = necklace.modifiers.new("Strand", 'STRAND')
+    strand.use_collision = necklace_collides
+    return play([host, sheet, necklace], 36)
+
+
+def check_three_materials():
+    """Flesh, cloth and a necklace interact with no setup: the cloth drapes over the pad and the
+    necklace rests on the cloth. With its collisions off, the necklace falls through both."""
+    pad, sheet, necklace = three_materials(True)
+    center = sheet[np.argmin(np.linalg.norm(sheet[:, :2], axis=1))]
+    assert 0.0 < center[2] - pad[:, 2].max() < 0.03, center[2] - pad[:, 2].max()
+    under = sheet[np.linalg.norm(sheet[:, :2], axis=1) < 0.05]
+    assert necklace[:, 2].min() > under[:, 2].min(), (necklace[:, 2].min(), under[:, 2].min())
+    _, _, loose = three_materials(False)
+    assert loose[:, 2].max() < 0.0, loose[:, 2].max()
+    # Each tab shows its own material's settings only.
+    assert not hasattr(bpy.types, "PHYSICS_PT_tetrahedral_soft_body_cloth")
+    assert not hasattr(bpy.types, "PHYSICS_PT_tetrahedral_soft_body_strands")
+    assert hasattr(bpy.types, "PHYSICS_PT_strand") and hasattr(bpy.types, "PHYSICS_PT_cloth")
+
+
 check_pass_through()
+check_three_materials()
 check_member_upstream()
 check_attached_without_collisions()
 check_world_fields()

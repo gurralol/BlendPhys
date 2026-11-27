@@ -348,7 +348,7 @@ the adapters, settings and panels.
   scenario (a body hanging from a pinned top) by up to 0.7 mm; the other 19 samples stay
   bit-identical, and the new baseline is `ref_p6b`. Hair needs much more damping than cords (5
   per second in the test), or it keeps swinging around the head.
-- [ ] **6B.5** Tetrahedral Soft Body is flesh only. Its cloth and strand settings leave the UI
+- [x] **6B.5** Tetrahedral Soft Body is flesh only. Its cloth and strand settings leave the UI
   and RNA (the DNA fields stay for old files). A mesh with faces or edges outside its cells
   gets an error that points to the Cloth and Strand modifiers.
   *Done when:* a flesh body, a shirt with the Cloth modifier and a necklace with the Strand
@@ -356,6 +356,20 @@ the adapters, settings and panels.
   one lets it pass through the others; the shirt's Attachments panel holds its collar to the
   flesh; hair guides on a moving head swing, settle, and rest on the shoulders and the shirt
   without passing through; and each tab shows only its own material's settings.
+  Done 2026-11-27. The soft body needs tetrahedra, and every mesh face must be one of their
+  faces; faces or edges outside them get an error naming the Cloth or Strand modifier. Its
+  cloth and strand settings left RNA and the Physics tab (the DNA fields stay). The soft body's
+  cloth test is gone (its checks moved to `physics_body_cloth.py` in 6B.3), and the
+  attachment, world and driver tests use the Cloth modifier for their cloth: a stitched sheet,
+  a strip on a pad as two objects joined by an attachment, a sheet draping over a soft body, and
+  a cloth that follows its own Armature while a soft body hosts the world. A new world check
+  puts a soft pad, a Cloth sheet and a Strand necklace in one scene with no setup: the cloth
+  drapes on the pad, the necklace rests on the cloth, and with its collisions off the necklace
+  falls through both. Note: at Blender's default cloth friction (0.05) a sheet draped over a
+  free soft block slowly slides off it; the soft body's cloth used to be caught by its floor.
+  **Phase 6B done:** every *done when* above is covered by `physics_body_cloth.py`,
+  `physics_body_strands.py`, `physics_body_hair.py` and the world and attachment tests. Tagged
+  `physics-p6b`.
 
 **Note on 6B.4:** no Blender hair system collides with soft bodies and cloth in both
 directions, so hair is the largest gain for its cost in the plan.

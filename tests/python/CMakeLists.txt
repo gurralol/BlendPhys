@@ -647,11 +647,6 @@ add_blender_test(
 )
 
 add_blender_test(
-  modifier_tetrahedral_softbody_cloth
-  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_cloth.py
-)
-
-add_blender_test(
   modifier_tetrahedral_softbody_world
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_world.py
 )

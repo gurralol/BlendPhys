@@ -512,8 +512,8 @@ static std::string vertex_group_name(const Mesh &mesh, const int index)
 }
 
 /**
- * The material of a flesh body: its settings, tetrahedra, and the faces and edges outside them,
- * which are cloth and strands.
+ * The material of a flesh body: its settings and tetrahedra. Faces and edges outside the
+ * tetrahedra belong to the Cloth and Strand modifiers of other objects.
  */
 static const char *read_flesh(const Mesh &mesh,
                               const TetrahedralSoftbodyModifierData &data,
@@ -531,32 +531,58 @@ static const char *read_flesh(const Mesh &mesh,
       data.floor_friction,
       data.use_floor != 0,
       std::clamp(data.iterations, 1, 32),
-      {data.cloth_density, data.cloth_stretch_compliance, data.cloth_bending_compliance},
-      {data.strand_density,
-       data.strand_stretch_compliance,
-       data.strand_bending_compliance,
-       data.strand_radius * meters_per_unit},
+      /* Flesh has no cloth or strands. */
+      {0.2, 0.001, 100000.0},
+      {0.01, 0.0001, 1000.0, 0.0},
   };
   auto cells = read_cells(mesh);
   if (!cells) {
     return "Invalid tetrahedral connectivity";
   }
   r_body.key.cells = std::move(*cells);
+  if (r_body.key.cells.is_empty()) {
+    return mesh.faces_num > 0 ? "Expected tetrahedra: place Tetrahedralize above this modifier, "
+                                "or use the Cloth modifier for a sheet" :
+                                "Expected tetrahedra: place Tetrahedralize above this modifier, "
+                                "or use the Strand modifier for strands";
+  }
   r_body.key.triangles = mesh_triangles(mesh);
-  /* Edges of no face are strands, except the interior cell edges Tetrahedralize keeps. */
+  /* The mesh's faces are the boundary of its cells. Interior cell edges are loose edges. */
+  Set<int3> cell_faces;
   Array<bool> in_cell(mesh.verts_num, false);
   for (const tetrahedralize::Cell &cell : r_body.key.cells) {
     for (const int vertex : cell) {
       in_cell[vertex] = true;
     }
+    for (const int skip : IndexRange(4)) {
+      std::array<int, 3> face;
+      int count = 0;
+      for (const int i : IndexRange(4)) {
+        if (i != skip) {
+          face[count++] = cell[i];
+        }
+      }
+      std::sort(face.begin(), face.end());
+      cell_faces.add(int3(face[0], face[1], face[2]));
+    }
+  }
+  for (const int3 &triangle : r_body.key.triangles) {
+    std::array<int, 3> face = {triangle.x, triangle.y, triangle.z};
+    std::sort(face.begin(), face.end());
+    if (!cell_faces.contains(int3(face[0], face[1], face[2]))) {
+      return "Faces outside the tetrahedra are cloth: give them their own object with the Cloth "
+             "modifier";
+    }
   }
   const Span<int2> edges = mesh.edges();
+  bool has_strands = false;
   mesh.loose_edges().foreach_index([&](const int edge) {
-    const int2 &vertices = edges[edge];
-    if (!in_cell[vertices.x] && !in_cell[vertices.y]) {
-      r_body.key.strands.append(vertices);
-    }
+    has_strands |= !in_cell[edges[edge].x] && !in_cell[edges[edge].y];
   });
+  if (has_strands) {
+    return "Edges outside the tetrahedra are strands: give them their own object with the Strand "
+           "modifier";
+  }
   r_body.skin = skin_settings(data);
   return nullptr;
 }
