@@ -21,6 +21,7 @@ set(SRC
   intern/xpbd_contact.cc
   intern/rb_xpbd_api.cc
   intern/xpbd_rigid.cc
+  intern/xpbd_rigid_soft.cc
   intern/xpbd_rigid_world.cc
   intern/xpbd_strand.cc
   intern/xpbd_tetrahedral.cc

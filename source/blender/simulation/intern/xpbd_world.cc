@@ -20,6 +20,11 @@
 
 namespace blender::xpbd {
 
+static rigid::Rotation to_rotation(const double4 &q)
+{
+  return rigid::normalize(rigid::Rotation{q.x, q.y, q.z, q.w});
+}
+
 Coloring color_constraints(const Span<int> points, const int stride)
 {
   Coloring result;
@@ -222,7 +227,30 @@ static void advance_substep(World &world,
       }
     }
   }
-  int passes = 0;
+  /* Rigid bodies take the same substep: animated ones move along their animation, the others
+   * integrate, and contacts with the deformable bodies are found after both have moved. */
+  RigidContents *rigid = world.rigid.get();
+  Vector<SoftRigidContact> soft_rigid;
+  if (rigid) {
+    for (const int m : rigid->members.index_range()) {
+      if (!rigid->members[m].kinematic || m >= from.rigid.size() || m >= inputs.rigid.size()) {
+        continue;
+      }
+      rigid::RigidBody &body = rigid->body(m);
+      body.state.position = math::interpolate(
+          from.rigid[m].location, inputs.rigid[m].location, target_fraction);
+      body.state.rotation = rigid::slerp(to_rotation(from.rigid[m].rotation),
+                                         to_rotation(inputs.rigid[m].rotation),
+                                         target_fraction);
+    }
+    rigid->world.gravity = world.settings.gravity;
+    rigid->world.begin_step(dt);
+    soft_rigid = find_soft_rigid_contacts(world, inputs, dt);
+    for (RigidAttachment &attachment : rigid->attachments) {
+      attachment.lambda = 0.0;
+    }
+  }
+  int passes = rigid ? 1 : 0;
   Array<int> quality(world.bodies.size());
   for (const int b : world.bodies.index_range()) {
     Body &body = world.bodies[b];
@@ -325,6 +353,11 @@ static void advance_substep(World &world,
                                     dt,
                                     apply);
     }
+    if (rigid) {
+      rigid->world.solve_pass(dt);
+      solve_rigid_attachments(world, inverse_dt_squared);
+      solve_soft_rigid_contacts(world, soft_rigid);
+    }
     for (const int b : world.bodies.index_range()) {
       Body &body = world.bodies[b];
       const BodySettings &settings = body.settings;
@@ -381,7 +414,12 @@ static void advance_substep(World &world,
       }
     });
   }
+  if (rigid) {
+    rigid->world.iterations = passes;
+    rigid->world.end_step(dt);
+  }
 }
+
 
 void advance(World &world, const double time, const FrameInputs &inputs, const bool sample_remainder)
 {
@@ -561,7 +599,17 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
       /* Fields are not interpolated. Skipped frames use the fields of the evaluated frame. */
       FrameInputs next{inputs.bodies,
                        contact::interpolate(from.colliders, inputs.colliders, factor),
-                       inputs.fields};
+                       inputs.fields,
+                       inputs.rigid};
+      for (const int m : next.rigid.index_range()) {
+        if (m < from.rigid.size()) {
+          RigidInputs &pose = next.rigid[m];
+          pose.location = math::interpolate(from.rigid[m].location, pose.location, factor);
+          const rigid::Rotation turned = rigid::slerp(
+              to_rotation(from.rigid[m].rotation), to_rotation(pose.rotation), factor);
+          pose.rotation = double4(turned.w, turned.x, turned.y, turned.z);
+        }
+      }
       for (const int b : next.bodies.index_range()) {
         BodyInputs &body = next.bodies[b];
         const BodyInputs &from_body = from.bodies[b];

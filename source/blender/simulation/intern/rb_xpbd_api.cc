@@ -45,6 +45,16 @@ struct rbCollisionShape {
 
 struct rbConstraint : RigidJoint {};
 
+RigidBody &RB_xpbd_body(rbRigidBody *body)
+{
+  return *body;
+}
+
+RigidJoint &RB_xpbd_joint(rbConstraint *constraint)
+{
+  return *constraint;
+}
+
 static double3 to_double3(const float v[3])
 {
   return double3(v[0], v[1], v[2]);

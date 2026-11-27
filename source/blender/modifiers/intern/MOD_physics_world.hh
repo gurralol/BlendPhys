@@ -53,4 +53,8 @@ void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ct
 /** Free the world that a body modifier keeps in its runtime data. */
 void free_runtime(void *runtime);
 
+/** Let the Rigid Body World hand the rigid bodies that share a world of deformable bodies to
+ * that world's host. */
+void register_rigid_world_members();
+
 }  // namespace blender::physics_world

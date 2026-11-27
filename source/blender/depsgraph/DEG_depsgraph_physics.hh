@@ -71,6 +71,15 @@ Vector<Object *> DEG_physics_bodies(DepsNodeHandle *handle);
 void DEG_add_world_member_relations(DepsNodeHandle *handle,
                                     Span<Object *> members,
                                     const char *name);
+/**
+ * Rigid bodies in a world hosted by  host's geometry: the host reads each member's transform
+ * before its rigid body simulation, its settings and its mesh, and the member's simulated
+ * transform waits for the host.
+ */
+void DEG_add_rigid_world_member_relations(DepsNodeHandle *handle,
+                                          Object *host,
+                                          Span<Object *> members,
+                                          const char *name);
 void DEG_add_forcefield_relations(DepsNodeHandle *handle,
                                   Object *object,
                                   EffectorWeights *eff,

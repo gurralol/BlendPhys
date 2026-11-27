@@ -208,12 +208,25 @@ static void rna_RigidBodyWorld_constraints_collection_update(Main *bmain,
 
 /* ******************************** */
 
-static void rna_RigidBodyOb_reset(Main * /*bmain*/, Scene *scene, PointerRNA * /*ptr*/)
+static void rna_RigidBodyOb_reset(Main * /*bmain*/, Scene *scene, PointerRNA *ptr)
 {
   if (scene != nullptr) {
     RigidBodyWorld *rbw = scene->rigidbody_world;
     BKE_rigidbody_cache_reset(rbw);
   }
+  /* A world of flesh, cloth or strands that this body shares re-simulates. */
+  if (ptr && ptr->owner_id) {
+    DEG_id_tag_update(ptr->owner_id, ID_RECALC_TRANSFORM);
+  }
+}
+
+static void rna_RigidBodyOb_collision_update(Main *bmain, Scene *scene, PointerRNA *ptr)
+{
+  RigidBodyOb *rbo = static_cast<RigidBodyOb *>(ptr->data);
+  rbo->flag |= RBO_FLAG_NEEDS_VALIDATE;
+  rna_RigidBodyOb_reset(bmain, scene, ptr);
+  /* Collisions decide which world the body simulates in. */
+  DEG_relations_tag_update(bmain);
 }
 
 static void rna_RigidBodyOb_shape_update(Main *bmain, Scene *scene, PointerRNA *ptr)
@@ -1211,6 +1224,14 @@ static void rna_def_rigidbody_object(BlenderRNA *brna)
       "Threshold of distance near surface where collisions are still considered "
       "(best results when non-zero)");
   RNA_def_property_update(prop, NC_OBJECT | ND_POINTCACHE, "rna_RigidBodyOb_shape_reset");
+
+  prop = RNA_def_property(srna, "use_collision", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_negative_sdna(prop, nullptr, "flag", RBO_FLAG_NO_COLLISION);
+  RNA_def_property_ui_text(prop,
+                           "Collision",
+                           "Collide with other rigid bodies, and with flesh, cloth and strands "
+                           "that have their collisions on");
+  RNA_def_property_update(prop, NC_OBJECT | ND_POINTCACHE, "rna_RigidBodyOb_collision_update");
 
   prop = RNA_def_property(srna, "collision_collections", PROP_BOOLEAN, PROP_LAYER_MEMBER);
   RNA_def_property_boolean_bitset_array_sdna(prop, nullptr, "col_groups", 1 << 0, 20);

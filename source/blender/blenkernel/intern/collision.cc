@@ -14,6 +14,7 @@
 #include "DNA_layer_types.h"
 #include "DNA_object_force_types.h"
 #include "DNA_object_types.h"
+#include "DNA_rigidbody_types.h"
 #include "DNA_scene_types.h"
 
 #include "BLI_listbase.h"
@@ -1237,7 +1238,13 @@ static void add_collision_object(ListBaseT<CollisionRelation> *relations,
     }
   }
 
-  if (cmd) {
+  /* Rigid bodies can share those worlds too, except the children of a compound shape. */
+  const bool rigid_body = !cmd && modifier_type == eModifierType_TetrahedralSoftbody &&
+                          ob->type == OB_MESH && ob->rigidbody_object &&
+                          !(ob->parent && ob->parent->rigidbody_object &&
+                            ob->parent->rigidbody_object->shape == RB_SHAPE_COMPOUND);
+
+  if (cmd || rigid_body) {
     CollisionRelation *relation = MEM_new_zeroed<CollisionRelation>(__func__);
     relation->ob = ob;
     BLI_addtail(relations, relation);

@@ -536,12 +536,51 @@ cloth and strands they touch.
     limit, a piston turning about and sliding along a tilted axis, both spring types bouncing
     and settling at the loaded length, a motor holding 3 rad/s on a hinged wheel, and a fixed
     joint that holds below its threshold and breaks above it.
-- [ ] **8.4** Rigid bodies with flesh, cloth and strands. A rigid body whose collision checkbox
+- [x] **8.4** Rigid bodies with flesh, cloth and strands. A rigid body whose collision checkbox
   is on joins the world of the other bodies that have it on. Contact goes both ways: soft
   points against the rigid body's distance field, and its surface points against their faces.
   A world with any deformable body is hosted by the first of them, as in 6B, and uses that
   host's substeps and cache. A world of only rigid bodies is stepped by the scene's Rigid Body
   World.
+  Done 2026-11-27.
+  - **Checkbox.** The Rigid Body's Collisions panel got the collision checkbox
+    (`use_collision`, stored as `RBO_FLAG_NO_COLLISION` so old files keep it on). Off, the
+    body collides with nothing.
+  - **Membership.** Membership follows 6B, with rigid bodies added to the candidates. Rigid
+    Body Constraints join their two bodies' worlds, like attachments.
+  - **Building members.** The host builds its rigid members with the Rigid Body World's own
+    code (`BKE_rigidbody_shape_new`, `BKE_rigidbody_body_new` and
+    `BKE_rigidbody_constraint_new`, factored out of `rigidbody.cc`). Each member and each
+    joint between members gets a key, so an edit rebuilds the world.
+  - **Stepping.** The rigid world steps inside the host's substeps: it integrates with the
+    deformable points, gets a pass in each of their passes, and fixes its velocities after
+    them. Animated and passive members follow their animation, interpolated like pins.
+  - **Contact.** A new sequential pass (`xpbd_rigid_soft.cc`) tests the deformable points
+    against the rigid distance field, and the rigid surface points against the deformable
+    collision faces, with static friction. It keeps each point on the side of a mesh or flat
+    shape it came from. The distance is the deformable body's contact distance, and the
+    friction is the rigid body's (the deformable bodies' friction values are far smaller).
+  - **Hand-off.** A callback that the modifiers register tells the Rigid Body World which
+    bodies a host simulates. It leaves those bodies and the joints between them out of its own
+    world, and their transform sync reads the host's output. In the depsgraph, the host reads
+    a member's transform before the rigid body simulation, its settings and its geometry, and
+    the member's simulated transform waits for the host. Membership is read from the original
+    objects, which no evaluation is changing.
+  - **Cache.** The host's point cache stores each rigid member as three points (its origin
+    and the tips of two axes), so replayed frames give the transform exactly.
+  - **Tests.** `physics_body_rigid_world.py` checks:
+    - a rigid box on a soft pad, pressing it in more when heavier;
+    - a box with collisions off falling through;
+    - cloth draped over a passive rigid box;
+    - a ball resting in a cloth held at its edges;
+    - a strand necklace on a rigid box;
+    - two rigid boxes stacked on the pad;
+    - exact replay when scrubbing;
+    - rigid bodies that share no world with a deformable body simulating exactly as before.
+  - **Limits.** Rigid bodies in such a world ignore Collision objects and the deformable
+    bodies' own floors, so give them a rigid ground. The world's frame range and substeps are
+    its host's. Deciding membership costs a search over the view layer's physics bodies for
+    each rigid body on each frame.
 - [ ] **8.5** Attachments involving rigid bodies: an Attachments panel on Rigid Body, and rigid
   bodies as attachment targets (a pendant glued to a strand, a holster clip).
 - [ ] **8.6** Jiggle bones as world members, using a control rig and deform rig split, with

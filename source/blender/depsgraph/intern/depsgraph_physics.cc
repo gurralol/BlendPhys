@@ -22,6 +22,7 @@
 #include "DNA_collection_types.h"
 #include "DNA_object_force_types.h"
 #include "DNA_object_types.h"
+#include "DNA_rigidbody_types.h"
 #include "DNA_scene_types.h"
 
 #include "DEG_depsgraph_build.hh"
@@ -228,6 +229,36 @@ Vector<Object *> DEG_physics_bodies(DepsNodeHandle *handle)
     }
   }
   return result;
+}
+
+void DEG_add_rigid_world_member_relations(DepsNodeHandle *handle,
+                                          Object *host,
+                                          const Span<Object *> members,
+                                          const char *name)
+{
+  auto *node = reinterpret_cast<deg::DepsNodeHandle *>(handle);
+  deg::DepsgraphRelationBuilder &builder = *node->builder;
+  const deg::OperationKey host_key(
+      &host->id, deg::NodeType::GEOMETRY, deg::OperationCode::GEOMETRY_EVAL);
+  for (Object *member : members) {
+    const deg::OperationKey input_key(
+        &member->id, deg::NodeType::TRANSFORM, deg::OperationCode::TRANSFORM_SIMULATION_INIT);
+    if (builder.find_operation_node(input_key)) {
+      builder.add_node_handle_relation(input_key, node, name);
+    }
+    builder.add_node_handle_relation(
+        deg::ComponentKey(&member->id, deg::NodeType::PARAMETERS), node, name);
+    /* The shape is made from the mesh and the object's bounds. */
+    builder.add_node_handle_relation(
+        deg::ComponentKey(&member->id, deg::NodeType::GEOMETRY), node, name);
+    /* Only active bodies take their transform from a simulation. */
+    if (member->rigidbody_object && member->rigidbody_object->type == RBO_TYPE_ACTIVE) {
+      const deg::OperationKey output_key(&member->id,
+                                         deg::NodeType::TRANSFORM,
+                                         deg::OperationCode::RIGIDBODY_TRANSFORM_COPY);
+      builder.add_relation(host_key, output_key, name);
+    }
+  }
 }
 
 void DEG_add_world_member_relations(DepsNodeHandle *handle,

@@ -1440,27 +1440,13 @@ static void solve_joint(RigidJoint &joint, const double dt)
   }
 }
 
-void RigidWorld::solve_positions(const double dt)
+void RigidWorld::solve_pass(const double dt)
 {
   for (RigidJoint *joint : this->joints) {
-    joint->linear_lambda = 0.0;
-    joint->angular_lambda = 0.0;
-    joint->spring_lambdas.fill(0.0);
+    solve_joint(*joint, dt);
   }
-  for ([[maybe_unused]] const int iteration : IndexRange(std::max(this->iterations, 1))) {
-    for (RigidJoint *joint : this->joints) {
-      solve_joint(*joint, dt);
-    }
-    for (Contact &contact : this->contacts_) {
-      solve_contact(contact);
-    }
-  }
-  for (RigidJoint *joint : this->joints) {
-    if (joint->enabled && !joint->broken &&
-        std::max(joint->linear_lambda, joint->angular_lambda) / dt > joint->breaking_threshold)
-    {
-      joint->broken = true;
-    }
+  for (Contact &contact : this->contacts_) {
+    solve_contact(contact);
   }
 }
 
@@ -1654,11 +1640,8 @@ void RigidWorld::update_sleep(const double dt)
   }
 }
 
-void RigidWorld::step(const double dt)
+void RigidWorld::begin_step(const double dt)
 {
-  if (!(dt > 0.0)) {
-    return;
-  }
   for (RigidBody *body : this->bodies) {
     body->update_geometry();
     if (body->is_moving() && length(body->force) > 0.0) {
@@ -1699,7 +1682,22 @@ void RigidWorld::step(const double dt)
     }
   }
   this->find_contacts(dt);
-  this->solve_positions(dt);
+  for (RigidJoint *joint : this->joints) {
+    joint->linear_lambda = 0.0;
+    joint->angular_lambda = 0.0;
+    joint->spring_lambdas.fill(0.0);
+  }
+}
+
+void RigidWorld::end_step(const double dt)
+{
+  for (RigidJoint *joint : this->joints) {
+    if (joint->enabled && !joint->broken &&
+        std::max(joint->linear_lambda, joint->angular_lambda) / dt > joint->breaking_threshold)
+    {
+      joint->broken = true;
+    }
+  }
   for (RigidBody *body : this->bodies) {
     if (body->state.is_dynamic()) {
       update_velocities(body->state, dt, 1.0);
@@ -1718,6 +1716,62 @@ void RigidWorld::step(const double dt)
       body->state.angular_velocity = double3(0);
     }
   }
+}
+
+void RigidWorld::step(const double dt)
+{
+  if (!(dt > 0.0)) {
+    return;
+  }
+  this->begin_step(dt);
+  for ([[maybe_unused]] const int iteration : IndexRange(std::max(this->iterations, 1))) {
+    this->solve_pass(dt);
+  }
+  this->end_step(dt);
+}
+
+double surface_distance(const RigidBody &body,
+                        const double3 &point,
+                        double &side,
+                        double3 &r_normal)
+{
+  double3 normal;
+  const double distance = signed_distance(
+      *body.geometry, to_local(body.state, point), side, normal);
+  r_normal = rotate(body.state.rotation, normal);
+  return distance;
+}
+
+double previous_surface_distance(const RigidBody &body,
+                                 const double3 &point,
+                                 double &side,
+                                 double3 &r_normal)
+{
+  double3 normal;
+  const double distance = signed_distance(
+      *body.geometry, previous_to_local(body.state, point), side, normal);
+  r_normal = rotate(body.state.previous_rotation, normal);
+  return distance;
+}
+
+Span<double3> surface_points(const RigidBody &body)
+{
+  return body.geometry->samples;
+}
+
+Span<double> surface_point_radii(const RigidBody &body)
+{
+  return body.geometry->sample_radii;
+}
+
+double reach(const RigidBody &body)
+{
+  return body.geometry ? body.geometry->bounding_radius : 0.0;
+}
+
+void apply_position_impulse(RigidBody &body, const double3 &impulse, const double3 &arm)
+{
+  push(body, impulse, arm);
 }
 
 bool RigidWorld::sweep(const RigidBody &body,

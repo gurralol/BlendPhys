@@ -95,6 +95,18 @@ struct RigidBodyWorld_Runtime {
   }
 };
 
+static RigidBodyWorldMemberFn world_member_fn = nullptr;
+
+void BKE_rigidbody_set_world_member_fn(RigidBodyWorldMemberFn fn)
+{
+  world_member_fn = fn;
+}
+
+int BKE_rigidbody_collision_groups(const RigidBodyOb *rbo)
+{
+  return (rbo->flag & RBO_FLAG_NO_COLLISION) ? 0 : rbo->col_groups;
+}
+
 void BKE_rigidbody_world_init_runtime(RigidBodyWorld *rbw)
 {
   if (rbw->shared) {
@@ -498,6 +510,11 @@ static rbCollisionShape *rigidbody_validate_sim_shape_helper(RigidBodyWorld *rbw
   return new_shape;
 }
 
+rbCollisionShape *BKE_rigidbody_shape_new(RigidBodyWorld *rbw, Object *ob)
+{
+  return rigidbody_validate_sim_shape_helper(rbw, ob);
+}
+
 /* Create new physics sim collision shape for object and store it,
  * or remove the existing one first and replace...
  */
@@ -740,173 +757,178 @@ static void rigidbody_validate_sim_object(RigidBodyWorld *rbw, Object *ob, bool 
 
     mat4_to_loc_quat(loc, rot, ob->object_to_world().ptr());
 
-    rbo->shared->physics_object = RB_body_new(
-        static_cast<rbCollisionShape *>(rbo->shared->physics_shape), loc, rot);
-
-    RB_body_set_friction(static_cast<rbRigidBody *>(rbo->shared->physics_object), rbo->friction);
-    RB_body_set_restitution(static_cast<rbRigidBody *>(rbo->shared->physics_object),
-                            rbo->restitution);
-
-    RB_body_set_damping(static_cast<rbRigidBody *>(rbo->shared->physics_object),
-                        rbo->lin_damping,
-                        rbo->ang_damping);
-    RB_body_set_sleep_thresh(static_cast<rbRigidBody *>(rbo->shared->physics_object),
-                             rbo->lin_sleep_thresh,
-                             rbo->ang_sleep_thresh);
-    RB_body_set_activation_state(static_cast<rbRigidBody *>(rbo->shared->physics_object),
-                                 rbo->flag & RBO_FLAG_USE_DEACTIVATION);
-
-    if (rbo->type == RBO_TYPE_PASSIVE || rbo->flag & RBO_FLAG_START_DEACTIVATED) {
-      RB_body_deactivate(static_cast<rbRigidBody *>(rbo->shared->physics_object));
-    }
-
-    RB_body_set_linear_factor(static_cast<rbRigidBody *>(rbo->shared->physics_object),
-                              (ob->protectflag & OB_LOCK_LOCX) == 0,
-                              (ob->protectflag & OB_LOCK_LOCY) == 0,
-                              (ob->protectflag & OB_LOCK_LOCZ) == 0);
-    RB_body_set_angular_factor(static_cast<rbRigidBody *>(rbo->shared->physics_object),
-                               (ob->protectflag & OB_LOCK_ROTX) == 0,
-                               (ob->protectflag & OB_LOCK_ROTY) == 0,
-                               (ob->protectflag & OB_LOCK_ROTZ) == 0);
-
-    RB_body_set_mass(static_cast<rbRigidBody *>(rbo->shared->physics_object), RBO_GET_MASS(rbo));
-    RB_body_set_kinematic_state(static_cast<rbRigidBody *>(rbo->shared->physics_object),
-                                rbo->flag & RBO_FLAG_KINEMATIC || rbo->flag & RBO_FLAG_DISABLED);
+    rbo->shared->physics_object = BKE_rigidbody_body_new(
+        ob, static_cast<rbCollisionShape *>(rbo->shared->physics_shape), loc, rot);
   }
 
   if (rbw && rbw->shared->runtime->physics_world && rbo->shared->physics_object) {
     RB_dworld_add_body(rbw->shared->runtime->physics_world,
                        static_cast<rbRigidBody *>(rbo->shared->physics_object),
-                       rbo->col_groups);
+                       BKE_rigidbody_collision_groups(rbo));
   }
+}
+
+rbRigidBody *BKE_rigidbody_body_new(Object *ob,
+                                    rbCollisionShape *shape,
+                                    const float loc[3],
+                                    const float rot[4])
+{
+  RigidBodyOb *rbo = ob->rigidbody_object;
+  rbRigidBody *body = RB_body_new(shape, loc, rot);
+
+  RB_body_set_friction(body, rbo->friction);
+  RB_body_set_restitution(body, rbo->restitution);
+  RB_body_set_damping(body, rbo->lin_damping, rbo->ang_damping);
+  RB_body_set_sleep_thresh(body, rbo->lin_sleep_thresh, rbo->ang_sleep_thresh);
+  RB_body_set_activation_state(body, rbo->flag & RBO_FLAG_USE_DEACTIVATION);
+
+  if (rbo->type == RBO_TYPE_PASSIVE || rbo->flag & RBO_FLAG_START_DEACTIVATED) {
+    RB_body_deactivate(body);
+  }
+
+  RB_body_set_linear_factor(body,
+                            (ob->protectflag & OB_LOCK_LOCX) == 0,
+                            (ob->protectflag & OB_LOCK_LOCY) == 0,
+                            (ob->protectflag & OB_LOCK_LOCZ) == 0);
+  RB_body_set_angular_factor(body,
+                             (ob->protectflag & OB_LOCK_ROTX) == 0,
+                             (ob->protectflag & OB_LOCK_ROTY) == 0,
+                             (ob->protectflag & OB_LOCK_ROTZ) == 0);
+
+  RB_body_set_mass(body, RBO_GET_MASS(rbo));
+  RB_body_set_kinematic_state(body,
+                              rbo->flag & RBO_FLAG_KINEMATIC || rbo->flag & RBO_FLAG_DISABLED);
+  return body;
 }
 
 /* --------------------- */
 
 static void rigidbody_constraint_init_spring(RigidBodyCon *rbc,
+                                             rbConstraint *con,
                                              void (*set_spring)(rbConstraint *, int, int),
                                              void (*set_stiffness)(rbConstraint *, int, float),
                                              void (*set_damping)(rbConstraint *, int, float))
 {
-  set_spring(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_spring(con,
              RB_LIMIT_LIN_X,
              rbc->flag & RBC_FLAG_USE_SPRING_X);
-  set_stiffness(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_stiffness(con,
                 RB_LIMIT_LIN_X,
                 rbc->spring_stiffness_x);
   set_damping(
-      static_cast<rbConstraint *>(rbc->physics_constraint), RB_LIMIT_LIN_X, rbc->spring_damping_x);
+      con, RB_LIMIT_LIN_X, rbc->spring_damping_x);
 
-  set_spring(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_spring(con,
              RB_LIMIT_LIN_Y,
              rbc->flag & RBC_FLAG_USE_SPRING_Y);
-  set_stiffness(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_stiffness(con,
                 RB_LIMIT_LIN_Y,
                 rbc->spring_stiffness_y);
   set_damping(
-      static_cast<rbConstraint *>(rbc->physics_constraint), RB_LIMIT_LIN_Y, rbc->spring_damping_y);
+      con, RB_LIMIT_LIN_Y, rbc->spring_damping_y);
 
-  set_spring(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_spring(con,
              RB_LIMIT_LIN_Z,
              rbc->flag & RBC_FLAG_USE_SPRING_Z);
-  set_stiffness(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_stiffness(con,
                 RB_LIMIT_LIN_Z,
                 rbc->spring_stiffness_z);
   set_damping(
-      static_cast<rbConstraint *>(rbc->physics_constraint), RB_LIMIT_LIN_Z, rbc->spring_damping_z);
+      con, RB_LIMIT_LIN_Z, rbc->spring_damping_z);
 
-  set_spring(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_spring(con,
              RB_LIMIT_ANG_X,
              rbc->flag & RBC_FLAG_USE_SPRING_ANG_X);
-  set_stiffness(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_stiffness(con,
                 RB_LIMIT_ANG_X,
                 rbc->spring_stiffness_ang_x);
-  set_damping(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_damping(con,
               RB_LIMIT_ANG_X,
               rbc->spring_damping_ang_x);
 
-  set_spring(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_spring(con,
              RB_LIMIT_ANG_Y,
              rbc->flag & RBC_FLAG_USE_SPRING_ANG_Y);
-  set_stiffness(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_stiffness(con,
                 RB_LIMIT_ANG_Y,
                 rbc->spring_stiffness_ang_y);
-  set_damping(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_damping(con,
               RB_LIMIT_ANG_Y,
               rbc->spring_damping_ang_y);
 
-  set_spring(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_spring(con,
              RB_LIMIT_ANG_Z,
              rbc->flag & RBC_FLAG_USE_SPRING_ANG_Z);
-  set_stiffness(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_stiffness(con,
                 RB_LIMIT_ANG_Z,
                 rbc->spring_stiffness_ang_z);
-  set_damping(static_cast<rbConstraint *>(rbc->physics_constraint),
+  set_damping(con,
               RB_LIMIT_ANG_Z,
               rbc->spring_damping_ang_z);
 }
 
 static void rigidbody_constraint_set_limits(RigidBodyCon *rbc,
+                                            rbConstraint *con,
                                             void (*set_limits)(rbConstraint *, int, float, float))
 {
   if (rbc->flag & RBC_FLAG_USE_LIMIT_LIN_X) {
-    set_limits(static_cast<rbConstraint *>(rbc->physics_constraint),
+    set_limits(con,
                RB_LIMIT_LIN_X,
                rbc->limit_lin_x_lower,
                rbc->limit_lin_x_upper);
   }
   else {
-    set_limits(static_cast<rbConstraint *>(rbc->physics_constraint), RB_LIMIT_LIN_X, 0.0f, -1.0f);
+    set_limits(con, RB_LIMIT_LIN_X, 0.0f, -1.0f);
   }
 
   if (rbc->flag & RBC_FLAG_USE_LIMIT_LIN_Y) {
-    set_limits(static_cast<rbConstraint *>(rbc->physics_constraint),
+    set_limits(con,
                RB_LIMIT_LIN_Y,
                rbc->limit_lin_y_lower,
                rbc->limit_lin_y_upper);
   }
   else {
-    set_limits(static_cast<rbConstraint *>(rbc->physics_constraint), RB_LIMIT_LIN_Y, 0.0f, -1.0f);
+    set_limits(con, RB_LIMIT_LIN_Y, 0.0f, -1.0f);
   }
 
   if (rbc->flag & RBC_FLAG_USE_LIMIT_LIN_Z) {
-    set_limits(static_cast<rbConstraint *>(rbc->physics_constraint),
+    set_limits(con,
                RB_LIMIT_LIN_Z,
                rbc->limit_lin_z_lower,
                rbc->limit_lin_z_upper);
   }
   else {
-    set_limits(static_cast<rbConstraint *>(rbc->physics_constraint), RB_LIMIT_LIN_Z, 0.0f, -1.0f);
+    set_limits(con, RB_LIMIT_LIN_Z, 0.0f, -1.0f);
   }
 
   if (rbc->flag & RBC_FLAG_USE_LIMIT_ANG_X) {
-    set_limits(static_cast<rbConstraint *>(rbc->physics_constraint),
+    set_limits(con,
                RB_LIMIT_ANG_X,
                rbc->limit_ang_x_lower,
                rbc->limit_ang_x_upper);
   }
   else {
-    set_limits(static_cast<rbConstraint *>(rbc->physics_constraint), RB_LIMIT_ANG_X, 0.0f, -1.0f);
+    set_limits(con, RB_LIMIT_ANG_X, 0.0f, -1.0f);
   }
 
   if (rbc->flag & RBC_FLAG_USE_LIMIT_ANG_Y) {
-    set_limits(static_cast<rbConstraint *>(rbc->physics_constraint),
+    set_limits(con,
                RB_LIMIT_ANG_Y,
                rbc->limit_ang_y_lower,
                rbc->limit_ang_y_upper);
   }
   else {
-    set_limits(static_cast<rbConstraint *>(rbc->physics_constraint), RB_LIMIT_ANG_Y, 0.0f, -1.0f);
+    set_limits(con, RB_LIMIT_ANG_Y, 0.0f, -1.0f);
   }
 
   if (rbc->flag & RBC_FLAG_USE_LIMIT_ANG_Z) {
-    set_limits(static_cast<rbConstraint *>(rbc->physics_constraint),
+    set_limits(con,
                RB_LIMIT_ANG_Z,
                rbc->limit_ang_z_lower,
                rbc->limit_ang_z_upper);
   }
   else {
-    set_limits(static_cast<rbConstraint *>(rbc->physics_constraint), RB_LIMIT_ANG_Z, 0.0f, -1.0f);
+    set_limits(con, RB_LIMIT_ANG_Z, 0.0f, -1.0f);
   }
 }
 
@@ -920,10 +942,6 @@ static void rigidbody_validate_sim_constraint(RigidBodyWorld *rbw, Object *ob, b
   RigidBodyCon *rbc = (ob) ? ob->rigidbody_constraint : nullptr;
   float loc[3];
   float rot[4];
-  float lin_lower;
-  float lin_upper;
-  float ang_lower;
-  float ang_upper;
 
   /* sanity checks:
    * - object should have a rigid body constraint
@@ -962,109 +980,7 @@ static void rigidbody_validate_sim_constraint(RigidBodyWorld *rbw, Object *ob, b
     mat4_to_loc_quat(loc, rot, ob->object_to_world().ptr());
 
     if (rb1 && rb2) {
-      switch (rbc->type) {
-        case RBC_TYPE_POINT:
-          rbc->physics_constraint = RB_constraint_new_point(loc, rb1, rb2);
-          break;
-        case RBC_TYPE_FIXED:
-          rbc->physics_constraint = RB_constraint_new_fixed(loc, rot, rb1, rb2);
-          break;
-        case RBC_TYPE_HINGE:
-          rbc->physics_constraint = RB_constraint_new_hinge(loc, rot, rb1, rb2);
-          if (rbc->flag & RBC_FLAG_USE_LIMIT_ANG_Z) {
-            RB_constraint_set_limits_hinge(static_cast<rbConstraint *>(rbc->physics_constraint),
-                                           rbc->limit_ang_z_lower,
-                                           rbc->limit_ang_z_upper);
-          }
-          else {
-            RB_constraint_set_limits_hinge(
-                static_cast<rbConstraint *>(rbc->physics_constraint), 0.0f, -1.0f);
-          }
-          break;
-        case RBC_TYPE_SLIDER:
-          rbc->physics_constraint = RB_constraint_new_slider(loc, rot, rb1, rb2);
-          if (rbc->flag & RBC_FLAG_USE_LIMIT_LIN_X) {
-            RB_constraint_set_limits_slider(static_cast<rbConstraint *>(rbc->physics_constraint),
-                                            rbc->limit_lin_x_lower,
-                                            rbc->limit_lin_x_upper);
-          }
-          else {
-            RB_constraint_set_limits_slider(
-                static_cast<rbConstraint *>(rbc->physics_constraint), 0.0f, -1.0f);
-          }
-          break;
-        case RBC_TYPE_PISTON:
-          rbc->physics_constraint = RB_constraint_new_piston(loc, rot, rb1, rb2);
-          if (rbc->flag & RBC_FLAG_USE_LIMIT_LIN_X) {
-            lin_lower = rbc->limit_lin_x_lower;
-            lin_upper = rbc->limit_lin_x_upper;
-          }
-          else {
-            lin_lower = 0.0f;
-            lin_upper = -1.0f;
-          }
-          if (rbc->flag & RBC_FLAG_USE_LIMIT_ANG_X) {
-            ang_lower = rbc->limit_ang_x_lower;
-            ang_upper = rbc->limit_ang_x_upper;
-          }
-          else {
-            ang_lower = 0.0f;
-            ang_upper = -1.0f;
-          }
-          RB_constraint_set_limits_piston(static_cast<rbConstraint *>(rbc->physics_constraint),
-                                          lin_lower,
-                                          lin_upper,
-                                          ang_lower,
-                                          ang_upper);
-          break;
-        case RBC_TYPE_6DOF_SPRING:
-          if (rbc->spring_type == RBC_SPRING_TYPE2) {
-            rbc->physics_constraint = RB_constraint_new_6dof_spring2(loc, rot, rb1, rb2);
-
-            rigidbody_constraint_init_spring(rbc,
-                                             RB_constraint_set_spring_6dof_spring2,
-                                             RB_constraint_set_stiffness_6dof_spring2,
-                                             RB_constraint_set_damping_6dof_spring2);
-
-            RB_constraint_set_equilibrium_6dof_spring2(
-                static_cast<rbConstraint *>(rbc->physics_constraint));
-
-            rigidbody_constraint_set_limits(rbc, RB_constraint_set_limits_6dof_spring2);
-          }
-          else {
-            rbc->physics_constraint = RB_constraint_new_6dof_spring(loc, rot, rb1, rb2);
-
-            rigidbody_constraint_init_spring(rbc,
-                                             RB_constraint_set_spring_6dof_spring,
-                                             RB_constraint_set_stiffness_6dof_spring,
-                                             RB_constraint_set_damping_6dof_spring);
-
-            RB_constraint_set_equilibrium_6dof_spring(
-                static_cast<rbConstraint *>(rbc->physics_constraint));
-
-            rigidbody_constraint_set_limits(rbc, RB_constraint_set_limits_6dof);
-          }
-          break;
-        case RBC_TYPE_6DOF:
-          rbc->physics_constraint = RB_constraint_new_6dof(loc, rot, rb1, rb2);
-
-          rigidbody_constraint_set_limits(rbc, RB_constraint_set_limits_6dof);
-          break;
-        case RBC_TYPE_MOTOR:
-          rbc->physics_constraint = RB_constraint_new_motor(loc, rot, rb1, rb2);
-
-          RB_constraint_set_enable_motor(static_cast<rbConstraint *>(rbc->physics_constraint),
-                                         rbc->flag & RBC_FLAG_USE_MOTOR_LIN,
-                                         rbc->flag & RBC_FLAG_USE_MOTOR_ANG);
-          RB_constraint_set_max_impulse_motor(static_cast<rbConstraint *>(rbc->physics_constraint),
-                                              rbc->motor_lin_max_impulse,
-                                              rbc->motor_ang_max_impulse);
-          RB_constraint_set_target_velocity_motor(
-              static_cast<rbConstraint *>(rbc->physics_constraint),
-              rbc->motor_lin_target_velocity,
-              rbc->motor_ang_target_velocity);
-          break;
-      }
+      rbc->physics_constraint = BKE_rigidbody_constraint_new(ob, rb1, rb2, loc, rot);
     }
     else { /* can't create constraint without both rigid bodies */
       return;
@@ -1074,27 +990,6 @@ static void rigidbody_validate_sim_constraint(RigidBodyWorld *rbw, Object *ob, b
     if (rbc->physics_constraint == nullptr) {
       return;
     }
-
-    RB_constraint_set_enabled(static_cast<rbConstraint *>(rbc->physics_constraint),
-                              rbc->flag & RBC_FLAG_ENABLED);
-
-    if (rbc->flag & RBC_FLAG_USE_BREAKING) {
-      RB_constraint_set_breaking_threshold(static_cast<rbConstraint *>(rbc->physics_constraint),
-                                           rbc->breaking_threshold);
-    }
-    else {
-      RB_constraint_set_breaking_threshold(static_cast<rbConstraint *>(rbc->physics_constraint),
-                                           FLT_MAX);
-    }
-
-    if (rbc->flag & RBC_FLAG_OVERRIDE_SOLVER_ITERATIONS) {
-      RB_constraint_set_solver_iterations(static_cast<rbConstraint *>(rbc->physics_constraint),
-                                          rbc->num_solver_iterations);
-    }
-    else {
-      RB_constraint_set_solver_iterations(static_cast<rbConstraint *>(rbc->physics_constraint),
-                                          -1);
-    }
   }
 
   if (rbw && rbw->shared->runtime->physics_world && rbc->physics_constraint) {
@@ -1102,6 +997,141 @@ static void rigidbody_validate_sim_constraint(RigidBodyWorld *rbw, Object *ob, b
                              static_cast<rbConstraint *>(rbc->physics_constraint),
                              rbc->flag & RBC_FLAG_DISABLE_COLLISIONS);
   }
+}
+
+rbConstraint *BKE_rigidbody_constraint_new(
+    Object *ob, rbRigidBody *rb1, rbRigidBody *rb2, const float loc_in[3], const float rot_in[4])
+{
+  RigidBodyCon *rbc = ob->rigidbody_constraint;
+  float loc[3], rot[4];
+  copy_v3_v3(loc, loc_in);
+  copy_qt_qt(rot, rot_in);
+  float lin_lower;
+  float lin_upper;
+  float ang_lower;
+  float ang_upper;
+  rbConstraint *con = nullptr;
+  switch (rbc->type) {
+    case RBC_TYPE_POINT:
+      con = RB_constraint_new_point(loc, rb1, rb2);
+      break;
+    case RBC_TYPE_FIXED:
+      con = RB_constraint_new_fixed(loc, rot, rb1, rb2);
+      break;
+    case RBC_TYPE_HINGE:
+      con = RB_constraint_new_hinge(loc, rot, rb1, rb2);
+      if (rbc->flag & RBC_FLAG_USE_LIMIT_ANG_Z) {
+        RB_constraint_set_limits_hinge(con,
+                                       rbc->limit_ang_z_lower,
+                                       rbc->limit_ang_z_upper);
+      }
+      else {
+        RB_constraint_set_limits_hinge(con, 0.0f, -1.0f);
+      }
+      break;
+    case RBC_TYPE_SLIDER:
+      con = RB_constraint_new_slider(loc, rot, rb1, rb2);
+      if (rbc->flag & RBC_FLAG_USE_LIMIT_LIN_X) {
+        RB_constraint_set_limits_slider(con,
+                                        rbc->limit_lin_x_lower,
+                                        rbc->limit_lin_x_upper);
+      }
+      else {
+        RB_constraint_set_limits_slider(con, 0.0f, -1.0f);
+      }
+      break;
+    case RBC_TYPE_PISTON:
+      con = RB_constraint_new_piston(loc, rot, rb1, rb2);
+      if (rbc->flag & RBC_FLAG_USE_LIMIT_LIN_X) {
+        lin_lower = rbc->limit_lin_x_lower;
+        lin_upper = rbc->limit_lin_x_upper;
+      }
+      else {
+        lin_lower = 0.0f;
+        lin_upper = -1.0f;
+      }
+      if (rbc->flag & RBC_FLAG_USE_LIMIT_ANG_X) {
+        ang_lower = rbc->limit_ang_x_lower;
+        ang_upper = rbc->limit_ang_x_upper;
+      }
+      else {
+        ang_lower = 0.0f;
+        ang_upper = -1.0f;
+      }
+      RB_constraint_set_limits_piston(con,
+                                      lin_lower,
+                                      lin_upper,
+                                      ang_lower,
+                                      ang_upper);
+      break;
+    case RBC_TYPE_6DOF_SPRING:
+      if (rbc->spring_type == RBC_SPRING_TYPE2) {
+        con = RB_constraint_new_6dof_spring2(loc, rot, rb1, rb2);
+
+        rigidbody_constraint_init_spring(rbc,
+                                         con,
+                                         RB_constraint_set_spring_6dof_spring2,
+                                         RB_constraint_set_stiffness_6dof_spring2,
+                                         RB_constraint_set_damping_6dof_spring2);
+
+        RB_constraint_set_equilibrium_6dof_spring2(con);
+
+        rigidbody_constraint_set_limits(rbc, con, RB_constraint_set_limits_6dof_spring2);
+      }
+      else {
+        con = RB_constraint_new_6dof_spring(loc, rot, rb1, rb2);
+
+        rigidbody_constraint_init_spring(rbc,
+                                         con,
+                                         RB_constraint_set_spring_6dof_spring,
+                                         RB_constraint_set_stiffness_6dof_spring,
+                                         RB_constraint_set_damping_6dof_spring);
+
+        RB_constraint_set_equilibrium_6dof_spring(con);
+
+        rigidbody_constraint_set_limits(rbc, con, RB_constraint_set_limits_6dof);
+      }
+      break;
+    case RBC_TYPE_6DOF:
+      con = RB_constraint_new_6dof(loc, rot, rb1, rb2);
+
+      rigidbody_constraint_set_limits(rbc, con, RB_constraint_set_limits_6dof);
+      break;
+    case RBC_TYPE_MOTOR:
+      con = RB_constraint_new_motor(loc, rot, rb1, rb2);
+
+      RB_constraint_set_enable_motor(con,
+                                     rbc->flag & RBC_FLAG_USE_MOTOR_LIN,
+                                     rbc->flag & RBC_FLAG_USE_MOTOR_ANG);
+      RB_constraint_set_max_impulse_motor(con,
+                                          rbc->motor_lin_max_impulse,
+                                          rbc->motor_ang_max_impulse);
+      RB_constraint_set_target_velocity_motor(
+          con,
+          rbc->motor_lin_target_velocity,
+          rbc->motor_ang_target_velocity);
+      break;
+  }
+  if (con == nullptr) {
+    return nullptr;
+  }
+
+  RB_constraint_set_enabled(con, rbc->flag & RBC_FLAG_ENABLED);
+
+  if (rbc->flag & RBC_FLAG_USE_BREAKING) {
+    RB_constraint_set_breaking_threshold(con, rbc->breaking_threshold);
+  }
+  else {
+    RB_constraint_set_breaking_threshold(con, FLT_MAX);
+  }
+
+  if (rbc->flag & RBC_FLAG_OVERRIDE_SOLVER_ITERATIONS) {
+    RB_constraint_set_solver_iterations(con, rbc->num_solver_iterations);
+  }
+  else {
+    RB_constraint_set_solver_iterations(con, -1);
+  }
+  return con;
 }
 
 /* --------------------- */
@@ -1820,6 +1850,18 @@ static void rigidbody_update_simulation(Depsgraph *depsgraph,
 
       /* update simulation object... */
       rigidbody_update_sim_ob(depsgraph, ob, rbo);
+
+      /* A world of flesh, cloth or strands that this body shares simulates it instead. */
+      if (rbo->shared->physics_object) {
+        rbRigidBody *body = static_cast<rbRigidBody *>(rbo->shared->physics_object);
+        if (world_member_fn && world_member_fn(depsgraph, ob, nullptr)) {
+          RB_dworld_remove_body(rbw->shared->runtime->physics_world, body);
+        }
+        else {
+          RB_dworld_add_body(
+              rbw->shared->runtime->physics_world, body, BKE_rigidbody_collision_groups(rbo));
+        }
+      }
     }
   }
   FOREACH_COLLECTION_OBJECT_RECURSIVE_END;
@@ -1859,6 +1901,22 @@ static void rigidbody_update_simulation(Depsgraph *depsgraph,
       }
     }
     rbc->flag &= ~RBC_FLAG_NEEDS_VALIDATE;
+
+    /* Joints between bodies that a world of deformable bodies simulates belong to it. */
+    if (rbc->physics_constraint) {
+      rbConstraint *con = static_cast<rbConstraint *>(rbc->physics_constraint);
+      const bool in_other_world = world_member_fn &&
+                                  ((rbc->ob1 && world_member_fn(depsgraph, rbc->ob1, nullptr)) ||
+                                   (rbc->ob2 && world_member_fn(depsgraph, rbc->ob2, nullptr)));
+      if (in_other_world) {
+        RB_dworld_remove_constraint(rbw->shared->runtime->physics_world, con);
+      }
+      else {
+        RB_dworld_add_constraint(rbw->shared->runtime->physics_world,
+                                 con,
+                                 rbc->flag & RBC_FLAG_DISABLE_COLLISIONS);
+      }
+    }
   }
   FOREACH_COLLECTION_OBJECT_RECURSIVE_END;
 }
@@ -2405,6 +2463,16 @@ void BKE_rigidbody_object_sync_transforms(Depsgraph *depsgraph, Scene *scene, Ob
   RigidBodyWorld *rbw = scene->rigidbody_world;
   float ctime = DEG_get_ctime(depsgraph);
   DEG_debug_print_eval_time(depsgraph, __func__, ob->id.name, ob, ctime);
+  /* A world of flesh, cloth or strands that this body shares gives its transform. */
+  float matrix[4][4];
+  if (world_member_fn && world_member_fn(depsgraph, ob, matrix)) {
+    float size[3], size_mat[4][4];
+    mat4_to_size(size, ob->object_to_world().ptr());
+    size_to_mat4(size_mat, size);
+    mul_m4_m4m4(matrix, matrix, size_mat);
+    copy_m4_m4(ob->runtime->object_to_world.ptr(), matrix);
+    return;
+  }
   /* read values pushed into RBO from sim/cache... */
   BKE_rigidbody_sync_transforms(rbw, ob, ctime);
 }

@@ -58,6 +58,8 @@ enum eRigidBodyOb_Flag : int {
   RBO_FLAG_USE_MARGIN = (1 << 6),
   /* collision shape deforms during simulation (only for passive triangle mesh shapes) */
   RBO_FLAG_USE_DEFORM = (1 << 7),
+  /* collides with nothing: neither rigid bodies nor flesh, cloth and strands */
+  RBO_FLAG_NO_COLLISION = (1 << 8),
 };
 ENUM_OPERATORS(eRigidBodyOb_Flag)
 

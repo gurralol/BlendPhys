@@ -1,0 +1,438 @@
+/* SPDX-FileCopyrightText: 2026 Blender Authors
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+/** \file
+ * \ingroup sim
+ *
+ * Contact between the deformable and the rigid bodies of a world, both ways: the points of a
+ * flesh, cloth or strand body against a rigid body's distance field, and the surface points of
+ * a rigid body against a deformable body's collision faces. Each contact moves the deformable
+ * points by their inverse masses and the rigid body by its generalized inverse mass, one
+ * contact after another.
+ */
+
+#include <algorithm>
+#include <cmath>
+
+#include "BLI_math_vector.hh"
+#include "BLI_set.hh"
+
+#include "RBI_api.h"
+
+#include "SIM_xpbd_world.hh"
+
+namespace blender::xpbd {
+
+using math::cross;
+using math::dot;
+using math::length;
+
+/** Contacts start this close, in meters, so that a resting body keeps touching. */
+constexpr double contact_margin = 0.002;
+
+RigidContents::~RigidContents()
+{
+  for (rbConstraint *joint : this->joints) {
+    RB_constraint_delete(joint);
+  }
+  for (RigidMember &member : this->members) {
+    if (member.body) {
+      RB_body_delete(member.body);
+    }
+    if (member.shape) {
+      RB_shape_delete(member.shape);
+    }
+  }
+}
+
+rigid::RigidBody &RigidContents::body(const int member) const
+{
+  return RB_xpbd_body(this->members[member].body);
+}
+
+void reset_rigid(RigidContents &rigid)
+{
+  for (const int i : rigid.members.index_range()) {
+    const RigidMember &member = rigid.members[i];
+    rigid::RigidBody &body = rigid.body(i);
+    body.state.position = member.rest_position;
+    body.state.rotation = member.rest_rotation;
+    body.state.previous_position = member.rest_position;
+    body.state.previous_rotation = member.rest_rotation;
+    body.state.velocity = double3(0);
+    body.state.angular_velocity = double3(0);
+    body.velocity_before = double3(0);
+    body.angular_velocity_before = double3(0);
+    body.force = double3(0);
+    body.sleeping = false;
+    body.still_time = 0.0;
+  }
+  for (rbConstraint *joint : rigid.joints) {
+    RB_xpbd_joint(joint).broken = false;
+  }
+}
+
+/** The points of a deformable body that touch rigid bodies: those of its collision faces and
+ * its strands. */
+static Vector<int> contact_points_of(const Body &body)
+{
+  Set<int> points;
+  for (const int3 &face : body.surface.object_faces) {
+    points.add_multiple({face.x, face.y, face.z});
+  }
+  for (const int2 &edge : body.strand_edges) {
+    points.add_multiple({edge.x, edge.y});
+  }
+  Vector<int> result(points.begin(), points.end());
+  std::sort(result.begin(), result.end());
+  return result;
+}
+
+static double3 closest_on_triangle(const double3 &p,
+                                   const double3 &a,
+                                   const double3 &b,
+                                   const double3 &c,
+                                   double3 &r_weights)
+{
+  const double3 ab = b - a, ac = c - a, ap = p - a;
+  const double d1 = dot(ab, ap), d2 = dot(ac, ap);
+  if (d1 <= 0.0 && d2 <= 0.0) {
+    r_weights = double3(1.0, 0.0, 0.0);
+    return a;
+  }
+  const double3 bp = p - b;
+  const double d3 = dot(ab, bp), d4 = dot(ac, bp);
+  if (d3 >= 0.0 && d4 <= d3) {
+    r_weights = double3(0.0, 1.0, 0.0);
+    return b;
+  }
+  const double vc = d1 * d4 - d3 * d2;
+  if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
+    const double t = d1 / (d1 - d3);
+    r_weights = double3(1.0 - t, t, 0.0);
+    return a + ab * t;
+  }
+  const double3 cp = p - c;
+  const double d5 = dot(ab, cp), d6 = dot(ac, cp);
+  if (d6 >= 0.0 && d5 <= d6) {
+    r_weights = double3(0.0, 0.0, 1.0);
+    return c;
+  }
+  const double vb = d5 * d2 - d1 * d6;
+  if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
+    const double t = d2 / (d2 - d6);
+    r_weights = double3(1.0 - t, 0.0, t);
+    return a + ac * t;
+  }
+  const double va = d3 * d6 - d5 * d4;
+  if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
+    const double t = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+    r_weights = double3(0.0, 1.0 - t, t);
+    return b + (c - b) * t;
+  }
+  const double denominator = 1.0 / (va + vb + vc);
+  const double v = vb * denominator, w = vc * denominator;
+  r_weights = double3(1.0 - v - w, v, w);
+  return a + ab * v + ac * w;
+}
+
+struct NearestFace {
+  Span<int3> faces;
+  Span<double3> positions;
+  double3 point;
+  double distance_squared;
+  int face = -1;
+};
+
+static void nearest_face_callback(void *userdata,
+                                  const int index,
+                                  const float /*co*/[3],
+                                  BVHTreeNearest *nearest)
+{
+  NearestFace &data = *static_cast<NearestFace *>(userdata);
+  const int3 &face = data.faces[index];
+  double3 weights;
+  const double3 closest = closest_on_triangle(
+      data.point, data.positions[face.x], data.positions[face.y], data.positions[face.z], weights);
+  const double distance_squared = math::length_squared(data.point - closest);
+  if (distance_squared < data.distance_squared) {
+    data.distance_squared = distance_squared;
+    data.face = index;
+    nearest->index = index;
+    nearest->dist_sq = float(distance_squared);
+    nearest->co[0] = float(closest.x);
+    nearest->co[1] = float(closest.y);
+    nearest->co[2] = float(closest.z);
+  }
+}
+
+static double3 face_normal(const Span<double3> positions, const int3 &face)
+{
+  const double3 normal = cross(positions[face.y] - positions[face.x],
+                               positions[face.z] - positions[face.x]);
+  const double l = length(normal);
+  return l > 0.0 ? normal / l : double3(0.0, 0.0, 1.0);
+}
+
+Vector<SoftRigidContact> find_soft_rigid_contacts(World &world,
+                                                  const FrameInputs &inputs,
+                                                  const double dt)
+{
+  Vector<SoftRigidContact> contacts;
+  RigidContents &rigid = *world.rigid;
+  const Particles &sim = world.particles;
+  if (rigid.contact_points.size() != world.bodies.size()) {
+    rigid.contact_points.clear();
+    for (const Body &body : world.bodies) {
+      rigid.contact_points.append(contact_points_of(body));
+    }
+  }
+  for (const int b : world.bodies.index_range()) {
+    const Body &body = world.bodies[b];
+    if (rigid.contact_points[b].is_empty()) {
+      continue;
+    }
+    const contact::Settings &settings = inputs.bodies[b].collision;
+    const double distance = settings.distance;
+    contact::Tree tree;
+    for (const int m : rigid.members.index_range()) {
+      if (!rigid.members[m].use_collision) {
+        continue;
+      }
+      rigid::RigidBody &body_r = rigid.body(m);
+      if (!body_r.geometry) {
+        continue;
+      }
+      const double friction = body_r.friction;
+      const double3 center = body_r.state.position;
+      const double rigid_speed = length(body_r.state.velocity) +
+                                 length(body_r.state.angular_velocity) * rigid::reach(body_r);
+      const double reach = rigid::reach(body_r) + distance + contact_margin + rigid_speed * dt;
+      /* The deformable body's points against the rigid body. */
+      for (const int point : rigid.contact_points[b]) {
+        const double3 &position = sim.positions[point];
+        const double speculative = contact_margin + (rigid_speed + length(sim.velocities[point])) *
+                                                        dt;
+        if (length(position - center) > reach + speculative) {
+          continue;
+        }
+        double side = 0.0;
+        double3 normal;
+        /* Keep the point on the side of a mesh or flat shape that it came from. */
+        rigid::previous_surface_distance(body_r, sim.previous[point], side, normal);
+        if (rigid::surface_distance(body_r, position, side, normal) - distance > speculative) {
+          continue;
+        }
+        SoftRigidContact contact{m};
+        contact.point = point;
+        contact.body = b;
+        contact.distance = distance;
+        contact.friction = friction;
+        contact.side = side;
+        contacts.append(contact);
+      }
+      /* The rigid body's surface points against the deformable body's faces. */
+      const Span<int3> faces = body.surface.object_faces;
+      if (faces.is_empty()) {
+        continue;
+      }
+      const Span<double3> samples = rigid::surface_points(body_r);
+      const Span<double> radii = rigid::surface_point_radii(body_r);
+      double max_radius = 0.0;
+      for (const double r : radii) {
+        max_radius = std::max(max_radius, r);
+      }
+      if (!tree) {
+        tree = contact::surface_tree(
+            faces, sim.positions, sim.previous, distance + max_radius + contact_margin);
+      }
+      for (const int s : samples.index_range()) {
+        const double3 point = body_r.state.to_world(samples[s]);
+        const double limit = distance + radii[s] + contact_margin + rigid_speed * dt;
+        NearestFace data{faces, sim.positions, point, limit * limit};
+        BVHTreeNearest nearest;
+        nearest.index = -1;
+        nearest.dist_sq = float(limit * limit);
+        BLI_bvhtree_find_nearest(tree.get(), float3(point), &nearest, nearest_face_callback, &data);
+        if (data.face < 0) {
+          continue;
+        }
+        const int3 &face = faces[data.face];
+        /* The side of the face that the point came from. */
+        const double3 before = body_r.state.previous_position +
+                               rotate(body_r.state.previous_rotation, samples[s]);
+        double3 weights;
+        const double3 closest_before = closest_on_triangle(before,
+                                                           sim.previous[face.x],
+                                                           sim.previous[face.y],
+                                                           sim.previous[face.z],
+                                                           weights);
+        const double3 normal_before = face_normal(sim.previous, face);
+        const double side = dot(before - closest_before, normal_before) >= 0.0 ? 1.0 : -1.0;
+        SoftRigidContact contact{m};
+        contact.face = data.face;
+        contact.body = b;
+        contact.sample = s;
+        contact.distance = distance;
+        contact.friction = friction;
+        contact.side = side;
+        contacts.append(contact);
+      }
+    }
+  }
+  return contacts;
+}
+
+/** Positional Coulomb friction: hold two points together along the contact plane, up to the
+ * friction cone of the contact's normal multiplier. */
+template<typename MoveSoft>
+static void hold(SoftRigidContact &c,
+                 rigid::RigidBody &body,
+                 const double3 &normal,
+                 const double3 &soft_motion,
+                 const double3 &rigid_local,
+                 const double soft_weight,
+                 const MoveSoft &move_soft)
+{
+  if (c.friction <= 0.0) {
+    return;
+  }
+  const rigid::Body &state = body.state;
+  const double3 rigid_now = state.to_world(rigid_local);
+  const double3 rigid_before = state.previous_position +
+                               rotate(state.previous_rotation, rigid_local);
+  const double3 motion = soft_motion - (rigid_now - rigid_before);
+  const double3 slip = motion - normal * dot(motion, normal);
+  const double slip_length = length(slip);
+  if (slip_length < 1e-12) {
+    return;
+  }
+  const double3 tangent = slip / slip_length;
+  const double3 arm = rigid_now - state.position;
+  const double weight = soft_weight + state.positional_weight(arm, tangent);
+  if (!(weight > 0.0)) {
+    return;
+  }
+  const double step = std::min(slip_length / weight,
+                               c.friction * c.lambda_normal - c.lambda_tangent);
+  if (step <= 0.0) {
+    return;
+  }
+  move_soft(-tangent * step);
+  rigid::apply_position_impulse(body, tangent * step, arm);
+  c.lambda_tangent += step;
+}
+
+void solve_soft_rigid_contacts(World &world, MutableSpan<SoftRigidContact> contacts)
+{
+  RigidContents &rigid = *world.rigid;
+  Particles &sim = world.particles;
+  for (SoftRigidContact &c : contacts) {
+    rigid::RigidBody &body = rigid.body(c.member);
+    const rigid::Body &state = body.state;
+    if (c.point >= 0) {
+      const int point = c.point;
+      double3 normal;
+      const double distance = rigid::surface_distance(body, sim.positions[point], c.side, normal);
+      const double penetration = c.distance - distance;
+      if (penetration <= 0.0) {
+        continue;
+      }
+      const double3 surface = sim.positions[point] - normal * distance;
+      const double3 arm = surface - state.position;
+      const double soft_weight = sim.inverse_masses[point];
+      const double weight = soft_weight + state.positional_weight(arm, normal);
+      if (!(weight > 0.0)) {
+        continue;
+      }
+      const double3 rigid_local = rotate(conjugate(state.rotation), surface - state.position);
+      const double step = penetration / weight;
+      sim.positions[point] += normal * (soft_weight * step);
+      rigid::apply_position_impulse(body, -normal * step, arm);
+      c.lambda_normal += step;
+      hold(c,
+           body,
+           normal,
+           sim.positions[point] - sim.previous[point],
+           rigid_local,
+           soft_weight,
+           [&](const double3 &impulse) { sim.positions[point] += impulse * soft_weight; });
+      continue;
+    }
+    const int3 &face = world.bodies[c.body].surface.object_faces[c.face];
+    const double3 point = state.to_world(rigid::surface_points(body)[c.sample]);
+    const double radius = rigid::surface_point_radii(body)[c.sample];
+    double3 weights;
+    const double3 closest = closest_on_triangle(
+        point, sim.positions[face.x], sim.positions[face.y], sim.positions[face.z], weights);
+    const double3 normal = face_normal(sim.positions, face) * c.side;
+    const double distance = dot(point - closest, normal) - radius;
+    const double penetration = c.distance - distance;
+    if (penetration <= 0.0) {
+      continue;
+    }
+    const std::array<int, 3> corners = {face.x, face.y, face.z};
+    double soft_weight = 0.0;
+    for (const int i : IndexRange(3)) {
+      soft_weight += weights[i] * weights[i] * sim.inverse_masses[corners[i]];
+    }
+    const double3 touching = point - normal * radius;
+    const double3 arm = touching - state.position;
+    const double weight = soft_weight + state.positional_weight(arm, normal);
+    if (!(weight > 0.0)) {
+      continue;
+    }
+    const double3 rigid_local = rotate(conjugate(state.rotation), touching - state.position);
+    double3 before(0), after(0);
+    for (const int i : IndexRange(3)) {
+      before += sim.previous[corners[i]] * weights[i];
+    }
+    const double step = penetration / weight;
+    const auto move_face = [&](const double3 &impulse) {
+      for (const int i : IndexRange(3)) {
+        sim.positions[corners[i]] += impulse * (weights[i] * sim.inverse_masses[corners[i]]);
+      }
+    };
+    move_face(-normal * step);
+    rigid::apply_position_impulse(body, normal * step, arm);
+    c.lambda_normal += step;
+    for (const int i : IndexRange(3)) {
+      after += sim.positions[corners[i]] * weights[i];
+    }
+    hold(c, body, normal, after - before, rigid_local, soft_weight, move_face);
+  }
+}
+
+void solve_rigid_attachments(World &world, const double inverse_dt_squared)
+{
+  RigidContents &rigid = *world.rigid;
+  Particles &sim = world.particles;
+  for (RigidAttachment &attachment : rigid.attachments) {
+    if (attachment.strength <= 0.0) {
+      continue;
+    }
+    rigid::RigidBody &body = rigid.body(attachment.member);
+    const double3 anchor = body.state.to_world(attachment.local);
+    const double3 offset = sim.positions[attachment.point] - anchor;
+    const double distance = length(offset);
+    if (distance < 1e-12) {
+      continue;
+    }
+    const double3 direction = offset / distance;
+    const double3 arm = anchor - body.state.position;
+    const double soft_weight = sim.inverse_masses[attachment.point];
+    const double weight = soft_weight + body.state.positional_weight(arm, direction);
+    if (!(weight > 0.0)) {
+      continue;
+    }
+    const double alpha = rigid::strength_compliance(
+        attachment.strength, weight, inverse_dt_squared);
+    const double step = (distance - alpha * attachment.lambda) / (weight + alpha);
+    attachment.lambda += step;
+    sim.positions[attachment.point] -= direction * (soft_weight * step);
+    rigid::apply_position_impulse(body, direction * step, arm);
+  }
+}
+
+}  // namespace blender::xpbd

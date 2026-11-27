@@ -21,10 +21,12 @@
 #include "BLI_listbase.h"
 #include "BLI_math_matrix.h"
 #include "BLI_math_matrix.hh"
+#include "BLI_math_vector.h"
 #include "BLI_math_vector.hh"
 #include "BLI_rand.h"
 
 #include "BKE_action.hh"
+#include "BKE_collection.hh"
 #include "BKE_collision.h"
 #include "BKE_curves.h"
 #include "BKE_curves.hh"
@@ -38,6 +40,7 @@
 #include "BKE_object.hh"
 #include "BKE_object_types.hh"
 #include "BKE_pointcache.h"
+#include "BKE_rigidbody.h"
 #include "BKE_unit.hh"
 #include "DEG_depsgraph_build.hh"
 #include "DEG_depsgraph_physics.hh"
@@ -49,6 +52,7 @@
 #include "DNA_meshdata_types.h"
 #include "DNA_object_force_types.h"
 #include "DNA_object_types.h"
+#include "DNA_rigidbody_types.h"
 #include "DNA_scene_types.h"
 #include "GEO_mesh_tetrahedra.hh"
 #include "MEM_guardedalloc.h"
@@ -296,6 +300,42 @@ struct BodyKey {
   Vector<AttachmentSpec> attachments;
 };
 
+/** What a rigid member of a world was built from. */
+struct RigidKey {
+  unsigned int object;
+  /** The rigid body settings, without runtime data. */
+  RigidBodyOb settings;
+  /** The mesh that the shape is made of and the object's bounds and scale. */
+  Array<float3> positions;
+  float3 bounds_min, bounds_max;
+  float3 scale;
+
+  bool operator==(const RigidKey &other) const
+  {
+    return this->object == other.object &&
+           std::memcmp(&this->settings, &other.settings, sizeof(RigidBodyOb)) == 0 &&
+           this->positions.as_span() == other.positions.as_span() &&
+           this->bounds_min == other.bounds_min && this->bounds_max == other.bounds_max &&
+           this->scale == other.scale;
+  }
+};
+
+/** What a joint between two rigid members was built from. */
+struct JointKey {
+  unsigned int object;
+  RigidBodyCon settings;
+  unsigned int first, second;
+  float4x4 transform;
+
+  bool operator==(const JointKey &other) const
+  {
+    return this->object == other.object &&
+           std::memcmp(&this->settings, &other.settings, sizeof(RigidBodyCon)) == 0 &&
+           this->first == other.first && this->second == other.second &&
+           this->transform == other.transform;
+  }
+};
+
 /**
  * The world of a soft body object. Its first body is the object itself, followed by the other
  * soft bodies that are set to simulate with it.
@@ -304,6 +344,12 @@ struct TetSoftbodyCache : xpbd::World {
   /* Runtime history belongs to one editable cache slot. */
   const PointCache *slot;
   Vector<BodyKey> keys;
+  Vector<RigidKey> rigid_keys;
+  Vector<JointKey> joint_keys;
+  /** Each rigid member's object (session UID) and its world transform without scale, in scene
+   * units, at the last evaluated time. */
+  Vector<unsigned int> output_rigid_objects;
+  Vector<float4x4> output_rigid;
   /**
    * What the members read: each body's object (session UID) and points, and each body's
    * positions in its own object's local space at the last evaluated time. Blender's point
@@ -870,17 +916,34 @@ static bool by_name(const Object *a, const Object *b)
   return original_uid(*a) < original_uid(*b);
 }
 
+/** A Rigid Body that can share a world with deformable bodies. */
+static bool is_rigid_candidate(const Object &object, const Scene *scene)
+{
+  return scene && scene->rigidbody_world && !find_body_modifier(object) &&
+         object.type == OB_MESH && object.rigidbody_object;
+}
+
+static bool collides(const Object &body)
+{
+  if (const ModifierData *md = find_body_modifier(body)) {
+    return modifier_settings(*md).collision.use_collision;
+  }
+  return !(body.rigidbody_object->flag & RBO_FLAG_NO_COLLISION);
+}
+
 /**
  * The bodies of the world that \a object simulates in, its host first, out of all the physics
  * bodies of the view layer. Every body whose collision checkbox is on shares one world, and an
- * attachment brings a body into the world of its target. The host is the first body by name, so
- * that the depsgraph relations and the evaluation agree on it without anyone choosing it.
+ * attachment or a rigid body constraint brings a body into the world of its target. The host is
+ * the first deformable body by name, so that the depsgraph relations and the evaluation agree on
+ * it without anyone choosing it. A world without a deformable body is empty: the Rigid Body
+ * World simulates it.
  */
-static Vector<Object *> world_of(const Span<Object *> bodies, Object &object)
+static Vector<Object *> world_of(const Span<Object *> bodies, const Scene *scene, Object &object)
 {
   Vector<Object *> sorted;
   for (Object *body : bodies) {
-    if (body != &object && find_body_modifier(*body)) {
+    if (body != &object && (find_body_modifier(*body) || is_rigid_candidate(*body, scene))) {
       sorted.append(body);
     }
   }
@@ -900,10 +963,21 @@ static Vector<Object *> world_of(const Span<Object *> bodies, Object &object)
     const int root_b = find(b);
     parent[std::max(root_a, root_b)] = std::min(root_a, root_b);
   };
+  const auto index_of = [&](const Object *target) -> int {
+    if (!target) {
+      return -1;
+    }
+    const unsigned int uid = original_uid(*target);
+    for (const int j : sorted.index_range()) {
+      if (original_uid(*sorted[j]) == uid) {
+        return j;
+      }
+    }
+    return -1;
+  };
   int first_colliding = -1;
   for (const int i : sorted.index_range()) {
-    const ModifierSettings settings = modifier_settings(*find_body_modifier(*sorted[i]));
-    if (settings.collision.use_collision) {
+    if (collides(*sorted[i])) {
       if (first_colliding == -1) {
         first_colliding = i;
       }
@@ -911,6 +985,11 @@ static Vector<Object *> world_of(const Span<Object *> bodies, Object &object)
         unite(i, first_colliding);
       }
     }
+    const ModifierData *md = find_body_modifier(*sorted[i]);
+    if (!md) {
+      continue;
+    }
+    const ModifierSettings settings = modifier_settings(*md);
     if (!settings.attachments) {
       continue;
     }
@@ -926,10 +1005,33 @@ static Vector<Object *> world_of(const Span<Object *> bodies, Object &object)
       }
     }
   }
+  if (scene && scene->rigidbody_world && scene->rigidbody_world->constraints) {
+    FOREACH_COLLECTION_OBJECT_RECURSIVE_BEGIN (scene->rigidbody_world->constraints, joint) {
+      if (const RigidBodyCon *rbc = joint->rigidbody_constraint) {
+        const int a = index_of(rbc->ob1);
+        const int b = index_of(rbc->ob2);
+        if (a != -1 && b != -1) {
+          unite(a, b);
+        }
+      }
+    }
+    FOREACH_COLLECTION_OBJECT_RECURSIVE_END;
+  }
   const int root = find(int(sorted.first_index_of(&object)));
-  Vector<Object *> result;
+  int host = -1;
   for (const int i : sorted.index_range()) {
-    if (find(i) == root) {
+    if (find(i) == root && find_body_modifier(*sorted[i])) {
+      host = i;
+      break;
+    }
+  }
+  Vector<Object *> result;
+  if (host == -1) {
+    return result;
+  }
+  result.append(sorted[host]);
+  for (const int i : sorted.index_range()) {
+    if (i != host && find(i) == root) {
       result.append(sorted[i]);
     }
   }
@@ -942,7 +1044,8 @@ static Vector<Object *> world_bodies(const ModifierEvalContext &ctx)
   uint count = 0;
   Object **objects = BKE_collision_objects_create(
       ctx.depsgraph, nullptr, nullptr, &count, eModifierType_TetrahedralSoftbody);
-  Vector<Object *> result = world_of(Span(objects, count), *ctx.object);
+  Vector<Object *> result = world_of(
+      Span(objects, count), DEG_get_evaluated_scene(ctx.depsgraph), *ctx.object);
   BKE_collision_objects_free(objects);
   return result;
 }
@@ -951,7 +1054,11 @@ static Vector<Object *> world_bodies(const ModifierEvalContext &ctx)
 static collision::CollisionSettings world_collision(const Span<Object *> world)
 {
   for (const Object *body : world) {
-    const ModifierSettings settings = modifier_settings(*find_body_modifier(*body));
+    const ModifierData *md = find_body_modifier(*body);
+    if (!md) {
+      continue;
+    }
+    const ModifierSettings settings = modifier_settings(*md);
     if (settings.collision.use_collision) {
       return settings.collision;
     }
@@ -1065,6 +1172,118 @@ static void deform_member(ModifierData *md,
   positions.copy_from(world->output.as_span().slice(points));
 }
 
+/** The mesh that the Rigid Body World makes a member's shape from. */
+static const Mesh *rigid_shape_mesh(const Object &object)
+{
+  switch (object.rigidbody_object->mesh_source) {
+    case RBO_MESH_DEFORM:
+      return BKE_object_get_mesh_deform_eval(&object);
+    case RBO_MESH_FINAL:
+      return BKE_object_get_evaluated_mesh(&object);
+    default:
+      return reinterpret_cast<const Mesh *>(object.runtime->data_orig);
+  }
+}
+
+static RigidKey rigid_key(const Object &object)
+{
+  RigidKey key;
+  key.object = original_uid(object);
+  key.settings = *object.rigidbody_object;
+  key.settings.shared = nullptr;
+  zero_v3(key.settings.pos);
+  zero_v4(key.settings.orn);
+  key.settings.flag &= ~(RBO_FLAG_NEEDS_VALIDATE | RBO_FLAG_NEEDS_RESHAPE);
+  if (const Mesh *mesh = rigid_shape_mesh(object)) {
+    key.positions = mesh->vert_positions();
+  }
+  const std::optional<Bounds<float3>> bounds = BKE_object_boundbox_get(&object);
+  key.bounds_min = bounds ? bounds->min : float3(0);
+  key.bounds_max = bounds ? bounds->max : float3(0);
+  key.scale = math::to_scale(object.object_to_world());
+  return key;
+}
+
+/** A rigid member's pose from its transform before the rigid body simulation, in meters. */
+static xpbd::RigidInputs rigid_pose(const Object &object, const double meters_per_unit)
+{
+  float loc[3], quat[4];
+  mat4_to_loc_quat(loc, quat, object.object_to_world().ptr());
+  return {double3(float3(loc)) * meters_per_unit, double4(quat[0], quat[1], quat[2], quat[3])};
+}
+
+/** Each rigid member's world transform without scale, in scene units. */
+static Vector<float4x4> rigid_transforms(const xpbd::World &world, const double meters_per_unit)
+{
+  Vector<float4x4> result;
+  if (!world.rigid) {
+    return result;
+  }
+  for (const int i : world.rigid->members.index_range()) {
+    const xpbd::rigid::Body &state = world.rigid->body(i).state;
+    const double3x3 rotation = xpbd::rigid::to_matrix(state.rotation);
+    float4x4 transform = float4x4::identity();
+    transform.x_axis() = float3(rotation.x);
+    transform.y_axis() = float3(rotation.y);
+    transform.z_axis() = float3(rotation.z);
+    transform.location() = float3(state.position / meters_per_unit);
+    result.append(transform);
+  }
+  return result;
+}
+
+/** A transform from the three points that the point cache stores for it. */
+static float4x4 transform_from_points(const float3 &origin, const float3 &x, const float3 &y)
+{
+  const float3 x_axis = math::normalize(x - origin);
+  const float3 y_axis = math::normalize((y - origin) - x_axis * math::dot(x_axis, y - origin));
+  float4x4 transform = float4x4::identity();
+  transform.x_axis() = x_axis;
+  transform.y_axis() = y_axis;
+  transform.z_axis() = math::cross(x_axis, y_axis);
+  transform.location() = origin;
+  return transform;
+}
+
+/** Copy a rigid body's solver state, to step it ahead for a sample and come back. */
+struct RigidSnapshot {
+  xpbd::rigid::Body state;
+  double3 velocity_before, angular_velocity_before, force;
+  bool sleeping;
+  double still_time;
+};
+
+static Vector<RigidSnapshot> save_rigid(const xpbd::World &world)
+{
+  Vector<RigidSnapshot> result;
+  if (world.rigid) {
+    for (const int i : world.rigid->members.index_range()) {
+      const xpbd::rigid::RigidBody &body = world.rigid->body(i);
+      result.append({body.state,
+                     body.velocity_before,
+                     body.angular_velocity_before,
+                     body.force,
+                     body.sleeping,
+                     body.still_time});
+    }
+  }
+  return result;
+}
+
+static void restore_rigid(xpbd::World &world, const Span<RigidSnapshot> saved)
+{
+  for (const int i : saved.index_range()) {
+    xpbd::rigid::RigidBody &body = world.rigid->body(i);
+    const RigidSnapshot &snapshot = saved[i];
+    body.state = snapshot.state;
+    body.velocity_before = snapshot.velocity_before;
+    body.angular_velocity_before = snapshot.angular_velocity_before;
+    body.force = snapshot.force;
+    body.sleeping = snapshot.sleeping;
+    body.still_time = snapshot.still_time;
+  }
+}
+
 static void simulate(ModifierData *md,
                      const ModifierEvalContext *ctx,
                      const BodyGeometry &own,
@@ -1086,8 +1305,17 @@ static void simulate(ModifierData *md,
   if (cache) {
     cache->output_time = -1.0;
   }
-  const Span<Object *> members = world.as_span().drop_front(1);
-  const bool shared = !members.is_empty();
+  /* Deformable members share the points, rigid members join as rigid bodies. */
+  Vector<Object *> deformable_members, rigid_members;
+  for (Object *body : world.as_span().drop_front(1)) {
+    (find_body_modifier(*body) ? deformable_members : rigid_members).append(body);
+  }
+  const Span<Object *> members = deformable_members;
+  const bool shared = !members.is_empty() || !rigid_members.is_empty();
+  Vector<unsigned int> rigid_objects;
+  for (const Object *member : rigid_members) {
+    rigid_objects.append(original_uid(*member));
+  }
   Vector<MemberGeometry> member_geometries;
   for (Object *member : members) {
     member_geometries.append(member_geometry(*ctx, *member));
@@ -1109,17 +1337,31 @@ static void simulate(ModifierData *md,
   const float4x4 &object_to_world = ctx->object->object_to_world();
   /* Give the members their positions from a frame that holds every body in its own object's
    * local space, as Blender's point cache does for a shared world. */
+  /* The deformable points, then three points per rigid member: its origin and the tips of its
+   * X and Y axes, all in world space. */
+  const int64_t rigid_start = layout_ranges.last().one_after_last();
+  const int64_t frame_size = rigid_start + 3 * rigid_members.size();
   const auto publish = [&](const Span<float3> frame_positions, const double frame_time) {
     cache->output_objects = layout_objects;
     cache->output_ranges = layout_ranges;
-    cache->output = frame_positions;
+    cache->output = frame_positions.take_front(std::min(rigid_start, frame_positions.size()));
+    cache->output_rigid_objects.clear();
+    cache->output_rigid.clear();
+    if (frame_positions.size() >= frame_size) {
+      cache->output_rigid_objects = rigid_objects;
+      for (const int r : rigid_members.index_range()) {
+        const int64_t i = rigid_start + 3 * r;
+        cache->output_rigid.append(transform_from_points(
+            frame_positions[i], frame_positions[i + 1], frame_positions[i + 2]));
+      }
+    }
     cache->output_time = frame_time;
   };
 
   PointCache &point_cache = *settings.point_cache;
   const float scene_time = DEG_get_ctime(ctx->depsgraph);
   /* A shared world caches every body's points, this object's first. */
-  Array<float3> world_frame(shared ? layout_ranges.last().one_after_last() : 0);
+  Array<float3> world_frame(shared ? frame_size : 0);
   PhysicsBodyCacheFrame frame{shared ? MutableSpan<float3>(world_frame) : positions};
   PTCacheID pid;
   BKE_ptcache_id_from_physics_body(&pid, ctx->object, md, &frame);
@@ -1220,6 +1462,43 @@ static void simulate(ModifierData *md,
     }
   }
 
+  /* Rigid members, made by the Rigid Body World's own rules, and the joints between them. */
+  RigidBodyWorld *rbw = scene.rigidbody_world;
+  Vector<RigidKey> rigid_keys;
+  Vector<xpbd::RigidInputs> rigid_inputs;
+  for (const Object *member : rigid_members) {
+    rigid_keys.append(rigid_key(*member));
+    rigid_inputs.append(rigid_pose(*member, meters_per_unit));
+  }
+  Vector<JointKey> joint_keys;
+  Vector<Object *> joint_objects;
+  if (rbw && rbw->constraints && !rigid_members.is_empty()) {
+    FOREACH_COLLECTION_OBJECT_RECURSIVE_BEGIN (rbw->constraints, joint) {
+      const RigidBodyCon *rbc = joint->rigidbody_constraint;
+      if (!rbc || !rbc->ob1 || !rbc->ob2) {
+        continue;
+      }
+      const unsigned int first = original_uid(*rbc->ob1);
+      const unsigned int second = original_uid(*rbc->ob2);
+      if (!rigid_objects.contains(first) || !rigid_objects.contains(second)) {
+        continue;
+      }
+      JointKey key;
+      key.object = original_uid(*joint);
+      key.settings = *rbc;
+      key.settings.ob1 = nullptr;
+      key.settings.ob2 = nullptr;
+      key.settings.physics_constraint = nullptr;
+      key.settings.flag &= ~RBC_FLAG_NEEDS_VALIDATE;
+      key.first = first;
+      key.second = second;
+      key.transform = joint->object_to_world();
+      joint_keys.append(key);
+      joint_objects.append(joint);
+    }
+    FOREACH_COLLECTION_OBJECT_RECURSIVE_END;
+  }
+
   const xpbd::FrameInputs empty{};
   const xpbd::FrameInputs &known = cache && int(time) >= cache->settings.start_frame ?
                                        cache->inputs_at(int(time)) :
@@ -1232,6 +1511,7 @@ static void simulate(ModifierData *md,
   for (const BodySource &source : sources) {
     inputs.bodies.append(source.inputs);
   }
+  inputs.rigid = rigid_inputs;
   if (unsupported_fields) {
     BKE_modifier_set_warning(ctx->object,
                              md,
@@ -1242,7 +1522,8 @@ static void simulate(ModifierData *md,
    * at the start of the run and allow editing that pose at the start frame. */
   const auto world_matches = [&]() {
     if (!cache || !(cache->settings == world_settings) ||
-        cache->bodies.size() != sources.size())
+        cache->bodies.size() != sources.size() || cache->rigid_keys != rigid_keys ||
+        cache->joint_keys != joint_keys)
     {
       return false;
     }
@@ -1328,6 +1609,55 @@ static void simulate(ModifierData *md,
                               spec.strength);
       }
     }
+    if (!rigid_members.is_empty()) {
+      cache->rigid = std::make_unique<xpbd::RigidContents>();
+      xpbd::RigidContents &rigid = *cache->rigid;
+      Vector<rbRigidBody *> handles;
+      for (const int r : rigid_members.index_range()) {
+        Object &member = *rigid_members[r];
+        const xpbd::RigidInputs &pose = rigid_inputs[r];
+        const float loc[3] = {float(pose.location.x), float(pose.location.y), float(pose.location.z)};
+        const float rot[4] = {float(pose.rotation.x),
+                              float(pose.rotation.y),
+                              float(pose.rotation.z),
+                              float(pose.rotation.w)};
+        rbCollisionShape *shape = BKE_rigidbody_shape_new(rbw, &member);
+        rbRigidBody *body = BKE_rigidbody_body_new(&member, shape, loc, rot);
+        xpbd::rigid::RigidBody &solver_body = RB_xpbd_body(body);
+        solver_body.scale = double3(rigid_keys[r].scale) * meters_per_unit;
+        solver_body.collision_groups = BKE_rigidbody_collision_groups(member.rigidbody_object);
+        xpbd::RigidMember entry;
+        entry.shape = shape;
+        entry.body = body;
+        entry.rest_position = solver_body.state.position;
+        entry.rest_rotation = solver_body.state.rotation;
+        entry.kinematic = solver_body.kinematic || !(solver_body.mass > 0.0);
+        entry.use_collision = !(member.rigidbody_object->flag & RBO_FLAG_NO_COLLISION);
+        rigid.members.append(entry);
+        rigid.world.add_body(solver_body);
+        handles.append(body);
+      }
+      for (const int j : joint_objects.index_range()) {
+        Object &joint = *joint_objects[j];
+        const RigidBodyCon &rbc = *joint.rigidbody_constraint;
+        const int first = int(rigid_objects.first_index_of(joint_keys[j].first));
+        const int second = int(rigid_objects.first_index_of(joint_keys[j].second));
+        float loc[3], rot[4];
+        mat4_to_loc_quat(loc, rot, joint.object_to_world().ptr());
+        mul_v3_fl(loc, float(meters_per_unit));
+        rbConstraint *con = BKE_rigidbody_constraint_new(
+            &joint, handles[first], handles[second], loc, rot);
+        if (!con) {
+          continue;
+        }
+        rigid.joints.append(con);
+        xpbd::rigid::RigidJoint &solver_joint = RB_xpbd_joint(con);
+        solver_joint.disable_collisions = rbc.flag & RBC_FLAG_DISABLE_COLLISIONS;
+        rigid.world.add_joint(solver_joint);
+      }
+    }
+    cache->rigid_keys = rigid_keys;
+    cache->joint_keys = joint_keys;
     cache->reset();
     cache->history_end = cache->frame;
     cache->history.emplace(cache->frame, inputs);
@@ -1393,14 +1723,31 @@ static void simulate(ModifierData *md,
   xpbd::Particles &particles = cache->particles;
   const double sample_step = cache->step_at_frame(time);
   Array<double3> sampled_positions;
+  Vector<float4x4> rigid_output;
   if (sample_step > std::floor(cache->step_at_frame(cache->frame))) {
     /* Only the positions and velocities carry over into the next tick. Keep the sampled
      * positions for output and restore the solver to its last completed tick. */
     sampled_positions = particles.positions;
     Array<double3> saved_velocities = particles.velocities;
+    const Vector<RigidSnapshot> saved_rigid = save_rigid(*cache);
     xpbd::advance(*cache, time, inputs, true);
     std::swap(particles.positions, sampled_positions);
     particles.velocities = std::move(saved_velocities);
+    rigid_output = rigid_transforms(*cache, meters_per_unit);
+    restore_rigid(*cache, saved_rigid);
+  }
+  else {
+    rigid_output = rigid_transforms(*cache, meters_per_unit);
+  }
+  for (const float4x4 &transform : rigid_output) {
+    if (!std::all_of(transform.base_ptr(), transform.base_ptr() + 16, [](const float v) {
+          return std::isfinite(v);
+        }))
+    {
+      BKE_modifier_set_error(ctx->object, md, "The rigid body simulation diverged");
+      clear_runtime(md);
+      return;
+    }
   }
 
   const Array<double3> &output = sampled_positions.is_empty() ? particles.positions :
@@ -1444,6 +1791,13 @@ static void simulate(ModifierData *md,
                                      rest[i];
       }
     }
+    for (const int r : rigid_output.index_range()) {
+      const float4x4 &transform = rigid_output[r];
+      const int64_t i = rigid_start + 3 * r;
+      world_frame[i] = transform.location();
+      world_frame[i + 1] = transform.location() + transform.x_axis();
+      world_frame[i + 2] = transform.location() + transform.y_axis();
+    }
     publish(world_frame, time);
   }
   if (can_write && time == whole_frame) {
@@ -1457,6 +1811,62 @@ static void simulate(ModifierData *md,
     BKE_ptcache_validate(&point_cache, whole_frame);
     BKE_ptcache_write(&pid, whole_frame);
   }
+}
+
+/**
+ * Whether a rigid body simulates in a world of deformable bodies, and its transform there. The
+ * membership is read from the original objects, which no evaluation is changing.
+ */
+static bool rigid_world_member(Depsgraph *depsgraph, Object *object, float (*r_matrix)[4])
+{
+  Object *original = DEG_get_original(object);
+  const Scene *scene = DEG_get_input_scene(depsgraph);
+  if (!is_rigid_candidate(*original, scene)) {
+    return false;
+  }
+  uint count = 0;
+  Object **objects = BKE_collision_objects_create(
+      depsgraph, nullptr, nullptr, &count, eModifierType_TetrahedralSoftbody);
+  Vector<Object *> bodies;
+  bool any_deformable = false;
+  for (const uint i : IndexRange(count)) {
+    bodies.append(DEG_get_original(objects[i]));
+    any_deformable |= find_body_modifier(*bodies.last()) != nullptr;
+  }
+  BKE_collision_objects_free(objects);
+  if (!any_deformable) {
+    /* The Rigid Body World asks for every body on every frame. */
+    return false;
+  }
+  const Vector<Object *> world = world_of(bodies, scene, *original);
+  if (world.is_empty()) {
+    return false;
+  }
+  if (!r_matrix) {
+    return true;
+  }
+  float4x4 transform = object->object_to_world();
+  transform.x_axis() = math::normalize(transform.x_axis());
+  transform.y_axis() = math::normalize(transform.y_axis());
+  transform.z_axis() = math::normalize(transform.z_axis());
+  const Object *host = DEG_get_evaluated(depsgraph, world.first());
+  const ModifierData *host_md = host ? find_body_modifier(*host) : nullptr;
+  const auto *cache = host_md ? static_cast<const TetSoftbodyCache *>(host_md->runtime) :
+                                nullptr;
+  if (cache && cache->output_time >= 0.0) {
+    const int64_t index = cache->output_rigid_objects.first_index_of_try(
+        original_uid(*original));
+    if (index != -1) {
+      transform = cache->output_rigid[index];
+    }
+  }
+  copy_m4_m4(r_matrix, transform.ptr());
+  return true;
+}
+
+void register_rigid_world_members()
+{
+  BKE_rigidbody_set_world_member_fn(rigid_world_member);
 }
 
 void deform(ModifierData *md,
@@ -1521,7 +1931,8 @@ static void add_upstream_relations(const ModifierUpdateDepsgraphContext &ctx, Ob
 void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ctx)
 {
   DEG_add_depends_on_transform_relation(ctx->node, "Physics Body");
-  const Vector<Object *> world = world_of(DEG_physics_bodies(ctx->node), *ctx->object);
+  const Vector<Object *> world = world_of(
+      DEG_physics_bodies(ctx->node), ctx->scene, *ctx->object);
   if (world.first() != ctx->object) {
     /* The world's host simulates this body. */
     DEG_add_object_relation(ctx->node, world.first(), DEG_OB_COMP_GEOMETRY, "Physics Body World");
@@ -1540,8 +1951,26 @@ void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ct
   EffectorWeights weights = force_fields::full_weights();
   DEG_add_forcefield_relations(
       ctx->node, ctx->object, &weights, false, PFIELD_NULL, "Physics Body Field");
-  const Span<Object *> members = world.as_span().drop_front(1);
+  Vector<Object *> members, rigid_members;
+  for (Object *body : world.as_span().drop_front(1)) {
+    (find_body_modifier(*body) ? members : rigid_members).append(body);
+  }
   DEG_add_world_member_relations(ctx->node, members, "Physics Body Member");
+  if (!rigid_members.is_empty()) {
+    DEG_add_rigid_world_member_relations(
+        ctx->node, ctx->object, rigid_members, "Physics Rigid Member");
+    RigidBodyWorld *rbw = ctx->scene->rigidbody_world;
+    if (rbw && rbw->constraints) {
+      FOREACH_COLLECTION_OBJECT_RECURSIVE_BEGIN (rbw->constraints, joint) {
+        const RigidBodyCon *rbc = joint->rigidbody_constraint;
+        if (rbc && rigid_members.contains(rbc->ob1) && rigid_members.contains(rbc->ob2)) {
+          DEG_add_object_relation(
+              ctx->node, joint, DEG_OB_COMP_TRANSFORM, "Physics Rigid Member Joint");
+        }
+      }
+      FOREACH_COLLECTION_OBJECT_RECURSIVE_END;
+    }
+  }
   for (Object *member : members) {
     add_driver_relations(ctx->node, *find_body_modifier(*member));
     add_upstream_relations(*ctx, *member);

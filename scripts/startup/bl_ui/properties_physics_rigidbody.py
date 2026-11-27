@@ -113,6 +113,9 @@ class PHYSICS_PT_rigid_body_collisions(PHYSICS_PT_rigidbody_panel, Panel):
             return False
         return (obj and obj.rigid_body and (context.engine in cls.COMPAT_ENGINES))
 
+    def draw_header(self, context):
+        self.layout.prop(context.object.rigid_body, "use_collision", text="")
+
     def draw(self, context):
         layout = self.layout
 
@@ -120,6 +123,7 @@ class PHYSICS_PT_rigid_body_collisions(PHYSICS_PT_rigidbody_panel, Panel):
         parent = ob.parent
         rbo = ob.rigid_body
         layout.use_property_split = True
+        layout.active = rbo.use_collision
 
         layout.prop(rbo, "collision_shape", text="Shape")
 

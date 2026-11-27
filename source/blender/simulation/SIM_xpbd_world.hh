@@ -34,6 +34,12 @@
 #include "BLI_vector.hh"
 
 #include "SIM_xpbd_contact.hh"
+#include "SIM_xpbd_rigid_world.hh"
+
+/* Made through Blender's rigid body API, see `RBI_api.h`. */
+struct rbCollisionShape;
+struct rbConstraint;
+struct rbRigidBody;
 
 namespace blender::xpbd {
 
@@ -391,14 +397,99 @@ struct BodyInputs {
   bool operator==(const BodyInputs &) const = default;
 };
 
+/** The pose of a rigid body at a frame: its animation, which moves the kinematic ones. */
+struct RigidInputs {
+  double3 location = double3(0);
+  /** A unit quaternion as W, X, Y, Z. */
+  double4 rotation = double4(1.0, 0.0, 0.0, 0.0);
+  bool operator==(const RigidInputs &) const = default;
+};
+
 /** Everything that can change from frame to frame. */
 struct FrameInputs {
   /** In the order of #World::bodies. */
   Vector<BodyInputs> bodies;
   contact::Colliders colliders;
   Fields fields;
+  /** In the order of #RigidContents::members. */
+  Vector<RigidInputs> rigid;
   bool operator==(const FrameInputs &) const = default;
 };
+
+/** A rigid body in a world of deformable bodies. Blender's rigid body code makes it. */
+struct RigidMember {
+  /** Owned, like #body. */
+  rbCollisionShape *shape = nullptr;
+  rbRigidBody *body = nullptr;
+  /** The pose at the start frame. */
+  double3 rest_position = double3(0);
+  rigid::Rotation rest_rotation;
+  /** Moved by its animation rather than simulated: passive and animated bodies. */
+  bool kinematic = false;
+  /** Contact with the deformable bodies, which need their own checkbox on as well. */
+  bool use_collision = true;
+};
+
+/** A point of a deformable body held to a point fixed on a rigid body. Both move. */
+struct RigidAttachment {
+  int member;
+  /** World index of the deformable body's point. */
+  int point;
+  /** The held point on the rigid body, in its frame. */
+  double3 local;
+  /** Zero lets go, one holds rigidly, as for the attachments between deformable bodies. */
+  double strength;
+  double lambda = 0.0;
+};
+
+/** The rigid bodies of a world and the joints between them. */
+struct RigidContents {
+  rigid::RigidWorld world;
+  Vector<RigidMember> members;
+  /** Owned joints between members. */
+  Vector<rbConstraint *> joints;
+  Vector<RigidAttachment> attachments;
+  /** The points of each deformable body that can touch a rigid body, found on first use. */
+  Vector<Vector<int>> contact_points;
+
+  RigidContents() = default;
+  RigidContents(const RigidContents &) = delete;
+  RigidContents &operator=(const RigidContents &) = delete;
+  ~RigidContents();
+
+  rigid::RigidBody &body(int member) const;
+};
+
+/** Put every rigid body back at its pose at the start frame, at rest. */
+void reset_rigid(RigidContents &rigid);
+
+/** A point of a deformable body against a rigid body, or a point of a rigid body against a
+ * collision face of a deformable body. */
+struct SoftRigidContact {
+  int member;
+  /** The deformable body's point, or its face. */
+  int point = -1;
+  int face = -1;
+  int body;
+  /** On the rigid body, in its frame, for face contacts. */
+  int sample = -1;
+  double distance;
+  double friction;
+  double side = 0.0;
+  double lambda_normal = 0.0;
+  double lambda_tangent = 0.0;
+};
+
+struct World;
+
+/** Contacts between the deformable and rigid bodies of a world, after the substep's motion. */
+Vector<SoftRigidContact> find_soft_rigid_contacts(World &world,
+                                                  const FrameInputs &inputs,
+                                                  double dt);
+/** One pass over those contacts, moving both sides by their masses. */
+void solve_soft_rigid_contacts(World &world, MutableSpan<SoftRigidContact> contacts);
+/** One pass over the attachments between deformable points and rigid bodies. */
+void solve_rigid_attachments(World &world, double inverse_dt_squared);
 
 struct WorldSettings {
   double step_seconds;
@@ -414,6 +505,9 @@ struct World {
   Vector<Body> bodies;
   double steps_per_frame;
   int frame = 0;
+
+  /** Rigid bodies that share the world, or null. */
+  std::unique_ptr<RigidContents> rigid;
 
   /* Only retain inputs when they change. Static colliders share one immutable surface. */
   std::map<int, FrameInputs> history;
@@ -431,6 +525,9 @@ struct World {
   {
     particles.positions.as_mutable_span().copy_from(particles.rest);
     particles.velocities.fill(double3(0));
+    if (rigid) {
+      reset_rigid(*rigid);
+    }
     frame = settings.start_frame;
   }
 

@@ -11,7 +11,10 @@
 
 #include "BKE_lib_query.hh" /* For LibraryForeachIDCallbackFlag enum. */
 
+struct rbCollisionShape;
+struct rbConstraint;
 struct rbDynamicsWorld;
+struct rbRigidBody;
 
 namespace blender {
 
@@ -226,6 +229,38 @@ void BKE_rigidbody_rebuild_world(struct Depsgraph *depsgraph, struct Scene *scen
  * Run RigidBody simulation for the specified physics world.
  */
 void BKE_rigidbody_do_simulation(struct Depsgraph *depsgraph, struct Scene *scene, float ctime);
+
+/** \} */
+
+/* -------------------------------------------------------------------- */
+/** \name Worlds of Deformable Bodies
+ *
+ * A rigid body with its collisions on shares the world of the flesh, cloth and strands that have
+ * theirs on. That world simulates it instead of the Rigid Body World.
+ * \{ */
+
+/**
+ * Whether \a ob simulates in a world of deformable bodies. When it does and \a r_matrix is
+ * given, fill it with the body's simulated transform without scale, or its current transform
+ * before the world has simulated it. Provided by the modifiers that host those worlds.
+ */
+using RigidBodyWorldMemberFn = bool (*)(Depsgraph *depsgraph, Object *ob, float (*r_matrix)[4]);
+void BKE_rigidbody_set_world_member_fn(RigidBodyWorldMemberFn fn);
+
+/**
+ * The simulation shape, body and constraint of an object, made as the Rigid Body World makes
+ * them, for a world that hosts rigid bodies itself. The caller owns them.
+ */
+rbCollisionShape *BKE_rigidbody_shape_new(RigidBodyWorld *rbw, Object *ob);
+rbRigidBody *BKE_rigidbody_body_new(Object *ob,
+                                    rbCollisionShape *shape,
+                                    const float loc[3],
+                                    const float rot[4]);
+rbConstraint *BKE_rigidbody_constraint_new(
+    Object *ob, rbRigidBody *rb1, rbRigidBody *rb2, const float loc[3], const float rot[4]);
+
+/** The collision collections of a body, none when its collisions are off. */
+int BKE_rigidbody_collision_groups(const RigidBodyOb *rbo);
 
 /** \} */
 

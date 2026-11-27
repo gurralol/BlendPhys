@@ -25,6 +25,9 @@
 
 #include "SIM_xpbd_rigid.hh"
 
+struct rbConstraint;
+struct rbRigidBody;
+
 namespace blender::xpbd::rigid {
 
 enum class ShapeType : int8_t {
@@ -239,6 +242,13 @@ struct RigidWorld {
   /** Advance every body by one substep of \a dt seconds. */
   void step(double dt);
 
+  /* The parts of a step, so that a world of deformable bodies can interleave its own passes:
+   * integrate and find contacts, project joints and contacts once per pass, then derive and
+   * correct the velocities. */
+  void begin_step(double dt);
+  void solve_pass(double dt);
+  void end_step(double dt);
+
   /**
    * Sweep \a body's shape along a straight line from \a start to \a end, keeping its rotation.
    * \return Whether it hits another body, and where it stops.
@@ -253,9 +263,35 @@ struct RigidWorld {
  private:
   Vector<Contact> contacts_;
   void find_contacts(double dt);
-  void solve_positions(double dt);
   void solve_velocities(double dt);
   void update_sleep(double dt);
 };
 
+/**
+ * The same at the body's pose at the start of the current step, to tell which side of a mesh
+ * or flat shape a point came from.
+ */
+double previous_surface_distance(const RigidBody &body,
+                                 const double3 &point,
+                                 double &side,
+                                 double3 &r_normal);
+
+/**
+ * Signed distance from a world-space point to the body's collision surface, with the outward
+ * normal there. Meshes and flat shapes have two sides: \a side keeps a point on the side it
+ * came from, and 0 picks the side it is on. The body's geometry must be up to date.
+ */
+double surface_distance(const RigidBody &body, const double3 &point, double &side, double3 &r_normal);
+/** Points on the body's surface in its frame, and how far around each the body reaches. */
+Span<double3> surface_points(const RigidBody &body);
+Span<double> surface_point_radii(const RigidBody &body);
+/** The radius around the body's origin that holds its collision surface. */
+double reach(const RigidBody &body);
+/** Move a body that the solver moves this step by a positional impulse at a world offset. */
+void apply_position_impulse(RigidBody &body, const double3 &impulse, const double3 &arm);
+
 }  // namespace blender::xpbd::rigid
+
+/** The solver's body and joint behind the handles of the rigid body API. */
+blender::xpbd::rigid::RigidBody &RB_xpbd_body(rbRigidBody *body);
+blender::xpbd::rigid::RigidJoint &RB_xpbd_joint(rbConstraint *constraint);

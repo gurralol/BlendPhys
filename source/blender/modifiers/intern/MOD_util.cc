@@ -29,6 +29,7 @@
 #include "DEG_depsgraph_query.hh"
 
 #include "MOD_modifiertypes.hh"
+#include "MOD_physics_world.hh"
 #include "MOD_util.hh"
 
 #include "MEM_guardedalloc.h"
@@ -203,6 +204,7 @@ void MOD_depsgraph_update_object_bone_relation(DepsNodeHandle *node,
 
 void modifier_type_init(ModifierTypeInfo *types[])
 {
+  physics_world::register_rigid_world_members();
 #define INIT_TYPE(typeName) (types[eModifierType_##typeName] = &modifierType_##typeName)
   INIT_TYPE(None);
   INIT_TYPE(Curve);
