@@ -1,0 +1,173 @@
+/* SPDX-FileCopyrightText: 2026 Blender Authors
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+#pragma once
+
+/** \file
+ * \ingroup sim
+ *
+ * Rigid bodies and joints for the XPBD solver, after Müller et al., "Detailed Rigid Body
+ * Simulation with Extended Position Based Dynamics". Constraints move bodies by positional and
+ * angular corrections weighted by their generalized inverse masses, and velocities come from
+ * the motion of each substep. Bodies with zero inverse mass follow their targets only.
+ */
+
+#include "BLI_math_matrix_types.hh"
+#include "BLI_math_vector_types.hh"
+#include "BLI_span.hh"
+
+namespace blender::xpbd::rigid {
+
+/** A rotation as a unit quaternion. */
+struct Rotation {
+  double w = 1.0;
+  double x = 0.0;
+  double y = 0.0;
+  double z = 0.0;
+};
+
+Rotation operator*(const Rotation &a, const Rotation &b);
+Rotation conjugate(const Rotation &q);
+Rotation normalize(const Rotation &q);
+double3 rotate(const Rotation &q, const double3 &v);
+/** The rotation of an orthonormal matrix with positive determinant. */
+Rotation from_matrix(const double3x3 &matrix);
+double3x3 to_matrix(const Rotation &q);
+/** The rotation vector (axis times angle, at most pi) that turns \a from into \a to. */
+double3 rotation_vector(const Rotation &from, const Rotation &to);
+/** Turn \a q by the rotation vector \a v, to first order, and normalize. */
+Rotation turn(const Rotation &q, const double3 &v);
+/** Spherical interpolation along the shorter arc. */
+Rotation slerp(const Rotation &a, const Rotation &b, double factor);
+
+/** A rigid body: the world-space center of mass and orientation, and their velocities. */
+struct Body {
+  double3 position = double3(0);
+  Rotation rotation;
+  double3 velocity = double3(0);
+  double3 angular_velocity = double3(0);
+  /** Zero for a body that only follows its targets. */
+  double inverse_mass = 0.0;
+  /** Inverse principal moments of inertia about the center of mass, in the body frame. */
+  double3 inverse_inertia = double3(0);
+
+  double3 previous_position = double3(0);
+  Rotation previous_rotation;
+
+  bool is_dynamic() const
+  {
+    return inverse_mass > 0.0;
+  }
+  /** The world-space position of a point given in the body frame. */
+  double3 to_world(const double3 &local) const;
+  /** The inverse inertia applied to a world-space vector. */
+  double3 apply_inverse_inertia(const double3 &v) const;
+  /** Generalized inverse mass of a correction along \a normal at the world offset \a arm. */
+  double positional_weight(const double3 &arm, const double3 &normal) const;
+  /** Generalized inverse mass of a rotation about the unit \a axis. */
+  double angular_weight(const double3 &axis) const;
+};
+
+/** Mass properties of a solid capsule (a cylinder with hemispherical ends) along its Y axis. */
+void set_capsule_mass(Body &body, double mass, double length, double radius);
+
+/** Remember the state, then integrate gravity and the velocities over one substep. */
+void integrate(Body &body, const double3 &gravity, double dt);
+/** Derive the velocities from this substep's motion, then keep \a decay of them. */
+void update_velocities(Body &body, double dt, double decay);
+
+/**
+ * Move the point at world offset \a arm_a of \a a by \a delta, and the point at \a arm_b of
+ * \a b the opposite way, by their generalized inverse masses. \a b may be null for the world.
+ * \param compliance: Already divided by the squared substep length.
+ * \param lambda: The constraint's accumulated multiplier for this substep.
+ */
+void correct_position(Body &a,
+                      const double3 &arm_a,
+                      Body *b,
+                      const double3 &arm_b,
+                      const double3 &delta,
+                      double compliance,
+                      double &lambda);
+/** Turn \a a by the rotation vector \a rotation and \a b the opposite way, as above. */
+void correct_rotation(
+    Body &a, Body *b, const double3 &rotation, double compliance, double &lambda);
+
+/** A body's frame and the reference it is jointed to: another body, or a kinematic target. */
+struct JointFrame {
+  /** Null for a world-space target. */
+  Body *body = nullptr;
+  /** In the body frame, or in world space without a body. */
+  double3 point = double3(0);
+  /** The rotation of the joint frame relative to the body, or in world space without one. */
+  Rotation rotation;
+
+  double3 world_point() const;
+  Rotation world_rotation() const;
+};
+
+/** Normalized compliance like the solver's pins: at 60 Hz, \a strength is the fraction of an
+ * isolated error that one step corrects. One is rigid. */
+double strength_compliance(double strength, double weight, double inverse_dt_squared);
+
+/** Hold the joint points of \a a and \a b together (a ball joint). */
+void solve_ball(Body &a, const JointFrame &frame_a, const JointFrame &b, double &lambda);
+
+/**
+ * Turn \a a toward the orientation of its joint frame matching \a target, with the given
+ * normalized \a strength. Used to make a bone follow its animation.
+ */
+void solve_orientation(Body &a,
+                       const JointFrame &frame_a,
+                       const JointFrame &target,
+                       double strength,
+                       double inverse_dt_squared,
+                       double &lambda);
+
+/**
+ * Keep the angle between the Y axes of the two joint frames at most \a max_angle (a swing
+ * limit). Does nothing for a limit of pi or more.
+ */
+void solve_swing_limit(
+    Body &a, const JointFrame &frame_a, const JointFrame &b, double max_angle, double &lambda);
+
+/**
+ * A hinge: keep the X axes of the two joint frames aligned, and the rotation about it between
+ * \a min_angle and \a max_angle.
+ */
+void solve_hinge(Body &a,
+                 const JointFrame &frame_a,
+                 const JointFrame &b,
+                 double min_angle,
+                 double max_angle,
+                 double &align_lambda,
+                 double &limit_lambda);
+
+/** A capsule: a segment from \a start to \a end in the body frame, with a radius. */
+struct Capsule {
+  Body *body = nullptr;
+  double3 start = double3(0);
+  double3 end = double3(0);
+  double radius = 0.0;
+};
+
+/** Push two overlapping capsules apart, by their generalized inverse masses. */
+void solve_capsules(const Capsule &a, const Capsule &b);
+
+/** Push a capsule out of a triangle that is \a thickness thick. The triangle doesn't move. */
+void solve_capsule_triangle(const Capsule &capsule,
+                            const double3 &t0,
+                            const double3 &t1,
+                            const double3 &t2,
+                            double thickness);
+
+/** The closest points of two segments, as parameters along each. */
+void closest_segment_parameters(const double3 &p0,
+                                const double3 &p1,
+                                const double3 &q0,
+                                const double3 &q1,
+                                double &r_s,
+                                double &r_t);
+
+}  // namespace blender::xpbd::rigid

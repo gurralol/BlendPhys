@@ -376,13 +376,59 @@ directions, so hair is the largest gain for its cost in the plan.
 
 ## Phase 7: Rigid bodies and joints, through jiggle bones
 
-- [ ] **7.1** Rigid body core: position and rotation, inertia, corrections summed per body.
-- [ ] **7.2** Joints (ball and hinge, with angle limits) and the follow-the-animation spring.
-- [ ] **7.3** A Jiggle bone constraint (settings and influence) solved by a jiggle solver step
+- [x] **7.1** Rigid body core: position and rotation, inertia, corrections summed per body.
+  Done 2026-11-27. `SIM_xpbd_rigid.hh` and `intern/xpbd_rigid.cc` hold plain C++ rigid bodies:
+  position, quaternion rotation and a diagonal inertia in the body frame (a solid cylinder for
+  a bone capsule). They are integrated with gravity and the gyroscopic term, corrected by XPBD
+  positional and angular corrections between one body and a target or two bodies (Müller et
+  al. 2020), and get their velocities from each substep's motion. Corrections apply in turn
+  (Gauss-Seidel), which suits chains. Summing them per body is only needed once rigid bodies
+  join the world's parallel passes in Phase 8. The world's soft solver is unchanged.
+- [x] **7.2** Joints (ball and hinge, with angle limits) and the follow-the-animation spring.
+  Done 2026-11-27. A ball joint, a swing limit (a cone around the target's Y axis, off at
+  180°), a hinge (the X axes held together, with twist limits about them), and the follow
+  spring: an orientation constraint toward the target with the pins' normalized strength
+  compliance, so a strength of 1 is rigid. Each joint also has capsule-capsule and
+  capsule-triangle contact.
+- [x] **7.3** A Jiggle bone constraint (settings and influence) solved by a jiggle solver step
   for each armature, like IK. Bone capsules collide with the rig's other bones and one-way with
   Collision objects. Includes a frame history.
   *Done when:* a bone chain swings and settles, full follow strength matches the keyframes,
   influence fades smoothly, and scrubbing replays.
+  Done 2026-11-27. The Jiggle constraint (Relationship list) has these settings: Stiffness
+  (the follow spring), Damping, Gravity, Mass, Max Angle, Radius, Substeps, Ball or Hinge
+  joint, and collision with objects and with bones. Its own evaluate step does nothing.
+  - **Solver.** Each armature with jiggle bones gets a Jiggle Solver operation in the
+    depsgraph (`BKE_armature_jiggle.hh`, `intern/armature_jiggle.cc`). It runs between the
+    READY and DONE states of the bones it moves (the jiggle bones and everything below them),
+    which are grouped as one IK-like tree so a child still waits for its parent. It depends on
+    the time source and on Collision objects that the rig neither deforms nor parents.
+  - **Simulation.** It works in world space, with the animated poses interpolated per
+    substep. Each jiggle bone is a capsule body held at its head by a ball joint to its
+    parent, which is either the parent's body or the animated parent when that isn't a jiggle
+    bone. The follow spring pulls it toward its animated pose relative to that parent.
+  - **Output.** The output is the animated pose blended toward the simulated one by
+    influence; bones below a jiggle bone follow it rigidly.
+  - **Full stiffness.** At Stiffness 1 a bone is kinematic and follows its animation exactly.
+    Solved as a spring, four passes left up to 1 cm of error between the joint and the spring
+    in a chain.
+  - **Bone collision.** Jiggle bone capsules use the Radius setting and collide with each other
+    and with the bones they hang from, which use their envelope radii. Pairs that touch at
+    rest are skipped, as are a bone and its parent.
+  - **Object collision.** Collision objects push the capsules one way, with their outer
+    thickness.
+  - **History.** Each armature's history keeps the inputs and state of every frame. Scrubbing
+    back replays the recorded frames exactly. A changed setting re-solves the recorded frames.
+    New animation at a frame drops the frames after it. A jump past the recorded frames holds
+    the last recorded animation until the current frame.
+  - **Limits.** Constraints that target a jiggle bone see its animated pose. Bones that aren't
+    jiggle bones or their ancestors don't collide with jiggle bones. The rig's own deformed
+    mesh can't be a collider (that would be a cycle; Phase 8 adds it through the world). The
+    histories are kept until Blender quits.
+  `physics_body_jiggle.py` covers each *done when* and also checks chains staying jointed,
+  re-solving after an edit, the angle limit, the hinge, resting on a Collision plane, and two
+  bones animated through each other staying apart.
+  **Phase 7 done:** tagged `physics-p7`.
 
 ## Phase 8: Rigid bodies and jiggle bones in the world
 

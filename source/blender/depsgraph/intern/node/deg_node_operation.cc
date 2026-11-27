@@ -116,6 +116,8 @@ const char *operationCodeAsString(OperationCode opcode)
       return "POSE_IK_SOLVER";
     case OperationCode::POSE_SPLINE_IK_SOLVER:
       return "POSE_SPLINE_IK_SOLVER";
+    case OperationCode::POSE_JIGGLE_SOLVER:
+      return "POSE_JIGGLE_SOLVER";
     /* Bone. */
     case OperationCode::BONE_LOCAL:
       return "BONE_LOCAL";

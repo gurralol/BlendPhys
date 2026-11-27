@@ -18,6 +18,7 @@ set(SRC
   intern/implicit_eigen.cc
   intern/xpbd_attachment.cc
   intern/xpbd_contact.cc
+  intern/xpbd_rigid.cc
   intern/xpbd_strand.cc
   intern/xpbd_tetrahedral.cc
   intern/xpbd_world.cc
@@ -28,6 +29,7 @@ set(SRC
 
   SIM_mass_spring.h
   SIM_xpbd_contact.hh
+  SIM_xpbd_rigid.hh
   SIM_xpbd_world.hh
 )
 

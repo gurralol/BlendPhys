@@ -21,10 +21,13 @@
 #include "DNA_armature_types.h"
 #include "DNA_constraint_types.h"
 #include "DNA_customdata_types.h"
+#include "DNA_modifier_types.h"
 #include "DNA_object_types.h"
 
 #include "BKE_action.hh"
 #include "BKE_armature.hh"
+#include "BKE_armature_jiggle.hh"
+#include "BKE_collision.h"
 #include "BKE_constraint.h"
 
 #include "RNA_access.hh"
@@ -40,6 +43,7 @@
 #include "intern/node/deg_node.hh"
 #include "intern/node/deg_node_operation.hh"
 
+#include "intern/depsgraph_physics.hh"
 #include "intern/depsgraph_relation.hh"
 #include "intern/depsgraph_type.hh"
 
@@ -286,6 +290,48 @@ void DepsgraphRelationBuilder::build_inter_ik_chains(Object *object,
 }
 
 /* Pose/Armature Bones Graph */
+/* The jiggle solver step runs between the READY and DONE of the bones it moves, and depends on
+ * time and on the Collision objects that the rig doesn't move itself. */
+void DepsgraphRelationBuilder::build_jiggle_solver(Object *object,
+                                                   const Span<bPoseChannel *> moved)
+{
+  OperationKey solver_key(&object->id, NodeType::EVAL_POSE, OperationCode::POSE_JIGGLE_SOLVER);
+  OperationKey pose_init_key(&object->id, NodeType::EVAL_POSE, OperationCode::POSE_INIT);
+  add_relation(pose_init_key, solver_key, "Pose Init -> Jiggle");
+  add_relation(TimeSourceKey(), solver_key, "Time -> Jiggle");
+  for (bPoseChannel *pchan : moved) {
+    OperationKey ready_key(&object->id, NodeType::BONE, pchan->name, OperationCode::BONE_READY);
+    OperationKey done_key(&object->id, NodeType::BONE, pchan->name, OperationCode::BONE_DONE);
+    add_relation(ready_key, solver_key, "Bone Ready -> Jiggle");
+    add_relation(solver_key, done_key, "Jiggle -> Bone Done");
+  }
+  bool use_collision = false;
+  for (bPoseChannel &pchan : object->pose->chanbase) {
+    for (bConstraint &con : pchan.constraints) {
+      if (con.type == CONSTRAINT_TYPE_JIGGLE && con.data &&
+          (static_cast<const bJiggleConstraint *>(con.data)->flag & JIGGLE_USE_COLLISION))
+      {
+        use_collision = true;
+      }
+    }
+  }
+  if (!use_collision) {
+    return;
+  }
+  ListBaseT<CollisionRelation> *relations = build_collision_relations(
+      graph_, nullptr, eModifierType_Collision);
+  for (CollisionRelation &relation : *relations) {
+    Object *collider = relation.ob;
+    if (collider == object || BKE_pose_jiggle_collider_depends_on(*collider, *object)) {
+      continue;
+    }
+    add_relation(
+        ComponentKey(&collider->id, NodeType::GEOMETRY), solver_key, "Collider -> Jiggle");
+    add_relation(
+        ComponentKey(&collider->id, NodeType::TRANSFORM), solver_key, "Collider -> Jiggle");
+  }
+}
+
 void DepsgraphRelationBuilder::build_rig(Object *object)
 {
   /* Armature-Data */
@@ -356,6 +402,16 @@ void DepsgraphRelationBuilder::build_rig(Object *object)
           break;
       }
     }
+  }
+  /* The jiggle solver step moves the jiggle bones and the bones below them, after their
+   * constraints and before their final matrices. Like in an IK chain, a child among them waits
+   * for its parent's constraints only. The step works in world space. */
+  const Vector<bPoseChannel *> jiggle_moved = BKE_pose_jiggle_moved_bones(*object);
+  for (bPoseChannel *pchan : jiggle_moved) {
+    root_map.add_bone(pchan->name, "<Jiggle>");
+  }
+  if (!jiggle_moved.is_empty()) {
+    pose_depends_on_local_transform = true;
   }
   // root_map.print_debug();
   if (pose_depends_on_local_transform) {
@@ -475,6 +531,9 @@ void DepsgraphRelationBuilder::build_rig(Object *object)
       build_object(pchan.custom);
       add_visibility_relation(&pchan.custom->id, &armature->id);
     }
+  }
+  if (!jiggle_moved.is_empty()) {
+    build_jiggle_solver(object, jiggle_moved);
   }
 }
 

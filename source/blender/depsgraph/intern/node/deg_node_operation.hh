@@ -123,6 +123,8 @@ enum class OperationCode {
   /* IK/Spline Solvers */
   POSE_IK_SOLVER,
   POSE_SPLINE_IK_SOLVER,
+  /* Simulate the rig's jiggle bones, between their constraints and their final matrices. */
+  POSE_JIGGLE_SOLVER,
 
   /* Bone. ---------------------------------------------------------------- */
   /* Bone local transforms - entry point */

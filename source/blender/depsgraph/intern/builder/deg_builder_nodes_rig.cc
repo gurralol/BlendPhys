@@ -21,6 +21,7 @@
 
 #include "BKE_action.hh"
 #include "BKE_armature.hh"
+#include "BKE_armature_jiggle.hh"
 #include "BKE_constraint.h"
 #include "BKE_lib_query.hh"
 
@@ -203,6 +204,15 @@ void DepsgraphNodeBuilder::build_rig(Object *object)
       OperationCode::POSE_DONE,
       [object_cow](blender::Depsgraph *depsgraph) { BKE_pose_eval_done(depsgraph, object_cow); });
   op_node->set_as_exit();
+  /* Jiggle bones: one solver step simulates all of them. */
+  if (BKE_pose_has_jiggle_bones(*object)) {
+    add_operation_node(&object->id,
+                       NodeType::EVAL_POSE,
+                       OperationCode::POSE_JIGGLE_SOLVER,
+                       [scene_cow, object_cow](blender::Depsgraph *depsgraph) {
+                         BKE_pose_jiggle_evaluate(depsgraph, scene_cow, object_cow);
+                       });
+  }
   /* Bones. */
   int pchan_index = 0;
   for (bPoseChannel &pchan : object->pose->chanbase) {

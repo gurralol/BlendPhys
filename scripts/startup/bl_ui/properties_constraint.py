@@ -489,6 +489,33 @@ class ConstraintButtonsPanel:
 
         self.draw_influence(layout, con)
 
+    def draw_jiggle(self, context):
+        layout = self.layout
+        con = self.get_constraint(context)
+        layout.use_property_split = True
+        layout.use_property_decorate = True
+
+        layout.prop(con, "stiffness", slider=True)
+        layout.prop(con, "damping")
+        layout.prop(con, "gravity")
+        layout.prop(con, "mass")
+
+        layout.separator()
+        layout.prop(con, "joint")
+        layout.prop(con, "max_angle")
+
+        layout.separator()
+        col = layout.column(heading="Collisions")
+        col.prop(con, "use_collision", text="Objects")
+        col.prop(con, "use_bone_collision", text="Bones")
+        sub = layout.column()
+        sub.active = con.use_collision or con.use_bone_collision
+        sub.prop(con, "radius")
+        layout.prop(con, "substeps")
+
+        # Influence blends the simulated pose with the animation.
+        self.draw_influence(layout, con)
+
     def draw_trans_like(self, context):
         layout = self.layout
         con = self.get_constraint(context)
@@ -1337,6 +1364,13 @@ class BONE_PT_bSameVolumeConstraint(BoneConstraintPanel, ConstraintButtonsPanel,
         self.draw_same_volume(context)
 
 
+# Jiggle Constraint
+
+class BONE_PT_bJiggleConstraint(BoneConstraintPanel, ConstraintButtonsPanel, Panel):
+    def draw(self, context):
+        self.draw_jiggle(context)
+
+
 # Trans Like Constraint
 
 class OBJECT_PT_bTransLikeConstraint(ObjectConstraintPanel, ConstraintButtonsPanel, Panel):
@@ -1757,6 +1791,7 @@ classes = (
     BONE_PT_bLocateLikeConstraint,
     BONE_PT_bSizeLikeConstraint,
     BONE_PT_bSameVolumeConstraint,
+    BONE_PT_bJiggleConstraint,
     BONE_PT_bTransLikeConstraint,
     BONE_PT_bActionConstraint,
     BONE_PT_bActionConstraint_target,

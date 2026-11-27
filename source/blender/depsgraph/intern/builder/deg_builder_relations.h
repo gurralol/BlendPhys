@@ -233,6 +233,8 @@ class DepsgraphRelationBuilder : public DepsgraphBuilder {
                              bPoseChannel *pchan,
                              bConstraint *con,
                              RootPChanMap *root_map);
+  /** The relations of the armature's jiggle solver step, see #BKE_pose_jiggle_evaluate. */
+  virtual void build_jiggle_solver(Object *object, Span<bPoseChannel *> moved);
   virtual void build_splineik_pose(Object *object,
                                    bPoseChannel *pchan,
                                    bConstraint *con,

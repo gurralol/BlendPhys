@@ -133,6 +133,7 @@ enum eBConstraint_Types : short {
   CONSTRAINT_TYPE_TRANSFORM_CACHE = 29,
   CONSTRAINT_TYPE_ARMATURE = 30,
   CONSTRAINT_TYPE_GEOMETRY_ATTRIBUTE = 31,
+  CONSTRAINT_TYPE_JIGGLE = 32,
 
   /* This should be the last entry in this list. */
   NUM_CONSTRAINT_TYPES,
@@ -658,6 +659,23 @@ enum eObjectSolver_Flags : int {
 ENUM_OPERATORS(eObjectSolver_Flags)
 
 /* ObjectSolver Constraint -> flag */
+/** #bJiggleConstraint.joint */
+enum eJiggle_Joint : char {
+  /** Swing and twist freely around the bone's head. */
+  JIGGLE_JOINT_BALL = 0,
+  /** Rotate only about the bone's X axis. */
+  JIGGLE_JOINT_HINGE = 1,
+};
+
+/** #bJiggleConstraint.flag */
+enum eJiggle_Flags : char {
+  /** Collide with Collision objects. */
+  JIGGLE_USE_COLLISION = (1 << 0),
+  /** Collide with the rig's other jiggle bones and with the bones they hang from. */
+  JIGGLE_USE_BONE_COLLISION = (1 << 1),
+};
+ENUM_OPERATORS(eJiggle_Flags)
+
 enum eStretchTo_Flags : int {
   STRETCHTOCON_USE_BULGE_MIN = (1 << 0),
   STRETCHTOCON_USE_BULGE_MAX = (1 << 1),
@@ -961,6 +979,32 @@ struct bStretchToConstraint {
   float bulge_max = 0;
   float bulge_smooth = 0;
   char subtarget[/*MAX_NAME*/ 64] = "";
+};
+
+/**
+ * Jiggle Constraint: the bone swings as a rigid body jointed at its head, and a spring pulls it
+ * toward its animation. The armature's jiggle solver step simulates all jiggle bones of the rig
+ * together. The simulated state lives in the solver's frame history, not here.
+ */
+struct bJiggleConstraint {
+  /** How firmly the bone follows its animation: 0 swings freely, 1 matches the keyframes. */
+  float stiffness = 0.1f;
+  /** Velocity lost per second. */
+  float damping = 2.0f;
+  /** Multiplies the scene's gravity. */
+  float gravity = 1.0f;
+  /** In kilograms. */
+  float mass = 0.5f;
+  /** For a ball joint, the most the bone swings from its animated direction. For a hinge, how
+   * far it turns either way. In radians, pi for no limit. */
+  float max_angle = 3.14159265f;
+  /** The bone's radius for collisions, in the armature's units. */
+  float radius = 0.02f;
+  /** Solver steps per 1/60 second. */
+  int substeps = 8;
+  eJiggle_Joint joint = JIGGLE_JOINT_BALL;
+  eJiggle_Flags flag = eJiggle_Flags(JIGGLE_USE_COLLISION | JIGGLE_USE_BONE_COLLISION);
+  char _pad[2] = {};
 };
 
 /* DEPRECATED: Rigid Body constraint */

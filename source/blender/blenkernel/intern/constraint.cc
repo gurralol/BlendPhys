@@ -5839,6 +5839,37 @@ static bConstraintTypeInfo *constraintsTypeInfo[NUM_CONSTRAINT_TYPES];
 static short CTI_INIT = 1; /* when non-zero, the list needs to be updated */
 
 /* This function only gets called when CTI_INIT is non-zero */
+/* ----------- Jiggle Constraint -------------- */
+
+static void jiggle_new_data(void *cdata)
+{
+  bJiggleConstraint *data = static_cast<bJiggleConstraint *>(cdata);
+  *data = bJiggleConstraint();
+}
+
+/* The armature's jiggle solver step moves the bone after the constraint stack, so the
+ * constraint itself leaves the matrix as it is. */
+static void jiggle_evaluate(bConstraint * /*con*/,
+                            bConstraintOb * /*cob*/,
+                            ListBaseT<bConstraintTarget> * /*targets*/)
+{
+}
+
+static bConstraintTypeInfo CTI_JIGGLE = {
+    /*type*/ CONSTRAINT_TYPE_JIGGLE,
+    /*size*/ sizeof(bJiggleConstraint),
+    /*name*/ N_("Jiggle"),
+    /*struct_name*/ "bJiggleConstraint",
+    /*free_data*/ nullptr,
+    /*id_looper*/ nullptr,
+    /*copy_data*/ nullptr,
+    /*new_data*/ jiggle_new_data,
+    /*get_constraint_targets*/ nullptr,
+    /*flush_constraint_targets*/ nullptr,
+    /*get_target_matrix*/ nullptr,
+    /*evaluate_constraint*/ jiggle_evaluate,
+};
+
 static void constraints_init_typeinfo()
 {
   constraintsTypeInfo[0] = nullptr;               /* 'Null' Constraint */
@@ -5873,6 +5904,7 @@ static void constraints_init_typeinfo()
   constraintsTypeInfo[29] = &CTI_TRANSFORM_CACHE; /* Transform Cache Constraint */
   constraintsTypeInfo[30] = &CTI_ARMATURE;        /* Armature Constraint */
   constraintsTypeInfo[31] = &CTI_ATTRIBUTE;       /* Attribute Transform Constraint */
+  constraintsTypeInfo[32] = &CTI_JIGGLE;          /* Jiggle Constraint */
 }
 
 const bConstraintTypeInfo *BKE_constraint_typeinfo_from_type(int type)

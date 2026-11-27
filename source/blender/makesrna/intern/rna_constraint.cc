@@ -157,6 +157,11 @@ const EnumPropertyItem rna_enum_constraint_type_items[] = {
      ICON_CON_FOLLOWPATH,
      "Follow Path",
      "Use to animate an object/bone following a path"},
+    {CONSTRAINT_TYPE_JIGGLE,
+     "JIGGLE",
+     ICON_FORCE_HARMONIC,
+     "Jiggle",
+     "Swing the bone with physics while it follows its animation (Bones only)"},
     {CONSTRAINT_TYPE_GEOMETRY_ATTRIBUTE,
      "GEOMETRY_ATTRIBUTE",
      ICON_CON_GEOMETRYATTRIBUTE,
@@ -400,6 +405,8 @@ static StructRNA *rna_ConstraintType_refine(PointerRNA *ptr)
       return RNA_TransformCacheConstraint;
     case CONSTRAINT_TYPE_GEOMETRY_ATTRIBUTE:
       return RNA_GeometryAttributeConstraint;
+    case CONSTRAINT_TYPE_JIGGLE:
+      return RNA_JiggleConstraint;
     default:
       return RNA_UnknownType;
   }
@@ -1641,6 +1648,101 @@ static void rna_def_constraint_size_like(BlenderRNA *brna)
       "Additive",
       "Use addition instead of multiplication to combine scale (2.7 compatibility)");
   RNA_def_property_translation_context(prop, BLT_I18NCONTEXT_CONSTRAINT);
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
+
+  RNA_define_lib_overridable(false);
+}
+
+static void rna_def_constraint_jiggle(BlenderRNA *brna)
+{
+  static const EnumPropertyItem joint_items[] = {
+      {JIGGLE_JOINT_BALL,
+       "BALL",
+       0,
+       "Ball",
+       "Swing and twist freely around the bone's head"},
+      {JIGGLE_JOINT_HINGE, "HINGE", 0, "Hinge", "Rotate only about the bone's X axis"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+
+  StructRNA *srna = RNA_def_struct(brna, "JiggleConstraint", "Constraint");
+  RNA_def_struct_ui_text(srna,
+                         "Jiggle Constraint",
+                         "Swing the bone as a rigid body jointed at its head, while a spring "
+                         "pulls it toward its animation. All jiggle bones of a rig simulate "
+                         "together");
+  RNA_def_struct_sdna_from(srna, "bJiggleConstraint", "data");
+  RNA_def_struct_ui_icon(srna, ICON_FORCE_HARMONIC);
+
+  RNA_define_lib_overridable(true);
+
+  PropertyRNA *prop = RNA_def_property(srna, "stiffness", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop,
+                           "Stiffness",
+                           "How firmly the bone follows its animation: 0 swings freely, 1 "
+                           "matches the keyframes");
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
+
+  prop = RNA_def_property(srna, "damping", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 100.0f);
+  RNA_def_property_ui_range(prop, 0.0f, 20.0f, 10, 2);
+  RNA_def_property_ui_text(prop, "Damping", "Velocity lost per second");
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
+
+  prop = RNA_def_property(srna, "gravity", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, -10.0f, 10.0f);
+  RNA_def_property_ui_range(prop, 0.0f, 1.0f, 10, 2);
+  RNA_def_property_ui_text(prop, "Gravity", "How strongly the scene's gravity pulls the bone");
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
+
+  prop = RNA_def_property(srna, "mass", PROP_FLOAT, PROP_MASS);
+  RNA_def_property_range(prop, 0.001f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.01f, 100.0f, 10, 3);
+  RNA_def_property_ui_text(
+      prop, "Mass", "The bone's mass, which sets how it swings a chain of jiggle bones");
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
+
+  prop = RNA_def_property(srna, "max_angle", PROP_FLOAT, PROP_ANGLE);
+  RNA_def_property_range(prop, 0.0f, M_PI);
+  RNA_def_property_ui_text(prop,
+                           "Max Angle",
+                           "How far the bone swings from its animated direction, or how far a "
+                           "hinge turns either way");
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
+
+  prop = RNA_def_property(srna, "radius", PROP_FLOAT, PROP_DISTANCE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 1.0f, 1, 3);
+  RNA_def_property_ui_text(prop, "Radius", "The bone's thickness for collisions");
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
+
+  prop = RNA_def_property(srna, "substeps", PROP_INT, PROP_NONE);
+  RNA_def_property_range(prop, 1, 32);
+  RNA_def_property_ui_text(prop,
+                           "Substeps",
+                           "Solver steps per 1/60 second. The rig steps as finely as its finest "
+                           "jiggle bone asks for");
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
+
+  prop = RNA_def_property(srna, "joint", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, joint_items);
+  RNA_def_property_ui_text(prop, "Joint", "How the bone turns about its head");
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
+
+  prop = RNA_def_property(srna, "use_collision", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "flag", JIGGLE_USE_COLLISION);
+  RNA_def_property_ui_text(prop,
+                           "Object Collisions",
+                           "Collide with Collision objects that the rig doesn't deform");
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_dependency_update");
+
+  prop = RNA_def_property(srna, "use_bone_collision", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "flag", JIGGLE_USE_BONE_COLLISION);
+  RNA_def_property_ui_text(prop,
+                           "Bone Collisions",
+                           "Collide with the rig's other jiggle bones and with the bones they "
+                           "hang from, using their envelope radii");
   RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
 
   RNA_define_lib_overridable(false);
@@ -3913,6 +4015,7 @@ void RNA_def_constraint(BlenderRNA *brna)
   rna_def_constraint_action(brna);
   rna_def_constraint_size_like(brna);
   rna_def_constraint_same_volume(brna);
+  rna_def_constraint_jiggle(brna);
   rna_def_constraint_locate_like(brna);
   rna_def_constraint_rotate_like(brna);
   rna_def_constraint_transform_like(brna);
