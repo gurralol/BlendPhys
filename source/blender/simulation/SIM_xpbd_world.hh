@@ -224,6 +224,26 @@ struct Attachment {
   double3 lambda = double3(0);
 };
 
+/**
+ * A point held rigidly to a point on a triangle, as a part of the triangle: it follows the
+ * triangle, and whatever moves it moves the triangle's points by their masses. A light cloth
+ * point on heavy flesh then passes its pull on in one pass, where an attachment between the two
+ * would converge slowly across the mass ratio.
+ */
+struct Embedding {
+  int point;
+  int3 triangle;
+  double3 weights;
+  /**
+   * The point's offset at rest from its place on the triangle, in the triangle's frame, or in
+   * world space for a triangle with no area, like a strand's edge.
+   */
+  double3 offset;
+  bool turns_with_triangle;
+  /** Where it was last placed. */
+  double3 placed = double3(0);
+};
+
 /** Attachments of a body. Both the point and the triangle move, by their masses. */
 class AttachmentSet final : public ConstraintSet {
  public:
@@ -554,6 +574,8 @@ struct World {
 
   /** Rigid bodies that share the world, or null. */
   std::unique_ptr<RigidContents> rigid;
+  /** Points held rigidly to triangles, from the attachments at full strength. */
+  Vector<Embedding> embeddings;
 
   /* Only retain inputs when they change. Static colliders share one immutable surface. */
   std::map<int, FrameInputs> history;
@@ -615,11 +637,26 @@ std::optional<int> add_deformable_body(World &world,
 void set_skin(World &world, Body &body, const std::optional<SkinSettings> &settings);
 
 /**
+ * Give each embedded point the inverse mass of its place on its triangle, from the inverse masses
+ * of the triangle's points, which pins may have changed.
+ */
+void update_embedded_masses(World &world);
+/** Put the embedded points on their triangles. */
+void place_embedded(World &world);
+/**
+ * Move the points of each embedded point's triangle by their masses, so that the place on the
+ * triangle moves as far as the point did since it was placed, then place the points again.
+ */
+void carry_embedded(World &world);
+
+/**
  * Hold \a points of \a body to the nearest point of \a target's surface at rest: its boundary
  * faces, cloth triangles and strand edges. Points farther than \a max_distance stay free. When
  * the target is the body itself, a point skips its neighbors and the points within twice
  * \a max_distance of it along the body's edges, so it attaches to another piece or to a part of
- * its own piece that is folded back or far along it, such as the other end of a necklace.
+ * its own piece that is folded back or far along it, such as the other end of a necklace. At
+ * full strength, a point that isn't pinned is embedded in its triangle instead, and its mass is
+ * added to the triangle's points.
  * \param points: World point indices.
  * \return The number of points that were attached.
  */

@@ -89,7 +89,7 @@ def add_rig(location, offset):
     return rig
 
 
-def pad_lift(strength):
+def pad_lift(strength, substeps=8):
     """A cloth strip lying on a soft pad, attached to it, with its ends carried up by its
     Armature. Return how far the middle of the pad's top rises."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -115,9 +115,7 @@ def pad_lift(strength):
     strip.modifiers.new("Rig", 'ARMATURE').object = rig
     body = pad.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
     body.edge_compliance = 0.002
-    # A light strip passes little of its tension to a heavy pad at the default 8 substeps:
-    # 0.13 mm of lift, against 1.1 mm at 32 and 1.5 mm at 32 with 32 iterations.
-    body.substeps = 32
+    body.substeps = substeps
     cloth = strip.modifiers.new("Cloth", 'CLOTH')
     cloth.settings.vertex_group_mass = "Ends"
     # The strip lies on the pad, held by the attachment rather than by contact. The attachment
@@ -136,10 +134,14 @@ def pad_lift(strength):
 
 
 def check_two_way_pull():
-    """An attached strip pulled up by its ends lifts the soft pad it is attached to."""
+    """An attached strip pulled up by its ends lifts the soft pad it is attached to. Embedded in
+    the pad, the light strip passes on its whole pull at the default 8 substeps, as much as at 32.
+    As an attachment it passed on a tenth of it, 0.13 mm."""
     attached = pad_lift(1.0)
     loose = pad_lift(0.0)
-    assert attached - loose > 0.0008, (attached, loose)
+    converged = pad_lift(1.0, 32) - pad_lift(0.0, 32)
+    assert attached - loose > 0.0014, (attached, loose)
+    assert abs((attached - loose) - converged) < 0.05 * converged, (attached - loose, converged)
 
 
 def check_bone_pins():

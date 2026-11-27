@@ -207,6 +207,7 @@ static void advance_substep(World &world,
                                                               sim.unpinned_inverse_masses[vertex];
     }
   }
+  update_embedded_masses(world);
   apply_fields(world, fields, dt, tick);
   sim.previous.as_mutable_span().copy_from(sim.positions);
   threading::parallel_for(sim.positions.index_range(), 1024, [&](const IndexRange range) {
@@ -227,6 +228,7 @@ static void advance_substep(World &world,
       }
     }
   }
+  place_embedded(world);
   /* Rigid bodies take the same substep: animated ones move along their animation, the others
    * integrate, and contacts with the deformable bodies are found after both have moved. */
   RigidContents *rigid = world.rigid.get();
@@ -314,6 +316,17 @@ static void advance_substep(World &world,
         }
       }
     }
+    for (const Embedding &embedding : world.embeddings) {
+      if (attached_to.is_empty()) {
+        attached_to = Array<int>(sim.positions.size(), -1);
+      }
+      for (const int t : world.bodies.index_range()) {
+        if (world.bodies[t].points.contains(embedding.triangle.x)) {
+          attached_to[embedding.point] = t;
+          break;
+        }
+      }
+    }
   }
   passes = std::max(passes, between_quality);
 
@@ -364,6 +377,8 @@ static void advance_substep(World &world,
                         dt,
                         apply);
       }
+      /* Whatever moved an embedded point, or its triangle, the two move together again. */
+      carry_embedded(world);
     }
     if ((i + 1) * between_quality / passes != i * between_quality / passes) {
       const auto apply = [&](MutableSpan<double3> corrections,
@@ -386,12 +401,14 @@ static void advance_substep(World &world,
                                     sim.positions,
                                     dt,
                                     apply);
+      carry_embedded(world);
     }
     if (rigid) {
       rigid->world.solve_pass(dt);
       solve_jiggle_links(world, inverse_dt_squared);
       solve_rigid_attachments(world, inverse_dt_squared);
       solve_soft_rigid_contacts(world, soft_rigid);
+      carry_embedded(world);
     }
     for (const int b : world.bodies.index_range()) {
       Body &body = world.bodies[b];
@@ -428,6 +445,7 @@ static void advance_substep(World &world,
         }
       });
     }
+    carry_embedded(world);
   }
 
   for (const Body &body : world.bodies) {

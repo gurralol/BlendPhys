@@ -13,6 +13,8 @@
 
 #include "BLI_kdopbvh.hh"
 #include "BLI_math_vector.hh"
+#include "BLI_set.hh"
+#include "BLI_utildefines.h"
 
 #include "SIM_xpbd_world.hh"
 
@@ -236,6 +238,136 @@ static void mark_near(const Span<double3> rest,
   }
 }
 
+/** An orthonormal frame of a triangle: along its first edge, across it, and its normal. */
+static bool triangle_frame(const double3 &a, const double3 &b, const double3 &c, double3 r_frame[3])
+{
+  const double3 normal = math::cross(b - a, c - a);
+  if (math::length_squared(normal) < 1e-24) {
+    return false;
+  }
+  r_frame[0] = math::normalize(b - a);
+  r_frame[2] = math::normalize(normal);
+  r_frame[1] = math::cross(r_frame[2], r_frame[0]);
+  return true;
+}
+
+static double3 embedded_position(const Span<double3> positions, const Embedding &embedding)
+{
+  const double3 &a = positions[embedding.triangle.x];
+  const double3 &b = positions[embedding.triangle.y];
+  const double3 &c = positions[embedding.triangle.z];
+  const double3 base = a * embedding.weights.x + b * embedding.weights.y +
+                       c * embedding.weights.z;
+  if (!embedding.turns_with_triangle) {
+    return base + embedding.offset;
+  }
+  double3 frame[3];
+  if (!triangle_frame(a, b, c, frame)) {
+    return base;
+  }
+  return base + frame[0] * embedding.offset.x + frame[1] * embedding.offset.y +
+         frame[2] * embedding.offset.z;
+}
+
+void update_embedded_masses(World &world)
+{
+  Particles &sim = world.particles;
+  for (const Embedding &embedding : world.embeddings) {
+    const int3 &t = embedding.triangle;
+    const double3 &w = embedding.weights;
+    sim.inverse_masses[embedding.point] = w.x * w.x * sim.inverse_masses[t.x] +
+                                          w.y * w.y * sim.inverse_masses[t.y] +
+                                          w.z * w.z * sim.inverse_masses[t.z];
+  }
+}
+
+void place_embedded(World &world)
+{
+  Particles &sim = world.particles;
+  for (Embedding &embedding : world.embeddings) {
+    embedding.placed = embedded_position(sim.positions, embedding);
+    sim.positions[embedding.point] = embedding.placed;
+  }
+}
+
+void carry_embedded(World &world)
+{
+  if (world.embeddings.is_empty()) {
+    return;
+  }
+  Particles &sim = world.particles;
+  for (const Embedding &embedding : world.embeddings) {
+    const double3 moved = sim.positions[embedding.point] - embedding.placed;
+    /* The point's inverse mass is that of its place on the triangle. Moving the triangle's
+     * points by their inverse masses times their weights over it moves the place by as much. */
+    const double weight = sim.inverse_masses[embedding.point];
+    if (weight == 0.0 || math::is_zero(moved)) {
+      continue;
+    }
+    const int3 &t = embedding.triangle;
+    const double3 &w = embedding.weights;
+    sim.positions[t.x] += moved * (w.x * sim.inverse_masses[t.x] / weight);
+    sim.positions[t.y] += moved * (w.y * sim.inverse_masses[t.y] / weight);
+    sim.positions[t.z] += moved * (w.z * sim.inverse_masses[t.z] / weight);
+  }
+  place_embedded(world);
+}
+
+/**
+ * Embed \a point in the triangle at \a weights, if that keeps every embedding simple: the
+ * point isn't pinned, embedded already or a corner of another embedding's triangle, and no
+ * corner of its triangle is embedded. Its mass then moves to the triangle's points.
+ */
+static bool embed(World &world,
+                  const Set<int> &pinned,
+                  const int point,
+                  const int3 &triangle,
+                  const double3 &weights)
+{
+  if (pinned.contains(point)) {
+    return false;
+  }
+  for (const Embedding &other : world.embeddings) {
+    if (ELEM(other.point, point, triangle.x, triangle.y, triangle.z) ||
+        ELEM(point, other.triangle.x, other.triangle.y, other.triangle.z))
+    {
+      return false;
+    }
+  }
+  Particles &sim = world.particles;
+  Embedding embedding{point, triangle, weights, double3(0), false};
+  const double3 &a = sim.rest[triangle.x];
+  const double3 &b = sim.rest[triangle.y];
+  const double3 &c = sim.rest[triangle.z];
+  const double3 offset = sim.rest[point] - (a * weights.x + b * weights.y + c * weights.z);
+  double3 frame[3];
+  if (triangle_frame(a, b, c, frame)) {
+    embedding.offset = {
+        math::dot(offset, frame[0]), math::dot(offset, frame[1]), math::dot(offset, frame[2])};
+    embedding.turns_with_triangle = true;
+  }
+  else {
+    embedding.offset = offset;
+  }
+  const double point_inverse_mass = sim.unpinned_inverse_masses[point];
+  if (point_inverse_mass > 0.0) {
+    const double point_mass = 1.0 / point_inverse_mass;
+    for (const int i : IndexRange(3)) {
+      const int corner = triangle[i];
+      if (sim.unpinned_inverse_masses[corner] <= 0.0) {
+        continue;
+      }
+      const double mass = 1.0 / sim.unpinned_inverse_masses[corner] + weights[i] * point_mass;
+      sim.unpinned_inverse_masses[corner] = 1.0 / mass;
+      if (sim.inverse_masses[corner] > 0.0) {
+        sim.inverse_masses[corner] = 1.0 / mass;
+      }
+    }
+  }
+  world.embeddings.append(embedding);
+  return true;
+}
+
 int add_attachments(World &world,
                     Body &body,
                     const Span<int> points,
@@ -285,6 +417,8 @@ int add_attachments(World &world,
     near_mark = Array<int>(body.points.size(), -1);
   }
   NearestSearch search{sim.rest, faces, 0, near_mark, int(body.points.start())};
+  Set<int> pinned;
+  pinned.add_multiple(body.pins);
   int attached = 0;
   for (const int point : points) {
     search.point = point;
@@ -315,8 +449,11 @@ int add_attachments(World &world,
     if (rest_length < 1e-6) {
       rest_length = 0.0;
     }
-    set->attachments.append({point, {face.x, face.y, face.z}, w, rest_length, strength});
     attached++;
+    if (strength >= 1.0 && embed(world, pinned, point, face, w)) {
+      continue;
+    }
+    set->attachments.append({point, {face.x, face.y, face.z}, w, rest_length, strength});
   }
   set->update_coloring();
   return attached;

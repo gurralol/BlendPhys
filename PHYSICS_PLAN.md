@@ -708,10 +708,30 @@ cloth and strands they touch.
 - [ ] **9.3** Performance (parallel contacts, reusing collision trees; constraint threading is
   in 2.3), UI polish, presets and docs.
   *Done when:* a test scene with two dressed characters hugging plays back stably.
-- [ ] **9.4** Light cloth on heavy flesh: embed rigid attachments, so an attached cloth point
+- [x] **9.4** Light cloth on heavy flesh: embed rigid attachments, so an attached cloth point
   is part of the flesh triangle it is bound to, and constraints that move it move the
   triangle's points by their masses. That removes the slow convergence noted in 5.1.
   *Done when:* the strip-on-pad test lifts the pad by its converged amount at 8 substeps.
+  Done 2026-11-27. The strip lifts the pad 1.60 mm at 8 substeps and 1.63 mm at 32. As an
+  attachment it lifted 0.13 mm at 8 and 1.08 mm at 32, which hadn't converged either.
+  - **Embeddings.** An attachment at full strength whose point isn't pinned becomes an
+    `Embedding` of the world: the point, its triangle and weights, and its rest offset in the
+    triangle's frame. The point's mass moves to the triangle's points, and in every substep it
+    gets the inverse mass of its place on the triangle, `sum(w_i^2 / m_i)`, after the pins
+    have set the triangle's points'. Any constraint then moves the point as hard as the flesh
+    under it.
+  - **Carrying.** After each body's pass, the contacts between bodies, the rigid bodies and
+    the floor, whatever moved an embedded point moves its triangle's points by
+    `w_i / (m_i * sum(w_j^2 / m_j))` times its displacement. That moves its place on the
+    triangle by exactly as much, and the point is put back on it.
+  - **Simple chains only.** A point embedded in a triangle can't itself be a corner of
+    another embedding's triangle. Such attachments, and those at lower strength, stay
+    constraints.
+  - Contacts between bodies skip an embedded point against its own triangle's body, as for
+    attachments in 9.1. The reference dump is unchanged.
+  - **Limits.** An embedded point stays at its rest offset: it can't slide or stretch away
+    from the surface, the way an attachment at full strength with a rest distance could turn
+    about the point it holds to.
 
 ## Later (optional)
 
