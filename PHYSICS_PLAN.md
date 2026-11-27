@@ -511,12 +511,31 @@ cloth and strands they touch.
     - Contacts are found after each substep's motion, so a very fast body can pass through a
       thin one.
     - 200 cubes in a pile take about 60 ms per frame, slower than Bullet.
-- [ ] **8.3** Rigid Body Constraints on the unified joints: Fixed, Point, Hinge, Slider,
+- [x] **8.3** Rigid Body Constraints on the unified joints: Fixed, Point, Hinge, Slider,
   Piston, Generic, Generic Spring and Motor, with limits, springs, motors, breaking and
   disabled collisions.
   *Done when:* a hinged door swings within its limits, a chain of point constraints hangs and
   swings, a slider and a piston keep to their axis, a spring oscillates and settles, a motor
   turns a wheel, and a constraint past its threshold breaks.
+  Done 2026-11-27. The joints came with the 8.1 backend; this step tests them through
+  Blender's constraints.
+  - **One joint for every type.** Every constraint type is one joint with Bullet's six axes in
+    the constraint object's frame: linear X, Y and Z, then angular X, Y and Z (Euler angles of
+    the second body's frame in the first). Each axis is locked, limited or free, by Bullet's
+    convention.
+  - **How each type maps.** A hinge turns about Z, a slider and a piston move along X, and a
+    motor drives X. Point, Fixed, Hinge, Slider, Piston, Generic and Motor set their axes as
+    Bullet does.
+  - **Springs.** Springs are compliant axes toward the pose at creation. The first spring
+    type's damping is a fraction of critical damping, the second's a rate.
+  - **Motors.** Motors drive the velocity at the end of each substep, limited by their "max
+    impulse" as a force, as in Bullet.
+  - **Breaking.** A joint breaks when its impulse in a substep passes the threshold.
+  - **Checks.** `physics_rigid_constraints.py` checks a trapdoor hinge with and without ±45°
+    limits, a chain of five boxes on point joints, a slider down a 45° axis stopping at its
+    limit, a piston turning about and sliding along a tilted axis, both spring types bouncing
+    and settling at the loaded length, a motor holding 3 rad/s on a hinged wheel, and a fixed
+    joint that holds below its threshold and breaks above it.
 - [ ] **8.4** Rigid bodies with flesh, cloth and strands. A rigid body whose collision checkbox
   is on joins the world of the other bodies that have it on. Contact goes both ways: soft
   points against the rigid body's distance field, and its surface points against their faces.

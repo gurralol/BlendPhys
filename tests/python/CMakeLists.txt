@@ -682,6 +682,11 @@ add_blender_test(
 )
 
 add_blender_test(
+  modifier_physics_body_rigid_constraints
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_rigid_constraints.py
+)
+
+add_blender_test(
   modifier_physics_body_cloth
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_body_cloth.py
 )
