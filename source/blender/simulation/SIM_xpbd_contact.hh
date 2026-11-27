@@ -34,6 +34,12 @@ struct Settings {
 /** The body's triangles that collide with colliders, and with each other. */
 struct Surface {
   Vector<int3> object_faces, self_faces;
+  /**
+   * For a closed volume, the object faces wound so that their normals point out of it, in the
+   * same order. Other bodies then always stay on their outside, even after slipping a little
+   * into it. Empty for cloth and strands.
+   */
+  Vector<int3> outward_faces;
   bool operator==(const Surface &) const = default;
 };
 
@@ -81,18 +87,24 @@ struct BodyFaces {
   Span<int3> faces;
   double distance;
   double friction;
+  /** The same faces wound outward, for a closed volume, else empty. */
+  Span<int3> outward = {};
 };
 
 /**
  * Collide the faces of different bodies with each other. Both sides move, by their masses, and
  * keep the larger of the two distances. Bodies that start a tick closer than that separate at
- * a limited speed. Calls \a apply once, with no displacement limit.
+ * a limited speed. Calls \a apply after each of a few sweeps over the contacts, with no
+ * displacement limit.
+ * \param attached_to: For each point, the index in \a bodies of the body it is attached to, or
+ * -1. The attachment holds such a point at its distance from that body, so the two don't collide.
  */
 void solve_between_bodies(Span<BodyFaces> bodies,
                           Span<double3> rest,
                           Span<double3> previous,
                           Span<double> inverse_masses,
                           Span<int> pieces,
+                          Span<int> attached_to,
                           MutableSpan<double3> positions,
                           double dt,
                           ApplyCorrections apply);

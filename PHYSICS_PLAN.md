@@ -645,7 +645,35 @@ cloth and strands they touch.
 
 ## Phase 9: Characters together, and hardening
 
-- [ ] **9.1** Several characters in one world, with contact across characters.
+- [x] **9.1** Several characters in one world, with contact across characters.
+  Done 2026-11-27. Phase 6B already put every colliding body in one world, so the work was in
+  the contacts between bodies, which let finely meshed flesh pass through other flesh under a
+  steady load.
+  - **Converged contacts.** A point takes part in several contacts at once, as a point and as
+    a corner of faces. One averaged projection removed only about 60% of the overlap, and the
+    rest added up over the ticks until two pressed bodies met and crossed. Each pass between
+    bodies now keeps the contacts it finds and projects them four times, which needs no new
+    tree or prism tests.
+  - **Closed volumes.** A flesh body's collision faces are also kept wound outward. A point of
+    another body over such a face is held out by its signed distance, so a point that slipped
+    in comes back out instead of being pushed on through. A point that was already inside at
+    the start of the tick counts only if it started less than two contact distances deep and
+    faces the face, so points near the edge of the other body aren't pushed out sideways.
+  - **Attachments.** A point attached to a body doesn't collide with that body, so a sleeve
+    bound 1 mm from its arm isn't pushed out to the contact distance against its attachment.
+  - **Test.** `physics_body_characters.py` has two rigs carrying 6 cm flesh blocks walk into
+    each other: the fronts keep their 3 mm clearance and are dented alike. A fine and a coarse
+    character also hold each other off, and a fine block dropped on another one rests on it.
+    In `tetrahedral_softbody_world.py` the draped sheet now stays put: before, it slid 1.7 cm
+    off the pad by frame 30, and that slide is what took its edge 2 cm below the pad's top.
+    Its edges now hang 1.1 cm below the top, wrapped around the rim at the contact distance.
+    The single-body reference dump is unchanged.
+  - **Limits.** Light cloth attached to heavy flesh, like a vest squeezed between two bodies,
+    can't pass the push on to its flesh yet: that is 9.4, and the dressed version of the test
+    is 9.3's. Contact friction between bodies defaults to 0.05 (self friction 5), so stacked
+    soft blocks slide off each other. The test uses 0.5, and 9.3's presets should too. A soft
+    block stacked off-center on another one still slides off. The contact distance defaults
+    to 1.5 cm, which suits human-sized bodies, not these small test blocks.
 - [ ] **9.2** Pinch handling: contacts give up softly when animated parts crush flesh or cloth.
 - [ ] **9.3** Performance (parallel contacts, reusing collision trees; constraint threading is
   in 2.3), UI polish, presets and docs.

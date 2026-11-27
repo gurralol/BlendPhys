@@ -663,6 +663,29 @@ std::optional<int> add_deformable_body(World &world,
   }
   set_pieces(particles, body, *volume);
   body.boundary_faces = boundary_faces(particles, *volume);
+  /* A closed volume's object faces, wound like its boundary so that they face out. */
+  if (!volume->cells.is_empty() && body.shell_faces.is_empty() && strands.is_empty() &&
+      !body.surface.object_faces.is_empty())
+  {
+    const auto sorted = [](int3 face) {
+      std::sort(&face.x, &face.x + 3);
+      return face;
+    };
+    Map<int3, int3> outward;
+    for (const int3 &face : body.boundary_faces) {
+      outward.add(sorted(face), face);
+    }
+    Vector<int3> wound;
+    for (const int3 &face : body.surface.object_faces) {
+      const int3 *found = outward.lookup_ptr(sorted(face));
+      if (!found) {
+        wound.clear();
+        break;
+      }
+      wound.append(*found);
+    }
+    body.surface.outward_faces = std::move(wound);
+  }
   volume->update_coloring();
   body.volume = volume.get();
   body.constraints.append(std::move(volume));

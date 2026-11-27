@@ -282,7 +282,8 @@ static void advance_substep(World &world,
   for (const int b : world.bodies.index_range()) {
     const contact::Surface &surface = world.bodies[b].surface;
     const contact::Settings &collision = inputs.bodies[b].collision;
-    between.append({surface.object_faces, collision.distance, collision.self_friction});
+    between.append(
+        {surface.object_faces, collision.distance, collision.self_friction, surface.outward_faces});
     if (!surface.object_faces.is_empty()) {
       between_quality = std::max(between_quality, collision.quality);
     }
@@ -292,6 +293,27 @@ static void advance_substep(World &world,
   });
   if (colliding < 2) {
     between_quality = 0;
+  }
+  /* The body each point is attached to, so that the two don't collide. */
+  Array<int> attached_to;
+  if (between_quality > 0) {
+    for (const int b : world.bodies.index_range()) {
+      const AttachmentSet *set = world.bodies[b].attachments;
+      if (!set) {
+        continue;
+      }
+      if (attached_to.is_empty()) {
+        attached_to = Array<int>(sim.positions.size(), -1);
+      }
+      for (const Attachment &attachment : set->attachments) {
+        for (const int t : world.bodies.index_range()) {
+          if (world.bodies[t].points.contains(attachment.triangle[0])) {
+            attached_to[attachment.point] = t;
+            break;
+          }
+        }
+      }
+    }
   }
   passes = std::max(passes, between_quality);
 
@@ -360,6 +382,7 @@ static void advance_substep(World &world,
                                     sim.previous,
                                     sim.inverse_masses,
                                     sim.pieces,
+                                    attached_to,
                                     sim.positions,
                                     dt,
                                     apply);

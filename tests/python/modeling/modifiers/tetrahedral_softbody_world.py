@@ -139,7 +139,10 @@ def check_cloth_member():
     center = sheet[np.argmin(np.linalg.norm(sheet[:, :2], axis=1))]
     distance = max(host_body.distance_min, cloth_body.collision_settings.distance_min)
     assert abs(center[2] - (pad[:, 2].max() + distance)) < 0.004, center
-    assert sheet[:, 2].min() < pad[:, 2].max() - 0.02, sheet[:, 2].min()
+    # The 4 cm that hang over each side wrap the pad's rim at the contact distance and hang below
+    # its top, without sliding off.
+    assert sheet[:, 2].min() < pad[:, 2].max() - 0.008, sheet[:, 2].min()
+    assert np.abs(sheet[:, :2]).max() < 0.105, np.abs(sheet[:, :2]).max()
 
 
 def check_cache():
