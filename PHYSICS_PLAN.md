@@ -322,7 +322,7 @@ the adapters, settings and panels.
   pushed out of a soft body it starts inside, a heavy sheet denting the soft body, bending
   stiffness, wind from either side, an attachment to a soft body, and the panels. The classic
   `physics_cloth` regression test is retired.
-- [ ] **6B.4** A Strand modifier with its own Physics button, for meshes made of edges (strings,
+- [x] **6B.4** A Strand modifier with its own Physics button, for meshes made of edges (strings,
   necklaces, cords) and for hair Curves objects. Settings: density, stretch, bending, radius,
   pins, attachments and collisions. Curves objects accept only Geometry Nodes and Mesh
   Sequence Cache modifiers (`BKE_object_support_modifier_type_check` in
@@ -330,6 +330,24 @@ the adapters, settings and panels.
   `modify_geometry_set` that handles curves. Hair root points stay kinematic, taken from the
   incoming curves (after Deform Curves on Surface). Children are still interpolated by the hair
   node groups after the simulation.
+  Done 2026-11-27. `MOD_strand.cc` is the new modifier: a Physics tab button for meshes and
+  Curves objects, with physical properties, cache, pin groups, attachments and collision panels.
+  On a mesh, every edge is a strand and faces are an error. On curves, the first two points of
+  each curve follow the incoming curves, which holds the hair at its root and its direction
+  there. Curves have no vertex groups in Blender, so hair has no pin groups or attachments of
+  its own (other bodies can still attach to it). The world reads a hair member by running its
+  geometry modifiers above the Strand modifier. Pin groups became generic like attachments.
+  `physics_body_strands.py` holds the strand checks from Phase 6, now on the Strand modifier,
+  with the tag and cord as separate objects; `physics_body_hair.py` checks Curves support,
+  guides hanging from fixed roots around a head, roots following a moving head, and long
+  guides resting on a cloth sheet.
+  The hair found a contact bug: a contact whose point lies mostly on pinned points (a hair root
+  inside the scalp's margin) can't be resolved, and the generalized mass multiplied its
+  correction onto the nearest free point on every pass, so the hair thrashed instead of
+  settling. Such contacts are now skipped. This changes the soft body reference's self-collision
+  scenario (a body hanging from a pinned top) by up to 0.7 mm; the other 19 samples stay
+  bit-identical, and the new baseline is `ref_p6b`. Hair needs much more damping than cords (5
+  per second in the test), or it keeps swinging around the head.
 - [ ] **6B.5** Tetrahedral Soft Body is flesh only. Its cloth and strand settings leave the UI
   and RNA (the DNA fields stay for old files). A mesh with faces or edges outside its cells
   gets an error that points to the Cloth and Strand modifiers.

@@ -1232,6 +1232,9 @@ static void add_collision_object(ListBaseT<CollisionRelation> *relations,
   if (!cmd && modifier_type == eModifierType_TetrahedralSoftbody) {
     /* The list of physics bodies that can share a world holds every body modifier. */
     cmd = BKE_modifiers_findby_type(ob, eModifierType_Cloth);
+    if (!cmd) {
+      cmd = BKE_modifiers_findby_type(ob, eModifierType_Strand);
+    }
   }
 
   if (cmd) {

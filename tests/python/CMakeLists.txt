@@ -667,8 +667,13 @@ add_blender_test(
 )
 
 add_blender_test(
-  modifier_tetrahedral_softbody_strands
-  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_strands.py
+  modifier_physics_body_strands
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_body_strands.py
+)
+
+add_blender_test(
+  modifier_physics_body_hair
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_body_hair.py
 )
 
 add_blender_test(

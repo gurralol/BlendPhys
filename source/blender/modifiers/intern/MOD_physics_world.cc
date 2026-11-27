@@ -26,6 +26,9 @@
 
 #include "BKE_action.hh"
 #include "BKE_collision.h"
+#include "BKE_curves.h"
+#include "BKE_curves.hh"
+#include "BKE_geometry_set.hh"
 #include "BKE_deform.hh"
 #include "BKE_effect.h"
 #include "BKE_lib_id.hh"
@@ -42,6 +45,7 @@
 #include "DNA_action_types.h"
 #include "DNA_armature_types.h"
 #include "DNA_cloth_types.h"
+#include "DNA_curves_types.h"
 #include "DNA_meshdata_types.h"
 #include "DNA_object_force_types.h"
 #include "DNA_object_types.h"
@@ -356,6 +360,21 @@ static void clear_runtime(ModifierData *md)
   md->runtime = nullptr;
 }
 
+/** The geometry of a body: a mesh, or hair curves whose points are strands. */
+struct BodyGeometry {
+  const Mesh *mesh = nullptr;
+  const bke::CurvesGeometry *curves = nullptr;
+
+  int points_num() const
+  {
+    return mesh ? mesh->verts_num : curves->points_num();
+  }
+  Span<float3> positions() const
+  {
+    return mesh ? mesh->vert_positions() : curves->positions();
+  }
+};
+
 /** One body of a world, read from its object and its soft body modifier. */
 struct BodySource {
   const Object *object;
@@ -369,6 +388,8 @@ struct BodySource {
   bool has_target_group = false;
   /** Fully pinned points follow a driver or a bone. Otherwise they keep their input. */
   bool has_driver = false;
+  /** Points held to their input, like the roots of hair. */
+  Vector<int> held;
   xpbd::BodyInputs inputs;
 };
 
@@ -437,6 +458,24 @@ static ModifierSettings modifier_settings(const ModifierData &md)
     result.self_impulse_clamp = data.self_impulse_clamp;
     result.substeps = data.substeps;
     result.driver_object = data.driver_object;
+    result.pin_groups = &data.pin_groups;
+    result.attachments = &data.attachments;
+    result.point_cache = data.point_cache;
+  }
+  else if (md.type == eModifierType_Strand) {
+    const auto &data = reinterpret_cast<const StrandModifierData &>(md);
+    result.collision.use_collision = data.use_collision != 0;
+    result.collision.use_self_collision = data.use_self_collision != 0;
+    result.collision.object_collision_group = data.vertex_group_object_collisions;
+    result.collision.self_collision_group = data.vertex_group_self_collisions;
+    result.collision.collection = data.collision_collection;
+    result.collision_quality = data.collision_quality;
+    result.distance_min = data.distance_min;
+    result.impulse_clamp = data.impulse_clamp;
+    result.self_distance_min = data.self_distance_min;
+    result.self_friction = data.self_friction;
+    result.self_impulse_clamp = data.self_impulse_clamp;
+    result.substeps = data.substeps;
     result.pin_groups = &data.pin_groups;
     result.attachments = &data.attachments;
     result.point_cache = data.point_cache;
@@ -553,13 +592,63 @@ static const char *read_cloth(const Mesh &mesh, const ClothModifierData &cloth, 
   return nullptr;
 }
 
+/** A vertex group of the body's mesh, or -1. Curves have none. */
+static int group_index(const BodyGeometry &geometry, const char *name)
+{
+  return geometry.mesh && name[0] ? BKE_id_defgroup_name_index(&geometry.mesh->id, name) : -1;
+}
+
+/**
+ * Strings and cords from the edges of a mesh, or hair from curves. The first two points of each
+ * hair curve follow the incoming curves, which holds the hair at its root and in its direction
+ * there.
+ */
+static const char *read_strand(const BodyGeometry &geometry,
+                               const StrandModifierData &data,
+                               const double meters_per_unit,
+                               BodySource &r_body)
+{
+  r_body.settings = xpbd::BodySettings{
+      {1000.0, {}},
+      {0.0, {}},
+      {0.0, {}},
+      {std::max(double(data.damping), 0.0), {}},
+      0.0,
+      0.0,
+      false,
+      std::clamp(data.iterations, 1, 32),
+      {0.2, 0.001, 100000.0},
+      {data.density, data.stretch_compliance, data.bending_compliance,
+       data.radius * meters_per_unit},
+  };
+  if (geometry.mesh) {
+    const Mesh &mesh = *geometry.mesh;
+    if (mesh.faces_num > 0) {
+      return "Strands are edges without faces. Use Cloth for faces";
+    }
+    r_body.key.strands.extend(mesh.edges());
+    return nullptr;
+  }
+  const OffsetIndices<int> points_by_curve = geometry.curves->points_by_curve();
+  for (const int curve : points_by_curve.index_range()) {
+    const IndexRange points = points_by_curve[curve];
+    for (const int point : points.drop_back(1)) {
+      r_body.key.strands.append({point, point + 1});
+    }
+    for (const int point : points.take_front(2)) {
+      r_body.held.append(point);
+    }
+  }
+  return nullptr;
+}
+
 /**
  * Read a body from its mesh and the positions the mesh has at this point of the modifier
  * stack. Returns an error message for a mesh the solver can't use.
  */
 static const char *read_body(const Depsgraph &depsgraph,
                              const Object &object,
-                             const Mesh &mesh,
+                             const BodyGeometry &geometry,
                              const Span<float3> positions,
                              const ModifierData &md,
                              const double meters_per_unit,
@@ -576,19 +665,26 @@ static const char *read_body(const Depsgraph &depsgraph,
                       meters_per_unit;
   }
   const char *error = nullptr;
-  if (md.type == eModifierType_TetrahedralSoftbody) {
-    error = read_flesh(mesh,
+  if (md.type == eModifierType_Strand) {
+    error = read_strand(
+        geometry, reinterpret_cast<const StrandModifierData &>(md), meters_per_unit, r_body);
+  }
+  else if (!geometry.mesh) {
+    error = "Only the Strand modifier simulates curves";
+  }
+  else if (md.type == eModifierType_TetrahedralSoftbody) {
+    error = read_flesh(*geometry.mesh,
                        reinterpret_cast<const TetrahedralSoftbodyModifierData &>(md),
                        meters_per_unit,
                        r_body);
   }
   else if (md.type == eModifierType_Cloth) {
     const auto &cloth = reinterpret_cast<const ClothModifierData &>(md);
-    error = read_cloth(mesh, cloth, r_body);
+    error = read_cloth(*geometry.mesh, cloth, r_body);
     settings.collision.object_collision_group = vertex_group_name(
-        mesh, cloth.coll_parms->vgroup_objcol);
-    settings.collision.self_collision_group = vertex_group_name(mesh,
-                                                                cloth.coll_parms->vgroup_selfcol);
+        *geometry.mesh, cloth.coll_parms->vgroup_objcol);
+    settings.collision.self_collision_group = vertex_group_name(
+        *geometry.mesh, cloth.coll_parms->vgroup_selfcol);
   }
   else {
     error = "Unsupported physics modifier";
@@ -600,14 +696,13 @@ static const char *read_body(const Depsgraph &depsgraph,
   Vector<int> &pins = r_body.key.pins;
   Array<double> &strengths = r_body.strengths;
   strengths = Array<double>(positions.size(), -1.0);
-  const Span<MDeformVert> weights = mesh.deform_verts();
+  const Span<MDeformVert> weights = geometry.mesh ? geometry.mesh->deform_verts() :
+                                                    Span<MDeformVert>();
   static const ListBaseT<PhysicsPinGroup> no_pin_groups = {nullptr, nullptr};
   const ListBaseT<PhysicsPinGroup> &pin_groups = settings.pin_groups ? *settings.pin_groups :
                                                                        no_pin_groups;
   for (const PhysicsPinGroup &pin : pin_groups) {
-    const int group = pin.vertex_group[0] ?
-                          BKE_id_defgroup_name_index(&mesh.id, pin.vertex_group) :
-                          -1;
+    const int group = group_index(geometry, pin.vertex_group);
     if (group < 0) {
       continue;
     }
@@ -627,6 +722,10 @@ static const char *read_body(const Depsgraph &depsgraph,
         strengths[i] = std::max(strengths[i], double(std::min(weight, 1.0f)));
       }
     }
+  }
+  for (const int point : r_body.held) {
+    strengths[point] = 1.0;
+    r_body.has_target_group = true;
   }
   for (const int i : strengths.index_range()) {
     if (strengths[i] >= 0.0) {
@@ -662,9 +761,7 @@ static const char *read_body(const Depsgraph &depsgraph,
   }
   /* A pin group with an armature follows one of its bones, as if fully weighted to it. */
   for (const PhysicsPinGroup &pin : pin_groups) {
-    const int group = pin.vertex_group[0] ?
-                          BKE_id_defgroup_name_index(&mesh.id, pin.vertex_group) :
-                          -1;
+    const int group = group_index(geometry, pin.vertex_group);
     if (group < 0 || !pin.object || !pin.bone[0]) {
       continue;
     }
@@ -691,9 +788,7 @@ static const char *read_body(const Depsgraph &depsgraph,
   }
   if (settings.attachments) {
     for (const PhysicsAttachment &attachment : *settings.attachments) {
-      const int group = attachment.vertex_group[0] ?
-                            BKE_id_defgroup_name_index(&mesh.id, attachment.vertex_group) :
-                            -1;
+      const int group = group_index(geometry, attachment.vertex_group);
       if (group < 0) {
         continue;
       }
@@ -710,7 +805,7 @@ static const char *read_body(const Depsgraph &depsgraph,
     }
   }
   r_body.key.surface = collision::surface_from_mesh(
-      mesh, settings.collision, r_body.key.strands);
+      geometry.mesh, settings.collision, r_body.key.strands);
   /* Strands keep their radius on top of the body's contact distances. */
   const double radius = r_body.key.strands.is_empty() ? 0.0 : r_body.settings.strand.radius;
   r_body.inputs = xpbd::BodyInputs{std::move(targets),
@@ -726,7 +821,7 @@ static const char *read_body(const Depsgraph &depsgraph,
 
 bool is_body_modifier(const ModifierData &md)
 {
-  return ELEM(md.type, eModifierType_TetrahedralSoftbody, eModifierType_Cloth);
+  return ELEM(md.type, eModifierType_TetrahedralSoftbody, eModifierType_Cloth, eModifierType_Strand);
 }
 
 const ModifierData *find_body_modifier(const Object &object)
@@ -846,20 +941,51 @@ struct MeshDeleter {
 };
 using MeshPtr = std::unique_ptr<Mesh, MeshDeleter>;
 
+/** A member's geometry, owned while the host reads it. */
+struct MemberGeometry {
+  MeshPtr mesh;
+  bke::GeometrySet curves;
+
+  BodyGeometry geometry() const
+  {
+    if (mesh) {
+      return {mesh.get(), nullptr};
+    }
+    return {nullptr, &curves.get_curves()->geometry.wrap()};
+  }
+};
+
 /**
- * A member's mesh as its own modifier stack hands it to its body modifier: its object data with
- * the modifiers above the body modifier applied. The host runs them, because the member only
+ * A member's geometry as its own modifier stack hands it to its body modifier: its object data
+ * with the modifiers above the body modifier applied. The host runs them, because the member only
  * evaluates them after the host has simulated the world.
  */
-static MeshPtr member_mesh(const ModifierEvalContext &ctx, Object &member)
+static MemberGeometry member_geometry(const ModifierEvalContext &ctx, Object &member)
 {
-  const Mesh *data = DEG_get_evaluated(ctx.depsgraph,
-                                       reinterpret_cast<Mesh *>(DEG_get_original(&member)->data));
-  MeshPtr mesh(BKE_mesh_copy_for_eval(*data));
+  MemberGeometry result;
   const ModifierData *body = find_body_modifier(member);
   const Scene *scene = DEG_get_evaluated_scene(ctx.depsgraph);
   const int mode = (ctx.flag & MOD_APPLY_RENDER) ? eModifierMode_Render : eModifierMode_Realtime;
   const ModifierEvalContext member_ctx = {ctx.depsgraph, &member, ctx.flag};
+  ID *data_orig = static_cast<ID *>(DEG_get_original(&member)->data);
+  if (member.type == OB_CURVES) {
+    const Curves *data = DEG_get_evaluated(ctx.depsgraph, reinterpret_cast<Curves *>(data_orig));
+    result.curves = bke::GeometrySet::from_curves(BKE_curves_copy_for_eval(data));
+    for (ModifierData *md = static_cast<ModifierData *>(member.modifiers.first); md && md != body;
+         md = md->next)
+    {
+      const ModifierTypeInfo *mti = BKE_modifier_get_info(ModifierType(md->type));
+      if (BKE_modifier_is_enabled(scene, md, mode) && mti->modify_geometry_set) {
+        mti->modify_geometry_set(md, &member_ctx, &result.curves);
+      }
+    }
+    if (!result.curves.has_curves()) {
+      result.curves = bke::GeometrySet::from_curves(BKE_curves_copy_for_eval(data));
+    }
+    return result;
+  }
+  const Mesh *data = DEG_get_evaluated(ctx.depsgraph, reinterpret_cast<Mesh *>(data_orig));
+  result.mesh.reset(BKE_mesh_copy_for_eval(*data));
   VirtualModifierData virtual_data;
   for (ModifierData *md = BKE_modifiers_get_virtual_modifierlist(&member, &virtual_data);
        md && md != body;
@@ -869,17 +995,18 @@ static MeshPtr member_mesh(const ModifierEvalContext &ctx, Object &member)
       continue;
     }
     const ModifierTypeInfo *mti = BKE_modifier_get_info(ModifierType(md->type));
+    Mesh *mesh = result.mesh.get();
     if (mti->type == ModifierTypeType::OnlyDeform) {
-      BKE_modifier_deform_verts(md, &member_ctx, mesh.get(), mesh->vert_positions_for_write());
+      BKE_modifier_deform_verts(md, &member_ctx, mesh, mesh->vert_positions_for_write());
       mesh->tag_positions_changed();
       continue;
     }
-    Mesh *result = BKE_modifier_modify_mesh(md, &member_ctx, mesh.get());
-    if (result && result != mesh.get()) {
-      mesh.reset(result);
+    Mesh *modified = BKE_modifier_modify_mesh(md, &member_ctx, mesh);
+    if (modified && modified != mesh) {
+      result.mesh.reset(modified);
     }
   }
-  return mesh;
+  return result;
 }
 
 /* A member of a world copies its result from the world's host. */
@@ -912,15 +1039,15 @@ static void deform_member(ModifierData *md,
   positions.copy_from(world->output.as_span().slice(points));
 }
 
-void deform(ModifierData *md,
-            const ModifierEvalContext *ctx,
-            Mesh *mesh,
-            MutableSpan<float3> positions)
+static void simulate(ModifierData *md,
+                     const ModifierEvalContext *ctx,
+                     const BodyGeometry &own,
+                     MutableSpan<float3> positions)
 {
   const ModifierSettings settings = modifier_settings(*md);
   Scene &scene = *DEG_get_evaluated_scene(ctx->depsgraph);
-  if (!mesh || positions.size() != mesh->verts_num) {
-    BKE_modifier_set_error(ctx->object, md, "Place Tetrahedralize above this modifier");
+  if (positions.size() != own.points_num()) {
+    BKE_modifier_set_error(ctx->object, md, "Expected the positions of the body's geometry");
     clear_runtime(md);
     return;
   }
@@ -935,9 +1062,9 @@ void deform(ModifierData *md,
   }
   const Span<Object *> members = world.as_span().drop_front(1);
   const bool shared = !members.is_empty();
-  Vector<MeshPtr> member_meshes;
+  Vector<MemberGeometry> member_geometries;
   for (Object *member : members) {
-    member_meshes.append(member_mesh(*ctx, *member));
+    member_geometries.append(member_geometry(*ctx, *member));
   }
   /* The world steps as finely as its finest body asks for. */
   int substeps = settings.substeps;
@@ -950,7 +1077,8 @@ void deform(ModifierData *md,
   for (const int m : members.index_range()) {
     layout_objects.append(original_uid(*members[m]));
     layout_ranges.append(
-        IndexRange(layout_ranges.last().one_after_last(), member_meshes[m]->verts_num));
+        IndexRange(layout_ranges.last().one_after_last(),
+                   member_geometries[m].geometry().points_num()));
   }
   const float4x4 &object_to_world = ctx->object->object_to_world();
   /* Give the members their positions from a frame that holds every body in its own object's
@@ -1039,7 +1167,7 @@ void deform(ModifierData *md,
   Array<BodySource> sources(1 + members.size());
   if (const char *error = read_body(*ctx->depsgraph,
                                     *ctx->object,
-                                    *mesh,
+                                    own,
                                     positions,
                                     *md,
                                     meters_per_unit,
@@ -1051,11 +1179,11 @@ void deform(ModifierData *md,
   }
   for (const int i : members.index_range()) {
     const Object &member = *members[i];
-    const Mesh &member_input = *member_meshes[i];
+    const BodyGeometry member_input = member_geometries[i].geometry();
     if (const char *error = read_body(*ctx->depsgraph,
                                       member,
                                       member_input,
-                                      member_input.vert_positions(),
+                                      member_input.positions(),
                                       *find_body_modifier(member),
                                       meters_per_unit,
                                       sources[1 + i]))
@@ -1272,7 +1400,7 @@ void deform(ModifierData *md,
     for (const int m : members.index_range()) {
       const BodySource &source = sources[1 + m];
       const IndexRange points = layout_ranges[1 + m];
-      const Span<float3> rest = member_meshes[m]->vert_positions();
+      const Span<float3> rest = member_geometries[m].geometry().positions();
       float4x4 member_to_object;
       if (!invert_m4_m4(member_to_object.ptr(), members[m]->object_to_world().ptr())) {
         BKE_modifier_set_error(ctx->object,
@@ -1303,6 +1431,27 @@ void deform(ModifierData *md,
     BKE_ptcache_validate(&point_cache, whole_frame);
     BKE_ptcache_write(&pid, whole_frame);
   }
+}
+
+void deform(ModifierData *md,
+            const ModifierEvalContext *ctx,
+            Mesh *mesh,
+            MutableSpan<float3> positions)
+{
+  if (!mesh) {
+    BKE_modifier_set_error(ctx->object, md, "Expected a mesh");
+    return;
+  }
+  simulate(md, ctx, {mesh, nullptr}, positions);
+}
+
+void deform_curves(ModifierData *md, const ModifierEvalContext *ctx, bke::CurvesGeometry &curves)
+{
+  /* Simulate from a copy of the incoming positions, written back in place. */
+  Array<float3> positions(curves.positions());
+  simulate(md, ctx, {nullptr, &curves}, positions);
+  curves.positions_for_write().copy_from(positions);
+  curves.tag_positions_changed();
 }
 
 /* Whoever simulates a body reads its driver's evaluated mesh and its pin groups' bones. */

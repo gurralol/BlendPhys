@@ -245,6 +245,21 @@ struct ContactPass {
         }
       }
     }
+    /* A contact point that lies mostly on points that cannot move, like the pinned root of a hair
+     * inside the scalp's margin, can't be resolved. The generalized mass would multiply its
+     * correction onto the few movable points near it and kick them on every pass. */
+    const auto movable_share = [&](const int begin, const int end) {
+      double total = 0.0;
+      double movable = 0.0;
+      for (int i = begin; i < end; i++) {
+        total += std::abs(w[i]);
+        movable += masses[i] != 0.0 ? std::abs(w[i]) : 0.0;
+      }
+      return total > 0.0 ? movable / total : 0.0;
+    };
+    if (movable_share(0, first_count) < 0.5 && movable_share(first_count, 4) < 0.5) {
+      return;
+    }
     double clearance = distance;
     if (self && same_piece) {
       /* A thick margin must not inflate thin features already closer together at rest. */

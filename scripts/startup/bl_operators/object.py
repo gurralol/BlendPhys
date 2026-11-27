@@ -973,29 +973,34 @@ class DupliOffsetFromObject(Operator):
         return {'FINISHED'}
 
 
-class OBJECT_OT_tetrahedral_softbody_pin_add(Operator):
-    """Add an independently animated soft body pin group"""
-    bl_idname = "object.tetrahedral_softbody_pin_add"
+def _pinned_body_modifier(obj):
+    """The object's physics body modifier with pin groups: Tetrahedral Soft Body or Strand."""
+    if obj is None:
+        return None
+    return next((mod for mod in obj.modifiers if hasattr(mod, "pin_groups")), None)
+
+
+class OBJECT_OT_physics_pin_add(Operator):
+    """Add an independently animated pin group"""
+    bl_idname = "object.physics_pin_add"
     bl_label = "Add Pin Group"
     bl_options = {'UNDO', 'REGISTER'}
 
     @classmethod
     def poll(cls, context):
         obj = context.object
-        return obj is not None and obj.is_editable and any(
-            mod.type == 'TETRAHEDRAL_SOFT_BODY' and not mod.point_cache.is_baked
-            for mod in obj.modifiers
-        )
+        modifier = _pinned_body_modifier(obj)
+        return (obj is not None and obj.is_editable and modifier is not None and
+                not modifier.point_cache.is_baked)
 
     def execute(self, context):
-        modifier = next(mod for mod in context.object.modifiers if mod.type == 'TETRAHEDRAL_SOFT_BODY')
-        modifier.pin_groups.new()
+        _pinned_body_modifier(context.object).pin_groups.new()
         return {'FINISHED'}
 
 
-class OBJECT_OT_tetrahedral_softbody_pin_remove(Operator):
-    """Remove this soft body pin group and its animation"""
-    bl_idname = "object.tetrahedral_softbody_pin_remove"
+class OBJECT_OT_physics_pin_remove(Operator):
+    """Remove this pin group and its animation"""
+    bl_idname = "object.physics_pin_remove"
     bl_label = "Remove Pin Group"
     bl_options = {'UNDO', 'REGISTER'}
 
@@ -1003,10 +1008,10 @@ class OBJECT_OT_tetrahedral_softbody_pin_remove(Operator):
 
     @classmethod
     def poll(cls, context):
-        return OBJECT_OT_tetrahedral_softbody_pin_add.poll(context)
+        return OBJECT_OT_physics_pin_add.poll(context)
 
     def execute(self, context):
-        modifier = next(mod for mod in context.object.modifiers if mod.type == 'TETRAHEDRAL_SOFT_BODY')
+        modifier = _pinned_body_modifier(context.object)
         if not 0 <= self.index < len(modifier.pin_groups):
             return {'CANCELLED'}
         modifier.pin_groups.remove(modifier.pin_groups[self.index])
@@ -1161,8 +1166,8 @@ classes = (
     TransformsToDeltas,
     TransformsToDeltasAnim,
     OBJECT_OT_assign_property_defaults,
-    OBJECT_OT_tetrahedral_softbody_pin_add,
-    OBJECT_OT_tetrahedral_softbody_pin_remove,
+    OBJECT_OT_physics_pin_add,
+    OBJECT_OT_physics_pin_remove,
     OBJECT_OT_tetrahedral_softbody_driver_add,
     OBJECT_OT_physics_attachment_add,
     OBJECT_OT_physics_attachment_remove,

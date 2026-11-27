@@ -206,6 +206,11 @@ const EnumPropertyItem rna_enum_object_modifier_type_items[] = {
      ICON_MOD_SUBSURF,
      "Subdivision Surface",
      "Split the faces into smaller parts, giving it a smoother appearance"},
+    {eModifierType_Strand,
+     "STRAND",
+     ICON_STRANDS,
+     "Strand",
+     "Simulate strings, necklaces and hair as strands with the other physics bodies"},
     {eModifierType_TetrahedralSoftbody,
      "TETRAHEDRAL_SOFT_BODY",
      ICON_MOD_SOFT,
@@ -968,7 +973,8 @@ static std::optional<std::string> rna_Modifier_path(const PointerRNA *ptr)
 static bool rna_is_physics_body(const Object &object)
 {
   for (const ModifierData &md : object.modifiers) {
-    if (ELEM(md.type, eModifierType_TetrahedralSoftbody, eModifierType_Cloth)) {
+    if (ELEM(md.type, eModifierType_TetrahedralSoftbody, eModifierType_Cloth, eModifierType_Strand))
+    {
       return true;
     }
   }
@@ -1085,6 +1091,8 @@ RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_volume);
 RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_damping);
 RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_object_collisions);
 RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_self_collisions);
+RNA_MOD_VGROUP_NAME_SET(Strand, vertex_group_object_collisions);
+RNA_MOD_VGROUP_NAME_SET(Strand, vertex_group_self_collisions);
 RNA_MOD_VGROUP_NAME_SET(UVWarp, vgroup_name);
 RNA_MOD_VGROUP_NAME_SET(Warp, defgrp_name);
 RNA_MOD_VGROUP_NAME_SET(Wave, defgrp_name);
@@ -1103,17 +1111,38 @@ RNA_MOD_VGROUP_NAME_SET(GreasePencilWeightProximity, target_vgname);
 RNA_MOD_VGROUP_NAME_SET(GreasePencilLineart, vgname);
 RNA_MOD_VGROUP_NAME_SET(GreasePencilBuild, target_vgname);
 
-static PhysicsPinGroup *rna_TetrahedralSoftbody_pin_new(
-    ID *id, TetrahedralSoftbodyModifierData *data, ReportList *reports, const char *name)
+static ListBaseT<PhysicsPinGroup> *rna_physics_pin_groups(ModifierData *md)
 {
-  if (data->point_cache->flag & PTCACHE_BAKED) {
+  switch (md->type) {
+    case eModifierType_TetrahedralSoftbody:
+      return &reinterpret_cast<TetrahedralSoftbodyModifierData *>(md)->pin_groups;
+    case eModifierType_Strand:
+      return &reinterpret_cast<StrandModifierData *>(md)->pin_groups;
+    default:
+      return nullptr;
+  }
+}
+
+static bool rna_physics_is_baked(ModifierData *md);
+
+static PhysicsPinGroup *rna_TetrahedralSoftbody_pin_new(ID *id,
+                                                        ModifierData *md,
+                                                        ReportList *reports,
+                                                        const char *name)
+{
+  ListBaseT<PhysicsPinGroup> *pin_groups = rna_physics_pin_groups(md);
+  if (!pin_groups) {
+    BKE_report(reports, RPT_ERROR, "This modifier has no pin groups");
+    return nullptr;
+  }
+  if (rna_physics_is_baked(md)) {
     BKE_report(reports, RPT_ERROR, "Delete the bake before adding pin groups");
     return nullptr;
   }
   auto *pin = MEM_new<PhysicsPinGroup>(__func__);
   STRNCPY_UTF8(pin->name, name[0] ? name : "Pin");
-  BLI_addtail(&data->pin_groups, pin);
-  BLI_uniquename(&data->pin_groups,
+  BLI_addtail(pin_groups, pin);
+  BLI_uniquename(pin_groups,
                  pin,
                  "Pin",
                  '.',
@@ -1128,12 +1157,9 @@ static std::optional<std::string> rna_PhysicsPinGroup_path(const PointerRNA *ptr
 {
   const auto *object = reinterpret_cast<const Object *>(ptr->owner_id);
   const auto *pin = static_cast<const PhysicsPinGroup *>(ptr->data);
-  for (const ModifierData &md : object->modifiers) {
-    if (md.type != eModifierType_TetrahedralSoftbody) {
-      continue;
-    }
-    const auto &body = reinterpret_cast<const TetrahedralSoftbodyModifierData &>(md);
-    if (BLI_findindex(&body.pin_groups, pin) >= 0) {
+  for (ModifierData &md : const_cast<Object *>(object)->modifiers) {
+    const ListBaseT<PhysicsPinGroup> *pin_groups = rna_physics_pin_groups(&md);
+    if (pin_groups && BLI_findindex(pin_groups, pin) >= 0) {
       char modifier_name[sizeof(md.name) * 2];
       char pin_name[sizeof(pin->name) * 2];
       BLI_str_escape(modifier_name, md.name, sizeof(modifier_name));
@@ -1145,17 +1171,18 @@ static std::optional<std::string> rna_PhysicsPinGroup_path(const PointerRNA *ptr
 }
 
 static void rna_TetrahedralSoftbody_pin_remove(ID *id,
-                                               TetrahedralSoftbodyModifierData *data,
+                                               ModifierData *md,
                                                Main *bmain,
                                                ReportList *reports,
                                                PointerRNA *pin_ptr)
 {
   auto *pin = static_cast<PhysicsPinGroup *>(pin_ptr->data);
-  if (data->point_cache->flag & PTCACHE_BAKED) {
+  ListBaseT<PhysicsPinGroup> *pin_groups = rna_physics_pin_groups(md);
+  if (rna_physics_is_baked(md)) {
     BKE_report(reports, RPT_ERROR, "Delete the bake before removing pin groups");
     return;
   }
-  if (BLI_findindex(&data->pin_groups, pin) < 0) {
+  if (!pin_groups || BLI_findindex(pin_groups, pin) < 0) {
     BKE_report(reports, RPT_ERROR, "Pin group does not belong to this modifier");
     return;
   }
@@ -1173,7 +1200,7 @@ static void rna_TetrahedralSoftbody_pin_remove(ID *id,
     DEG_relations_tag_update(bmain);
     WM_main_add_notifier(NC_ANIMATION | ND_KEYFRAME | NA_REMOVED, id);
   }
-  BLI_remlink(&data->pin_groups, pin);
+  BLI_remlink(pin_groups, pin);
   MEM_delete(pin);
   pin_ptr->invalidate();
   DEG_id_tag_update(id, ID_RECALC_GEOMETRY | ID_RECALC_ANIMATION);
@@ -1188,6 +1215,8 @@ static ListBaseT<PhysicsAttachment> *rna_physics_attachments(ModifierData *md)
       return &reinterpret_cast<TetrahedralSoftbodyModifierData *>(md)->attachments;
     case eModifierType_Cloth:
       return &reinterpret_cast<ClothModifierData *>(md)->attachments;
+    case eModifierType_Strand:
+      return &reinterpret_cast<StrandModifierData *>(md)->attachments;
     default:
       return nullptr;
   }
@@ -1202,6 +1231,9 @@ static bool rna_physics_is_baked(ModifierData *md)
       break;
     case eModifierType_Cloth:
       cache = reinterpret_cast<ClothModifierData *>(md)->point_cache;
+      break;
+    case eModifierType_Strand:
+      cache = reinterpret_cast<StrandModifierData *>(md)->point_cache;
       break;
     default:
       break;
@@ -1274,7 +1306,8 @@ static bool rna_PhysicsAttachment_target_poll(PointerRNA * /*ptr*/, PointerRNA v
   const Object *object = static_cast<const Object *>(value.data);
   return object && object->type == OB_MESH &&
          (BKE_modifiers_findby_type(object, eModifierType_TetrahedralSoftbody) ||
-          BKE_modifiers_findby_type(object, eModifierType_Cloth));
+          BKE_modifiers_findby_type(object, eModifierType_Cloth) ||
+          BKE_modifiers_findby_type(object, eModifierType_Strand));
 }
 
 static bool rna_PhysicsPinGroup_object_poll(PointerRNA * /*ptr*/, PointerRNA value)
@@ -7396,7 +7429,7 @@ static void rna_def_tetrahedral_softbody_pin_groups(BlenderRNA *brna)
   RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
 
   srna = RNA_def_struct(brna, "PhysicsPinGroups", nullptr);
-  RNA_def_struct_sdna(srna, "TetrahedralSoftbodyModifierData");
+  RNA_def_struct_sdna(srna, "ModifierData");
   RNA_def_struct_ui_text(srna, "Pin Groups", "Independent soft body attachments");
 
   FunctionRNA *func = RNA_def_function(srna, "new", "rna_TetrahedralSoftbody_pin_new");
@@ -7797,6 +7830,159 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
       prop,
       "Vertex Group",
       "Exclude surface triangles with all three vertices in this group from self collisions");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+}
+
+static void rna_def_modifier_strand(BlenderRNA *brna)
+{
+  StructRNA *srna = RNA_def_struct(brna, "StrandModifier", "Modifier");
+  RNA_def_struct_ui_text(
+      srna, "Strand Modifier", "Simulate strings and hair with the other physics bodies");
+  RNA_def_struct_sdna(srna, "StrandModifierData");
+  RNA_def_struct_ui_icon(srna, ICON_STRANDS);
+
+  PropertyRNA *prop = RNA_def_property(srna, "point_cache", PROP_POINTER, PROP_NONE);
+  RNA_def_property_flag(prop, PROP_NEVER_NULL);
+  RNA_def_property_ui_text(prop, "Point Cache", "");
+
+  prop = RNA_def_property(srna, "density", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.00001f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0001f, 1.0f, 0.1f, 4);
+  RNA_def_property_ui_text(prop, "Density", "Mass per length in kg/m");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "stretch_compliance", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0, 0.01, 0.0001, 6);
+  RNA_def_property_ui_text(prop,
+                           "Stretch Compliance",
+                           "Inverse axial stiffness 1/(EA) in 1/N; increase to let the strands "
+                           "stretch");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "bending_compliance", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0, 1000000.0, 100.0, 3);
+  RNA_def_property_ui_text(prop,
+                           "Bending Compliance",
+                           "Inverse bending stiffness 1/(EI) in 1/(N m²); increase for floppier "
+                           "strands");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "radius", PROP_FLOAT, PROP_DISTANCE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 0.02f, 0.001f, 4);
+  RNA_def_property_ui_text(prop, "Radius", "Thickness of the strands for contact and wind");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "damping", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0, 100.0);
+  RNA_def_property_ui_text(prop, "Damping", "Velocity lost per second");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "substeps", PROP_INT, PROP_NONE);
+  RNA_def_property_range(prop, 1, 32);
+  RNA_def_property_ui_text(
+      prop,
+      "Substeps",
+      "Solver steps per 1/60 second. The world steps as finely as its finest body asks for");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "iterations", PROP_INT, PROP_NONE);
+  RNA_def_property_range(prop, 1, 32);
+  RNA_def_property_ui_text(prop, "Iterations", "Constraint passes per substep");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "pin_groups", PROP_COLLECTION, PROP_NONE);
+  RNA_def_property_struct_type(prop, "PhysicsPinGroup");
+  RNA_def_property_srna(prop, "PhysicsPinGroups");
+  RNA_def_property_ui_text(prop, "Pin Groups", "Vertex groups that follow their animation");
+
+  prop = RNA_def_property(srna, "attachments", PROP_COLLECTION, PROP_NONE);
+  RNA_def_property_struct_type(prop, "PhysicsAttachment");
+  RNA_def_property_srna(prop, "PhysicsAttachments");
+  RNA_def_property_ui_text(
+      prop, "Attachments", "Vertex groups held to the nearest surface of a physics body");
+
+  prop = RNA_def_property(srna, "collision_quality", PROP_INT, PROP_NONE);
+  RNA_def_property_range(prop, 1, 32);
+  RNA_def_property_ui_text(prop, "Collision Quality", "Contact passes per substep");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "use_collision", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_ui_text(prop,
+                           "Object Collisions",
+                           "Collide with Collision objects and with the other physics bodies "
+                           "that have collisions on, simulating together with them");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
+
+  prop = RNA_def_property(srna, "distance_min", PROP_FLOAT, PROP_DISTANCE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 0.1f, 0.001f, 5);
+  RNA_def_property_ui_text(
+      prop, "Distance", "Surface clearance added to the strand's radius");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "impulse_clamp", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 100.0f);
+  RNA_def_property_ui_text(
+      prop,
+      "Impulse Clamping",
+      "Maximum contact velocity correction per pass in m/s (zero is unlimited)");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "vertex_group_object_collisions", PROP_STRING, PROP_NONE);
+  RNA_def_property_string_funcs(
+      prop, nullptr, nullptr, "rna_StrandModifier_vertex_group_object_collisions_set");
+  RNA_def_property_ui_text(
+      prop, "Vertex Group", "Exclude edges with both vertices in this group from collisions");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "collision_collection", PROP_POINTER, PROP_NONE);
+  RNA_def_property_flag(prop, PROP_EDITABLE);
+  RNA_def_property_ui_text(
+      prop, "Collision Collection", "Limit object collisions to this collection");
+  RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
+
+  prop = RNA_def_property(srna, "use_self_collision", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_ui_text(
+      prop, "Self Collisions", "Collide separate strands, and far apart parts of one, together");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "self_distance_min", PROP_FLOAT, PROP_DISTANCE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 0.1f, 0.001f, 5);
+  RNA_def_property_ui_text(
+      prop, "Distance", "Minimum separation between strands, on top of their radius");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "self_friction", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 80.0f);
+  RNA_def_property_ui_text(prop, "Friction", "Resistance to sliding at self contacts");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "self_impulse_clamp", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 100.0f);
+  RNA_def_property_ui_text(
+      prop,
+      "Impulse Clamping",
+      "Maximum self-contact velocity correction per pass in m/s (zero is unlimited)");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "vertex_group_self_collisions", PROP_STRING, PROP_NONE);
+  RNA_def_property_string_funcs(
+      prop, nullptr, nullptr, "rna_StrandModifier_vertex_group_self_collisions_set");
+  RNA_def_property_ui_text(
+      prop, "Vertex Group", "Exclude edges with both vertices in this group from self collisions");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 }
 
@@ -12559,6 +12745,7 @@ void RNA_def_modifier(BlenderRNA *brna)
   rna_def_modifier_deform_points(brna);
   rna_def_tetrahedral_softbody_pin_groups(brna);
   rna_def_tetrahedral_softbody_attachments(brna);
+  rna_def_modifier_strand(brna);
   rna_def_modifier_tetrahedral_softbody(brna);
   rna_def_modifier_meshcache(brna);
   rna_def_modifier_laplaciandeform(brna);

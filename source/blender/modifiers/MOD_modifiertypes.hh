@@ -63,6 +63,7 @@ extern ModifierTypeInfo modifierType_Triangulate;
 extern ModifierTypeInfo modifierType_Tetrahedralize;
 extern ModifierTypeInfo modifierType_DeformPoints;
 extern ModifierTypeInfo modifierType_TetrahedralSoftbody;
+extern ModifierTypeInfo modifierType_Strand;
 extern ModifierTypeInfo modifierType_UVWarp;
 extern ModifierTypeInfo modifierType_MeshCache;
 extern ModifierTypeInfo modifierType_LaplacianDeform;

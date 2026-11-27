@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-"""Strands: edges of no face or tetrahedron, such as a cord or a necklace."""
+"""The Strand modifier on meshes made of edges: cords and necklaces."""
 
 import math
 
@@ -57,8 +57,7 @@ def check_hanging():
     """A cord held at one end swings down and hangs without stretching."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     obj = polyline_object("Cord", cord())
-    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
-    body.use_floor = False
+    body = obj.modifiers.new("Strand", 'STRAND')
     pin(obj, [0], body)
     rest = coords(obj, 1)
     final = play(obj, 72)
@@ -69,9 +68,8 @@ def check_hanging():
 def droop(bending_compliance):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     obj = polyline_object("Cord", cord(length=0.2))
-    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
-    body.use_floor = False
-    body.strand_bending_compliance = bending_compliance
+    body = obj.modifiers.new("Strand", 'STRAND')
+    body.bending_compliance = bending_compliance
     pin(obj, [0, 1], body)
     return 0.5 - play(obj, 48)[-1, 2]
 
@@ -98,8 +96,7 @@ def neck_scene(gap=False):
     ring = [(0.07 * math.cos(2 * math.pi * (i + offset) / 40),
              0.07 * math.sin(2 * math.pi * (i + offset) / 40), 0.2) for i in range(40)]
     necklace = polyline_object("Necklace", ring, closed=not gap)
-    body = necklace.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
-    body.use_floor = False
+    body = necklace.modifiers.new("Strand", 'STRAND')
     body.use_collision = True
     return neck, necklace, body
 
@@ -109,7 +106,7 @@ def check_necklace():
     neck, necklace, body = neck_scene()
     rest = coords(necklace, 1)
     settled = play(necklace, 30)
-    expected = 0.05 + 0.001 + body.distance_min + body.strand_radius
+    expected = 0.05 + 0.001 + body.distance_min + body.radius
     assert abs(settled[:, 2].min() - expected) < 0.004, settled[:, 2].min()
     np.testing.assert_allclose(lengths(settled, True), lengths(rest, True), rtol=0.02)
 
@@ -153,38 +150,37 @@ def check_clasp():
 
 
 def check_pendant():
-    """A heavy tag hung on a cord by attachments drags the cord down and stays below it."""
+    """A heavy cloth tag attached to a cord drags the cord down and stays below it."""
     def sag(attached):
         bpy.ops.wm.read_factory_settings(use_empty=True)
+        # A slack cord between its pinned ends, 5 cm lower in the middle.
+        xs = [-0.1 + 0.2 * i / 20 for i in range(21)]
+        line = polyline_object("Cord", [(x, 0.0, 0.5 - 0.05 * (1 - (x / 0.1) ** 2)) for x in xs])
+        body = line.modifiers.new("Strand", 'STRAND')
+        body.bending_compliance = 1000000.0
+        pin(line, [0, 20], body)
         # A vertical square of cloth whose top edge is 1 mm below the middle of the cord.
         bpy.ops.mesh.primitive_grid_add(x_subdivisions=3, y_subdivisions=3, size=0.02,
                                         location=(0, 0, 0.439), rotation=(math.pi / 2, 0, 0))
         tag = bpy.context.object
         bpy.ops.object.transform_apply(location=True, rotation=True)
-        count = len(tag.data.vertices)
-        # A slack cord between its pinned ends, 5 cm lower in the middle.
-        xs = [-0.1 + 0.2 * i / 20 for i in range(21)]
-        line = polyline_object("Cord", [(x, 0.0, 0.5 - 0.05 * (1 - (x / 0.1) ** 2)) for x in xs])
-        for obj in (tag, line):
-            obj.select_set(True)
-        bpy.context.view_layer.objects.active = tag
-        bpy.ops.object.join()
-        obj = bpy.context.object
-        body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
-        body.use_floor = False
-        # 8 g of cloth, four times the mass of a cord that bends like a chain.
-        body.cloth_density = 20.0
-        body.strand_bending_compliance = 1000000.0
-        pin(obj, [count, count + 20], body)
+        cloth = tag.modifiers.new("Cloth", 'CLOTH')
+        # 8 g of cloth, four times the mass of the cord.
+        cloth.settings.density = 20.0
+        cloth.collision_settings.use_collision = False
+        body.use_collision = False
         if attached:
-            hook = obj.vertex_groups.new(name="Hook")
-            hook.add([v.index for v in obj.data.vertices if v.index < count and v.co.z > 0.448],
-                     1.0, 'REPLACE')
-            attachment = body.attachments.new()
+            hook = tag.vertex_groups.new(name="Hook")
+            hook.add([v.index for v in tag.data.vertices if v.co.z > 0.448], 1.0, 'REPLACE')
+            attachment = cloth.attachments.new()
             attachment.vertex_group = "Hook"
+            attachment.target = line
             attachment.max_distance = 0.015
-        final = play(obj, 48)
-        return 0.5 - final[count + 10, 2], 0.5 - final[:count, 2].max()
+        for frame in range(1, 48):
+            bpy.context.scene.frame_set(frame)
+        cord = coords(line, 48)
+        tag_points = coords(tag, 48)
+        return 0.5 - cord[10, 2], 0.5 - tag_points[:, 2].max()
 
     cord_alone, fallen = sag(False)
     cord_loaded, tag_drop = sag(True)
@@ -205,8 +201,7 @@ def check_crossing():
     mesh.from_pydata(lower + upper, edges, [])
     obj = bpy.data.objects.new("Cords", mesh)
     bpy.context.collection.objects.link(obj)
-    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
-    body.use_floor = False
+    body = obj.modifiers.new("Strand", 'STRAND')
     body.use_self_collision = True
     # Only the lower cord is held, at both ends.
     pin(obj, [0, 20], body)
@@ -222,8 +217,7 @@ def check_wind():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     points = [(0.0, 0.0, 0.5 - 0.3 * i / 20) for i in range(21)]
     obj = polyline_object("Cord", points)
-    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
-    body.use_floor = False
+    body = obj.modifiers.new("Strand", 'STRAND')
     pin(obj, [0], body)
     bpy.ops.object.effector_add(type='WIND', rotation=(0.0, math.pi / 2, 0.0))
     field = bpy.context.object.field
@@ -242,4 +236,4 @@ check_crossing()
 check_wind()
 check_clasp()
 check_pendant()
-print("Tetrahedral soft body strand checks passed")
+print("Strand checks passed")

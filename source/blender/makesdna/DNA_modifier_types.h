@@ -128,6 +128,7 @@ enum ModifierType : int {
   eModifierType_Tetrahedralize = 87,
   eModifierType_TetrahedralSoftbody = 88,
   eModifierType_DeformPoints = 89,
+  eModifierType_Strand = 90,
   NUM_MODIFIER_TYPES,
 };
 
@@ -2030,6 +2031,40 @@ struct TetrahedralSoftbodyModifierData {
   float strand_stretch_compliance = 0.0001f;
   float strand_bending_compliance = 1000.0f;
   float strand_radius = 0.002f;
+};
+
+/**
+ * Strand modifier: strings, necklaces and cords made of mesh edges, and hair made of curves,
+ * simulated in the unified physics world.
+ */
+struct StrandModifierData {
+  ModifierData modifier;
+  /** Mass per length (kg/m), inverse axial stiffness 1/(EA) in 1/N, inverse bending stiffness
+   * 1/(EI) in 1/(N m^2), and the strand's radius for contact and wind. */
+  float density = 0.01f;
+  float stretch_compliance = 0.0001f;
+  float bending_compliance = 1000.0f;
+  float radius = 0.002f;
+  /** Velocity lost per second. */
+  float damping = 0.5f;
+  int substeps = 8;
+  int iterations = 8;
+  char use_collision = 1;
+  char use_self_collision = 0;
+  char _pad0[2] = {};
+  int collision_quality = 2;
+  float distance_min = 0.002f;
+  float impulse_clamp = 0.0f;
+  float self_distance_min = 0.002f;
+  float self_friction = 5.0f;
+  float self_impulse_clamp = 0.0f;
+  char vertex_group_object_collisions[/*MAX_VGROUP_NAME*/ 64] = "";
+  char vertex_group_self_collisions[/*MAX_VGROUP_NAME*/ 64] = "";
+  struct Collection *collision_collection = nullptr;
+  struct PointCache *point_cache = nullptr;
+  struct ListBaseT<PointCache> ptcaches = {nullptr, nullptr};
+  struct ListBaseT<PhysicsPinGroup> pin_groups = {nullptr, nullptr};
+  struct ListBaseT<PhysicsAttachment> attachments = {nullptr, nullptr};
 };
 
 struct DeformPointsBinding {

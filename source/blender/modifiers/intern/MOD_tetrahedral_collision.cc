@@ -22,7 +22,7 @@ namespace blender::tetrahedral_collision {
 
 using namespace xpbd::contact;
 
-Surface surface_from_mesh(const Mesh &mesh,
+Surface surface_from_mesh(const Mesh *mesh_or_null,
                           const CollisionSettings &data,
                           const Span<int2> strands)
 {
@@ -30,6 +30,19 @@ Surface surface_from_mesh(const Mesh &mesh,
   if (!data.use_collision && !data.use_self_collision) {
     return result;
   }
+  if (!mesh_or_null) {
+    for (const int2 &edge : strands) {
+      const int3 face(edge.x, edge.y, edge.y);
+      if (data.use_collision) {
+        result.object_faces.append(face);
+      }
+      if (data.use_self_collision) {
+        result.self_faces.append(face);
+      }
+    }
+    return result;
+  }
+  const Mesh &mesh = *mesh_or_null;
   const Span<MDeformVert> weights = mesh.deform_verts();
   const int object_group = BKE_id_defgroup_name_index(&mesh.id,
                                                       data.object_collision_group.c_str());

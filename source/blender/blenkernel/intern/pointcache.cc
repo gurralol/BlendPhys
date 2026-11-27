@@ -1053,6 +1053,11 @@ void BKE_ptcache_id_from_physics_body(PTCacheID *pid,
     pid->cache_ptr = &cloth->point_cache;
     pid->ptcaches = &cloth->ptcaches;
   }
+  else if (md->type == eModifierType_Strand) {
+    auto *strand = reinterpret_cast<StrandModifierData *>(md);
+    pid->cache_ptr = &strand->point_cache;
+    pid->ptcaches = &strand->ptcaches;
+  }
   else {
     auto *body = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
     pid->cache_ptr = &body->point_cache;
@@ -1261,7 +1266,11 @@ static bool foreach_object_modifier_ptcache(Object *object, PointCacheIdFn callb
   for (ModifierData *md = static_cast<ModifierData *>(object->modifiers.first); md != nullptr;
        md = md->next)
   {
-    if (ELEM(md->type, eModifierType_Cloth, eModifierType_TetrahedralSoftbody)) {
+    if (ELEM(md->type,
+             eModifierType_Cloth,
+             eModifierType_TetrahedralSoftbody,
+             eModifierType_Strand))
+    {
       BKE_ptcache_id_from_physics_body(&pid, object, md);
       if (!callback(pid, md)) {
         return false;
@@ -3037,7 +3046,11 @@ int BKE_ptcache_object_reset(Scene *scene, Object *ob, int mode)
   }
 
   for (ModifierData &md : ob->modifiers) {
-    if (ELEM(md.type, eModifierType_Cloth, eModifierType_TetrahedralSoftbody)) {
+    if (ELEM(md.type,
+             eModifierType_Cloth,
+             eModifierType_TetrahedralSoftbody,
+             eModifierType_Strand))
+    {
       BKE_ptcache_id_from_physics_body(&pid, ob, &md);
       reset |= BKE_ptcache_id_reset(scene, &pid, mode);
     }

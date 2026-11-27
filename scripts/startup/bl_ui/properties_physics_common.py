@@ -56,6 +56,27 @@ def tetrahedral_soft_body_modifier(obj):
     return next((md for md in obj.modifiers if md.type == 'TETRAHEDRAL_SOFT_BODY'), None)
 
 
+def strand_modifier(obj):
+    return next((md for md in obj.modifiers if md.type == 'STRAND'), None)
+
+
+def pin_groups_ui(layout, obj, modifier):
+    """The pin groups of a physics body modifier, each following its animation or a bone."""
+    for index, pin in enumerate(modifier.pin_groups):
+        box = layout.box()
+        row = box.row()
+        row.label(text=pin.name, icon='GROUP_VERTEX')
+        row.operator("object.physics_pin_remove", text="", icon='X').index = index
+        box.prop_search(pin, "vertex_group", obj, "vertex_groups")
+        box.prop(pin, "object")
+        if pin.object is not None:
+            box.prop_search(pin, "bone", pin.object.data, "bones")
+        row = box.row()
+        row.use_property_decorate = True
+        row.prop(pin, "strength", slider=True)
+    layout.operator("object.physics_pin_add", icon='ADD')
+
+
 def attachments_ui(layout, obj, modifier):
     """The attachments of a physics body modifier: Tetrahedral Soft Body, Cloth or Strand."""
     layout.use_property_split = True
@@ -104,6 +125,11 @@ class PHYSICS_PT_add(PhysicButtonsPanel, Panel):
             physics_add(col, context.cloth, "Cloth", 'CLOTH', 'MOD_CLOTH', True)
             tet_soft_body = tetrahedral_soft_body_modifier(obj)
             physics_add(col, tet_soft_body, "Tetrahedral Soft Body", 'TETRAHEDRAL_SOFT_BODY', 'MOD_SOFT', True)
+
+        if obj.type in {'MESH', 'CURVES'}:
+            physics_add(col, strand_modifier(obj), "Strand", 'STRAND', 'STRANDS', True)
+
+        if obj.type == 'MESH':
             physics_add(col, context.dynamic_paint, "Dynamic Paint", 'DYNAMIC_PAINT', 'MOD_DYNAMICPAINT', True)
 
         col = flow.column()
@@ -516,19 +542,7 @@ class PHYSICS_PT_tetrahedral_soft_body_shape(TetrahedralSoftBodyPanel, Panel):
         row.prop(modifier, "driver_object")
         if modifier.driver_object is None:
             row.operator("object.tetrahedral_softbody_driver_add", text="", icon='ARMATURE_DATA')
-        for index, pin in enumerate(modifier.pin_groups):
-            box = layout.box()
-            row = box.row()
-            row.label(text=pin.name, icon='GROUP_VERTEX')
-            row.operator("object.tetrahedral_softbody_pin_remove", text="", icon='X').index = index
-            box.prop_search(pin, "vertex_group", context.object, "vertex_groups")
-            box.prop(pin, "object")
-            if pin.object is not None:
-                box.prop_search(pin, "bone", pin.object.data, "bones")
-            row = box.row()
-            row.use_property_decorate = True
-            row.prop(pin, "strength", slider=True)
-        layout.operator("object.tetrahedral_softbody_pin_add", icon='ADD')
+        pin_groups_ui(layout, context.object, modifier)
 
 
 class PHYSICS_PT_tetrahedral_soft_body_attachments(TetrahedralSoftBodyPanel, Panel):
@@ -614,6 +628,143 @@ class PHYSICS_PT_tetrahedral_soft_body_floor(TetrahedralSoftBodyPanel, Panel):
         layout.prop(modifier, "floor_friction")
 
 
+class StrandPanel(PhysicButtonsPanel):
+    COMPAT_ENGINES = PHYSICS_PT_add.COMPAT_ENGINES
+
+    @classmethod
+    def poll(cls, context):
+        return super().poll(context) and strand_modifier(context.object) is not None
+
+
+class PHYSICS_PT_strand(StrandPanel, Panel):
+    """Strings, necklaces and cords made of edges, and hair made of curves."""
+    bl_label = "Strand"
+
+    def draw(self, context):
+        modifier = strand_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.active = not modifier.point_cache.is_baked
+        layout.prop(modifier, "substeps")
+        layout.prop(modifier, "iterations")
+
+
+class PHYSICS_PT_strand_physical_properties(StrandPanel, Panel):
+    bl_label = "Physical Properties"
+    bl_parent_id = "PHYSICS_PT_strand"
+
+    def draw(self, context):
+        modifier = strand_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.active = not modifier.point_cache.is_baked
+        layout.prop(modifier, "density", text="Density (kg/m)")
+        layout.prop(modifier, "stretch_compliance")
+        layout.prop(modifier, "bending_compliance")
+        layout.prop(modifier, "radius")
+        layout.prop(modifier, "damping")
+
+
+class PHYSICS_PT_strand_cache(StrandPanel, Panel):
+    bl_label = "Cache"
+    bl_parent_id = "PHYSICS_PT_strand"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        cache = strand_modifier(context.object).point_cache
+        point_cache_ui(self, cache, not cache.is_baked, 'TETRAHEDRAL_SOFT_BODY')
+
+
+class PHYSICS_PT_strand_shape(StrandPanel, Panel):
+    """Pin groups. The first two points of each hair curve always follow the incoming curves."""
+    bl_label = "Shape"
+    bl_parent_id = "PHYSICS_PT_strand"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    @classmethod
+    def poll(cls, context):
+        return super().poll(context) and context.object.type == 'MESH'
+
+    def draw(self, context):
+        modifier = strand_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.use_property_decorate = False
+        layout.active = not modifier.point_cache.is_baked
+        pin_groups_ui(layout, context.object, modifier)
+
+
+class PHYSICS_PT_strand_attachments(StrandPanel, Panel):
+    """Vertex groups held to the surface of another physics body or of this one's other pieces."""
+    bl_label = "Attachments"
+    bl_parent_id = "PHYSICS_PT_strand"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    @classmethod
+    def poll(cls, context):
+        return super().poll(context) and context.object.type == 'MESH'
+
+    def draw(self, context):
+        attachments_ui(self.layout, context.object, strand_modifier(context.object))
+
+
+class PHYSICS_PT_strand_collisions(StrandPanel, Panel):
+    bl_label = "Collisions"
+    bl_parent_id = "PHYSICS_PT_strand"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        modifier = strand_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.active = not modifier.point_cache.is_baked and (modifier.use_collision or modifier.use_self_collision)
+        layout.prop(modifier, "collision_quality")
+
+
+class PHYSICS_PT_strand_object_collision(StrandPanel, Panel):
+    bl_label = "Object Collisions"
+    bl_parent_id = "PHYSICS_PT_strand_collisions"
+
+    def draw_header(self, context):
+        modifier = strand_modifier(context.object)
+        self.layout.active = not modifier.point_cache.is_baked
+        self.layout.prop(modifier, "use_collision", text="")
+
+    def draw(self, context):
+        modifier = strand_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.active = not modifier.point_cache.is_baked and modifier.use_collision
+        layout.prop(modifier, "distance_min")
+        layout.prop(modifier, "impulse_clamp")
+        if context.object.type == 'MESH':
+            layout.prop_search(modifier, "vertex_group_object_collisions", context.object, "vertex_groups")
+        layout.prop(modifier, "collision_collection")
+
+
+class PHYSICS_PT_strand_self_collision(StrandPanel, Panel):
+    bl_label = "Self Collisions"
+    bl_parent_id = "PHYSICS_PT_strand_collisions"
+
+    def draw_header(self, context):
+        modifier = strand_modifier(context.object)
+        self.layout.active = not modifier.point_cache.is_baked
+        self.layout.prop(modifier, "use_self_collision", text="")
+
+    def draw(self, context):
+        modifier = strand_modifier(context.object)
+        layout = self.layout
+        layout.use_property_split = True
+        layout.active = not modifier.point_cache.is_baked and modifier.use_self_collision
+        layout.prop(modifier, "self_friction")
+        layout.prop(modifier, "self_distance_min")
+        layout.prop(modifier, "self_impulse_clamp")
+        if context.object.type == 'MESH':
+            layout.prop_search(modifier, "vertex_group_self_collisions", context.object, "vertex_groups")
+
+
 classes = (
     PHYSICS_PT_add,
     PHYSICS_PT_tetrahedral_soft_body,
@@ -629,6 +780,14 @@ classes = (
     PHYSICS_PT_tetrahedral_soft_body_object_collision,
     PHYSICS_PT_tetrahedral_soft_body_self_collision,
     PHYSICS_PT_tetrahedral_soft_body_floor,
+    PHYSICS_PT_strand,
+    PHYSICS_PT_strand_physical_properties,
+    PHYSICS_PT_strand_cache,
+    PHYSICS_PT_strand_shape,
+    PHYSICS_PT_strand_attachments,
+    PHYSICS_PT_strand_collisions,
+    PHYSICS_PT_strand_object_collision,
+    PHYSICS_PT_strand_self_collision,
 )
 
 

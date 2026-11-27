@@ -229,9 +229,9 @@ bpy.data.objects.remove(duplicate, do_unlink=True)
 
 # Exercise the UI operators and persist the remaining group and its F-curves.
 count = len(body.pin_groups)
-assert bpy.ops.object.tetrahedral_softbody_pin_add() == {'FINISHED'}
+assert bpy.ops.object.physics_pin_add() == {'FINISHED'}
 assert len(body.pin_groups) == count + 1
-assert bpy.ops.object.tetrahedral_softbody_pin_remove(index=count) == {'FINISHED'}
+assert bpy.ops.object.physics_pin_remove(index=count) == {'FINISHED'}
 with tempfile.TemporaryDirectory() as temp:
     filename = os.path.join(temp, "animated_pins.blend")
     object_name, modifier_name = cube.name, body.name

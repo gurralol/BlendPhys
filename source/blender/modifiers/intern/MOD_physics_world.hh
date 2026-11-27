@@ -8,15 +8,18 @@
  * \ingroup modifiers
  *
  * The shared adapter between Blender's physics body modifiers (Tetrahedral Soft Body for flesh,
- * Cloth) and the XPBD world in `SIM_xpbd_world.hh`. It reads a body from whichever modifier
- * holds it, simulates the bodies of one world together on the object that hosts the world, and
- * lets the other members copy their results.
+ * Cloth, Strand) and the XPBD world in `SIM_xpbd_world.hh`. It reads a body from whichever
+ * modifier holds it, simulates the bodies of one world together on the object that hosts the
+ * world, and lets the other members copy their results.
  */
 
 #include "BLI_math_vector_types.hh"
 #include "BLI_span.hh"
 
 namespace blender {
+namespace bke {
+class CurvesGeometry;
+}
 struct Mesh;
 struct ModifierData;
 struct ModifierEvalContext;
@@ -40,6 +43,9 @@ void deform(ModifierData *md,
             const ModifierEvalContext *ctx,
             Mesh *mesh,
             MutableSpan<float3> positions);
+
+/** Evaluate the Strand modifier on hair curves, like #deform on a mesh. */
+void deform_curves(ModifierData *md, const ModifierEvalContext *ctx, bke::CurvesGeometry &curves);
 
 /** The relations of a body modifier: its world, colliders, fields, pins and driver. */
 void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ctx);

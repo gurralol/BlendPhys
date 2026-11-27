@@ -1458,6 +1458,10 @@ bool BKE_object_support_modifier_type_check(const Object *ob, int modifier_type)
   if (ob->type == OB_EMPTY) {
     return modifier_type == eModifierType_Nodes;
   }
+  if (ob->type == OB_CURVES && modifier_type == eModifierType_Strand) {
+    /* Hair simulated with the other physics bodies. */
+    return true;
+  }
   if (ELEM(ob->type, OB_POINTCLOUD, OB_CURVES)) {
     return ELEM(modifier_type, eModifierType_Nodes, eModifierType_MeshSequenceCache);
   }

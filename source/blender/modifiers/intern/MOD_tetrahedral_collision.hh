@@ -35,8 +35,11 @@ struct CollisionSettings {
   Collection *collection = nullptr;
 };
 
-/** The body's collision faces, plus its strand edges as triangles with two equal corners. */
-xpbd::contact::Surface surface_from_mesh(const Mesh &mesh,
+/**
+ * The body's collision faces, plus its strand edges as triangles with two equal corners. Hair
+ * curves have no mesh.
+ */
+xpbd::contact::Surface surface_from_mesh(const Mesh *mesh,
                                          const CollisionSettings &settings,
                                          Span<int2> strands);
 

@@ -555,7 +555,11 @@ bool modifier_move_to_index(ReportList *reports,
   DEG_id_tag_update(&ob->id, ID_RECALC_GEOMETRY);
   WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, ob);
   for (const ModifierData &other : ob->modifiers) {
-    if (ELEM(other.type, eModifierType_TetrahedralSoftbody, eModifierType_Cloth)) {
+    if (ELEM(other.type,
+             eModifierType_TetrahedralSoftbody,
+             eModifierType_Cloth,
+             eModifierType_Strand))
+    {
       /* The host of a physics world runs a member's modifiers above its body modifier and reads
        * what they read, so for physics bodies the order decides the relations. */
       DEG_relations_tag_update(G_MAIN);
