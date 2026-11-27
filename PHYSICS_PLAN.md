@@ -7,7 +7,7 @@ with every part able to affect every other part.
 
 - **Flesh:** tetrahedral soft bodies.
 - **Clothes:** cloth, including layers and stiff pieces like belts and holsters.
-- **Accessories:** necklaces and cords as strands, plus a few rigid bodies (guns, pendants, buckles).
+- **Accessories:** necklaces and cords as strands, plus rigid bodies (guns, pendants, buckles).
 - **Hair:** hair guides (Curves objects) as strands, sharing contacts with flesh and cloth.
 - **Jiggle bones:** per-bone settings, blended with the keyframes.
 - **Force fields:** wind and the other Blender fields.
@@ -22,12 +22,16 @@ Collision objects that push but don't get pushed.
 
 **How it looks to the user:** one modifier per material, each with its own Physics tab
 button. A mesh becomes cloth with Blender's Cloth button, flesh with Tetrahedral Soft Body,
-and a string, necklace or hair with Strand. Each of them has an Attachments panel and a
-collision checkbox, and every body with that checkbox on interacts with every other one. There
-is no host object to choose.
+and a string, necklace or hair with Strand. A solid object uses Blender's Rigid Body button. Each
+of them has an Attachments panel and a collision checkbox, and every body with that checkbox on
+interacts with every other one. There is no host object to choose.
 
-**Not the goal:** many rigid bodies, stacking, ragdolls, or characters knocking each other
-over. Bullet is not used.
+**Rigid bodies:** Blender's Rigid Body is replaced completely (the user's decision,
+2026-11-27). Its buttons, settings, operators and cache stay, but the unified solver runs them
+and Bullet is not used. So ordinary rigid body scenes (stacks, falling objects, constrained
+mechanisms) have to keep working, not only character accessories.
+
+**Not the goal:** ragdolls, or characters knocking each other over.
 
 ## Working rules
 
@@ -53,12 +57,14 @@ over. Bullet is not used.
 | Depsgraph operation codes (`deg_node_operation.hh`) | 1–2 min + relink |
 | Constraint settings (`DNA_constraint_types.h`, 56 files) | ~8–10 min with bf_rna |
 | Modifier settings (`DNA_modifier_types.h`, 270 files) | ~10 min with bf_rna |
+| Rigid body settings (`DNA_rigidbody_types.h`, ~25 files) | ~8 min with bf_rna (estimate) |
 | New RNA property (`RNA_prototypes.hh`, 378 files) | ~10 min; batch new properties |
 | Scene settings (`DNA_scene_types.h`, 1,495 files) | ~35 min; avoid |
 | Object or pose channel settings (1,800+ files) | ~45 min; avoid |
 | Full build | ~2 h |
 
-Settings go in modifier and constraint structs, never in scene, object or pose channel structs.
+Settings go in modifier, constraint and rigid body structs, never in scene, object or pose
+channel structs.
 
 ## Phase 0: Baseline
 
@@ -430,16 +436,47 @@ directions, so hair is the largest gain for its cost in the plan.
   bones animated through each other staying apart.
   **Phase 7 done:** tagged `physics-p7`.
 
-## Phase 8: Rigid bodies and jiggle bones in the world
+## Phase 8: Rigid bodies on the unified solver
 
-Rigid bodies follow the 6B model: their own Physics tab button, an Attachments panel and the
-collision checkbox. Decide at the start of this phase whether that button is Blender's Rigid
-Body button on the unified solver or a new modifier.
+The user decided at the start of this phase (2026-11-27) to replace Blender's Rigid Body
+completely, rather than add a new modifier. The Rigid Body and Rigid Body Constraint buttons,
+the scene's Rigid Body World and its cache keep their settings and operators, but the unified
+solver simulates them instead of Bullet. On top of that, rigid bodies follow the 6B model:
+they get a collision checkbox and an Attachments panel, and they share a world with the flesh,
+cloth and strands they touch.
 
-- [ ] **8.1** Rigid body members (gun, pendant, buckle) with two-way contact against flesh,
-  cloth and strands, and mesh contact between rigid bodies.
-- [ ] **8.2** Attachments involving rigid bodies (a pendant glued to a strand, a holster clip).
-- [ ] **8.3** Jiggle bones as world members, using a control rig and deform rig split, with
+- [ ] **8.1** Rigid bodies in the solver core. Each body has a position, rotation and inertia
+  from its shape: box, sphere, capsule, cylinder, cone, convex hull or mesh, with a compound as
+  the union of its children's shapes. Rigid bodies step in the same substeps as the deformable
+  bodies. Covers:
+  - contacts between rigid bodies (each shape's surface points against the other's distance
+    field), with friction and bounciness;
+  - damping and sleeping;
+  - passive and animated bodies;
+  - collision collections.
+- [ ] **8.2** Blender's Rigid Body on the unified solver. The scene's Rigid Body World steps a
+  world of its rigid bodies instead of a Bullet world. Its substeps, solver iterations, time
+  scale, frame range, cache and effector weights carry over, and Bake to Keyframes, Calculate
+  Mass and Copy from Active keep working. Bullet is no longer used for rigid bodies.
+  *Done when:* boxes fall and rest stacked, a sphere rolls down a slope, an animated body
+  pushes others, collision collections and the friction and bounciness settings behave, a
+  deactivated body wakes when hit, scrubbing replays, and Bake to Keyframes reproduces the
+  simulation.
+- [ ] **8.3** Rigid Body Constraints on the unified joints: Fixed, Point, Hinge, Slider,
+  Piston, Generic, Generic Spring and Motor, with limits, springs, motors, breaking and
+  disabled collisions.
+  *Done when:* a hinged door swings within its limits, a chain of point constraints hangs and
+  swings, a slider and a piston keep to their axis, a spring oscillates and settles, a motor
+  turns a wheel, and a constraint past its threshold breaks.
+- [ ] **8.4** Rigid bodies with flesh, cloth and strands. A rigid body whose collision checkbox
+  is on joins the world of the other bodies that have it on. Contact goes both ways: soft
+  points against the rigid body's distance field, and its surface points against their faces.
+  A world with any deformable body is hosted by the first of them, as in 6B, and uses that
+  host's substeps and cache. A world of only rigid bodies is stepped by the scene's Rigid Body
+  World.
+- [ ] **8.5** Attachments involving rigid bodies: an Attachments panel on Rigid Body, and rigid
+  bodies as attachment targets (a pendant glued to a strand, a holster clip).
+- [ ] **8.6** Jiggle bones as world members, using a control rig and deform rig split, with
   flesh attached to the simulated bones.
   *Done when:* a gun settles in its holster and rattles when the character runs, a pendant
   drags the necklace down, and a rigid body hitting flesh swings the jiggle bone inside it.
