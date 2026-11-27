@@ -600,10 +600,48 @@ cloth and strands they touch.
     from the pendant's side and from the necklace's: either way it pulls the middle down and
     stays at it. It also checks that a cloth strip held to an animated passive rigid body
     follows it while the rest of the strip hangs.
-- [ ] **8.6** Jiggle bones as world members, using a control rig and deform rig split, with
+- [x] **8.6** Jiggle bones as world members, using a control rig and deform rig split, with
   flesh attached to the simulated bones.
   *Done when:* a gun settles in its holster and rattles when the character runs, a pendant
   drags the necklace down, and a rigid body hitting flesh swings the jiggle bone inside it.
+  Done 2026-11-27.
+  - **World checkbox.** The Jiggle constraint got a World checkbox (`JIGGLE_USE_WORLD`, off by
+    default). With it on, every jiggle bone of the rig simulates in the world of the
+    deformable and rigid bodies with their collisions on.
+  - **Capsule bodies.** Each bone becomes a capsule rigid body from head to tail, with the
+    constraint's radius, mass, damping and gravity. Phase 7's joint functions hold it: a ball
+    joint at the head to its parent's body (or to its animated pose when the parent isn't a
+    jiggle bone), the swing limit or hinge, and the follow spring. At full stiffness the bone
+    is placed on its anchor.
+  - **Contacts and attachments.** The bones touch everything else in the world both ways, but
+    not each other. Flesh, cloth and strand attachments can target the rig: each point glues
+    to its nearest bone.
+  - **Depsgraph.** The host reads the bones' animated pose from their `BONE_READY` operations,
+    and the rig's jiggle solver waits for the host. Through a callback it writes the world's
+    result, blended by influence, instead of solving.
+  - **Control and deform rigs.** The flesh must not be deformed by the rig whose jiggle bones
+    it holds, or the depsgraph has a cycle. Drive it with a separate control rig or with its
+    own pins.
+  - **Fixes found by the scenarios:**
+    - A body no longer touches the rigid bodies or bones it is attached to (a bone glued inside
+      its flesh fought the flesh's surface).
+    - Soft and rigid contacts got a velocity pass that drops the separation their projection
+      added, as rigid contacts have.
+  - **Tests.** `physics_body_character.py` covers the phase's *done when*:
+    - a kinematic ball pushed into a flesh blob, whose core is glued to the World jiggle bone
+      inside it, swings the bone away from the hit, and the same rig stays still without the
+      hit;
+    - a gun settles in a cloth holster held at its rim, then rattles in it without falling out
+      while the holster jerks back and forth;
+    - the pendant on the necklace is the 8.5 test.
+  - **Limits:**
+    - A light cloth carrying a rigid body about a hundred times heavier lets it through at
+      Blender's default cloth quality. The holster in the test uses quality 10, and XPBD needs
+      more substeps for such mass ratios.
+    - In a world, the jiggle bones ignore Collision objects and their own substeps.
+  **Phase 8 done:** every *done when* above is covered by `physics_rigid_body.py`,
+  `physics_rigid_constraints.py`, `physics_body_rigid_world.py`,
+  `physics_body_rigid_attachments.py` and `physics_body_character.py`. Tagged `physics-p8`.
 
 ## Phase 9: Characters together, and hardening
 

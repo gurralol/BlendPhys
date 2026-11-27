@@ -512,6 +512,7 @@ class ConstraintButtonsPanel:
         sub.active = con.use_collision or con.use_bone_collision
         sub.prop(con, "radius")
         layout.prop(con, "substeps")
+        layout.prop(con, "use_world")
 
         # Influence blends the simulated pose with the animation.
         self.draw_influence(layout, con)

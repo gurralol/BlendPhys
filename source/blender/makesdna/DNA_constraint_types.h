@@ -673,6 +673,11 @@ enum eJiggle_Flags : char {
   JIGGLE_USE_COLLISION = (1 << 0),
   /** Collide with the rig's other jiggle bones and with the bones they hang from. */
   JIGGLE_USE_BONE_COLLISION = (1 << 1),
+  /**
+   * Simulate in the world of the flesh, cloth, strands and rigid bodies with their collisions
+   * on, touching and attached to them both ways. Every jiggle bone of the rig then does.
+   */
+  JIGGLE_USE_WORLD = (1 << 2),
 };
 ENUM_OPERATORS(eJiggle_Flags)
 

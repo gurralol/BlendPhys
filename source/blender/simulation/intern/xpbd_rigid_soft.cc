@@ -197,7 +197,7 @@ Vector<SoftRigidContact> find_soft_rigid_contacts(World &world,
     const double distance = settings.distance;
     contact::Tree tree;
     for (const int m : rigid.members.index_range()) {
-      if (!rigid.members[m].use_collision) {
+      if (!rigid.members[m].use_collision || rigid.no_contact.contains(int2(m, b))) {
         continue;
       }
       rigid::RigidBody &body_r = rigid.body(m);
@@ -404,6 +404,60 @@ void solve_soft_rigid_contacts(World &world, MutableSpan<SoftRigidContact> conta
   }
 }
 
+void solve_soft_rigid_velocities(World &world, const Span<SoftRigidContact> contacts)
+{
+  RigidContents &rigid = *world.rigid;
+  Particles &sim = world.particles;
+  for (const SoftRigidContact &c : contacts) {
+    if (c.lambda_normal <= 0.0) {
+      continue;
+    }
+    rigid::RigidBody &body = rigid.body(c.member);
+    const rigid::Body &state = body.state;
+    if (c.point >= 0) {
+      const int point = c.point;
+      double side = c.side;
+      double3 normal;
+      const double distance = rigid::surface_distance(body, sim.positions[point], side, normal);
+      const double3 arm = sim.positions[point] - normal * distance - state.position;
+      const double soft_weight = sim.inverse_masses[point];
+      const double weight = soft_weight + state.positional_weight(arm, normal);
+      const double separating = dot(sim.velocities[point] - rigid::velocity_at(body, arm), normal);
+      if (separating <= 0.0 || !(weight > 0.0)) {
+        continue;
+      }
+      const double impulse = separating / weight;
+      sim.velocities[point] -= normal * (impulse * soft_weight);
+      rigid::apply_velocity_impulse(body, normal * impulse, arm);
+      continue;
+    }
+    const int3 &face = world.bodies[c.body].surface.object_faces[c.face];
+    const double3 point = state.to_world(rigid::surface_points(body)[c.sample]);
+    double3 weights;
+    closest_on_triangle(
+        point, sim.positions[face.x], sim.positions[face.y], sim.positions[face.z], weights);
+    const double3 normal = face_normal(sim.positions, face) * c.side;
+    const std::array<int, 3> corners = {face.x, face.y, face.z};
+    double soft_weight = 0.0;
+    double3 face_velocity(0);
+    for (const int i : IndexRange(3)) {
+      soft_weight += weights[i] * weights[i] * sim.inverse_masses[corners[i]];
+      face_velocity += sim.velocities[corners[i]] * weights[i];
+    }
+    const double3 arm = point - state.position;
+    const double weight = soft_weight + state.positional_weight(arm, normal);
+    const double separating = dot(rigid::velocity_at(body, arm) - face_velocity, normal);
+    if (separating <= 0.0 || !(weight > 0.0)) {
+      continue;
+    }
+    const double impulse = separating / weight;
+    rigid::apply_velocity_impulse(body, -normal * impulse, arm);
+    for (const int i : IndexRange(3)) {
+      sim.velocities[corners[i]] += normal * (impulse * weights[i] * sim.inverse_masses[corners[i]]);
+    }
+  }
+}
+
 void solve_rigid_attachments(World &world, const double inverse_dt_squared)
 {
   RigidContents &rigid = *world.rigid;
@@ -432,6 +486,87 @@ void solve_rigid_attachments(World &world, const double inverse_dt_squared)
     attachment.lambda += step;
     sim.positions[attachment.point] -= direction * (soft_weight * step);
     rigid::apply_position_impulse(body, direction * step, arm);
+  }
+}
+
+rigid::Rotation jiggle_body_to_bone()
+{
+  /* A quarter turn about X takes the bone's Y axis to the body's Z axis. */
+  return rigid::Rotation{std::sqrt(0.5), -std::sqrt(0.5), 0.0, 0.0};
+}
+
+RigidMember make_capsule_member(const double radius,
+                                const double length,
+                                const double mass,
+                                const double3 &position,
+                                const rigid::Rotation &rotation)
+{
+  RigidMember member;
+  member.shape = RB_shape_new_capsule(float(radius), float(length));
+  const float loc[3] = {float(position.x), float(position.y), float(position.z)};
+  const float rot[4] = {
+      float(rotation.w), float(rotation.x), float(rotation.y), float(rotation.z)};
+  member.body = RB_body_new(member.shape, loc, rot);
+  RB_body_set_mass(member.body, float(mass));
+  rigid::RigidBody &body = RB_xpbd_body(member.body);
+  /* Keep the pose in double precision. */
+  body.state.position = position;
+  body.state.rotation = rotation;
+  body.state.previous_position = position;
+  body.state.previous_rotation = rotation;
+  member.rest_position = position;
+  member.rest_rotation = rotation;
+  return member;
+}
+
+/** The world pose of a jiggle bone's body that follows its anchor exactly. */
+static void place_exactly(rigid::RigidBody &body,
+                          const rigid::JointFrame &anchor,
+                          const double length)
+{
+  const rigid::Rotation bone = anchor.world_rotation();
+  body.state.rotation = bone * jiggle_body_to_bone();
+  body.state.position = anchor.world_point() + rigid::rotate(bone, double3(0.0, 0.5 * length, 0.0));
+}
+
+void solve_jiggle_links(World &world, const double inverse_dt_squared)
+{
+  RigidContents &rigid = *world.rigid;
+  const rigid::Rotation to_bone = rigid::conjugate(jiggle_body_to_bone());
+  for (JiggleLink &link : rigid.jiggle) {
+    rigid::RigidBody &body = rigid.body(link.member);
+    /* The bone's head, in its body's frame at the center, and the bone's frame there. */
+    const rigid::JointFrame own{&body.state, double3(0.0, 0.0, -0.5 * link.length), to_bone};
+    rigid::JointFrame anchor{nullptr, link.head, link.rotation};
+    if (link.parent >= 0) {
+      /* The animated pose relative to the parent's animated body. */
+      const JiggleLink &parent = rigid.jiggle[link.parent];
+      const rigid::Rotation parent_body = parent.rotation * jiggle_body_to_bone();
+      const double3 parent_center = parent.head + rigid::rotate(parent.rotation,
+                                                                double3(0.0, 0.5 * parent.length, 0.0));
+      anchor = {&rigid.body(parent.member).state,
+                rigid::rotate(rigid::conjugate(parent_body), link.head - parent_center),
+                rigid::conjugate(parent_body) * link.rotation};
+    }
+    if (link.stiffness >= 1.0) {
+      place_exactly(body, anchor, link.length);
+      continue;
+    }
+    rigid::solve_ball(body.state, own, anchor, link.lambdas[0]);
+    if (link.hinge) {
+      rigid::solve_hinge(body.state,
+                         own,
+                         anchor,
+                         -link.max_angle,
+                         link.max_angle,
+                         link.lambdas[1],
+                         link.lambdas[2]);
+    }
+    else {
+      rigid::solve_swing_limit(body.state, own, anchor, link.max_angle, link.lambdas[1]);
+    }
+    rigid::solve_orientation(
+        body.state, own, anchor, link.stiffness, inverse_dt_squared, link.lambdas[3]);
   }
 }
 

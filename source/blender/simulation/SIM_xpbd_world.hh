@@ -442,6 +442,30 @@ struct RigidAttachment {
   double lambda = 0.0;
 };
 
+/**
+ * A jiggle bone in a world: a capsule body held at its head to its parent bone, turned toward
+ * its animated pose by a spring, as the jiggle solver of its rig does on its own. Its entry in
+ * #FrameInputs::rigid is the bone's animated head and rotation.
+ */
+struct JiggleLink {
+  int member;
+  /** The link of the parent bone when that is a jiggle bone too, else -1: the parent follows its
+   * animation. */
+  int parent = -1;
+  /** In meters. */
+  double length = 0.0;
+  double stiffness = 0.0;
+  double max_angle = M_PI;
+  bool hinge = false;
+  /** The bone's animated head and rotation during the current substep. */
+  double3 head = double3(0);
+  rigid::Rotation rotation;
+  std::array<double, 4> lambdas = {};
+};
+
+/** The rotation from a capsule body's frame, along Z, to its bone's frame, along Y. */
+rigid::Rotation jiggle_body_to_bone();
+
 /** The rigid bodies of a world and the joints between them. */
 struct RigidContents {
   rigid::RigidWorld world;
@@ -449,6 +473,11 @@ struct RigidContents {
   /** Owned joints between members. */
   Vector<rbConstraint *> joints;
   Vector<RigidAttachment> attachments;
+  /** In parent before child order. */
+  Vector<JiggleLink> jiggle;
+  /** Pairs of a member and a deformable body that don't touch, because one is attached to the
+   * other, like a bone glued inside its flesh. */
+  Vector<int2> no_contact;
   /** The points of each deformable body that can touch a rigid body, found on first use. */
   Vector<Vector<int>> contact_points;
 
@@ -488,8 +517,25 @@ Vector<SoftRigidContact> find_soft_rigid_contacts(World &world,
                                                   double dt);
 /** One pass over those contacts, moving both sides by their masses. */
 void solve_soft_rigid_contacts(World &world, MutableSpan<SoftRigidContact> contacts);
+/**
+ * After the velocities, drop the separation that projecting the contacts added, so that a rigid
+ * body rests on a deformable one instead of bouncing on it.
+ */
+void solve_soft_rigid_velocities(World &world, Span<SoftRigidContact> contacts);
 /** One pass over the attachments between deformable points and rigid bodies. */
 void solve_rigid_attachments(World &world, double inverse_dt_squared);
+/** One pass over the jiggle bones' joints and springs. */
+void solve_jiggle_links(World &world, double inverse_dt_squared);
+
+/**
+ * A capsule body made through the rigid body API: along Z, \a length between the centers of its
+ * caps. Its pose is the one it rests in.
+ */
+RigidMember make_capsule_member(double radius,
+                                double length,
+                                double mass,
+                                const double3 &position,
+                                const rigid::Rotation &rotation);
 
 struct WorldSettings {
   double step_seconds;

@@ -1095,6 +1095,11 @@ void RigidWorld::add_joint(RigidJoint &joint)
   this->joints.append(&joint);
 }
 
+void RigidWorld::ignore_pair(const RigidBody &a, const RigidBody &b)
+{
+  this->ignored_.append({std::min(&a, &b), std::max(&a, &b)});
+}
+
 void RigidWorld::remove_joint(RigidJoint &joint)
 {
   const int64_t index = this->joints.first_index_of_try(&joint);
@@ -1152,6 +1157,9 @@ void RigidWorld::find_contacts(const double dt)
     if (joint->disable_collisions && joint->enabled && !joint->broken) {
       excluded.add({std::min(joint->a, joint->b), std::max(joint->a, joint->b)});
     }
+  }
+  for (const auto &pair : this->ignored_) {
+    excluded.add(pair);
   }
 
   const auto collect = [&](RigidBody &a, RigidBody &b, const double speculative) {
@@ -1654,7 +1662,7 @@ void RigidWorld::begin_step(const double dt)
       body->angular_velocity_before = s.angular_velocity;
       s.previous_position = s.position;
       s.previous_rotation = s.rotation;
-      s.velocity += (this->gravity + body->force / body->mass) * dt;
+      s.velocity += (this->gravity * body->gravity_factor + body->force / body->mass) * dt;
       s.velocity *= std::pow(std::clamp(1.0 - body->linear_damping, 0.0, 1.0), dt);
       s.angular_velocity *= std::pow(std::clamp(1.0 - body->angular_damping, 0.0, 1.0), dt);
       s.velocity *= body->linear_factor;
@@ -1691,6 +1699,12 @@ void RigidWorld::begin_step(const double dt)
 
 void RigidWorld::end_step(const double dt)
 {
+  this->end_velocities(dt);
+  this->finish_step(dt);
+}
+
+void RigidWorld::end_velocities(const double dt)
+{
   for (RigidJoint *joint : this->joints) {
     if (joint->enabled && !joint->broken &&
         std::max(joint->linear_lambda, joint->angular_lambda) / dt > joint->breaking_threshold)
@@ -1706,6 +1720,10 @@ void RigidWorld::end_step(const double dt)
     }
   }
   this->solve_velocities(dt);
+}
+
+void RigidWorld::finish_step(const double dt)
+{
   this->update_sleep(dt);
   for (RigidBody *body : this->bodies) {
     body->force = double3(0);
@@ -1772,6 +1790,16 @@ double reach(const RigidBody &body)
 void apply_position_impulse(RigidBody &body, const double3 &impulse, const double3 &arm)
 {
   push(body, impulse, arm);
+}
+
+void apply_velocity_impulse(RigidBody &body, const double3 &impulse, const double3 &arm)
+{
+  kick(body, impulse, arm);
+}
+
+double3 velocity_at(const RigidBody &body, const double3 &arm)
+{
+  return point_velocity(body.state, arm);
 }
 
 bool RigidWorld::sweep(const RigidBody &body,

@@ -243,6 +243,17 @@ static void advance_substep(World &world,
                                          to_rotation(inputs.rigid[m].rotation),
                                          target_fraction);
     }
+    /* Jiggle bones move their anchors along their animation. */
+    for (JiggleLink &link : rigid->jiggle) {
+      link.lambdas.fill(0.0);
+      if (link.member < from.rigid.size() && link.member < inputs.rigid.size()) {
+        const RigidInputs &a = from.rigid[link.member];
+        const RigidInputs &b = inputs.rigid[link.member];
+        link.head = math::interpolate(a.location, b.location, target_fraction);
+        link.rotation = rigid::slerp(
+            to_rotation(a.rotation), to_rotation(b.rotation), target_fraction);
+      }
+    }
     rigid->world.gravity = world.settings.gravity;
     rigid->world.begin_step(dt);
     soft_rigid = find_soft_rigid_contacts(world, inputs, dt);
@@ -355,6 +366,7 @@ static void advance_substep(World &world,
     }
     if (rigid) {
       rigid->world.solve_pass(dt);
+      solve_jiggle_links(world, inverse_dt_squared);
       solve_rigid_attachments(world, inverse_dt_squared);
       solve_soft_rigid_contacts(world, soft_rigid);
     }
@@ -416,7 +428,9 @@ static void advance_substep(World &world,
   }
   if (rigid) {
     rigid->world.iterations = passes;
-    rigid->world.end_step(dt);
+    rigid->world.end_velocities(dt);
+    solve_soft_rigid_velocities(world, soft_rigid);
+    rigid->world.finish_step(dt);
   }
 }
 

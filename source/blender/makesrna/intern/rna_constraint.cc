@@ -1737,6 +1737,16 @@ static void rna_def_constraint_jiggle(BlenderRNA *brna)
                            "Collide with Collision objects that the rig doesn't deform");
   RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_dependency_update");
 
+  prop = RNA_def_property(srna, "use_world", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "flag", JIGGLE_USE_WORLD);
+  RNA_def_property_ui_text(
+      prop,
+      "World",
+      "Simulate the rig's jiggle bones with the flesh, cloth, strands and rigid bodies whose "
+      "collisions are on, touching and attached to them both ways. Those bodies must not be "
+      "deformed by this rig: drive them with a separate control rig");
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_dependency_update");
+
   prop = RNA_def_property(srna, "use_bone_collision", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "flag", JIGGLE_USE_BONE_COLLISION);
   RNA_def_property_ui_text(prop,

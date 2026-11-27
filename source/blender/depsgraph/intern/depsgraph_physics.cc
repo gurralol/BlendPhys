@@ -13,6 +13,7 @@
 #include "BLI_enum_flags.hh"
 #include "BLI_listbase.h"
 
+#include "BKE_armature_jiggle.hh"
 #include "BKE_collision.h"
 #include "BKE_dynamicpaint.h"
 #include "BKE_effect.h"
@@ -259,6 +260,27 @@ void DEG_add_rigid_world_member_relations(DepsNodeHandle *handle,
       builder.add_relation(host_key, output_key, name);
     }
   }
+}
+
+void DEG_add_jiggle_world_member_relations(DepsNodeHandle *handle,
+                                           Object *host,
+                                           Object *armature,
+                                           const char *name)
+{
+  auto *node = reinterpret_cast<deg::DepsNodeHandle *>(handle);
+  deg::DepsgraphRelationBuilder &builder = *node->builder;
+  builder.add_node_handle_relation(
+      deg::ComponentKey(&armature->id, deg::NodeType::TRANSFORM), node, name);
+  for (const JiggleBone &bone : BKE_pose_jiggle_bones(*armature)) {
+    const deg::OperationKey ready_key(
+        &armature->id, deg::NodeType::BONE, bone.pchan->name, deg::OperationCode::BONE_READY);
+    builder.add_node_handle_relation(ready_key, node, name);
+  }
+  const deg::OperationKey host_key(
+      &host->id, deg::NodeType::GEOMETRY, deg::OperationCode::GEOMETRY_EVAL);
+  const deg::OperationKey solver_key(
+      &armature->id, deg::NodeType::EVAL_POSE, deg::OperationCode::POSE_JIGGLE_SOLVER);
+  builder.add_relation(host_key, solver_key, name);
 }
 
 void DEG_add_world_member_relations(DepsNodeHandle *handle,

@@ -104,6 +104,8 @@ struct RigidBody {
   bool sleeping = false;
   double still_time = 0.0;
 
+  /** How much of the world's gravity pulls on the body. */
+  double gravity_factor = 1.0;
   /** Force on the center of mass for the next step only. */
   double3 force = double3(0);
   /** The velocities at the start of the current step, for restitution. */
@@ -238,6 +240,8 @@ struct RigidWorld {
   void remove_body(RigidBody &body);
   void add_joint(RigidJoint &joint);
   void remove_joint(RigidJoint &joint);
+  /** Never let these two bodies touch, as if a joint between them disabled its collisions. */
+  void ignore_pair(const RigidBody &a, const RigidBody &b);
 
   /** Advance every body by one substep of \a dt seconds. */
   void step(double dt);
@@ -248,6 +252,9 @@ struct RigidWorld {
   void begin_step(double dt);
   void solve_pass(double dt);
   void end_step(double dt);
+  /* The two halves of #end_step, for velocity passes of the deformable bodies in between. */
+  void end_velocities(double dt);
+  void finish_step(double dt);
 
   /**
    * Sweep \a body's shape along a straight line from \a start to \a end, keeping its rotation.
@@ -262,6 +269,7 @@ struct RigidWorld {
 
  private:
   Vector<Contact> contacts_;
+  Vector<std::pair<const RigidBody *, const RigidBody *>> ignored_;
   void find_contacts(double dt);
   void solve_velocities(double dt);
   void update_sleep(double dt);
@@ -289,6 +297,10 @@ Span<double> surface_point_radii(const RigidBody &body);
 double reach(const RigidBody &body);
 /** Move a body that the solver moves this step by a positional impulse at a world offset. */
 void apply_position_impulse(RigidBody &body, const double3 &impulse, const double3 &arm);
+/** Change a body's velocities by an impulse at a world offset. */
+void apply_velocity_impulse(RigidBody &body, const double3 &impulse, const double3 &arm);
+/** The velocity of the body's point at a world offset from its center. */
+double3 velocity_at(const RigidBody &body, const double3 &arm);
 
 }  // namespace blender::xpbd::rigid
 

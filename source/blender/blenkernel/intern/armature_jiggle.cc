@@ -77,6 +77,43 @@ static float jiggle_influence(const bPoseChannel &pchan)
   return 0.0f;
 }
 
+static JiggleWorldFn world_fn = nullptr;
+
+void BKE_pose_jiggle_set_world_fn(JiggleWorldFn fn)
+{
+  world_fn = fn;
+}
+
+bool BKE_pose_jiggle_uses_world(const Object &object)
+{
+  if (!object.pose) {
+    return false;
+  }
+  for (const bPoseChannel &pchan : object.pose->chanbase) {
+    const bJiggleConstraint *data = jiggle_data(pchan, false);
+    if (data && (data->flag & JIGGLE_USE_WORLD)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+Vector<JiggleBone> BKE_pose_jiggle_bones(Object &object)
+{
+  Vector<JiggleBone> result;
+  Map<const bPoseChannel *, int> index;
+  for (bPoseChannel *pchan : BKE_pose_jiggle_moved_bones(object)) {
+    const bJiggleConstraint *data = jiggle_data(*pchan, false);
+    if (!data) {
+      continue;
+    }
+    const int parent = pchan->parent ? index.lookup_default(pchan->parent, -1) : -1;
+    index.add(pchan, result.size());
+    result.append({pchan, data, parent});
+  }
+  return result;
+}
+
 bool BKE_pose_has_jiggle_bones(const Object &object)
 {
   if (!object.pose) {
@@ -796,6 +833,25 @@ void BKE_pose_jiggle_evaluate(Depsgraph *depsgraph, Scene *scene, Object *object
   Setup setup = make_setup(*scene, *object, moved, obstacles);
   if (setup.bones.is_empty()) {
     /* Every jiggle constraint is muted: the bones keep their animation. */
+    return;
+  }
+  if (world_fn && BKE_pose_jiggle_uses_world(*object)) {
+    /* A world of deformable bodies simulates the bones. Without its result for each of them,
+     * they keep their animation. */
+    State state;
+    state.bodies.reinitialize(setup.bones.size());
+    for (const int b : setup.bones.index_range()) {
+      const jiggle::Bone &bone = setup.bones[b];
+      float4x4 matrix;
+      if (world_fn(depsgraph, object, moved[bone.moved_index]->name, matrix.ptr()) != 1) {
+        return;
+      }
+      const Transform pose = decompose(matrix);
+      state.bodies[b].rotation = pose.rotation;
+      state.bodies[b].position = pose.location + rigid::rotate(pose.rotation, center(bone.length));
+    }
+    const Inputs inputs = make_inputs(depsgraph, *object, moved, obstacles, false, nullptr);
+    write_pose(*object, moved, setup, inputs, state);
     return;
   }
   const unsigned int key = DEG_get_original_id(&object->id)->session_uid;

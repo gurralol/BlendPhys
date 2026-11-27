@@ -697,6 +697,11 @@ add_blender_test(
 )
 
 add_blender_test(
+  modifier_physics_body_character
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_body_character.py
+)
+
+add_blender_test(
   modifier_physics_body_cloth
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_body_cloth.py
 )

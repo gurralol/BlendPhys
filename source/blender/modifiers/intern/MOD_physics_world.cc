@@ -27,6 +27,7 @@
 #include "BLI_set.hh"
 
 #include "BKE_action.hh"
+#include "BKE_armature_jiggle.hh"
 #include "BKE_collection.hh"
 #include "BKE_collision.h"
 #include "BKE_curves.h"
@@ -49,6 +50,7 @@
 #include "DNA_action_types.h"
 #include "DNA_armature_types.h"
 #include "DNA_cloth_types.h"
+#include "DNA_constraint_types.h"
 #include "DNA_curves_types.h"
 #include "DNA_meshdata_types.h"
 #include "DNA_object_force_types.h"
@@ -339,6 +341,26 @@ struct JointKey {
   }
 };
 
+/** What the jiggle bones of a rig in a world were built from. */
+struct JiggleKey {
+  unsigned int object;
+  Vector<std::string> bones;
+  Vector<int> parents;
+  Vector<bJiggleConstraint> settings;
+  Vector<float> lengths;
+  float scale;
+
+  bool operator==(const JiggleKey &other) const
+  {
+    return this->object == other.object && this->bones == other.bones &&
+           this->parents == other.parents && this->lengths == other.lengths &&
+           this->scale == other.scale && this->settings.size() == other.settings.size() &&
+           std::memcmp(this->settings.data(),
+                       other.settings.data(),
+                       sizeof(bJiggleConstraint) * this->settings.size()) == 0;
+  }
+};
+
 /**
  * The world of a soft body object. Its first body is the object itself, followed by the other
  * soft bodies that are set to simulate with it.
@@ -349,9 +371,12 @@ struct TetSoftbodyCache : xpbd::World {
   Vector<BodyKey> keys;
   Vector<RigidKey> rigid_keys;
   Vector<JointKey> joint_keys;
+  Vector<JiggleKey> jiggle_keys;
   /** Each rigid member's object (session UID) and its world transform without scale, in scene
    * units, at the last evaluated time. */
   Vector<unsigned int> output_rigid_objects;
+  /** Empty for a rigid body, the bone's name for a jiggle bone. */
+  Vector<std::string> output_rigid_bones;
   Vector<float4x4> output_rigid;
   /**
    * What the members read: each body's object (session UID) and points, and each body's
@@ -926,10 +951,19 @@ static bool is_rigid_candidate(const Object &object, const Scene *scene)
          object.type == OB_MESH && object.rigidbody_object;
 }
 
+/** A rig whose jiggle bones simulate in worlds of deformable bodies. */
+static bool is_jiggle_candidate(const Object &object)
+{
+  return object.type == OB_ARMATURE && BKE_pose_jiggle_uses_world(object);
+}
+
 static bool collides(const Object &body)
 {
   if (const ModifierData *md = find_body_modifier(body)) {
     return modifier_settings(*md).collision.use_collision;
+  }
+  if (body.type == OB_ARMATURE) {
+    return true;
   }
   return !(body.rigidbody_object->flag & RBO_FLAG_NO_COLLISION);
 }
@@ -946,7 +980,9 @@ static Vector<Object *> world_of(const Span<Object *> bodies, const Scene *scene
 {
   Vector<Object *> sorted;
   for (Object *body : bodies) {
-    if (body != &object && (find_body_modifier(*body) || is_rigid_candidate(*body, scene))) {
+    if (body != &object && (find_body_modifier(*body) || is_rigid_candidate(*body, scene) ||
+                            is_jiggle_candidate(*body)))
+    {
       sorted.append(body);
     }
   }
@@ -990,6 +1026,9 @@ static Vector<Object *> world_of(const Span<Object *> bodies, const Scene *scene
     }
     const ModifierData *md = find_body_modifier(*sorted[i]);
     if (!md) {
+      if (!sorted[i]->rigidbody_object) {
+        continue;
+      }
       for (const PhysicsAttachment &attachment : sorted[i]->rigidbody_object->attachments) {
         const int target = index_of(attachment.target);
         if (target != -1) {
@@ -1256,6 +1295,20 @@ static Vector<float4x4> rigid_transforms(const xpbd::World &world, const double 
     transform.location() = float3(state.position / meters_per_unit);
     result.append(transform);
   }
+  /* A jiggle bone's transform is its head and its bone's axes. */
+  const xpbd::rigid::Rotation to_bone = xpbd::rigid::conjugate(xpbd::jiggle_body_to_bone());
+  for (const xpbd::JiggleLink &link : world.rigid->jiggle) {
+    const xpbd::rigid::Body &state = world.rigid->body(link.member).state;
+    const xpbd::rigid::Rotation bone = state.rotation * to_bone;
+    const double3x3 rotation = xpbd::rigid::to_matrix(bone);
+    const double3 head = state.position -
+                         xpbd::rigid::rotate(bone, double3(0.0, 0.5 * link.length, 0.0));
+    float4x4 &transform = result[link.member];
+    transform.x_axis() = float3(rotation.x);
+    transform.y_axis() = float3(rotation.y);
+    transform.z_axis() = float3(rotation.z);
+    transform.location() = float3(head / meters_per_unit);
+  }
   return result;
 }
 
@@ -1332,17 +1385,37 @@ static void simulate(ModifierData *md,
   if (cache) {
     cache->output_time = -1.0;
   }
-  /* Deformable members share the points, rigid members join as rigid bodies. */
-  Vector<Object *> deformable_members, rigid_members;
+  /* Deformable members share the points, rigid members join as rigid bodies, and the jiggle
+   * bones of rigs as capsules. */
+  Vector<Object *> deformable_members, rigid_members, rigs;
   for (Object *body : world.as_span().drop_front(1)) {
-    (find_body_modifier(*body) ? deformable_members : rigid_members).append(body);
+    if (find_body_modifier(*body)) {
+      deformable_members.append(body);
+    }
+    else if (body->type == OB_ARMATURE) {
+      rigs.append(body);
+    }
+    else {
+      rigid_members.append(body);
+    }
   }
   const Span<Object *> members = deformable_members;
-  const bool shared = !members.is_empty() || !rigid_members.is_empty();
   Vector<unsigned int> rigid_objects;
   for (const Object *member : rigid_members) {
     rigid_objects.append(original_uid(*member));
   }
+  /* Every rigid body of the world: its object and, for a jiggle bone, the bone. */
+  Vector<unsigned int> member_objects = rigid_objects;
+  Vector<std::string> member_bones(rigid_objects.size());
+  Vector<Vector<JiggleBone>> rig_bones;
+  for (Object *rig : rigs) {
+    rig_bones.append(BKE_pose_jiggle_bones(*rig));
+    for (const JiggleBone &bone : rig_bones.last()) {
+      member_objects.append(original_uid(*rig));
+      member_bones.append(bone.pchan->name);
+    }
+  }
+  const bool shared = !members.is_empty() || !member_objects.is_empty();
   Vector<MemberGeometry> member_geometries;
   for (Object *member : members) {
     member_geometries.append(member_geometry(*ctx, *member));
@@ -1367,16 +1440,18 @@ static void simulate(ModifierData *md,
   /* The deformable points, then three points per rigid member: its origin and the tips of its
    * X and Y axes, all in world space. */
   const int64_t rigid_start = layout_ranges.last().one_after_last();
-  const int64_t frame_size = rigid_start + 3 * rigid_members.size();
+  const int64_t frame_size = rigid_start + 3 * member_objects.size();
   const auto publish = [&](const Span<float3> frame_positions, const double frame_time) {
     cache->output_objects = layout_objects;
     cache->output_ranges = layout_ranges;
     cache->output = frame_positions.take_front(std::min(rigid_start, frame_positions.size()));
     cache->output_rigid_objects.clear();
+    cache->output_rigid_bones.clear();
     cache->output_rigid.clear();
     if (frame_positions.size() >= frame_size) {
-      cache->output_rigid_objects = rigid_objects;
-      for (const int r : rigid_members.index_range()) {
+      cache->output_rigid_objects = member_objects;
+      cache->output_rigid_bones = member_bones;
+      for (const int r : member_objects.index_range()) {
         const int64_t i = rigid_start + 3 * r;
         cache->output_rigid.append(transform_from_points(
             frame_positions[i], frame_positions[i + 1], frame_positions[i + 2]));
@@ -1497,6 +1572,29 @@ static void simulate(ModifierData *md,
     rigid_keys.append(rigid_key(*member));
     rigid_inputs.append(rigid_pose(*member, meters_per_unit));
   }
+  /* A jiggle bone's input is its animated head and rotation, before the rig's jiggle solver. */
+  Vector<JiggleKey> jiggle_keys;
+  for (const int a : rigs.index_range()) {
+    Object &rig = *rigs[a];
+    JiggleKey key;
+    key.object = original_uid(rig);
+    const float4x4 &rig_to_world = rig.object_to_world();
+    key.scale = (math::length(rig_to_world.x_axis()) + math::length(rig_to_world.y_axis()) +
+                 math::length(rig_to_world.z_axis())) /
+                3.0f;
+    for (const JiggleBone &bone : rig_bones[a]) {
+      key.bones.append(bone.pchan->name);
+      key.parents.append(bone.parent);
+      key.settings.append(*bone.settings);
+      const blender::Bone *rest = bone.pchan->bone_get(rig);
+      key.lengths.append(rest ? rest->length : 0.0f);
+      float loc[3], quat[4];
+      mat4_to_loc_quat(loc, quat, (rig_to_world * float4x4(bone.pchan->pose_mat)).ptr());
+      rigid_inputs.append({double3(float3(loc)) * meters_per_unit,
+                           double4(quat[0], quat[1], quat[2], quat[3])});
+    }
+    jiggle_keys.append(std::move(key));
+  }
   Vector<JointKey> joint_keys;
   Vector<Object *> joint_objects;
   if (rbw && rbw->constraints && !rigid_members.is_empty()) {
@@ -1550,7 +1648,7 @@ static void simulate(ModifierData *md,
   const auto world_matches = [&]() {
     if (!cache || !(cache->settings == world_settings) ||
         cache->bodies.size() != sources.size() || cache->rigid_keys != rigid_keys ||
-        cache->joint_keys != joint_keys)
+        cache->joint_keys != joint_keys || cache->jiggle_keys != jiggle_keys)
     {
       return false;
     }
@@ -1618,7 +1716,7 @@ static void simulate(ModifierData *md,
     for (const int b : sources.index_range()) {
       for (const AttachmentSpec &spec : sources[b].key.attachments) {
         const int64_t target = layout_objects.first_index_of_try(spec.target);
-        if (target == -1 && rigid_objects.contains(spec.target)) {
+        if (target == -1 && member_objects.contains(spec.target)) {
           rigid_specs.append({b, &spec});
           continue;
         }
@@ -1642,7 +1740,7 @@ static void simulate(ModifierData *md,
                               spec.strength);
       }
     }
-    if (!rigid_members.is_empty()) {
+    if (!member_objects.is_empty()) {
       cache->rigid = std::make_unique<xpbd::RigidContents>();
       xpbd::RigidContents &rigid = *cache->rigid;
       Vector<rbRigidBody *> handles;
@@ -1688,24 +1786,84 @@ static void simulate(ModifierData *md,
         solver_joint.disable_collisions = rbc.flag & RBC_FLAG_DISABLE_COLLISIONS;
         rigid.world.add_joint(solver_joint);
       }
+      /* Each jiggle bone is a capsule from its head to its tail. */
+      for (const int a : rigs.index_range()) {
+        const JiggleKey &key = jiggle_keys[a];
+        const int first_link = rigid.jiggle.size();
+        const int first_member = rigid.members.size();
+        for (const int b : key.bones.index_range()) {
+          const bJiggleConstraint &settings = key.settings[b];
+          const xpbd::RigidInputs &pose = rigid_inputs[rigid.members.size()];
+          const double scale = key.scale * meters_per_unit;
+          const double length = std::max(double(key.lengths[b]) * scale, 1e-6);
+          const xpbd::rigid::Rotation bone = xpbd::rigid::normalize(
+              {pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w});
+          xpbd::RigidMember member = xpbd::make_capsule_member(
+              std::max(double(settings.radius) * scale, 1e-6),
+              length,
+              settings.mass,
+              pose.location + xpbd::rigid::rotate(bone, double3(0.0, 0.5 * length, 0.0)),
+              bone * xpbd::jiggle_body_to_bone());
+          xpbd::rigid::RigidBody &body = RB_xpbd_body(member.body);
+          body.linear_damping = 1.0 - std::exp(-double(settings.damping));
+          body.angular_damping = body.linear_damping;
+          body.gravity_factor = settings.gravity;
+          /* At full stiffness the bone follows its animation, placed by its link. */
+          body.kinematic = settings.stiffness >= 1.0f;
+          xpbd::JiggleLink link;
+          link.member = rigid.members.size();
+          link.parent = key.parents[b] >= 0 ? first_link + key.parents[b] : -1;
+          link.length = length;
+          link.stiffness = settings.stiffness;
+          link.max_angle = settings.max_angle;
+          link.hinge = settings.joint == JIGGLE_JOINT_HINGE;
+          rigid.members.append(member);
+          rigid.world.add_body(body);
+          rigid.jiggle.append(link);
+        }
+        /* The bones of one rig don't collide with each other. */
+        for (const int i : IndexRange(first_member, rigid.members.size() - first_member)) {
+          for (const int j : IndexRange(i + 1, rigid.members.size() - i - 1)) {
+            rigid.world.ignore_pair(rigid.body(i), rigid.body(j));
+          }
+        }
+      }
     }
+    cache->jiggle_keys = jiggle_keys;
     /* A point near a rigid body's surface at rest is glued to the body where it is. */
     for (const auto &[b, spec] : rigid_specs) {
-      const int member = int(rigid_objects.first_index_of(spec->target));
-      xpbd::rigid::RigidBody &body = cache->rigid->body(member);
-      body.update_geometry();
+      Vector<int> candidates;
+      for (const int m : member_objects.index_range()) {
+        if (member_objects[m] == spec->target) {
+          candidates.append(m);
+          cache->rigid->body(m).update_geometry();
+          /* A body doesn't touch what it is attached to. */
+          cache->rigid->no_contact.append_non_duplicates(int2(m, b));
+        }
+      }
       const int64_t offset = cache->bodies[b].points.start();
       for (const int point : spec->points) {
         const int index = int(point + offset);
         const double3 &position = cache->particles.rest[index];
-        double side = 0.0;
-        double3 normal;
-        if (xpbd::rigid::surface_distance(body, position, side, normal) > spec->max_distance) {
+        int nearest = -1;
+        double best = spec->max_distance;
+        for (const int m : candidates) {
+          double side = 0.0;
+          double3 normal;
+          const double distance = xpbd::rigid::surface_distance(
+              cache->rigid->body(m), position, side, normal);
+          if (distance <= best) {
+            best = distance;
+            nearest = m;
+          }
+        }
+        if (nearest == -1) {
           continue;
         }
-        const double3 local = xpbd::rigid::rotate(
-            xpbd::rigid::conjugate(body.state.rotation), position - body.state.position);
-        cache->rigid->attachments.append({member, index, local, spec->strength});
+        const xpbd::rigid::Body &state = cache->rigid->body(nearest).state;
+        const double3 local = xpbd::rigid::rotate(xpbd::rigid::conjugate(state.rotation),
+                                                  position - state.position);
+        cache->rigid->attachments.append({nearest, index, local, spec->strength});
       }
     }
     /* A rigid body's attached vertex holds the nearest point of the target at rest. */
@@ -1730,6 +1888,7 @@ static void simulate(ModifierData *md,
         const IndexRange points = cache->bodies[target].points;
         const double max_distance = spec.max_distance * meters_per_unit;
         Set<int> held;
+        cache->rigid->no_contact.append_non_duplicates(int2(r, int(target)));
         for (const int vertex : spec.points) {
           const double3 position = math::transform_point(
                                        to_world, double3(data->vert_positions()[vertex])) *
@@ -1916,13 +2075,10 @@ static void simulate(ModifierData *md,
  * Whether a rigid body simulates in a world of deformable bodies, and its transform there. The
  * membership is read from the original objects, which no evaluation is changing.
  */
-static bool rigid_world_member(Depsgraph *depsgraph, Object *object, float (*r_matrix)[4])
+/** The world that \a original, a rigid body or rig, simulates in, empty when none. */
+static Vector<Object *> world_of_member(Depsgraph *depsgraph, Object &original)
 {
-  Object *original = DEG_get_original(object);
   const Scene *scene = DEG_get_input_scene(depsgraph);
-  if (!is_rigid_candidate(*original, scene)) {
-    return false;
-  }
   uint count = 0;
   Object **objects = BKE_collision_objects_create(
       depsgraph, nullptr, nullptr, &count, eModifierType_TetrahedralSoftbody);
@@ -1935,9 +2091,39 @@ static bool rigid_world_member(Depsgraph *depsgraph, Object *object, float (*r_m
   BKE_collision_objects_free(objects);
   if (!any_deformable) {
     /* The Rigid Body World asks for every body on every frame. */
+    return {};
+  }
+  return world_of(bodies, scene, original);
+}
+
+/** The host's result for a member of its world, if it has simulated one. */
+static const float4x4 *member_output(Depsgraph *depsgraph,
+                                     const Object &host_original,
+                                     const unsigned int object,
+                                     const StringRef bone)
+{
+  const Object *host = DEG_get_evaluated(depsgraph, &host_original);
+  const ModifierData *host_md = host ? find_body_modifier(*host) : nullptr;
+  const auto *cache = host_md ? static_cast<const TetSoftbodyCache *>(host_md->runtime) :
+                                nullptr;
+  if (!cache || cache->output_time < 0.0) {
+    return nullptr;
+  }
+  for (const int i : cache->output_rigid.index_range()) {
+    if (cache->output_rigid_objects[i] == object && cache->output_rigid_bones[i] == bone) {
+      return &cache->output_rigid[i];
+    }
+  }
+  return nullptr;
+}
+
+static bool rigid_world_member(Depsgraph *depsgraph, Object *object, float (*r_matrix)[4])
+{
+  Object *original = DEG_get_original(object);
+  if (!is_rigid_candidate(*original, DEG_get_input_scene(depsgraph))) {
     return false;
   }
-  const Vector<Object *> world = world_of(bodies, scene, *original);
+  const Vector<Object *> world = world_of_member(depsgraph, *original);
   if (world.is_empty()) {
     return false;
   }
@@ -1948,24 +2134,38 @@ static bool rigid_world_member(Depsgraph *depsgraph, Object *object, float (*r_m
   transform.x_axis() = math::normalize(transform.x_axis());
   transform.y_axis() = math::normalize(transform.y_axis());
   transform.z_axis() = math::normalize(transform.z_axis());
-  const Object *host = DEG_get_evaluated(depsgraph, world.first());
-  const ModifierData *host_md = host ? find_body_modifier(*host) : nullptr;
-  const auto *cache = host_md ? static_cast<const TetSoftbodyCache *>(host_md->runtime) :
-                                nullptr;
-  if (cache && cache->output_time >= 0.0) {
-    const int64_t index = cache->output_rigid_objects.first_index_of_try(
-        original_uid(*original));
-    if (index != -1) {
-      transform = cache->output_rigid[index];
-    }
+  if (const float4x4 *output = member_output(depsgraph, *world.first(), original_uid(*original), "")) {
+    transform = *output;
   }
   copy_m4_m4(r_matrix, transform.ptr());
   return true;
 }
 
+static int jiggle_world_pose(Depsgraph *depsgraph,
+                             Object *object,
+                             const char *bone,
+                             float (*r_matrix)[4])
+{
+  Object *original = DEG_get_original(object);
+  if (!is_jiggle_candidate(*original)) {
+    return 0;
+  }
+  const Vector<Object *> world = world_of_member(depsgraph, *original);
+  if (world.is_empty()) {
+    return 0;
+  }
+  const float4x4 *output = member_output(depsgraph, *world.first(), original_uid(*original), bone);
+  if (!output) {
+    return 2;
+  }
+  copy_m4_m4(r_matrix, output->ptr());
+  return 1;
+}
+
 void register_rigid_world_members()
 {
   BKE_rigidbody_set_world_member_fn(rigid_world_member);
+  BKE_pose_jiggle_set_world_fn(jiggle_world_pose);
 }
 
 void deform(ModifierData *md,
@@ -2052,7 +2252,16 @@ void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ct
       ctx->node, ctx->object, &weights, false, PFIELD_NULL, "Physics Body Field");
   Vector<Object *> members, rigid_members;
   for (Object *body : world.as_span().drop_front(1)) {
-    (find_body_modifier(*body) ? members : rigid_members).append(body);
+    if (find_body_modifier(*body)) {
+      members.append(body);
+    }
+    else if (body->type == OB_ARMATURE) {
+      DEG_add_jiggle_world_member_relations(
+          ctx->node, ctx->object, body, "Physics Jiggle Member");
+    }
+    else {
+      rigid_members.append(body);
+    }
   }
   DEG_add_world_member_relations(ctx->node, members, "Physics Body Member");
   if (!rigid_members.is_empty()) {

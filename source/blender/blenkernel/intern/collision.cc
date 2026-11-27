@@ -15,6 +15,8 @@
 #include "DNA_object_force_types.h"
 #include "DNA_object_types.h"
 #include "DNA_rigidbody_types.h"
+
+#include "BKE_armature_jiggle.hh"
 #include "DNA_scene_types.h"
 
 #include "BLI_listbase.h"
@@ -1244,7 +1246,11 @@ static void add_collision_object(ListBaseT<CollisionRelation> *relations,
                           !(ob->parent && ob->parent->rigidbody_object &&
                             ob->parent->rigidbody_object->shape == RB_SHAPE_COMPOUND);
 
-  if (cmd || rigid_body) {
+  /* And rigs whose jiggle bones simulate in a world. */
+  const bool jiggle_rig = !cmd && modifier_type == eModifierType_TetrahedralSoftbody &&
+                          ob->type == OB_ARMATURE && BKE_pose_jiggle_uses_world(*ob);
+
+  if (cmd || rigid_body || jiggle_rig) {
     CollisionRelation *relation = MEM_new_zeroed<CollisionRelation>(__func__);
     relation->ob = ob;
     BLI_addtail(relations, relation);
