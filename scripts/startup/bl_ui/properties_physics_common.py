@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 import bpy
+from bl_ui.utils import PresetPanel
 from bpy.types import (
     Panel,
 )
@@ -406,8 +407,18 @@ class TetrahedralSoftBodyPanel(PhysicButtonsPanel):
         return super().poll(context) and tetrahedral_soft_body_modifier(context.object) is not None
 
 
+class PHYSICS_PT_tetrahedral_soft_body_presets(PresetPanel, Panel):
+    bl_label = "Tetrahedral Soft Body Presets"
+    preset_subdir = "tetrahedral_soft_body"
+    preset_operator = "script.execute_preset"
+    preset_add_operator = "object.tetrahedral_soft_body_preset_add"
+
+
 class PHYSICS_PT_tetrahedral_soft_body(TetrahedralSoftBodyPanel, Panel):
     bl_label = "Tetrahedral Soft Body"
+
+    def draw_header_preset(self, _context):
+        PHYSICS_PT_tetrahedral_soft_body_presets.draw_panel_header(self.layout)
 
     def draw(self, context):
         modifier = tetrahedral_soft_body_modifier(context.object)
@@ -548,6 +559,8 @@ class PHYSICS_PT_tetrahedral_soft_body_object_collision(TetrahedralSoftBodyPanel
         layout.use_property_split = True
         layout.active = not modifier.point_cache.is_baked and modifier.use_collision
         layout.prop(modifier, "distance_min")
+        # Contacts with other physics bodies use the self collision friction.
+        layout.prop(modifier, "self_friction", text="Body Friction")
         layout.prop(modifier, "impulse_clamp")
         layout.prop_search(modifier, "vertex_group_object_collisions", context.object, "vertex_groups")
         layout.prop(modifier, "collision_collection")
@@ -703,6 +716,8 @@ class PHYSICS_PT_strand_object_collision(StrandPanel, Panel):
         layout.use_property_split = True
         layout.active = not modifier.point_cache.is_baked and modifier.use_collision
         layout.prop(modifier, "distance_min")
+        # Contacts with other physics bodies use the self collision friction.
+        layout.prop(modifier, "self_friction", text="Body Friction")
         layout.prop(modifier, "impulse_clamp")
         if context.object.type == 'MESH':
             layout.prop_search(modifier, "vertex_group_object_collisions", context.object, "vertex_groups")
@@ -732,6 +747,7 @@ class PHYSICS_PT_strand_self_collision(StrandPanel, Panel):
 
 classes = (
     PHYSICS_PT_add,
+    PHYSICS_PT_tetrahedral_soft_body_presets,
     PHYSICS_PT_tetrahedral_soft_body,
     PHYSICS_PT_tetrahedral_soft_body_physical_properties,
     PHYSICS_PT_tetrahedral_soft_body_skin,

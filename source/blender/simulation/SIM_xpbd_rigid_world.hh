@@ -204,10 +204,10 @@ struct RigidJoint {
 
 /** A point on one body's surface that touches, or may touch, another body this step. */
 struct Contact {
-  /** The point is on  a, the surface it touches on  b. */
+  /** The point is on \a a, the surface it touches on \a b. */
   RigidBody *a;
   RigidBody *b;
-  /** In  a's frame, with how far around it  a reaches. */
+  /** In \a a's frame, with how far around it \a a reaches. */
   double3 local;
   double radius;
   /** Which side of a mesh surface the point is on. */

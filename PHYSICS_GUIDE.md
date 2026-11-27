@@ -1,0 +1,128 @@
+# Character physics in BlendPhys
+
+One XPBD solver simulates flesh, cloth, strands, rigid props and jiggle bones together, with
+contact and attachments between all of them, also between characters. This guide shows how to
+set a character up. `PHYSICS_PLAN.md` records how each part was built and tested.
+
+## Bodies
+
+Each material is its own modifier with its own Physics tab button.
+
+| Material | Modifier | Mesh |
+| --- | --- | --- |
+| Flesh, fat, muscle | Tetrahedral Soft Body | Tetrahedra: put a Tetrahedralize modifier above it, or apply one |
+| Clothes, sheets | Cloth | Faces |
+| Necklaces, cords, hair | Strand | Edges, or a hair Curves object |
+| Props: guns, pendants | Rigid Body | Any shape |
+| Secondary bone motion | Jiggle bone constraint | Bones of an armature |
+
+The skeleton follows its keyframes. Physics is the secondary motion on top.
+
+## Worlds
+
+Every body whose collision checkbox is on simulates in one world with every other body that
+has it on, and they all collide with each other. Bodies joined by an attachment or a Rigid
+Body Constraint share a world even with collisions off. Nobody picks a host: the first
+deformable body by object name hosts the world, and its point cache stores it. A world of only
+rigid bodies is stepped by the scene's Rigid Body World.
+
+- **Substeps** count per 1/60 s, so the results don't depend on the frame rate. The world uses
+  the most substeps of its bodies. The default of 8 is 20 ticks per frame at 24 fps.
+- **Iterations** are material passes per tick. Contacts between bodies run in Collision
+  Quality of them.
+- Collision objects (the Collision physics) are the one-way environment: floors, walls, and
+  animated parts of a character that should push but not be pushed.
+- A Jiggle constraint joins the world when its World checkbox is on.
+
+## Setting up a character
+
+1. **Rig.** Animate the armature as usual.
+2. **Flesh.** Give the body mesh a Tetrahedralize modifier (Target Size about the thickness of
+   the thinnest part you care about) and a Tetrahedral Soft Body below it. Pick a preset in
+   the panel header. Hold the flesh to the skeleton with **Pin Groups**: a vertex group with a
+   bone set pins those points to the bone, as if fully weighted to it. Or keep an Armature
+   modifier above the soft body: the host runs it, and the pins follow the deformed mesh.
+3. **Clothes.** Add a Cloth modifier and pick a preset. In its **Attachments** panel, bind a
+   vertex group (a collar, a waistband, or the whole garment) to the flesh, with Max Distance
+   a little more than the gap between them. At full strength an attachment is exact: the
+   cloth point becomes part of the flesh triangle under it.
+4. **Strands.** Necklaces and cords are meshes of edges with a Strand modifier. Attach their
+   ends, or a clasp to the strand's other end. Hair is a Curves object with a Strand modifier
+   after Deform Curves on Surface: the roots follow the scalp.
+5. **Props.** A Rigid Body with collisions on joins the world. Its Attachments panel glues it
+   to flesh, cloth or a strand.
+6. **Jiggle bones.** Add a Jiggle constraint to the bones and turn on World, then attach flesh
+   to the rig: each point glues to its nearest bone.
+
+A second character is set up the same way. With collisions on, both share the world.
+
+## Settings, in physical units
+
+**Flesh** (Tetrahedral Soft Body). Density in kg/m³. Shear (edge) compliance is 1/G and volume
+compliance 1/K, both in 1/Pa: smaller is stiffer. Damping is per second.
+
+| Preset | Density | Shear compliance | Volume compliance | Damping | Body friction |
+| --- | --- | --- | --- | --- | --- |
+| Fat | 900 | 1e-3 | 1e-4 | 2.0 | 50 |
+| Flesh | 1000 | 2e-4 | 2e-5 | 1.5 | 50 |
+| Muscle | 1060 | 5e-5 | 5e-6 | 1.0 | 50 |
+| Rubber | 1100 | 3e-6 | 3e-7 | 0.5 | 80 |
+
+**Cloth.** Density in kg/m². Stretch and Bending use Blender's cloth scale (the defaults, 15
+and 0.5, match the solver's default cloth). Air Viscosity is damping per second. The presets
+(Cotton, Denim, Leather, Rubber, Silk) set those, 8 substeps and the body friction.
+
+**Friction.** Friction values are hundredths of the friction coefficient: 50 is 0.5.
+Blender's default of 5 (0.05) is ice; bodies stacked or draped on each other slide off. Use
+the presets, or about 50 for skin and fabric.
+
+## Contacts
+
+- **Distance** (Object Collisions) is the clearance kept from colliders, on top of their outer
+  thickness, and from other bodies. The default 1.5 cm suits human-sized bodies; small props
+  want a few millimeters.
+- **Body Friction** is the friction against other physics bodies (it is the self collision
+  friction). Against Collision objects, the collider's own friction applies.
+- **Collision Quality** is how many of the iterations project contacts. Raise it when heavy
+  bodies press on light ones.
+- Flesh and closed Collision meshes are treated as volumes: a point pushed inside comes back
+  out over the face it faces. Open meshes, like a plane, keep points on the side they were on
+  at the start of a tick.
+- A point attached to a body doesn't collide with it, so a sleeve bound 1 mm from its arm
+  isn't pushed out to the contact distance.
+
+## Pinches
+
+When an animated part crushes flesh or cloth further than it can give way, for example a
+collider pressing flesh against pinned points, or two characters squeezing into each other,
+the contact gives way gradually instead of fighting the animation: the crushed points sink in
+and come back out over a few ticks once the pinch lets go. Nearly incompressible flesh crushed
+by half or more can't flow aside fast enough, so it gives way in a burst.
+
+## Performance
+
+- Contacts are found on several threads, and the material passes are solved in parallel by
+  graph coloring.
+- Bodies bound all over to another body, like a vest to its torso, skip each other entirely.
+- Fewer substeps are the biggest saving. 8 is enough for flesh with clothes; raise it for
+  heavy props on light cloth.
+- Tetrahedralize coarser where the shape allows: the cost follows the number of tetrahedra
+  and surface triangles.
+
+## Limits
+
+- Light cloth embedded on flesh stays at its rest offset from the surface: an attachment at
+  full strength doesn't slide.
+- A soft block stacked off-center on another one slides off.
+- A heavy rigid body on light cloth (about 100 to 1 in mass) needs cloth Collision Quality 10.
+- A point pushed more than two contact distances inside a collider is lost until the collider
+  moves away.
+
+## Tests
+
+The checks under `tests/python/modeling/modifiers/` show each feature in a small scene:
+`physics_body_characters.py` (contact across characters), `physics_body_pinch.py`,
+`physics_body_hug.py` (two dressed characters), `physics_body_cloth.py`,
+`physics_body_strands.py`, `physics_body_hair.py`, `physics_body_rigid*.py`,
+`physics_body_jiggle.py`, `physics_body_character.py`, and the `tetrahedral_softbody_*.py`
+files for the flesh itself.

@@ -201,8 +201,8 @@ static Array<Vector<int>> body_neighbors(const Body &body, const Span<int3> face
 }
 
 /**
- * Mark the points within  radius of  point along the body's edges, and its direct
- * neighbors whatever their distance, with  point.
+ * Mark the points within \a radius of \a point along the body's edges, and its direct
+ * neighbors whatever their distance, with \a point.
  */
 static void mark_near(const Span<double3> rest,
                       const Span<Vector<int>> neighbors,

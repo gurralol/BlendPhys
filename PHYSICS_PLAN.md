@@ -705,9 +705,40 @@ cloth and strands they touch.
     does. A point that ends up more than two contact distances inside a collider is lost until
     the collider moves away. Open colliders, like a plane, still track sides only within a
     tick.
-- [ ] **9.3** Performance (parallel contacts, reusing collision trees; constraint threading is
+- [x] **9.3** Performance (parallel contacts, reusing collision trees; constraint threading is
   in 2.3), UI polish, presets and docs.
   *Done when:* a test scene with two dressed characters hugging plays back stably.
+  Done 2026-11-28. `physics_body_hug.py` dresses two characters in Cotton vests bound to
+  their Flesh blocks and walks them into each other. The vests keep at least a third of their
+  clearance point by point, stay on their own flesh, and hold still once the walk is over, and
+  the cache replays every frame bit for bit. Built last, after 9.4: as attachments, the light
+  vests couldn't pass the push on to their flesh and were crushed through each other.
+  - **Performance.** Playing that scene went from 9.05 s to 5.74 s for 40 frames. The pairs
+    of a contact pass are searched in chunks on several threads, then projected in the order
+    of the pairs, so results stay bit for bit the same, for colliders and self contacts too.
+    Each body gets its own tree, and only pairs of different bodies are overlapped. A body
+    whose collision faces are all attached to another skips it entirely (the vests against
+    their own flesh were 60% of the pairs), and a pair of triangles one of which is attached
+    all over to the other's body returns at once. Rebuilding the trees is now about an eighth
+    of the contact time, so they are still rebuilt in every pass instead of refitted.
+  - **Presets.** Tetrahedral Soft Body got a preset menu (Fat, Flesh, Muscle, Rubber:
+    density, compliances, damping and friction). Blender's cloth presets now set what the
+    unified solver reads (substeps, density, stretch, bending, air viscosity and friction),
+    and so does the cloth preset operator. Both presets use friction 50 or more, since the
+    default 5 is too slippery for bodies resting on each other.
+  - **UI.** The Cloth Stiffness panel shows only Stretch and Bending. The classic solver's
+    unregistered panels are gone from the file. The Object Collisions panels of Tetrahedral
+    Soft Body, Cloth and Strand show **Body Friction**: friction against other bodies uses
+    the self collision friction, which was only shown under Self Collisions.
+  - **Docs.** `PHYSICS_GUIDE.md` explains how to set a character up: the body types, worlds,
+    the steps for flesh, clothes, strands, props and jiggle bones, the settings in physical
+    units with the presets, contacts, pinches, performance and limits.
+  - Some doc comments from Phases 5 and 8 had a control character where `\a` belonged; fixed.
+
+**Phase 9 done:** characters share a world and touch across characters (9.1), contacts give
+way softly under pinches and recover (9.2), light cloth embeds in heavy flesh (9.4), and two
+dressed characters hug stably (9.3). 26 physics tests pass and the reference dump is unchanged.
+Tagged `physics-p9`.
 - [x] **9.4** Light cloth on heavy flesh: embed rigid attachments, so an attached cloth point
   is part of the flesh triangle it is bound to, and constraints that move it move the
   triangle's points by their masses. That removes the slow convergence noted in 5.1.

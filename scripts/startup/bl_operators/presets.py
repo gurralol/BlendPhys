@@ -444,36 +444,38 @@ class AddPresetCloth(AddPresetBase, Operator):
         "cloth = bpy.context.cloth"
     ]
 
+    # What the physics world reads of a cloth's settings.
     preset_values = [
         "cloth.settings.quality",
-        "cloth.settings.mass",
+        "cloth.settings.density",
         "cloth.settings.air_damping",
-        "cloth.settings.bending_model",
         "cloth.settings.tension_stiffness",
-        "cloth.settings.compression_stiffness",
-        "cloth.settings.shear_stiffness",
         "cloth.settings.bending_stiffness",
-        "cloth.settings.tension_damping",
-        "cloth.settings.compression_damping",
-        "cloth.settings.shear_damping",
-        "cloth.settings.bending_damping",
-        "cloth.settings.use_internal_springs",
-        "cloth.settings.internal_spring_max_length",
-        "cloth.settings.internal_spring_max_diversion",
-        "cloth.settings.internal_spring_normal_check",
-        "cloth.settings.internal_tension_stiffness",
-        "cloth.settings.internal_compression_stiffness",
-        "cloth.settings.internal_tension_stiffness_max",
-        "cloth.settings.internal_compression_stiffness_max",
-        "cloth.settings.use_pressure",
-        "cloth.settings.uniform_pressure_force",
-        "cloth.settings.use_pressure_volume",
-        "cloth.settings.target_volume",
-        "cloth.settings.pressure_factor",
-        "cloth.settings.fluid_density",
+        "cloth.collision_settings.self_friction",
     ]
 
     preset_subdir = "cloth"
+
+
+class AddPresetTetrahedralSoftBody(AddPresetBase, Operator):
+    """Add or remove a Tetrahedral Soft Body material preset"""
+    bl_idname = "object.tetrahedral_soft_body_preset_add"
+    bl_label = "Add Tetrahedral Soft Body Preset"
+    preset_menu = "PHYSICS_PT_tetrahedral_soft_body_presets"
+
+    preset_defines = [
+        "modifier = next(md for md in bpy.context.object.modifiers if md.type == 'TETRAHEDRAL_SOFT_BODY')"
+    ]
+
+    preset_values = [
+        "modifier.density",
+        "modifier.edge_compliance",
+        "modifier.volume_compliance",
+        "modifier.damping",
+        "modifier.self_friction",
+    ]
+
+    preset_subdir = "tetrahedral_soft_body"
 
 
 class AddPresetFluid(AddPresetBase, Operator):
@@ -1074,6 +1076,7 @@ class AddPresetGpencilMaterial(AddPresetBase, Operator):
 classes = (
     AddPresetCamera,
     AddPresetCloth,
+    AddPresetTetrahedralSoftBody,
     AddPresetFluid,
     AddPresetHairDynamics,
     AddPresetInterfaceTheme,

@@ -12,6 +12,7 @@
 #include "BLI_map.hh"
 #include "BLI_math_vector.hh"
 #include "BLI_set.hh"
+#include "BLI_task.hh"
 #include "MEM_guardedalloc.h"
 
 #include "SIM_xpbd_contact.hh"
@@ -284,6 +285,9 @@ constexpr double pinched_share = 0.25;
 
 /** A contact as a pass found it, to project again with the same weights and normal. */
 struct KeptContact {
+  /** The meshes of its first points and of the others, and how many points are first. */
+  const ContactMesh *a, *b;
+  int first_count;
   int4 indices;
   double4 weights;
   double3 normal;
@@ -294,6 +298,8 @@ struct KeptContact {
 
 /** A pinched point against one face of a closed surface. */
 struct PinchedContact {
+  /** The meshes of the point and of the face. */
+  const ContactMesh *a, *b;
   Points old, now;
   double4 masses;
   int4 indices;
@@ -332,6 +338,8 @@ struct ContactPass {
   int body_b = -1;
   /** When set, the contacts found are added to it. */
   Vector<KeptContact> *kept = nullptr;
+  /** When set, the contacts found are only added to it, without moving anything. */
+  Vector<KeptContact> *found = nullptr;
 
   void feature(const ContactMesh &a,
                const ContactMesh &b,
@@ -369,7 +377,7 @@ struct ContactPass {
       const double3 own = a.normals.is_empty() ? double3(0) : a.normals[indices[0]];
       const int64_t key = (int64_t(&a == &body ? 0 : 1) << 32) | int64_t(indices[0]);
       this->closed_feature(
-          old, now, masses, indices, w, normal, signed_now, signed_old, own, key);
+          a, b, old, now, masses, indices, w, normal, signed_now, signed_old, own, key);
       return;
     }
     if (!crossing(old, now, edges, w, normal)) {
@@ -425,14 +433,17 @@ struct ContactPass {
       const double start_gap = std::max(0.0, math::dot(separation(old, w), normal));
       clearance = std::min(clearance, start_gap + push_out);
     }
-    this->project(old, now, masses, indices, w, normal, clearance);
+    this->project(a, b, first_count, old, now, masses, indices, w, normal, clearance);
   }
 
   /**
    * Move the feature out to \a clearance along \a normal, or \a share of the way there, with
-   * friction against its slip.
+   * friction against its slip. Its first \a first_count points are of \a a, the others of \a b.
    */
-  void project(const Points &old,
+  void project(const ContactMesh &a,
+               const ContactMesh &b,
+               const int first_count,
+               const Points &old,
                const Points &now,
                const double4 &masses,
                const int4 indices,
@@ -445,8 +456,12 @@ struct ContactPass {
     if (denominator == 0.0) {
       return;
     }
+    if (found) {
+      found->append({&a, &b, first_count, indices, w, normal, clearance, friction, share});
+      return;
+    }
     if (kept) {
-      kept->append({indices, w, normal, clearance, friction, share});
+      kept->append({&a, &b, first_count, indices, w, normal, clearance, friction, share});
     }
     const double3 delta = separation(now, w);
     const double depth = share * (clearance - math::dot(delta, normal));
@@ -475,12 +490,16 @@ struct ContactPass {
       Points old, now;
       double4 masses;
       for (const int i : IndexRange(4)) {
-        old[i] = body.previous[contact.indices[i]];
-        now[i] = body.positions[contact.indices[i]];
-        masses[i] = body.inverse_masses[contact.indices[i]];
+        const ContactMesh &mesh = i < contact.first_count ? *contact.a : *contact.b;
+        old[i] = mesh.previous[contact.indices[i]];
+        now[i] = mesh.positions[contact.indices[i]];
+        masses[i] = mesh.inverse_masses.is_empty() ? 0.0 : mesh.inverse_masses[contact.indices[i]];
       }
       friction = contact.friction;
-      this->project(old,
+      this->project(*contact.a,
+                    *contact.b,
+                    contact.first_count,
+                    old,
                     now,
                     masses,
                     contact.indices,
@@ -496,7 +515,10 @@ struct ContactPass {
   {
     for (const PinchedContact &contact : pinched.values()) {
       friction = contact.friction;
-      this->project(contact.old,
+      this->project(*contact.a,
+                    *contact.b,
+                    1,
+                    contact.old,
                     contact.now,
                     contact.masses,
                     contact.indices,
@@ -537,7 +559,9 @@ struct ContactPass {
   }
 
   /** A point against the outward face of a closed volume, from another piece. */
-  void closed_feature(const Points &old,
+  void closed_feature(const ContactMesh &a,
+                      const ContactMesh &b,
+                      const Points &old,
                       const Points &now,
                       const double4 &masses,
                       const int4 indices,
@@ -578,8 +602,17 @@ struct ContactPass {
          * of the face's body coming out of the other one resolve the two. */
         return;
       }
-      const PinchedContact contact{
-          old, now, masses, indices, w, normal, friction, this->clearance_from(0.0), signed_now};
+      const PinchedContact contact{&a,
+                                   &b,
+                                   old,
+                                   now,
+                                   masses,
+                                   indices,
+                                   w,
+                                   normal,
+                                   friction,
+                                   this->clearance_from(0.0),
+                                   signed_now};
       pinched.add_or_modify(
           key,
           [&](PinchedContact *value) { new (value) PinchedContact(contact); },
@@ -591,11 +624,12 @@ struct ContactPass {
       return;
     }
     const double start_gap = std::max(0.0, math::dot(separation(old, w), normal));
-    this->project(old, now, masses, indices, w, normal, this->clearance_from(start_gap));
+    this->project(
+        a, b, 1, old, now, masses, indices, w, normal, this->clearance_from(start_gap));
   }
 
   /**
-   * The gap a point against a closed surface is held to, after starting the tick  start_gap
+   * The gap a point against a closed surface is held to, after starting the tick \a start_gap
    * from it. Separate pieces and bodies closer than the contact distance at the start of a tick,
    * for example placed that way, separate at a limited speed instead of jumping apart. But a
    * point that ended a tick inside is always brought back to the surface, so a load can't sink
@@ -622,6 +656,11 @@ struct ContactPass {
     };
     const bool a_held = held(a.x, body_b) && held(a.y, body_b) && held(a.z, body_b);
     const bool b_held = held(b.x, body_a) && held(b.y, body_a) && held(b.z, body_a);
+    if (a_held || b_held) {
+      /* Neither its points against the other, nor the other's points against it, nor its edges
+       * collide. */
+      return;
+    }
     for (const int i : IndexRange(3)) {
       if (!held(a[i], body_b) && !b_held) {
         feature(body, other, int4(a[i], b.x, b.y, b.z), false, closed_b);
@@ -645,6 +684,46 @@ struct ContactPass {
     }
   }
 };
+
+/**
+ * Find the contacts of \a pair_count pairs on several threads, then move by them in the order of
+ * the pairs, as one thread would. \a find_pair finds the contacts of one pair with the pass it
+ * is given. The pinched points found stay in \a pass for its flush.
+ */
+template<typename FindPair>
+static void find_and_project(ContactPass &pass, const int64_t pair_count, const FindPair &find_pair)
+{
+  constexpr int64_t chunk_size = 256;
+  const int64_t chunk_count = (pair_count + chunk_size - 1) / chunk_size;
+  Array<Vector<KeptContact>> found(chunk_count);
+  Array<Map<int64_t, PinchedContact>> pinched(chunk_count);
+  threading::parallel_for(IndexRange(chunk_count), 1, [&](const IndexRange chunks) {
+    for (const int64_t c : chunks) {
+      ContactPass local = pass;
+      local.kept = nullptr;
+      local.found = &found[c];
+      local.pinched.clear();
+      const int64_t start = c * chunk_size;
+      for (const int64_t p : IndexRange(start, std::min(chunk_size, pair_count - start))) {
+        find_pair(local, p);
+      }
+      pinched[c] = std::move(local.pinched);
+    }
+  });
+  for (const int64_t c : IndexRange(chunk_count)) {
+    pass.project_kept(found[c]);
+    for (const auto item : pinched[c].items()) {
+      pass.pinched.add_or_modify(
+          item.key,
+          [&](PinchedContact *value) { new (value) PinchedContact(item.value); },
+          [&](PinchedContact *value) {
+            if (item.value.depth > value->depth) {
+              *value = item.value;
+            }
+          });
+    }
+  }
+}
 
 void apply_average(const IndexRange points,
                    MutableSpan<double3> corrections,
@@ -720,9 +799,9 @@ void Frame::solve(const Surface &surface,
       pass.friction = collider.friction;
       pass.closed_a = body_closed;
       pass.closed_b = collider_closed;
-      for (const BVHTreeOverlap &pair : Span(pairs, count)) {
-        pass.triangles(body_faces[pair.indexA], collider_faces[pair.indexB], other);
-      }
+      find_and_project(pass, count, [&](ContactPass &local, const int64_t p) {
+        local.triangles(body_faces[pairs[p].indexA], collider_faces[pairs[p].indexB], other);
+      });
       pass.flush_pinched();
       MEM_SAFE_DELETE(pairs);
     }
@@ -745,9 +824,10 @@ void Frame::solve(const Surface &surface,
     pass.distance = settings.self_distance;
     pass.friction = settings.self_friction;
     pass.push_out = push_out_speed * dt;
-    for (const BVHTreeOverlap &pair : Span(pairs, count)) {
-      pass.triangles(surface.self_faces[pair.indexA], surface.self_faces[pair.indexB], body);
-    }
+    find_and_project(pass, count, [&](ContactPass &local, const int64_t p) {
+      local.triangles(
+          surface.self_faces[pairs[p].indexA], surface.self_faces[pairs[p].indexB], body);
+    });
     MEM_SAFE_DELETE(pairs);
     apply(corrections, counts, settings.self_impulse_clamp * dt);
   }
@@ -779,15 +859,51 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
   if (bodies_with_faces < 2) {
     return;
   }
-  const Tree tree = surface_tree(faces, positions, previous, margin * 0.5);
-  uint count = 0;
-  BVHTreeOverlap *pairs = BLI_bvhtree_overlap_ex(tree.get(),
-                                                 tree.get(),
-                                                 &count,
-                                                 nullptr,
-                                                 nullptr,
-                                                 0,
-                                                 BVH_OVERLAP_RETURN_PAIRS | BVH_OVERLAP_SELF);
+  /* A tree for each body, so that only the faces of different bodies are paired. */
+  Array<int> first_face(bodies.size() + 1);
+  first_face[0] = 0;
+  for (const int b : bodies.index_range()) {
+    first_face[b + 1] = first_face[b] + int(bodies[b].faces.size());
+  }
+  Array<Tree> trees(bodies.size());
+  threading::parallel_for(bodies.index_range(), 1, [&](const IndexRange range) {
+    for (const int b : range) {
+      if (!bodies[b].faces.is_empty()) {
+        trees[b] = surface_tree(bodies[b].faces, positions, previous, margin * 0.5);
+      }
+    }
+  });
+  /* A body whose collision faces are all attached to another doesn't collide with it, like a
+   * sleeve bound to its arm. */
+  const auto held_by = [&](const int body, const int other) {
+    if (attached_to.is_empty()) {
+      return false;
+    }
+    for (const int3 &face : bodies[body].faces) {
+      for (const int i : IndexRange(3)) {
+        if (attached_to[face[i]] != other) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+  Vector<BVHTreeOverlap> pairs;
+  for (const int a : bodies.index_range()) {
+    for (const int b : IndexRange(a + 1, bodies.size() - a - 1)) {
+      if (!trees[a] || !trees[b] || held_by(a, b) || held_by(b, a)) {
+        continue;
+      }
+      uint count = 0;
+      BVHTreeOverlap *found = BLI_bvhtree_overlap_ex(
+          trees[a].get(), trees[b].get(), &count, nullptr, nullptr, 0, BVH_OVERLAP_RETURN_PAIRS);
+      for (const BVHTreeOverlap &pair : Span(found, count)) {
+        pairs.append({pair.indexA + first_face[a], pair.indexB + first_face[b]});
+      }
+      MEM_SAFE_DELETE(found);
+    }
+  }
+  const int64_t count = pairs.size();
   Array<double3> corrections(positions.size(), double3(0));
   Array<int> counts(positions.size(), 0);
   /* The outward normals of the closed volumes' points. */
@@ -805,27 +921,27 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
   pass.attached_to = attached_to;
   Vector<KeptContact> kept;
   pass.kept = &kept;
-  for (const BVHTreeOverlap &pair : Span(pairs, count)) {
+  find_and_project(pass, count, [&](ContactPass &local, const int64_t p) {
+    const BVHTreeOverlap &pair = pairs[p];
     const BodyFaces &a = bodies[owners[pair.indexA]];
     const BodyFaces &b = bodies[owners[pair.indexB]];
     if (&a == &b) {
-      continue;
+      return;
     }
-    pass.distance = std::max(a.distance, b.distance);
-    pass.friction = 0.5 * (a.friction + b.friction);
-    pass.body_a = owners[pair.indexA];
-    pass.body_b = owners[pair.indexB];
-    pass.closed_a = !a.outward.is_empty();
-    pass.closed_b = !b.outward.is_empty();
-    if (pass.closed_a || pass.closed_b) {
-      pass.triangles(wound[pair.indexA], wound[pair.indexB], body);
+    local.distance = std::max(a.distance, b.distance);
+    local.friction = 0.5 * (a.friction + b.friction);
+    local.body_a = owners[pair.indexA];
+    local.body_b = owners[pair.indexB];
+    local.closed_a = !a.outward.is_empty();
+    local.closed_b = !b.outward.is_empty();
+    if (local.closed_a || local.closed_b) {
+      local.triangles(wound[pair.indexA], wound[pair.indexB], body);
     }
     else {
-      pass.triangles(faces[pair.indexA], faces[pair.indexB], body);
+      local.triangles(faces[pair.indexA], faces[pair.indexB], body);
     }
-  }
+  });
   pass.flush_pinched();
-  MEM_SAFE_DELETE(pairs);
   apply(corrections, counts, 0.0);
   pass.kept = nullptr;
   for (int sweep = 1; sweep < between_sweeps; sweep++) {
