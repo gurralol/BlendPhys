@@ -1790,6 +1790,11 @@ if(TEST_SRC_DIR_EXISTS)
   )
 
   add_blender_test(
+    bl_weight_paint_volume
+    --python ${CMAKE_CURRENT_LIST_DIR}/sculpt_paint/weight_paint_volume_test.py
+  )
+
+  add_blender_test(
     bl_texture_paint_brushes
     --python ${CMAKE_CURRENT_LIST_DIR}/sculpt_paint/texture_paint_brushes_test.py
     --

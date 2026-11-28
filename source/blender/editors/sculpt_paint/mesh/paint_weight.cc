@@ -130,6 +130,10 @@ struct WPaintData : public PaintModeData {
    * Lazy initialize as needed (flag is set to 1 to tag it as uninitialized). */
   Array<MDeformVert> dvert_prev;
 
+  /* Volume falloff shape: the points that belong to no face (the inside of tetrahedral meshes).
+   * They are in no BVH node, so each dab visits them in chunks after the gathered nodes. */
+  Array<int> faceless_verts;
+
   ~WPaintData() override
   {
     if (!dvert_prev.is_empty()) {
@@ -1063,6 +1067,15 @@ bool WeightPaintStroke::test_start(wmOperator *op, const float mouse[2])
     wpd->precomputed_weight = MEM_new_array_uninitialized<float>(mesh.verts_num, __func__);
   }
 
+  /* The face selection mask leaves the inside out: it belongs to no selected face. */
+  if (brush->falloff_shape == WPAINT_FALLOFF_SHAPE_VOLUME &&
+      (mesh.editflag & ME_EDIT_PAINT_FACE_SEL) == 0)
+  {
+    const IndexMask &faceless = mesh.verts_no_face();
+    wpd->faceless_verts.reinitialize(faceless.size());
+    faceless.to_indices(wpd->faceless_verts.as_mutable_span());
+  }
+
   mode_data_ = std::move(wpd);
 
   return true;
@@ -1116,17 +1129,29 @@ static void precompute_weight_values(
 /** \name Weight paint brushes.
  * \{ */
 
+static bool brush_is_volume(const Brush &brush)
+{
+  return brush.falloff_shape == WPAINT_FALLOFF_SHAPE_VOLUME;
+}
+
+/** The shape brush distances are measured in. Volume measures them like Sphere. */
+static eBrushFalloffShape brush_distance_shape(const Brush &brush)
+{
+  return brush_is_volume(brush) ? PAINT_FALLOFF_SHAPE_SPHERE :
+                                  eBrushFalloffShape(brush.falloff_shape);
+}
+
+/** Run `fn` over ranges of the dab's vertex groups (see #wpaint_do_paint). */
 static void parallel_nodes_loop_with_mirror_check(const Mesh &mesh,
-                                                  const IndexMask &node_mask,
+                                                  const int groups_num,
                                                   FunctionRef<void(IndexRange)> fn)
 {
   /* NOTE: current mirroring code cannot be run in parallel */
   if (ME_USING_MIRROR_X_VERTEX_GROUPS(&mesh)) {
-    fn(node_mask.index_range());
+    fn(IndexRange(groups_num));
   }
   else {
-    threading::parallel_for(
-        node_mask.index_range(), 1, [&](const IndexRange range) { fn(range); });
+    threading::parallel_for(IndexRange(groups_num), 1, [&](const IndexRange range) { fn(range); });
   }
 }
 
@@ -1150,22 +1175,21 @@ static void do_wpaint_brush_blur(const Depsgraph &depsgraph,
                                  WPaintData &wpd,
                                  const WeightPaintInfo &wpi,
                                  Mesh &mesh,
-                                 const IndexMask &node_mask)
+                                 const Span<Span<int>> vert_groups)
 {
   SculptSession &ss = *ob.runtime->sculpt_session;
-  MutableSpan<bke::pbvh::MeshNode> nodes = bke::object::pbvh_get(ob)->nodes<bke::pbvh::MeshNode>();
   const StrokeCache &cache = *ss.cache;
   const GroupedSpan<int> vert_to_face = mesh.vert_to_face_map();
 
   float brush_size_pressure, brush_alpha_value, brush_alpha_pressure;
   vwpaint::get_brush_alpha_data(
       ss, vp.paint, brush, &brush_size_pressure, &brush_alpha_value, &brush_alpha_pressure);
-  const bool use_normal = vwpaint::use_normal(vp);
+  const bool use_normal = vwpaint::use_normal(vp) && !brush_is_volume(brush);
   const bool use_face_sel = (mesh.editflag & ME_EDIT_PAINT_FACE_SEL) != 0;
   const bool use_vert_sel = (mesh.editflag & ME_EDIT_PAINT_VERT_SEL) != 0;
 
   const float *sculpt_normal_frontface = brush_frontface_normal_from_falloff_shape(
-      ss, brush.falloff_shape);
+      ss, brush_distance_shape(brush));
 
   const Span<float3> vert_positions = bke::pbvh::vert_positions_eval(depsgraph, ob);
   const OffsetIndices faces = mesh.faces();
@@ -1183,10 +1207,9 @@ static void do_wpaint_brush_blur(const Depsgraph &depsgraph,
     Vector<float> distances;
   };
   threading::EnumerableThreadSpecific<LocalData> all_tls;
-  parallel_nodes_loop_with_mirror_check(mesh, node_mask, [&](const IndexRange range) {
+  parallel_nodes_loop_with_mirror_check(mesh, vert_groups.size(), [&](const IndexRange range) {
     LocalData &tls = all_tls.local();
-    node_mask.slice(range).foreach_index([&](const int i) {
-      const Span<int> verts = nodes[i].verts();
+    for (const Span<int> verts : vert_groups.slice(range)) {
       tls.factors.resize(verts.size());
       const MutableSpan<float> factors = tls.factors;
       fill_factor_from_hide(hide_vert, verts, factors);
@@ -1197,8 +1220,7 @@ static void do_wpaint_brush_blur(const Depsgraph &depsgraph,
 
       tls.distances.resize(verts.size());
       const MutableSpan<float> distances = tls.distances;
-      calc_brush_distances(
-          ss, vert_positions, verts, eBrushFalloffShape(brush.falloff_shape), distances);
+      calc_brush_distances(ss, vert_positions, verts, brush_distance_shape(brush), distances);
       filter_distances_with_radius(cache.radius, distances, factors);
       calc_brush_strength_factors(cache, brush, distances, factors);
 
@@ -1246,7 +1268,7 @@ static void do_wpaint_brush_blur(const Depsgraph &depsgraph,
         weight_final /= total_hit_loops;
         do_weight_paint_vertex(vp, ob, wpd, wpi, vert, final_alpha, weight_final);
       }
-    });
+    }
   });
 }
 
@@ -1257,10 +1279,9 @@ static void do_wpaint_brush_smear(const Depsgraph &depsgraph,
                                   WPaintData &wpd,
                                   const WeightPaintInfo &wpi,
                                   Mesh &mesh,
-                                  const IndexMask &node_mask)
+                                  const Span<Span<int>> vert_groups)
 {
   SculptSession &ss = *ob.runtime->sculpt_session;
-  MutableSpan<bke::pbvh::MeshNode> nodes = bke::object::pbvh_get(ob)->nodes<bke::pbvh::MeshNode>();
   const GroupedSpan<int> vert_to_face = mesh.vert_to_face_map();
   const StrokeCache &cache = *ss.cache;
   if (!cache.is_last_valid) {
@@ -1270,7 +1291,7 @@ static void do_wpaint_brush_smear(const Depsgraph &depsgraph,
   float brush_size_pressure, brush_alpha_value, brush_alpha_pressure;
   vwpaint::get_brush_alpha_data(
       ss, vp.paint, brush, &brush_size_pressure, &brush_alpha_value, &brush_alpha_pressure);
-  const bool use_normal = vwpaint::use_normal(vp);
+  const bool use_normal = vwpaint::use_normal(vp) && !brush_is_volume(brush);
   const bool use_face_sel = (mesh.editflag & ME_EDIT_PAINT_FACE_SEL) != 0;
   const bool use_vert_sel = (mesh.editflag & ME_EDIT_PAINT_VERT_SEL) != 0;
   float brush_dir[3];
@@ -1293,17 +1314,16 @@ static void do_wpaint_brush_smear(const Depsgraph &depsgraph,
   }
 
   const float *sculpt_normal_frontface = brush_frontface_normal_from_falloff_shape(
-      ss, brush.falloff_shape);
+      ss, brush_distance_shape(brush));
 
   struct LocalData {
     Vector<float> factors;
     Vector<float> distances;
   };
   threading::EnumerableThreadSpecific<LocalData> all_tls;
-  parallel_nodes_loop_with_mirror_check(mesh, node_mask, [&](const IndexRange range) {
+  parallel_nodes_loop_with_mirror_check(mesh, vert_groups.size(), [&](const IndexRange range) {
     LocalData &tls = all_tls.local();
-    node_mask.slice(range).foreach_index([&](const int i) {
-      const Span<int> verts = nodes[i].verts();
+    for (const Span<int> verts : vert_groups.slice(range)) {
       tls.factors.resize(verts.size());
       const MutableSpan<float> factors = tls.factors;
       fill_factor_from_hide(hide_vert, verts, factors);
@@ -1314,8 +1334,7 @@ static void do_wpaint_brush_smear(const Depsgraph &depsgraph,
 
       tls.distances.resize(verts.size());
       const MutableSpan<float> distances = tls.distances;
-      calc_brush_distances(
-          ss, vert_positions, verts, eBrushFalloffShape(brush.falloff_shape), distances);
+      calc_brush_distances(ss, vert_positions, verts, brush_distance_shape(brush), distances);
       filter_distances_with_radius(cache.radius, distances, factors);
       calc_brush_strength_factors(cache, brush, distances, factors);
 
@@ -1371,7 +1390,7 @@ static void do_wpaint_brush_smear(const Depsgraph &depsgraph,
           do_weight_paint_vertex(vp, ob, wpd, wpi, vert, final_alpha, weight_final);
         }
       }
-    });
+    }
   });
 }
 
@@ -1383,10 +1402,9 @@ static void do_wpaint_brush_draw(const Depsgraph &depsgraph,
                                  const WeightPaintInfo &wpi,
                                  Mesh &mesh,
                                  const float strength,
-                                 const IndexMask &node_mask)
+                                 const Span<Span<int>> vert_groups)
 {
   SculptSession &ss = *ob.runtime->sculpt_session;
-  MutableSpan<bke::pbvh::MeshNode> nodes = bke::object::pbvh_get(ob)->nodes<bke::pbvh::MeshNode>();
 
   const StrokeCache &cache = *ss.cache;
   /* NOTE: normally `BKE_brush_weight_get(scene, brush)` is used,
@@ -1395,12 +1413,12 @@ static void do_wpaint_brush_draw(const Depsgraph &depsgraph,
   float brush_size_pressure, brush_alpha_value, brush_alpha_pressure;
   vwpaint::get_brush_alpha_data(
       ss, vp.paint, brush, &brush_size_pressure, &brush_alpha_value, &brush_alpha_pressure);
-  const bool use_normal = vwpaint::use_normal(vp);
+  const bool use_normal = vwpaint::use_normal(vp) && !brush_is_volume(brush);
   const bool use_face_sel = (mesh.editflag & ME_EDIT_PAINT_FACE_SEL) != 0;
   const bool use_vert_sel = (mesh.editflag & ME_EDIT_PAINT_VERT_SEL) != 0;
 
   const float *sculpt_normal_frontface = brush_frontface_normal_from_falloff_shape(
-      ss, brush.falloff_shape);
+      ss, brush_distance_shape(brush));
 
   const Span<float3> vert_positions = bke::pbvh::vert_positions_eval(depsgraph, ob);
   const Span<float3> vert_normals = bke::pbvh::vert_normals_eval(depsgraph, ob);
@@ -1416,10 +1434,9 @@ static void do_wpaint_brush_draw(const Depsgraph &depsgraph,
     Vector<float> distances;
   };
   threading::EnumerableThreadSpecific<LocalData> all_tls;
-  parallel_nodes_loop_with_mirror_check(mesh, node_mask, [&](const IndexRange range) {
+  parallel_nodes_loop_with_mirror_check(mesh, vert_groups.size(), [&](const IndexRange range) {
     LocalData &tls = all_tls.local();
-    node_mask.slice(range).foreach_index([&](const int i) {
-      const Span<int> verts = nodes[i].verts();
+    for (const Span<int> verts : vert_groups.slice(range)) {
       tls.factors.resize(verts.size());
       const MutableSpan<float> factors = tls.factors;
       fill_factor_from_hide(hide_vert, verts, factors);
@@ -1430,8 +1447,7 @@ static void do_wpaint_brush_draw(const Depsgraph &depsgraph,
 
       tls.distances.resize(verts.size());
       const MutableSpan<float> distances = tls.distances;
-      calc_brush_distances(
-          ss, vert_positions, verts, eBrushFalloffShape(brush.falloff_shape), distances);
+      calc_brush_distances(ss, vert_positions, verts, brush_distance_shape(brush), distances);
       filter_distances_with_radius(cache.radius, distances, factors);
       calc_brush_strength_factors(cache, brush, distances, factors);
 
@@ -1462,7 +1478,7 @@ static void do_wpaint_brush_draw(const Depsgraph &depsgraph,
 
         do_weight_paint_vertex(vp, ob, wpd, wpi, vert, final_alpha, paintweight);
       }
-    });
+    }
   });
 }
 
@@ -1472,18 +1488,17 @@ static float calculate_average_weight(const Depsgraph &depsgraph,
                                       const Brush &brush,
                                       const VPaint &vp,
                                       WeightPaintInfo &wpi,
-                                      const IndexMask &node_mask)
+                                      const Span<Span<int>> vert_groups)
 {
   SculptSession &ss = *ob.runtime->sculpt_session;
-  MutableSpan<bke::pbvh::MeshNode> nodes = bke::object::pbvh_get(ob)->nodes<bke::pbvh::MeshNode>();
   const StrokeCache &cache = *ss.cache;
 
-  const bool use_normal = vwpaint::use_normal(vp);
+  const bool use_normal = vwpaint::use_normal(vp) && !brush_is_volume(brush);
   const bool use_face_sel = (mesh.editflag & ME_EDIT_PAINT_FACE_SEL) != 0;
   const bool use_vert_sel = (mesh.editflag & ME_EDIT_PAINT_VERT_SEL) != 0;
 
   const float *sculpt_normal_frontface = brush_frontface_normal_from_falloff_shape(
-      ss, brush.falloff_shape);
+      ss, brush_distance_shape(brush));
 
   const Span<float3> vert_positions = bke::pbvh::vert_positions_eval(depsgraph, ob);
   const Span<float3> vert_normals = bke::pbvh::vert_normals_eval(depsgraph, ob);
@@ -1500,13 +1515,12 @@ static float calculate_average_weight(const Depsgraph &depsgraph,
   };
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   const WPaintAverageAccum value = threading::parallel_reduce(
-      node_mask.index_range(),
+      vert_groups.index_range(),
       1,
       WPaintAverageAccum{},
       [&](const IndexRange range, WPaintAverageAccum accum) {
         LocalData &tls = all_tls.local();
-        node_mask.slice(range).foreach_index([&](const int i) {
-          const Span<int> verts = nodes[i].verts();
+        for (const Span<int> verts : vert_groups.slice(range)) {
           tls.factors.resize(verts.size());
           const MutableSpan<float> factors = tls.factors;
           fill_factor_from_hide(hide_vert, verts, factors);
@@ -1517,8 +1531,7 @@ static float calculate_average_weight(const Depsgraph &depsgraph,
 
           tls.distances.resize(verts.size());
           const MutableSpan<float> distances = tls.distances;
-          calc_brush_distances(
-              ss, vert_positions, verts, eBrushFalloffShape(brush.falloff_shape), distances);
+          calc_brush_distances(ss, vert_positions, verts, brush_distance_shape(brush), distances);
           filter_distances_with_radius(cache.radius, distances, factors);
           calc_brush_strength_factors(cache, brush, distances, factors);
 
@@ -1537,7 +1550,7 @@ static float calculate_average_weight(const Depsgraph &depsgraph,
             accum.len++;
             accum.value += wpaint_get_active_weight(dv, wpi);
           }
-        });
+        }
         return accum;
       },
       [](const WPaintAverageAccum &a, const WPaintAverageAccum &b) {
@@ -1552,7 +1565,7 @@ static void wpaint_paint_leaves(const Depsgraph &depsgraph,
                                 WPaintData &wpd,
                                 WeightPaintInfo &wpi,
                                 Mesh &mesh,
-                                const IndexMask &node_mask)
+                                const Span<Span<int>> vert_groups)
 {
   const Brush &brush = *ob.runtime->sculpt_session->cache->brush;
 
@@ -1566,15 +1579,15 @@ static void wpaint_paint_leaves(const Depsgraph &depsgraph,
           wpd,
           wpi,
           mesh,
-          calculate_average_weight(depsgraph, ob, mesh, brush, vp, wpi, node_mask),
-          node_mask);
+          calculate_average_weight(depsgraph, ob, mesh, brush, vp, wpi, vert_groups),
+          vert_groups);
       break;
     }
     case WPAINT_BRUSH_TYPE_SMEAR:
-      do_wpaint_brush_smear(depsgraph, ob, brush, vp, wpd, wpi, mesh, node_mask);
+      do_wpaint_brush_smear(depsgraph, ob, brush, vp, wpd, wpi, mesh, vert_groups);
       break;
     case WPAINT_BRUSH_TYPE_BLUR:
-      do_wpaint_brush_blur(depsgraph, ob, brush, vp, wpd, wpi, mesh, node_mask);
+      do_wpaint_brush_blur(depsgraph, ob, brush, vp, wpd, wpi, mesh, vert_groups);
       break;
     case WPAINT_BRUSH_TYPE_DRAW:
       do_wpaint_brush_draw(depsgraph,
@@ -1585,7 +1598,7 @@ static void wpaint_paint_leaves(const Depsgraph &depsgraph,
                            wpi,
                            mesh,
                            BKE_brush_weight_get(&vp.paint, &brush),
-                           node_mask);
+                           vert_groups);
       break;
   }
 }
@@ -1755,7 +1768,22 @@ static void wpaint_do_paint(const Depsgraph &depsgraph,
   IndexMaskMemory memory;
   const IndexMask node_mask = vwpaint::pbvh_gather_generic(depsgraph, ob, wp, brush, memory);
 
-  wpaint_paint_leaves(depsgraph, ob, wp, wpd, wpi, mesh, node_mask);
+  /* The vertex lists this dab visits: the gathered nodes' own vertices, then for the Volume
+   * shape the points that belong to no face. Those are in no node, so the lists stay disjoint
+   * and can be painted in parallel. Deform modifiers can move them every dab, so they are
+   * tested by distance without bounds. */
+  const Span<bke::pbvh::MeshNode> nodes = bke::object::pbvh_get(ob)->nodes<bke::pbvh::MeshNode>();
+  constexpr int64_t faceless_chunk_size = 1024;
+  const Span<int> faceless = wpd.faceless_verts;
+  Vector<Span<int>> vert_groups;
+  vert_groups.reserve(node_mask.size() + faceless.size() / faceless_chunk_size + 1);
+  node_mask.foreach_index([&](const int i) { vert_groups.append(nodes[i].verts()); });
+  for (int64_t start = 0; start < faceless.size(); start += faceless_chunk_size) {
+    vert_groups.append(
+        faceless.slice(start, std::min(faceless_chunk_size, faceless.size() - start)));
+  }
+
+  wpaint_paint_leaves(depsgraph, ob, wp, wpd, wpi, mesh, vert_groups);
 }
 
 static void wpaint_do_radial_symmetry(Depsgraph &depsgraph,

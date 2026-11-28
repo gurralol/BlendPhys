@@ -17,6 +17,16 @@
 
 #include "sculpt_intern.hh"
 
+namespace blender::ed::sculpt_paint {
+/**
+ * Weight paint's Volume falloff shape: like Sphere, but it also paints the points that belong
+ * to no face (the inside of tetrahedral meshes) and ignores which way points face.
+ * Not in #eBrushFalloffShape yet, to avoid a DNA header change; keep in sync with the
+ * `falloff_shape` items in `rna_brush.cc` and with `paint_cursor.cc`.
+ */
+inline constexpr char WPAINT_FALLOFF_SHAPE_VOLUME = 2;
+}  // namespace blender::ed::sculpt_paint
+
 namespace blender::ed::sculpt_paint::vwpaint {
 struct NormalAnglePrecalc {
   bool do_mask_normal;

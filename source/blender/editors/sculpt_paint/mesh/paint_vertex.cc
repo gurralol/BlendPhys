@@ -224,11 +224,13 @@ IndexMask pbvh_gather_generic(const Depsgraph &depsgraph,
 {
   SculptSession &ss = *ob.runtime->sculpt_session;
   const bke::pbvh::Tree &pbvh = *bke::object::pbvh_get(ob);
-  const bool use_normal = vwpaint::use_normal(wp);
+  /* Weight paint's Volume shape paints everything in the ball, whichever way it faces. */
+  const bool is_volume = brush.falloff_shape == WPAINT_FALLOFF_SHAPE_VOLUME;
+  const bool use_normal = vwpaint::use_normal(wp) && !is_volume;
   IndexMask nodes;
 
   /* Build a list of all nodes that are potentially within the brush's area of influence */
-  if (brush.falloff_shape == PAINT_FALLOFF_SHAPE_SPHERE) {
+  if (brush.falloff_shape != PAINT_FALLOFF_SHAPE_TUBE) {
     nodes = bke::pbvh::search_nodes(pbvh, memory, [&](const bke::pbvh::Node &node) {
       return node_in_sphere(node, ss.cache->location_symm, ss.cache->radius_squared, true);
     });

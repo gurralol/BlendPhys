@@ -58,7 +58,7 @@ X-Ray view of the inside edges and points in weight colours.
   brushes whose `ob_mode` includes Weight Paint, and the full list when there is no data.
   Sculpt, vertex paint and curves brushes can't take Volume, so their code needs no guards.
   *Done when:* a weight brush accepts `'VOLUME'`, a sculpt brush rejects it.
-- [ ] **1.2** Paint the inside points (Draw and Average). `vwpaint::pbvh_gather_generic` uses
+- [x] **1.2** Paint the inside points (Draw and Average). `vwpaint::pbvh_gather_generic` uses
   the sphere node test for Volume. `WPaintData` keeps the face-less points
   (`Mesh::verts_no_face()`), and each dab paints them in chunks next to the gathered nodes,
   through the same hide, clip, selection, distance and falloff filters. Volume skips the
