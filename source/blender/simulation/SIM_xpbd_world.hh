@@ -477,9 +477,15 @@ struct JiggleLink {
   double stiffness = 0.0;
   double max_angle = M_PI;
   bool hinge = false;
+  /** Per second, see #rigid::damp_swing. */
+  double damping = 0.0;
   /** The bone's animated head and rotation during the current substep. */
   double3 head = double3(0);
   rigid::Rotation rotation;
+  /** The animated head and rotation of the previous substep, once there was one. */
+  double3 previous_head = double3(0);
+  rigid::Rotation previous_rotation;
+  bool has_previous = false;
   /** Of the swing limit, or of the hinge's two parts. */
   std::array<double, 2> lambdas = {};
   /** The follow spring's angular impulse summed over the current substep. */
@@ -549,6 +555,8 @@ void solve_soft_rigid_velocities(World &world, Span<SoftRigidContact> contacts);
 void solve_rigid_attachments(World &world, double inverse_dt_squared);
 /** One pass over the jiggle bones' joints and springs. */
 void solve_jiggle_links(World &world, double inverse_dt_squared);
+/** After the velocities: each jiggle bone's damping, of its motion relative to its animation. */
+void damp_jiggle_links(World &world, double dt);
 
 /**
  * A capsule body made through the rigid body API: along Z, \a length between the centers of its

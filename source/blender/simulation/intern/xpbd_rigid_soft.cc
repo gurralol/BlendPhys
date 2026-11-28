@@ -71,6 +71,9 @@ void reset_rigid(RigidContents &rigid)
   for (rbConstraint *joint : rigid.joints) {
     RB_xpbd_joint(joint).broken = false;
   }
+  for (JiggleLink &link : rigid.jiggle) {
+    link.has_previous = false;
+  }
 }
 
 /** The points of a deformable body that touch rigid bodies: those of its collision faces and
@@ -598,6 +601,27 @@ void solve_jiggle_links(World &world, const double inverse_dt_squared)
     else {
       rigid::solve_swing_limit(body.state, own, anchor, link.max_angle, link.lambdas[0]);
     }
+  }
+}
+
+void damp_jiggle_links(World &world, const double dt)
+{
+  if (!world.rigid) {
+    return;
+  }
+  RigidContents &rigid = *world.rigid;
+  for (const JiggleLink &link : rigid.jiggle) {
+    if (link.stiffness >= 1.0 || !(link.damping > 0.0)) {
+      continue;
+    }
+    /* The animated motion of the bone's center. */
+    const double3 offset(0.0, 0.5 * link.length, 0.0);
+    const double3 start = link.previous_head + rigid::rotate(link.previous_rotation, offset);
+    const double3 end = link.head + rigid::rotate(link.rotation, offset);
+    rigid::damp_swing(rigid.body(link.member).state,
+                      (end - start) / dt,
+                      rigid::rotation_vector(link.previous_rotation, link.rotation) / dt,
+                      std::exp(-link.damping * dt));
   }
 }
 

@@ -78,6 +78,7 @@ void integrate(Body &body, const double3 &gravity, double dt);
 /** Derive the velocities from this substep's motion, then keep \a decay of them. */
 void update_velocities(Body &body, double dt, double decay);
 
+
 /**
  * Move the point at world offset \a arm_a of \a a by \a delta, and the point at \a arm_b of
  * \a b the opposite way, by their generalized inverse masses. \a b may be null for the world.
@@ -153,6 +154,16 @@ constexpr double spring_reference_mass = 0.5;
  * down the bones holding it.
  */
 double spring_weight(const Body &body);
+
+/**
+ * Slow \a body's motion relative to its animated motion, as if a damper held it to its animated
+ * pose: the body's swinging dies out, while what the animation carries it along with goes on.
+ * \param decay: The share of its relative motion that the body keeps, whatever its mass.
+ */
+void damp_swing(Body &body,
+                const double3 &animated_velocity,
+                const double3 &animated_turning,
+                double decay);
 
 /**
  * Keep the angle between the Y axes of the two joint frames at most \a max_angle (a swing

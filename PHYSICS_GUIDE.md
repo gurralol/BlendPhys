@@ -60,7 +60,9 @@ rigid bodies is stepped by the scene's Rigid Body World.
    spring stays as strong, so a heavier bone sags further and swings slower, and a heavy bone
    weighs down the lighter bones holding it. An upright chain too heavy for its springs falls
    over and hangs. Raise the stiffness to hold heavier bones up. In World mode, Mass also sets
-   how hard the bones push other bodies.
+   how hard the bones push other bodies. **Damping** is how fast a swing dies out, per second,
+   whatever the bone weighs. It slows only the swing: a bone the animation carries along at a
+   steady speed doesn't trail behind.
 
 A second character is set up the same way. With collisions on, both share the world.
 

@@ -570,8 +570,26 @@ static void step(const Setup &setup, const Inputs &from, const Inputs &to, State
     }
     place_exact_bones();
     for (const int b : IndexRange(bones_num)) {
-      rigid::update_velocities(
-          state.bodies[b], dt, std::exp(-double(setup.bones[b].settings.damping) * dt));
+      rigid::update_velocities(state.bodies[b], dt, 1.0);
+    }
+    /* Damping slows a bone's motion relative to its animated motion: its swinging dies out,
+     * while a bone carried at a steady speed, or turning with the character, doesn't lag. */
+    const double start_factor = double(substep) / setup.steps;
+    for (const int b : IndexRange(bones_num)) {
+      const Bone &bone = setup.bones[b];
+      if (follows_exactly(bone)) {
+        continue;
+      }
+      const int i = bone.moved_index;
+      const Transform start = interpolate(from.moved[i], to.moved[i], start_factor);
+      const Transform &end = moved[i];
+      const double3 start_center = start.location +
+                                   rigid::rotate(start.rotation, center(bone.length));
+      const double3 end_center = end.location + rigid::rotate(end.rotation, center(bone.length));
+      rigid::damp_swing(state.bodies[b],
+                        (end_center - start_center) / dt,
+                        rigid::rotation_vector(start.rotation, end.rotation) / dt,
+                        std::exp(-double(bone.settings.damping) * dt));
     }
   }
 }

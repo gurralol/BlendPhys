@@ -114,7 +114,7 @@ parent's tail.
   9 s. After the root stops, no bone turns more than 10° in a frame, and the slowest case to
   settle, the softest three-bone chain, ends at 0.38° per frame. The stiffer the chain, the
   sooner it settles. 27 physics tests pass and the reference dump is unchanged. The
-  gyroscopic term is unchanged. Turned off, it helped only partly, and J.4 checks it.
+  gyroscopic term is unchanged. Turned off, it helped only partly, and J.5 checks it.
 - [x] **J.2** Joints that hold under uneven masses.
   Solve the ball joints of each group of connected jiggle bones together, as one linear
   system per iteration, instead of one after another. The system follows the bones'
@@ -185,7 +185,34 @@ parent's tail.
     come to rest, and allows 30° per frame (a fall reaches 25°, the J.1 flips were 140 to 170).
     `check_heavy_bone_weighs_down_its_parent` and `check_heavier_chains_sag_more` replace the
     checks of the version that held its load. It runs in 34 s.
-- [ ] **J.4** Energy and the gyroscopic term.
+- [x] **J.4** Damping that slows the swing, not the carrying (2026-11-28).
+  Damping slowed all of a bone's motion, so a bone carried along trailed behind, as if moved
+  through syrup. Carried upright at a steady 1 m/s, it leaned 1.5° behind at damping 2 and 4.1°
+  at damping 5. The damping of a real bone is in the tissue that holds it: it slows the swing,
+  not the trip.
+  *Done when:* a bone carried at a steady speed leans no further with damping than without,
+  more damping still settles a swing faster, and every earlier check still passes.
+  Done 2026-11-28. Each substep, `rigid::damp_swing` takes the damping's share of the bone's
+  motion relative to its animated motion: the velocity of its animated center and the turning
+  of its animated pose. The damper holds the bone to its animation as the spring does. In World
+  mode a jiggle bone's body has no rigid damping of its own; the world damps it the same way
+  after the velocities (`damp_jiggle_links`).
+  - **Tried first: damping against the parent bone.** Parent and child damped each other,
+    equally and oppositely. It removed the lean, but nothing damped a chain swinging as one:
+    the reported rig, an upright chain on soft springs, swung for 450 frames or more. Damped
+    against the animation, it settles by frame 100.
+  - **Tried next: a damper of fixed strength,** like the spring. A heavier bone then swings on
+    much longer: a 25 kg bone still swung 6.6° per frame after 200 frames, and the heavy-tip
+    chains of the mass checks didn't settle. Damping stays a rate instead, as for flesh and
+    cloth: a swing dies out as fast whatever the bone weighs, and a heavy bone swings slower.
+  - **Results.** Carried at 1 m/s, the bone is within 0.25° of upright at damping 0, 2 and 5.
+    After the root stops, its turn per frame over the last 30 of 120 frames is 4.8° at
+    damping 0, 0.13° at 2 and 0° at 5. In World mode, measured by hand in a world that a
+    flesh block hosts, the same bone turns 4.5°, 0.14° and 0°, and stays within 0.25° of
+    upright when carried. J.6 makes that a test.
+  - **Tests.** `check_damping_doesnt_drag` and `check_damping_settles_swings` in
+    `physics_body_jiggle_stability.py`, which runs in 35 s.
+- [ ] **J.5** Energy and the gyroscopic term.
   Measure each capsule's energy (kinetic, rotational and gravitational) through a frame. With
   damping 0, a chain swinging freely under gravity must not gain energy. With damping on, its
   energy only falls. Treat the gyroscopic torque implicitly, or leave it out for capsules if
@@ -193,13 +220,13 @@ parent's tail.
   *Done when:* a free capsule spinning about a tilted axis keeps its energy within 1% over
   10 s without damping, and a swinging two-bone chain without damping doesn't gain energy over
   20 s.
-- [ ] **J.5** World mode and viewport conditions.
+- [ ] **J.6** World mode and viewport conditions.
   Run the stability map with World on, in a world that a flesh body makes. Lock in what
   already measures right: re-evaluating a frame changes nothing, playing every other frame
   stays stable, scrubbing back replays exactly, and a root posed by hand without keyframes
   still drives the chain.
   *Done when:* those checks pass in `physics_body_jiggle_stability.py`.
-- [ ] **J.6** Bone size and stiffness. Decide with the user between documenting it (the
+- [ ] **J.7** Bone size and stiffness. Decide with the user between documenting it (the
   guide and the Stiffness tooltip: short bones droop more at the same stiffness) and a
   size-aware option. Then do the chosen one. This is the same question as J.3, for length
   instead of mass, and may be answered with it.

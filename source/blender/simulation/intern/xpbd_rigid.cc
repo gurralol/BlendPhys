@@ -203,6 +203,20 @@ void update_velocities(Body &body, const double dt, const double decay)
   body.angular_velocity = omega * decay;
 }
 
+void damp_swing(Body &body,
+                const double3 &animated_velocity,
+                const double3 &animated_turning,
+                const double decay)
+{
+  if (!body.is_dynamic() || !(decay < 1.0)) {
+    return;
+  }
+  /* A rate, like the damping of the other bodies: a heavy body's swing dies out as fast. */
+  const double loss = 1.0 - decay;
+  body.velocity -= (body.velocity - animated_velocity) * loss;
+  body.angular_velocity -= (body.angular_velocity - animated_turning) * loss;
+}
+
 static void apply_position(Body &body, const double3 &arm, const double3 &impulse)
 {
   if (!body.is_dynamic()) {

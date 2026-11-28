@@ -252,9 +252,14 @@ static void advance_substep(World &world,
       if (link.member < from.rigid.size() && link.member < inputs.rigid.size()) {
         const RigidInputs &a = from.rigid[link.member];
         const RigidInputs &b = inputs.rigid[link.member];
-        link.head = math::interpolate(a.location, b.location, target_fraction);
-        link.rotation = rigid::slerp(
+        const double3 head = math::interpolate(a.location, b.location, target_fraction);
+        const rigid::Rotation rotation = rigid::slerp(
             to_rotation(a.rotation), to_rotation(b.rotation), target_fraction);
+        link.previous_head = link.has_previous ? link.head : head;
+        link.previous_rotation = link.has_previous ? link.rotation : rotation;
+        link.head = head;
+        link.rotation = rotation;
+        link.has_previous = true;
       }
     }
     rigid->world.gravity = world.settings.gravity;
@@ -472,6 +477,7 @@ static void advance_substep(World &world,
     rigid->world.iterations = passes;
     rigid->world.end_velocities(dt);
     solve_soft_rigid_velocities(world, soft_rigid);
+    damp_jiggle_links(world, dt);
     rigid->world.finish_step(dt);
   }
 }

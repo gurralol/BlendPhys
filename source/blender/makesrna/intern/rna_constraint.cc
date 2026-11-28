@@ -1687,7 +1687,11 @@ static void rna_def_constraint_jiggle(BlenderRNA *brna)
   prop = RNA_def_property(srna, "damping", PROP_FLOAT, PROP_NONE);
   RNA_def_property_range(prop, 0.0f, 100.0f);
   RNA_def_property_ui_range(prop, 0.0f, 20.0f, 10, 2);
-  RNA_def_property_ui_text(prop, "Damping", "Velocity lost per second");
+  RNA_def_property_ui_text(prop,
+                           "Damping",
+                           "How fast the bone's swinging dies out, per second, whatever its "
+                           "mass. The motion the animation carries the bone along with isn't "
+                           "slowed");
   RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
 
   prop = RNA_def_property(srna, "gravity", PROP_FLOAT, PROP_FACTOR);

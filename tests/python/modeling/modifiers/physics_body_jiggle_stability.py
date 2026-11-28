@@ -5,7 +5,7 @@
 """Jiggle chains stay stable at any stiffness: they swing, settle and stay jointed, whether
 they point up or sideways, with or without gravity, however many bones they have, and however
 their mass is spread. The springs are real springs, so heavy bones sag and weigh down the bones
-holding them."""
+holding them. Damping slows the swing, not the motion a bone is carried along with."""
 
 import math
 
@@ -198,9 +198,55 @@ def check_heavier_chains_sag_more():
                                                            droop(light[-1]))
 
 
+def carried_lean(damping, frames=240):
+    """How far an upright jiggle bone leans behind, in degrees, on average over the second half,
+    while its root carries it sideways at a steady 1 m/s, without gravity."""
+    obj, names = chain(1, gravity=0.0)
+    obj.pose.bones[names[0]].constraints["Jiggle"].damping = damping
+    obj.animation_data_clear()
+    root = obj.pose.bones["Bone"]
+    fps = bpy.context.scene.render.fps
+    edit = bpy.context.preferences.edit
+    interpolation = edit.keyframe_new_interpolation_type
+    edit.keyframe_new_interpolation_type = 'LINEAR'
+    for frame in (1, frames + 1):
+        root.location = ((frame - 1) / fps, 0, 0)
+        root.keyframe_insert("location", frame=frame)
+    edit.keyframe_new_interpolation_type = interpolation
+    leans = []
+    for frame in range(1, frames + 1):
+        bpy.context.scene.frame_set(frame)
+        pose = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).pose
+        axis = np.array(pose.bones[names[0]].matrix)[:3, 1]
+        leans.append(math.degrees(math.atan2(-axis[0], axis[2])))
+    return float(np.mean(leans[frames // 2:]))
+
+
+def check_damping_doesnt_drag():
+    """Damping slows a bone's swing, not the motion it is carried along with: carried at a steady
+    speed, a bone stands as upright with strong damping as with none. Damping that slowed all
+    motion made it lean 4 degrees behind at a damping of 5."""
+    for damping in (0.0, 2.0, 5.0):
+        lean = carried_lean(damping)
+        assert abs(lean) < 1.0, (damping, "leans behind", lean)
+
+
+def check_damping_settles_swings():
+    """The more damping, the faster a swing dies out once the root stops."""
+    lates = []
+    for damping in (0.0, 2.0, 5.0):
+        obj, names = chain(1, gravity=0.0)
+        obj.pose.bones[names[0]].constraints["Jiggle"].damping = damping
+        _, late, _ = play(obj, names, frames=120)
+        lates.append(late)
+    assert lates[0] > 1.0 and lates[1] < lates[0] / 10.0 and lates[2] < lates[1], lates
+
+
 check_reported_rig()
 check_stability_map()
 check_mixed_masses()
 check_heavy_bone_weighs_down_its_parent()
 check_heavier_chains_sag_more()
+check_damping_doesnt_drag()
+check_damping_settles_swings()
 print("Jiggle stability checks passed")

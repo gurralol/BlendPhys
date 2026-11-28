@@ -1805,8 +1805,9 @@ static void simulate(ModifierData *md,
               pose.location + xpbd::rigid::rotate(bone, double3(0.0, 0.5 * length, 0.0)),
               bone * xpbd::jiggle_body_to_bone());
           xpbd::rigid::RigidBody &body = RB_xpbd_body(member.body);
-          body.linear_damping = 1.0 - std::exp(-double(settings.damping));
-          body.angular_damping = body.linear_damping;
+          /* The link damps the bone's motion relative to its animation instead. */
+          body.linear_damping = 0.0;
+          body.angular_damping = 0.0;
           body.gravity_factor = settings.gravity;
           /* At full stiffness the bone follows its animation, placed by its link. */
           body.kinematic = settings.stiffness >= 1.0f;
@@ -1815,6 +1816,7 @@ static void simulate(ModifierData *md,
           link.parent = key.parents[b] >= 0 ? first_link + key.parents[b] : -1;
           link.length = length;
           link.stiffness = settings.stiffness;
+          link.damping = settings.damping;
           link.max_angle = settings.max_angle;
           link.hinge = settings.joint == JIGGLE_JOINT_HINGE;
           rigid.members.append(member);
