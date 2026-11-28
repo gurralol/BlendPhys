@@ -677,6 +677,11 @@ add_blender_test(
 )
 
 add_blender_test(
+  modifier_physics_body_jiggle_stability
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_body_jiggle_stability.py
+)
+
+add_blender_test(
   modifier_physics_body_rigid
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_rigid_body.py
 )

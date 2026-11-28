@@ -435,7 +435,8 @@ static void step(const Setup &setup, const Inputs &from, const Inputs &to, State
                                                            Vector<ColliderTree>();
   Array<rigid::Body> obstacles(setup.obstacles.size());
   Array<Transform> moved(from.moved.size());
-  Array<double> lambdas(bones_num * 4);
+  Array<double> lambdas(bones_num * 3);
+  Array<double3> turned(bones_num);
   for (const int substep : IndexRange(setup.steps)) {
     /* The animation moves the kinematic parts smoothly through the frame. */
     const double factor = double(substep + 1) / setup.steps;
@@ -480,6 +481,7 @@ static void step(const Setup &setup, const Inputs &from, const Inputs &to, State
       }
     };
     lambdas.fill(0.0);
+    turned.fill(double3(0));
     for ([[maybe_unused]] const int iteration : IndexRange(iterations)) {
       place_exact_bones();
       for (const int b : IndexRange(bones_num)) {
@@ -491,21 +493,21 @@ static void step(const Setup &setup, const Inputs &from, const Inputs &to, State
         /* The bone's head, in its own frame at its center of mass. */
         const rigid::JointFrame own{&body, -center(bone.length), rigid::Rotation()};
         const rigid::JointFrame anchor = anchor_of(b);
-        rigid::solve_ball(body, own, anchor, lambdas[b * 4]);
+        rigid::solve_ball(body, own, anchor, lambdas[b * 3]);
         if (bone.settings.joint == JIGGLE_JOINT_HINGE) {
           rigid::solve_hinge(body,
                              own,
                              anchor,
                              -bone.settings.max_angle,
                              bone.settings.max_angle,
-                             lambdas[b * 4 + 1],
-                             lambdas[b * 4 + 2]);
+                             lambdas[b * 3 + 1],
+                             lambdas[b * 3 + 2]);
         }
         else {
-          rigid::solve_swing_limit(body, own, anchor, bone.settings.max_angle, lambdas[b * 4 + 1]);
+          rigid::solve_swing_limit(body, own, anchor, bone.settings.max_angle, lambdas[b * 3 + 1]);
         }
         rigid::solve_orientation(
-            body, own, anchor, bone.settings.stiffness, inverse_dt_squared, lambdas[b * 4 + 3]);
+            body, own, anchor, bone.settings.stiffness, inverse_dt_squared, turned[b]);
       }
       const auto capsule = [&](const int b) {
         const Bone &bone = setup.bones[b];

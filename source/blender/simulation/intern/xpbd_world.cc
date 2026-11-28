@@ -248,6 +248,7 @@ static void advance_substep(World &world,
     /* Jiggle bones move their anchors along their animation. */
     for (JiggleLink &link : rigid->jiggle) {
       link.lambdas.fill(0.0);
+      link.turned = double3(0);
       if (link.member < from.rigid.size() && link.member < inputs.rigid.size()) {
         const RigidInputs &a = from.rigid[link.member];
         const RigidInputs &b = inputs.rigid[link.member];

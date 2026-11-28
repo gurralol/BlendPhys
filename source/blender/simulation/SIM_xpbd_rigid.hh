@@ -117,13 +117,15 @@ void solve_ball(Body &a, const JointFrame &frame_a, const JointFrame &b, double 
 /**
  * Turn \a a toward the orientation of its joint frame matching \a target, with the given
  * normalized \a strength. Used to make a bone follow its animation.
+ * \param turned: The rotation this spring has turned the bodies by in the current step, as a
+ * rotation vector. Zero it at the start of each step.
  */
 void solve_orientation(Body &a,
                        const JointFrame &frame_a,
                        const JointFrame &target,
                        double strength,
                        double inverse_dt_squared,
-                       double &lambda);
+                       double3 &turned);
 
 /**
  * Keep the angle between the Y axes of the two joint frames at most \a max_angle (a swing

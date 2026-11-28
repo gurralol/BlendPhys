@@ -55,7 +55,7 @@ frame four seconds later.
 
 ## Steps
 
-- [ ] **J.1** Fix the follow spring, with a stability test.
+- [x] **J.1** Fix the follow spring, with a stability test.
   Keep the follow spring's multiplier as a 3D vector, the accumulated angular impulse, and
   correct by the error plus its compliance term in full, so an overshoot is pulled back
   instead of pushed on. Use it in both the jiggle solver and the World jiggle links.
@@ -69,14 +69,31 @@ frame four seconds later.
 
   *Done when:* every case passes, and the existing jiggle, character, rigid body and world
   tests still pass.
+  Done 2026-11-28. Two changes to `rigid::solve_orientation`, and both were needed:
+  - **The rotation turned, as a vector.** The spring keeps the rotation it has turned the
+    bodies by in the substep (`turned`, a `double3`) instead of a scalar multiplier. With the
+    normalized compliance proportional to the angular weight, the XPBD step is then the same
+    along every axis: `step = (error - c * turned) / (1 + c)`. An overshoot is pulled back.
+  - **The full inertia.** The step is applied through the bodies' summed 3x3 inverse inertia,
+    so they turn by exactly the step. With one weight along the step's axis, a mixed step
+    turned a bone mostly about its own axis, where it turns 400 times more easily. The spring
+    then counted rotation it never made, and the bone kept wobbling at the spring's frequency.
+    With the vector alone, 16 of the 60 cases still failed, mostly under gravity.
+
+  The jiggle solver and the World jiggle links (`JiggleLink::turned`) zero it at each substep.
+  `physics_body_jiggle_stability.py` runs all 60 cases of the map and the reported rig in
+  9 s. After the root stops, no bone turns more than 10° in a frame, and the slowest case to
+  settle, the softest three-bone chain, ends at 0.38° per frame. The stiffer the chain, the
+  sooner it settles. 27 physics tests pass and the reference dump is unchanged. The
+  gyroscopic term is unchanged. Turned off, it helped only partly, and J.2 checks it.
 - [ ] **J.2** Energy and the gyroscopic term.
   Measure each capsule's energy (kinetic, rotational and gravitational) through a frame. With
   damping 0, a chain swinging freely under gravity must not gain energy. With damping on, its
   energy only falls. Treat the gyroscopic torque implicitly, or leave it out for capsules if
   that measures better.
   *Done when:* a free capsule spinning about a tilted axis keeps its energy within 1% over
-  10 s without damping, a swinging two-bone chain without damping doesn't gain energy over
-  20 s, and the remaining cases of the map settle.
+  10 s without damping, and a swinging two-bone chain without damping doesn't gain energy over
+  20 s.
 - [ ] **J.3** World mode and viewport conditions.
   Run the stability map with World on, in a world that a flesh body makes. Lock in what
   already measures right: re-evaluating a frame changes nothing, playing every other frame

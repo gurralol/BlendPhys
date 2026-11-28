@@ -566,7 +566,7 @@ void solve_jiggle_links(World &world, const double inverse_dt_squared)
       rigid::solve_swing_limit(body.state, own, anchor, link.max_angle, link.lambdas[1]);
     }
     rigid::solve_orientation(
-        body.state, own, anchor, link.stiffness, inverse_dt_squared, link.lambdas[3]);
+        body.state, own, anchor, link.stiffness, inverse_dt_squared, link.turned);
   }
 }
 

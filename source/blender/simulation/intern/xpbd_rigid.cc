@@ -11,6 +11,7 @@
 #include <limits>
 
 #include "BLI_math_base.h"
+#include "BLI_math_matrix.hh"
 #include "BLI_math_vector.hh"
 
 #include "SIM_xpbd_rigid.hh"
@@ -294,24 +295,52 @@ void solve_orientation(Body &a,
                        const JointFrame &target,
                        const double strength,
                        const double inverse_dt_squared,
-                       double &lambda)
+                       double3 &turned)
 {
   if (!(strength > 0.0)) {
     return;
   }
-  const double3 rotation = rotation_vector(frame_a.world_rotation(), target.world_rotation());
-  const double angle = math::length(rotation);
-  if (!(angle > 0.0)) {
+  /* The normalized compliance is proportional to the angular weight along the error, so in
+   * terms of the rotation turned the XPBD step is the same along every axis: it corrects what is
+   * left of the error beyond what the compliance allows for the rotation already turned. The ball
+   * joint and this spring pull the bone different ways, so the error's axis turns between
+   * iterations. A multiplier along that axis would push an overshoot on once the axis flips. The
+   * rotation turned, as a vector, pulls it back. */
+  const double compliance = strength_compliance(strength, 1.0, inverse_dt_squared);
+  const double3 error = rotation_vector(frame_a.world_rotation(), target.world_rotation());
+  const double3 step = (error - turned * compliance) / (1.0 + compliance);
+  if (math::is_zero(step)) {
     return;
   }
-  const double3 axis = rotation / angle;
-  const double weight = a.angular_weight(axis) +
-                        (target.body ? target.body->angular_weight(axis) : 0.0);
-  correct_rotation(a,
-                   target.body,
-                   rotation,
-                   strength_compliance(strength, weight, inverse_dt_squared),
-                   lambda);
+  /* The impulse that turns the bodies relative to each other by exactly the step, through their
+   * whole inverse inertia. A bone turns far more easily about its own axis than across it, so
+   * one weight along the step would turn it mostly about its axis, and the rotation turned would
+   * no longer be what the spring counts. */
+  double3x3 inverse_inertia = double3x3::zero();
+  for (const int i : IndexRange(3)) {
+    double3 unit(0);
+    unit[i] = 1.0;
+    if (a.is_dynamic()) {
+      inverse_inertia[i] += a.apply_inverse_inertia(unit);
+    }
+    if (target.body && target.body->is_dynamic()) {
+      inverse_inertia[i] += target.body->apply_inverse_inertia(unit);
+    }
+  }
+  bool invertible = false;
+  const double3x3 inertia = math::invert(inverse_inertia, invertible);
+  if (!invertible) {
+    return;
+  }
+  const double3 impulse = inertia * step;
+  if (a.is_dynamic()) {
+    a.rotation = turn(a.rotation, a.apply_inverse_inertia(impulse));
+  }
+  if (target.body && target.body->is_dynamic()) {
+    target.body->rotation = turn(target.body->rotation,
+                                 -target.body->apply_inverse_inertia(impulse));
+  }
+  turned += step;
 }
 
 static double3 any_perpendicular(const double3 &v)
