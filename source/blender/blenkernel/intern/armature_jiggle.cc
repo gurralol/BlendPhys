@@ -484,18 +484,6 @@ static void step(const Setup &setup, const Inputs &from, const Inputs &to, State
     };
     lambdas.fill(0.0);
     turned.fill(double3(0));
-    /* What each spring holds: its bone and the bones hanging from it, as animated. */
-    Array<const rigid::Body *> body_pointers(bones_num);
-    Array<int> parents(bones_num);
-    Array<double3> centers(bones_num);
-    for (const int b : IndexRange(bones_num)) {
-      const Bone &bone = setup.bones[b];
-      const Transform &animated = moved[bone.moved_index];
-      body_pointers[b] = &state.bodies[b];
-      parents[b] = bone.parent;
-      centers[b] = animated.location + rigid::rotate(animated.rotation, center(bone.length));
-    }
-    const Array<double> loads = rigid::load_weights(body_pointers, parents, centers);
     for ([[maybe_unused]] const int iteration : IndexRange(iterations)) {
       place_exact_bones();
       /* The bone's head, in its own frame at its center of mass. */
@@ -512,7 +500,7 @@ static void step(const Setup &setup, const Inputs &from, const Inputs &to, State
           springs.append({own_of(b),
                           anchor_of(b),
                           setup.bones[b].settings.stiffness,
-                          loads[b],
+                          rigid::spring_weight(state.bodies[b]),
                           &turned[b]});
         }
       }

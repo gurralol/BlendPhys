@@ -150,36 +150,41 @@ parent's tail.
   The joint solve on its own, with each spring scaled to its own bone, closed the joints but
   let the softest three-bone chain of the J.1 map topple, and a 1:100 heavy tip still opened
   7.6 mm. Results with J.3 are under J.3.
-- [x] **J.3** What stiffness is relative to. The user chose what it carries (2026-11-28).
-  - **Its own inertia, as now.** The same Mass on every bone changes nothing, and a heavy bone
-    collapses the lighter bones below it. Document both in the guide and the Mass tooltip.
-  - **What it carries.** Scale each bone's spring to its inertia about its head plus that of
-    the bones beyond it. A chain then holds its shape however its mass is spread, and Mass
-    shapes how it swings: a heavy tip lags and swings the bones below it, a light tip whips.
+- [x] **J.3** What stiffness is relative to. Real springs, for realistic chains
+  (2026-11-28).
+  - **Its own inertia, as before.** The same Mass on every bone changes nothing, and a heavy bone
+    collapses the lighter bones below it.
+  - **What it carries.** Scale each bone's spring to its inertia plus that of the bones beyond
+    it, so a chain holds its shape however its mass is spread.
+  - **A real spring.** Give each spring a strength that doesn't change with mass. A heavier
+    bone sags further and swings slower, and weighs down the bones holding it.
 
-  *Done when:* the guide says what Mass does. For the second option, also when a heavy-tip
-  chain sags no more than the same chain with uniform mass, and the light and heavy-tip chains
-  visibly differ in how they swing.
-  Done 2026-11-28, with J.2. Each spring's compliance comes from the inertia it holds
-  (`rigid::load_weights`): its bone's, plus every moving jiggle bone hanging from it, about the
-  bone's center of mass, at the animated pose. A bone that follows its animation exactly ends
-  the chain. A single bone holds the same as before, and the compliance no longer depends on
-  how the bones are turned, so the spring stores energy like a spring.
-  - **Results.** Every mixed case of the table, from 1:3 to 1:100, at stiffness 0.1, 0.5 and
-    0.9, up and sideways, keeps its joints within 0.1 mm and settles within 200 frames. Before,
-    the joints opened up to 37 mm, and heavy tips toppled. Sideways at stiffness 0.1, a 5 kg tip
-    on 0.05 kg bones sags 0.26 m against 0.29 m for even masses. A light tip swings 2 to 4
-    times as far as a heavy one in the first 40 frames.
-  - **What changed for even chains.** Bones that carry others are stiffer than before, so
-    even chains swing less and settle sooner: the softest three-bone chain ends at 0.09° per
-    frame instead of 0.38°.
-  - **Limit.** Mass near the root sags more: heavy bones there carry their weight on short
-    lever arms. Sideways at stiffness 0.1, 5 kg bones under a 0.05 kg tip sag 0.52 m.
-  - **Tests.** `physics_body_jiggle_stability.py` gained `check_uniform_mass` (0.01, 0.5 and
-    50 kg chains move alike within 0.01 mm), `check_mixed_masses` (the table's five mixed
-    layouts plus two milder ones, 42 runs) and `check_springs_hold_their_load`. It runs in
-    23 s. 27 physics tests pass and the reference dump is unchanged. The guide says what Mass
-    does.
+  The user first chose what it carries, and it went in with J.2 (58ec120f9b2). Then a 25 kg bone
+  on a 0.5 kg parent didn't weigh the chain down, which isn't realistic. The user wants
+  jiggle bones to act realistic, so a heavy child weighs on a lighter parent. That is the real
+  spring, which replaced it.
+  *Done when:* the guide says what Mass does, a heavy bone drags a lighter parent down, and
+  a chain with heavier bones sags further than the same chain with light ones.
+  Done 2026-11-28. Each spring's compliance comes from its bone's inertia across, as if the bone
+  weighed 0.5 kg, the Jiggle constraint's default Mass (`rigid::spring_weight`). The spring's
+  strength is then the same whatever the bone weighs. A bone at the default mass feels as it did
+  before J.3, and its compliance still doesn't depend on how the bones are turned.
+  - **Results, sideways.** How far the two bones droop, root first:
+
+    | Masses | Stiffness 0.5 | Stiffness 0.9 |
+    | --- | --- | --- |
+    | 0.5 and 0.5 kg | 4° and 5° | 0° and 1° |
+    | 0.5 and 25 kg | 60° and 74° | 15° and 20° |
+    | 25 and 25 kg | 67° and 77° | 19° and 24° |
+  - **Upright chains too heavy for their springs topple.** They fall at up to 23° per frame,
+    never flipping, and come to rest within 300 frames, hanging or bent where the springs hold.
+    The even three-bone chain of the J.1 map at stiffness 0.1 is one of them now, as it is for
+    any 3 m chain on soft springs.
+  - **Joints.** Every case keeps its joints within 0.1 mm, as with J.2.
+  - **Tests.** `physics_body_jiggle_stability.py` now plays 300 frames, so a toppling chain can
+    come to rest, and allows 30° per frame (a fall reaches 25°, the J.1 flips were 140 to 170).
+    `check_heavy_bone_weighs_down_its_parent` and `check_heavier_chains_sag_more` replace the
+    checks of the version that held its load. It runs in 34 s.
 - [ ] **J.4** Energy and the gyroscopic term.
   Measure each capsule's energy (kinetic, rotational and gravitational) through a frame. With
   damping 0, a chain swinging freely under gravity must not gain energy. With damping on, its

@@ -4,7 +4,8 @@
 
 """Jiggle chains stay stable at any stiffness: they swing, settle and stay jointed, whether
 they point up or sideways, with or without gravity, however many bones they have, and however
-their mass is spread. Each bone's spring holds the bones it carries."""
+their mass is spread. The springs are real springs, so heavy bones sag and weigh down the bones
+holding them."""
 
 import math
 
@@ -13,9 +14,13 @@ import numpy as np
 from mathutils import Vector
 
 # After the root stops, a bone that turns more than this in a frame is thrashing, not swinging.
-MAX_TURN = 15.0
-# Four seconds after the root stops, every bone has settled below this, in degrees per frame.
+# A chain too heavy for its springs topples, and falls at up to about 25 degrees per frame. The
+# flips of an unstable solve were 140 to 170.
+MAX_TURN = 30.0
+# By the end, every bone has settled below this, in degrees per frame.
 SETTLED_TURN = 0.5
+# Long enough for a chain that topples to fall and come to rest.
+FRAMES = 300
 
 
 def chain(jiggles, axis=(0, 0, 1), length=1.0, stiffness=0.1, gravity=1.0):
@@ -52,7 +57,7 @@ def chain(jiggles, axis=(0, 0, 1), length=1.0, stiffness=0.1, gravity=1.0):
     return obj, names[1:]
 
 
-def play(obj, names, frames=130):
+def play(obj, names, frames=FRAMES):
     """The largest turn of any jiggle bone between frames, from frame 11 on and in the last 30
     frames, and the largest gap between a bone's head and its parent's tail."""
     previous = None
@@ -132,24 +137,21 @@ def mass_chain(masses, axis=(1, 0, 0), stiffness=0.3):
     return obj, names
 
 
-def tip_path(obj, names, frames):
-    """Where the last bone's tail is at each frame."""
-    path = []
+def settled_directions(obj, names, frames=FRAMES):
+    """Each bone's direction once the chain has come to rest."""
     for frame in range(1, frames + 1):
         bpy.context.scene.frame_set(frame)
-        matrix = np.array(obj.evaluated_get(
-            bpy.context.evaluated_depsgraph_get()).pose.bones[names[-1]].matrix)
-        axis = matrix[:3, 1] / np.linalg.norm(matrix[:3, 1])
-        path.append(matrix[:3, 3] + axis * obj.data.bones[names[-1]].length)
-    return np.array(path)
+    pose = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).pose
+    directions = []
+    for name in names:
+        axis = np.array(pose.bones[name].matrix)[:3, 1]
+        directions.append(axis / np.linalg.norm(axis))
+    return directions
 
 
-def check_uniform_mass():
-    """The same mass on every bone moves a chain exactly alike: its gravity, springs and damping
-    don't depend on the mass, only on how it is spread."""
-    paths = [tip_path(*mass_chain((mass,) * 3), 60) for mass in (0.01, 0.5, 50.0)]
-    for path in paths[1:]:
-        np.testing.assert_allclose(path, paths[0], rtol=0, atol=1e-5)
+def droop(direction, axis=(1, 0, 0)):
+    """How far a bone of a sideways chain has turned from its animated direction, in degrees."""
+    return math.degrees(math.acos(np.clip(np.dot(direction, axis), -1.0, 1.0)))
 
 
 MIXED_MASSES = (
@@ -164,36 +166,41 @@ MIXED_MASSES = (
 
 
 def check_mixed_masses():
-    """Neighbors up to a hundred times heavier or lighter than each other stay jointed and
-    settle. A light tip on heavy bones whips, so its turn per frame isn't limited."""
+    """Neighbors up to a hundred times heavier or lighter than each other stay jointed, and
+    come to rest, hanging where their springs are too weak to hold them up. A light tip on heavy
+    bones whips, so the turn per frame isn't limited."""
     for masses in MIXED_MASSES:
         for axis in ((0, 0, 1), (1, 0, 0)):
             for stiffness in (0.1, 0.5, 0.9):
                 obj, names = mass_chain(masses, axis, stiffness)
-                _, late, gap = play(obj, names, frames=200)
+                _, late, gap = play(obj, names)
                 assert late < SETTLED_TURN, (masses, axis, stiffness, "doesn't settle", late)
                 assert gap < 0.001, (masses, axis, stiffness, "comes apart", gap)
 
 
-def check_springs_hold_their_load():
-    """Each bone's spring holds itself and the bones beyond it. A heavy tip on light bones sags
-    no further than the same chain with even masses, and a light tip swings much further than a
-    heavy one."""
-    for stiffness in (0.1, 0.3):
-        even = tip_path(*mass_chain((0.5, 0.5, 0.5), stiffness=stiffness), 200)
-        heavy = tip_path(*mass_chain((0.05, 0.05, 5.0), stiffness=stiffness), 200)
-        light = tip_path(*mass_chain((5.0, 5.0, 0.05), stiffness=stiffness), 200)
-        assert heavy[-1, 2] > even[-1, 2] - 0.005, (stiffness, heavy[-1, 2], even[-1, 2])
+def check_heavy_bone_weighs_down_its_parent():
+    """The springs are real springs: their strength doesn't change with mass. Held sideways, a
+    25 kg bone on a 0.5 kg parent drags the parent far down, where two 0.5 kg bones barely sag."""
+    for stiffness in (0.5, 0.9):
+        even = settled_directions(*mass_chain((0.5, 0.5), stiffness=stiffness))
+        heavy = settled_directions(*mass_chain((0.5, 25.0), stiffness=stiffness))
+        assert droop(heavy[0]) > droop(even[0]) + 10.0, (stiffness, droop(heavy[0]),
+                                                        droop(even[0]))
 
-        def swing(path):
-            return np.abs(path[:40, 2] - path[-1, 2]).max()
 
-        assert swing(light) > 1.5 * swing(heavy), (stiffness, swing(light), swing(heavy))
+def check_heavier_chains_sag_more():
+    """The same springs hold a heavier chain less well: with both bones at 25 kg it sags much
+    further than with both at 0.5 kg."""
+    for stiffness in (0.5, 0.9):
+        light = settled_directions(*mass_chain((0.5, 0.5), stiffness=stiffness))
+        heavy = settled_directions(*mass_chain((25.0, 25.0), stiffness=stiffness))
+        assert droop(heavy[-1]) > droop(light[-1]) + 10.0, (stiffness, droop(heavy[-1]),
+                                                           droop(light[-1]))
 
 
 check_reported_rig()
 check_stability_map()
-check_uniform_mass()
 check_mixed_masses()
-check_springs_hold_their_load()
+check_heavy_bone_weighs_down_its_parent()
+check_heavier_chains_sag_more()
 print("Jiggle stability checks passed")

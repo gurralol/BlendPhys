@@ -562,18 +562,7 @@ void solve_jiggle_links(World &world, const double inverse_dt_squared)
       place_exactly(rigid.body(link.member), anchor_of(link), link.length);
     }
   }
-  /* What each spring holds: its bone and the bones hanging from it, as animated. */
   const int count = rigid.jiggle.size();
-  Array<const rigid::Body *> bodies(count);
-  Array<int> parents(count);
-  Array<double3> centers(count);
-  for (const int i : IndexRange(count)) {
-    const JiggleLink &link = rigid.jiggle[i];
-    bodies[i] = &rigid.body(link.member).state;
-    parents[i] = link.parent;
-    centers[i] = link.head + rigid::rotate(link.rotation, double3(0.0, 0.5 * link.length, 0.0));
-  }
-  const Array<double> loads = rigid::load_weights(bodies, parents, centers);
   /* The heads stay on their parents and the bones follow their animation, all at once. */
   Vector<rigid::BallJoint> joints;
   Vector<rigid::FollowSpring> springs;
@@ -581,7 +570,11 @@ void solve_jiggle_links(World &world, const double inverse_dt_squared)
     JiggleLink &link = rigid.jiggle[i];
     if (link.stiffness < 1.0) {
       joints.append({own_of(link), anchor_of(link)});
-      springs.append({own_of(link), anchor_of(link), link.stiffness, loads[i], &link.turned});
+      springs.append({own_of(link),
+                      anchor_of(link),
+                      link.stiffness,
+                      rigid::spring_weight(rigid.body(link.member).state),
+                      &link.turned});
     }
   }
   rigid::solve_joints(joints, springs, inverse_dt_squared);

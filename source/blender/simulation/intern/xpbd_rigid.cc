@@ -385,8 +385,8 @@ void solve_joints(const Span<BallJoint> joints,
     if (spring.target.body && spring.target.body->is_dynamic()) {
       constraint.sides[1] = {spring.target.body, double3(0), -1.0};
     }
-    /* The compliance comes from the load the spring holds, so it is the same however the bodies
-     * are turned, and the spring stores energy like a spring. Its multiplier is the angular
+    /* The compliance doesn't depend on how the bodies are turned, so the spring stores energy
+     * like a spring. Its multiplier is the angular
      * impulse summed over the step, as a vector: the error's axis turns between iterations, and
      * a multiplier along it would push an overshoot on once the axis flips. */
     constraint.compliance = strength_compliance(
@@ -562,37 +562,16 @@ void solve_joints(const Span<BallJoint> joints,
   }
 }
 
-Array<double> load_weights(const Span<const Body *> bodies,
-                           const Span<int> parents,
-                           const Span<double3> centers)
+double spring_weight(const Body &body)
 {
-  const int count = bodies.size();
-  /* The moment of inertia across a body, its largest principal one. */
-  const auto across = [&](const int i) {
-    const double3 &w = bodies[i]->inverse_inertia;
-    const double smallest = std::min({w.x, w.y, w.z});
-    return smallest > 0.0 ? 1.0 / smallest : 0.0;
-  };
-  Array<double> inertia(count);
-  for (const int i : IndexRange(count)) {
-    inertia[i] = bodies[i]->is_dynamic() ? across(i) : 0.0;
+  if (!body.is_dynamic()) {
+    return 0.0;
   }
-  /* Each moving body adds itself to every moving ancestor, up to the first one that doesn't
-   * move. */
-  for (const int d : IndexRange(count)) {
-    if (!bodies[d]->is_dynamic()) {
-      continue;
-    }
-    const double mass = 1.0 / bodies[d]->inverse_mass;
-    for (int b = parents[d]; b >= 0 && bodies[b]->is_dynamic(); b = parents[b]) {
-      inertia[b] += across(d) + mass * math::distance_squared(centers[d], centers[b]);
-    }
-  }
-  Array<double> weights(count);
-  for (const int i : IndexRange(count)) {
-    weights[i] = inertia[i] > 0.0 ? 1.0 / inertia[i] : 0.0;
-  }
-  return weights;
+  /* The moment of inertia across a body, its largest principal one, scales with its mass. */
+  const double across = std::min({body.inverse_inertia.x,
+                                  body.inverse_inertia.y,
+                                  body.inverse_inertia.z});
+  return across / body.inverse_mass / spring_reference_mass;
 }
 
 static double3 any_perpendicular(const double3 &v)

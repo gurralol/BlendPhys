@@ -129,10 +129,7 @@ struct FollowSpring {
   JointFrame a;
   JointFrame target;
   double strength;
-  /**
-   * The inverse moment of inertia that the spring holds at its strength: of the bone and the
-   * bones it carries, so a light bone holding a heavy one keeps its shape.
-   */
+  /** The body's inverse moment of inertia at #spring_reference_mass, see #spring_weight. */
   double load_weight;
   /** The spring's angular impulse summed over the current step. Zero it at each step. */
   double3 *impulse_sum;
@@ -146,14 +143,16 @@ struct FollowSpring {
  */
 void solve_joints(Span<BallJoint> joints, Span<FollowSpring> springs, double inverse_dt_squared);
 
+/** The mass, in kilograms, that a follow spring's strength is tuned for. */
+constexpr double spring_reference_mass = 0.5;
+
 /**
- * The inverse moment of inertia that each of \a bodies' follow springs holds: of the body and
- * of every body that hangs from it through \a parents, about the body's center of mass, with
- * the bodies at \a centers. A body that doesn't move holds what hangs from it itself, so it
- * ends the chain.
- * \param parents: Each body's parent among \a bodies, or -1.
+ * What a follow spring's strength is relative to: the inverse moment of inertia across \a body
+ * as if it weighed #spring_reference_mass. The spring is then a real spring, of a strength that
+ * doesn't change with the body's mass: a heavier bone sags further and swings slower, and weighs
+ * down the bones holding it.
  */
-Array<double> load_weights(Span<const Body *> bodies, Span<int> parents, Span<double3> centers);
+double spring_weight(const Body &body);
 
 /**
  * Keep the angle between the Y axes of the two joint frames at most \a max_angle (a swing
