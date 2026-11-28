@@ -1157,6 +1157,10 @@ static void paint_cursor_draw_3D_view_brush_cursor(PaintCursorContext &pcontext)
 
   mesh_cursor_update_and_init(pcontext);
 
+  if (mesh_cursor_volume_draw(pcontext)) {
+    return;
+  }
+
   if (pcontext.is_stroke_active) {
     mesh_cursor_active_draw(pcontext);
   }

@@ -92,4 +92,9 @@ void grease_pencil_cursor_draw(PaintCursorContext &pcontext);
 void mesh_cursor_update_and_init(PaintCursorContext &pcontext);
 void mesh_cursor_active_draw(PaintCursorContext &pcontext);
 void mesh_cursor_inactive_draw(PaintCursorContext &pcontext);
+/**
+ * Weight paint's Volume shape paints a ball, so its cursor draws one, also while painting.
+ * \return false (drawing nothing) for any other mode or shape.
+ */
+bool mesh_cursor_volume_draw(PaintCursorContext &pcontext);
 }  // namespace blender::ed::sculpt_paint

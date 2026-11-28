@@ -73,7 +73,7 @@ X-Ray view of the inside edges and points in weight colours.
   matches the stroke direction. Other shapes keep their face-based behaviour.
   *Done when:* the test also shows Volume Blur evening out the inside weights and Volume Smear
   carrying weight along the stroke inside the mesh.
-- [ ] **1.4** Ball cursor. In Weight Paint with Volume, the cursor draws the ball's outline
+- [x] **1.4** Ball cursor. In Weight Paint with Volume, the cursor draws the ball's outline
   facing the view, the ring where the ball cuts the surface, and a fainter strength ring. It
   also draws during strokes, at each dab's location and radius. Off the mesh it falls back to
   the usual screen circle.

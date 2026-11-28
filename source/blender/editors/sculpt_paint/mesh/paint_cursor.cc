@@ -36,6 +36,7 @@
 #include "sculpt_expand.hh"
 #include "sculpt_intern.hh"
 #include "sculpt_pose.hh"
+#include "vw_paint_intern.hh"
 
 #include "brushes/brushes.hh"
 
@@ -179,7 +180,7 @@ void mesh_cursor_update_and_init(PaintCursorContext &pcontext)
         pcontext.vc,
         pcontext.base,
         mval_fl,
-        (pcontext.brush->falloff_shape == PAINT_FALLOFF_SHAPE_SPHERE));
+        (pcontext.brush->falloff_shape != PAINT_FALLOFF_SHAPE_TUBE));
 
     pcontext.is_cursor_over_mesh = gi.has_value();
     const CursorGeometryInfo info = gi.value_or(CursorGeometryInfo{});
@@ -815,6 +816,99 @@ void mesh_cursor_inactive_draw(PaintCursorContext &pcontext)
   /* Reset drawing. */
   GPU_matrix_pop_projection();
   wmWindowViewport(pcontext.win);
+}
+
+/**
+ * The ball of weight paint's Volume shape, in object space: its outline facing the eye, a fainter
+ * ring for the strength, and when hovering the ring where the ball cuts the surface.
+ */
+static void volume_cursor_ball_draw(const PaintCursorContext &pcontext,
+                                    const float3 &location,
+                                    const float radius,
+                                    const bool draw_surface_ring)
+{
+  const Object &object = *pcontext.vc.obact;
+  const RegionView3D &rv3d = *pcontext.vc.rv3d;
+  const float4x4 view_inv(rv3d.viewinv);
+  const float3 z_axis(0.0f, 0.0f, 1.0f);
+
+  const float3 center_world = math::transform_point(object.object_to_world(), location);
+  const float3 to_eye_world = rv3d.is_persp ? view_inv.location() - center_world :
+                                              view_inv.z_axis();
+  float3 to_eye = math::transform_direction(object.world_to_object(), to_eye_world);
+  to_eye = math::is_zero(to_eye) ? z_axis : math::normalize(to_eye);
+
+  wmViewport(&pcontext.region->winrct);
+  GPU_matrix_push_projection();
+  ED_view3d_draw_setup_view(pcontext.wm,
+                            pcontext.win,
+                            pcontext.depsgraph,
+                            pcontext.scene,
+                            pcontext.region,
+                            pcontext.vc.v3d,
+                            nullptr,
+                            nullptr,
+                            nullptr);
+  GPU_matrix_push();
+  GPU_matrix_mul(math::translate(object.object_to_world(), location).ptr());
+
+  GPU_matrix_push();
+  GPU_matrix_mul(math::from_rotation<float4x4>(math::AxisAngle(z_axis, to_eye)).ptr());
+  immUniformColor3fvAlpha(pcontext.outline_col, pcontext.outline_alpha);
+  GPU_line_width(2.0f);
+  imm_draw_circle_wire_3d(pcontext.pos, 0, 0, radius, 80);
+  GPU_line_width(1.0f);
+  immUniformColor3fvAlpha(pcontext.outline_col, pcontext.outline_alpha * 0.5f);
+  imm_draw_circle_wire_3d(
+      pcontext.pos,
+      0,
+      0,
+      radius * clamp_f(BKE_brush_alpha_get(pcontext.paint, pcontext.brush), 0.0f, 1.0f),
+      80);
+  GPU_matrix_pop();
+
+  if (draw_surface_ring && !math::is_zero(pcontext.normal)) {
+    GPU_matrix_push();
+    GPU_matrix_mul(
+        math::from_rotation<float4x4>(math::AxisAngle(z_axis, math::normalize(pcontext.normal)))
+            .ptr());
+    immUniformColor3fvAlpha(pcontext.outline_col, pcontext.outline_alpha * 0.5f);
+    imm_draw_circle_wire_3d(pcontext.pos, 0, 0, radius, 80);
+    GPU_matrix_pop();
+  }
+
+  GPU_matrix_pop();
+  GPU_matrix_pop_projection();
+  wmWindowViewport(pcontext.win);
+}
+
+bool mesh_cursor_volume_draw(PaintCursorContext &pcontext)
+{
+  if (pcontext.mode != PaintMode::Weight ||
+      pcontext.brush->falloff_shape != WPAINT_FALLOFF_SHAPE_VOLUME)
+  {
+    return false;
+  }
+  PRF_scope(ProfileCategory::Draw);
+  BLI_assert(pcontext.ss != nullptr);
+  const StrokeCache *cache = pcontext.ss->cache;
+
+  if (pcontext.is_stroke_active) {
+    /* Follow the dabs. The surface normal isn't updated while painting, so leave out the
+     * surface ring. */
+    if (cache != nullptr && pcontext.is_cursor_over_mesh) {
+      volume_cursor_ball_draw(pcontext, cache->location, cache->radius, false);
+    }
+    return true;
+  }
+
+  if (!pcontext.is_cursor_over_mesh) {
+    inactive_cursor_draw(pcontext);
+    return true;
+  }
+  object_space_radius_update(pcontext);
+  volume_cursor_ball_draw(pcontext, pcontext.location, pcontext.radius, true);
+  return true;
 }
 
 }  // namespace blender::ed::sculpt_paint
