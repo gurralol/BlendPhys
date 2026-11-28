@@ -7,7 +7,7 @@ equirectangular, central cylindrical, fisheye equidistant, fisheye equisolid, fi
 polynomial, mirror ball and equiangular cubemap face. Cover F12 renders first, then the
 viewport through the camera (Rendered and, added later on request, Solid mode and Viewport
 Render with any render engine). This reuses the method and code of the EEVEE panoramic work
-(commit `d9b09d634b0`, "EEVEE: Panoramic cameras").
+(commit `af9c3b85e51`, "EEVEE: Panoramic cameras").
 
 **Not the goal:** panoramic Wireframe mode. It keeps the camera's perspective projection, like
 with Cycles. Spherical stereo stays unsupported, as in EEVEE. Overlays and click selection were
