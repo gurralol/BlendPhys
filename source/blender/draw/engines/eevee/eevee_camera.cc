@@ -51,11 +51,7 @@ static float3 fisheye_direction(float theta, const float2 &uv, float r)
   return float3(cosf(theta), -cosf(phi) * sinf(theta), sinf(phi) * sinf(theta));
 }
 
-/**
- * Direction in camera view space seen by a film UV. Returns `float3(0)` outside of the
- * projection. Same as `eevee::camera::view_from_uv` for panoramic types.
- */
-static float3 panoramic_view_from_film_uv(const CameraData &cam, const float2 &uv)
+float3 panoramic_view_from_film_uv(const CameraData &cam, const float2 &uv)
 {
   const float2 camera_uv = uv * cam.uv_scale + cam.uv_bias;
   switch (cam.type) {
@@ -119,6 +115,90 @@ static float3 panoramic_view_from_film_uv(const CameraData &cam, const float2 &u
     default:
       BLI_assert_unreachable();
       return float3(0.0f, 0.0f, -1.0f);
+  }
+}
+
+static float3 cycles_from_view(const float3 &vV)
+{
+  return float3(-vV.z, -vV.x, vV.y);
+}
+
+/* Same as Cycles' `safe_normalize`. */
+static float2 safe_normalize_2d(const float2 &v)
+{
+  const float len = math::length(v);
+  return (len != 0.0f) ? v / len : v;
+}
+
+float2 panoramic_film_uv_from_view(const CameraData &cam, const float3 &vV)
+{
+  auto film_uv_from_camera = [&](const float2 &uv) { return (uv - cam.uv_bias) / cam.uv_scale; };
+  switch (cam.type) {
+    case CAMERA_PANO_EQUIRECT: {
+      const float phi = atan2f(-vV.x, -vV.z);
+      const float theta = safe_acosf(vV.y / math::length(vV));
+      return (float2(phi, theta) - cam.equirect_bias) * cam.equirect_scale_inv;
+    }
+    case CAMERA_PANO_CYLINDRICAL: {
+      const float3 D = cycles_from_view(vV);
+      const float z = D.z / math::length(float2(D.x, D.y));
+      const float theta = atan2f(D.y, D.x);
+      return (float2(theta, z) - cam.equirect_bias) * cam.equirect_scale_inv;
+    }
+    case CAMERA_PANO_EQUIDISTANT: {
+      const float3 D = cycles_from_view(vV);
+      const float2 yz = float2(D.y, D.z);
+      const float r = atan2f(math::length(yz), D.x) / cam.fisheye_fov;
+      const float2 uv = r * safe_normalize_2d(yz);
+      return film_uv_from_camera(float2(0.5f - uv.x, uv.y + 0.5f));
+    }
+    case CAMERA_PANO_EQUISOLID: {
+      const float3 D = math::normalize(cycles_from_view(vV));
+      const float theta = safe_acosf(D.x);
+      const float r = 2.0f * cam.fisheye_lens * sinf(theta * 0.5f);
+      const float2 uv = r * safe_normalize_2d(float2(D.y, D.z));
+      return film_uv_from_camera(float2(0.5f - uv.x / cam.fisheye_sensor.x,
+                                        uv.y / cam.fisheye_sensor.y + 0.5f));
+    }
+    case CAMERA_PANO_FISHEYE_POLYNOMIAL: {
+      const float3 D = math::normalize(cycles_from_view(vV));
+      const float theta = -safe_acosf(D.x);
+      const float4 coeffs = cam.fisheye_polynomial;
+      const float coeff0 = cam.fisheye_polynomial_k0;
+      const float4 diff_coeffs = float4(1.0f, 2.0f, 3.0f, 4.0f) * coeffs;
+      float r = (theta - coeff0) * math::safe_rcp(coeffs.x);
+      for (int i = 0; i < 20; i++) {
+        const float old_r = r;
+        const float r2 = r * r;
+        const float F_r = theta - (coeff0 + math::dot(coeffs, float4(r, r2, r2 * r, r2 * r2)));
+        const float dF_r = math::dot(diff_coeffs, float4(1.0f, r, r2, r2 * r));
+        r += F_r * math::safe_rcp(dF_r);
+        if (fabsf(r - old_r) < 1e-6f) {
+          break;
+        }
+      }
+      const float2 uv = r * safe_normalize_2d(float2(D.y, D.z));
+      return film_uv_from_camera(float2(0.5f - uv.x / cam.fisheye_sensor.x,
+                                        uv.y / cam.fisheye_sensor.y + 0.5f));
+    }
+    case CAMERA_PANO_MIRROR: {
+      float3 D = math::normalize(float3(vV.x, vV.z, vV.y));
+      D.y -= 1.0f;
+      const float div = 2.0f * sqrtf(max_ff(-0.5f * D.y, 0.0f));
+      if (div > 0.0f) {
+        D /= div;
+      }
+      return film_uv_from_camera(float2(0.5f * (D.x + 1.0f), 0.5f * (D.z + 1.0f)));
+    }
+    case CAMERA_PANO_CUBEMAP_FACE: {
+      const float3 D = cycles_from_view(vV);
+      const float u = 0.5f - atan2f(D.y, D.x) * 2.0f / float(M_PI);
+      const float v = atan2f(D.z, D.x) * 2.0f / float(M_PI) + 0.5f;
+      return film_uv_from_camera(float2(u, v));
+    }
+    default:
+      BLI_assert_unreachable();
+      return float2(-1.0f);
   }
 }
 

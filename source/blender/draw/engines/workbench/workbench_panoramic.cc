@@ -12,11 +12,17 @@
 #include "BLI_math_geom.h"
 #include "BLI_math_matrix.hh"
 
+#include <cmath>
+
 #include "DNA_scene_types.h"
+#include "DNA_screen_types.h"
+#include "DNA_view3d_types.h"
 
 #include "GPU_capabilities.hh"
 
 #include "ED_view3d.hh"
+
+#include "DRW_panoramic.hh"
 
 #include "workbench_engine.h"
 #include "workbench_private.hh"
@@ -25,17 +31,22 @@ namespace blender::workbench {
 
 const Camera *viewport_panoramic_camera_get(const DRWContext &ctx)
 {
-  const View3D *v3d = ctx.v3d;
-  const RegionView3D *rv3d = ctx.rv3d;
-  if (v3d == nullptr || rv3d == nullptr || rv3d->persp != RV3D_CAMOB || v3d->camera == nullptr ||
-      v3d->camera->type != OB_CAMERA)
+  return viewport_panoramic_camera_get(ctx.scene, ctx.v3d, ctx.rv3d);
+}
+
+const Camera *viewport_panoramic_camera_get(const Scene *scene,
+                                            const View3D *v3d,
+                                            const RegionView3D *rv3d)
+{
+  if (scene == nullptr || v3d == nullptr || rv3d == nullptr || rv3d->persp != RV3D_CAMOB ||
+      v3d->camera == nullptr || v3d->camera->type != OB_CAMERA)
   {
     return nullptr;
   }
   /* Same engine choice as `DRWContext::enable_engines`. */
   const bool workbench_draws = v3d->shading.type == OB_SOLID ||
                                (v3d->shading.type == OB_RENDER &&
-                                ED_view3d_engine_type(ctx.scene, v3d->shading.type) ==
+                                ED_view3d_engine_type(scene, v3d->shading.type) ==
                                     &DRW_engine_viewport_workbench_type);
   if (!workbench_draws) {
     return nullptr;
@@ -214,3 +225,79 @@ void PanoramicPass::resolve(Manager &manager, SceneResources &resources, bool wr
 }
 
 }  // namespace blender::workbench
+
+namespace blender {
+
+/** Projection of the viewport's panoramic camera, or false when the view isn't panoramic. */
+static bool viewport_panoramic_data_get(const Scene *scene,
+                                        const View3D *v3d,
+                                        const ARegion *region,
+                                        eevee::CameraData &r_data)
+{
+  if (region == nullptr || region->regiontype != RGN_TYPE_WINDOW ||
+      region->regiondata == nullptr)
+  {
+    return false;
+  }
+  const RegionView3D *rv3d = static_cast<const RegionView3D *>(region->regiondata);
+  const Camera *cam = workbench::viewport_panoramic_camera_get(scene, v3d, rv3d);
+  if (cam == nullptr) {
+    return false;
+  }
+  /* Same projection as the overlays (see `overlay_panoramic_lib.glsl`). */
+  workbench::panoramic_camera_data_set(r_data,
+                                       *cam,
+                                       scene->r,
+                                       float4x4(rv3d->viewmat),
+                                       float4x4(rv3d->winmat),
+                                       float4(rv3d->viewcamtexcofac));
+  return true;
+}
+
+bool DRW_view3d_panoramic_project(const Scene *scene,
+                                  const View3D *v3d,
+                                  const ARegion *region,
+                                  const float3 &co,
+                                  float2 &r_region_co,
+                                  bool *r_in_projection)
+{
+  eevee::CameraData data;
+  if (!viewport_panoramic_data_get(scene, v3d, region, data)) {
+    return false;
+  }
+  const float3 vP = math::transform_point(data.viewmat, co);
+  if (math::length_squared(vP) == 0.0f) {
+    return false;
+  }
+  const float2 uv = eevee::panoramic_film_uv_from_view(data, vP);
+  if (!std::isfinite(uv.x) || !std::isfinite(uv.y)) {
+    return false;
+  }
+  r_region_co = uv * float2(region->winx, region->winy);
+  if (r_in_projection) {
+    const float3 dir = eevee::panoramic_view_from_film_uv(data, uv);
+    *r_in_projection = !math::is_zero(dir) && math::dot(dir, vP) > 0.0f;
+  }
+  return true;
+}
+
+bool DRW_view3d_panoramic_unproject(const Scene *scene,
+                                    const View3D *v3d,
+                                    const ARegion *region,
+                                    const float2 &region_co,
+                                    float3 &r_dir)
+{
+  eevee::CameraData data;
+  if (!viewport_panoramic_data_get(scene, v3d, region, data)) {
+    return false;
+  }
+  const float2 uv = region_co / float2(region->winx, region->winy);
+  const float3 vV = eevee::panoramic_view_from_film_uv(data, uv);
+  if (math::is_zero(vV)) {
+    return false;
+  }
+  r_dir = math::normalize(math::transform_direction(data.viewinv, vV));
+  return true;
+}
+
+}  // namespace blender

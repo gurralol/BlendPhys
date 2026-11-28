@@ -13,8 +13,11 @@
 namespace blender {
 
 struct Camera;
+struct RegionView3D;
 struct RenderData;
 struct RenderEngineType;
+struct Scene;
+struct View3D;
 
 namespace eevee {
 struct CameraData;
@@ -37,6 +40,9 @@ struct Engine : public DrawEngine::Pointer {
  * The overlay engine uses it to draw overlays with the same projection.
  */
 const Camera *viewport_panoramic_camera_get(const DRWContext &ctx);
+const Camera *viewport_panoramic_camera_get(const Scene *scene,
+                                            const View3D *v3d,
+                                            const RegionView3D *rv3d);
 
 /**
  * Fill the projection of a panoramic camera. `uv_scale_bias` maps film UVs to camera frame UVs

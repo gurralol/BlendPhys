@@ -24,13 +24,18 @@
 #include "BLI_math_geom.h"
 #include "BLI_math_matrix.h"
 #include "BLI_math_rotation.h"
+#include "BLI_math_vector.hh"
 #include "BLI_rect.h"
 #include "BLI_string_utf8.h"
 #include "BLI_utildefines.h"
+#include "BLI_vector.hh"
 
 #include "BLT_translation.hh"
 
 #include "UI_resources.hh"
+
+/* Not in this module's include paths, which would rebuild all of it. */
+#include "../../draw/DRW_panoramic.hh"
 
 #include "transform.hh"
 #include "transform_gizmo.hh"
@@ -712,6 +717,84 @@ void setUserConstraint(TransInfo *t, int mode, const char text_[])
 /** \name Drawing Constraints
  * \{ */
 
+/**
+ * In panoramic camera views the viewport shows the camera's projection, where straight lines
+ * are curves. Draw the projection of the line as a curve in region pixels.
+ * Returns false when the view isn't panoramic.
+ */
+static bool draw_line_panoramic(const TransInfo *t,
+                                const float center[3],
+                                const float dir[3],
+                                const uchar color[3])
+{
+  const View3D *v3d = static_cast<const View3D *>(t->view);
+  const ARegion *region = t->region;
+  float2 center_co;
+  if (!DRW_view3d_panoramic_project(t->scene, v3d, region, float3(center), center_co)) {
+    return false;
+  }
+  const RegionView3D *rv3d = static_cast<const RegionView3D *>(region->regiondata);
+  const float3 camera_pos = float3(rv3d->viewinv[3]);
+  const float dist = std::max(math::distance(camera_pos, float3(center)), 1e-4f);
+  const float3 line_dir = math::normalize(float3(dir));
+
+  /* Sample evenly in angle as seen from the camera, up to the clip distance. */
+  constexpr int samples_len = 513;
+  const float max_jump = 0.25f * float(std::max(region->winx, region->winy));
+  Vector<Vector<float2>> strips(1);
+  float2 prev_co;
+  for (int i = 0; i < samples_len; i++) {
+    const float angle = (float(i) / float(samples_len - 1) - 0.5f) * float(M_PI) * 0.999f;
+    const float s = std::clamp(dist * tanf(angle), -v3d->clip_end, v3d->clip_end);
+    float2 co;
+    bool in_projection = false;
+    const bool ok = DRW_view3d_panoramic_project(
+        t->scene, v3d, region, float3(center) + s * line_dir, co, &in_projection);
+    /* Break the curve outside of the projection and at seams. */
+    if (!ok || !in_projection ||
+        (!strips.last().is_empty() && math::distance(co, prev_co) > max_jump))
+    {
+      if (!strips.last().is_empty()) {
+        strips.append({});
+      }
+      if (!ok || !in_projection) {
+        continue;
+      }
+    }
+    strips.last().append(co);
+    prev_co = co;
+  }
+
+  GPU_matrix_push();
+  GPU_matrix_push_projection();
+  GPU_matrix_ortho_set(0.0f, float(region->winx), 0.0f, float(region->winy), -1.0f, 1.0f);
+  GPU_matrix_identity_set();
+
+  uint pos = GPU_vertformat_attr_add(immVertexFormat(), "pos", gpu::VertAttrType::SFLOAT_32_32_32);
+  float viewport[4];
+  GPU_viewport_size_get_f(viewport);
+  GPU_blend(GPU_BLEND_ALPHA);
+  immBindBuiltinProgram(GPU_SHADER_3D_POLYLINE_UNIFORM_COLOR);
+  immUniform2fv("viewportSize", &viewport[2]);
+  immUniform1f("lineWidth", U.pixelsize * 2.0f);
+  immUniformColor3ubv(color);
+  for (const Vector<float2> &strip : strips) {
+    if (strip.size() < 2) {
+      continue;
+    }
+    immBegin(GPU_PRIM_LINE_STRIP, strip.size());
+    for (const float2 &co : strip) {
+      immVertex3f(pos, co.x, co.y, 0.0f);
+    }
+    immEnd();
+  }
+  immUnbindProgram();
+
+  GPU_matrix_pop_projection();
+  GPU_matrix_pop();
+  return true;
+}
+
 static void drawLine(
     TransInfo *t, const float center[3], const float dir[3], char axis, short options)
 {
@@ -751,6 +834,11 @@ static void drawLine(
     ui::theme::get_color_3ubv(TH_GRID, col);
   }
   ui::theme::make_axis_color(col, axis, col2);
+
+  if (t->spacetype == SPACE_VIEW3D && draw_line_panoramic(t, center, dir, col2)) {
+    GPU_matrix_pop();
+    return;
+  }
 
   uint pos = GPU_vertformat_attr_add(immVertexFormat(), "pos", gpu::VertAttrType::SFLOAT_32_32_32);
 

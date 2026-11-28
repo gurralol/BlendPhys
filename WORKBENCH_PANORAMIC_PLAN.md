@@ -269,6 +269,25 @@ are unchanged.
   Done 2026-11-28. In pose mode, clicks on three bones (10°, 60° and 72° off-axis) each
   selected that bone. Their perspective positions (two of them off-screen) selected nothing.
 
+- [x] **6.5** Transform tools (added on request).
+  - Pressing R, G or S drew the helpline from the mouse to the perspective position of the
+    pivot. Rotate and scale also measured from there.
+  - Transform now projects through the panorama: `DRW_view3d_panoramic_project` and
+    `_unproject` in `DRW_panoramic.hh`, with CPU copies of the projections in
+    `eevee_camera.cc`. That fixes the transform center, the helplines and the 2D pivot of
+    rotate and scale.
+  - Translation moves the pivot on the plane facing the camera to where the camera sees the
+    mouse.
+  - Axis constraint lines draw as the curves the panorama makes of them.
+
+  *Done when:* R, S and G on a pose bone 60° off-axis behave like in perspective.
+  Done 2026-11-28 with simulated events (`--enable-event-simulate`).
+  - Rotating from 150 px right of the head to 150 px above it gives 90.5–91.0°.
+  - Scaling from 100 to 200 px gives 2.01.
+  - Moving the mouse by (100, 50) px moves the head by (100 ± 0.3, 50 ± 0.1) px.
+  - These hold on equidistant and equisolid fisheyes and on mirror ball, and match a
+    perspective camera.
+
 ## Expected cost
 
 | Camera | Output (px) | Faces | Face size (px) | Pixels rendered | vs. output |
@@ -292,7 +311,7 @@ all faces adds about 36 MB in the equirectangular case.
   can streak across the view. Outside the camera frame, the panorama repeats content that the
   overlays only draw once.
 - These stay perspective:
-  - text (bone and object names), the 3D cursor, gizmos and transform dragging;
+  - text (bone and object names), the 3D cursor and gizmos;
   - box, lasso and edit-mesh selection, and auto-depth;
   - image empties, camera-space motion paths and grease pencil.
 - The floor grid is hidden in panoramic camera views.

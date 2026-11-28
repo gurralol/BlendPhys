@@ -153,6 +153,7 @@ set(SRC
   engines/overlay/overlay_shape.cc
 
   DRW_engine.hh
+  DRW_panoramic.hh
   DRW_pbvh.hh
   DRW_select_buffer.hh
   intern/DRW_gpu_wrapper.hh

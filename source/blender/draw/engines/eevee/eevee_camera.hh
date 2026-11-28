@@ -114,6 +114,19 @@ inline bool operator!=(const CameraData &a, const CameraData &b)
 /** Camera type of a camera object, following Cycles' panorama types. */
 eCameraType camera_type_get(const blender::Camera &cam);
 
+/**
+ * Direction in camera view space seen by a film UV, for panoramic camera types. Returns
+ * `float3(0)` outside of the projection. CPU version of `eevee::camera::view_from_uv`, keep in
+ * sync.
+ */
+float3 panoramic_view_from_film_uv(const CameraData &cam, const float2 &uv);
+
+/**
+ * Film UV of a direction in camera view space, for panoramic camera types. CPU version of
+ * `eevee::camera::uv_from_view`, keep in sync.
+ */
+float2 panoramic_film_uv_from_view(const CameraData &cam, const float3 &vV);
+
 /** Sensor size in millimeters for fisheye equisolid and lens polynomial, after sensor fit. */
 float2 panoramic_sensor_size_get(const blender::Camera &cam, const RenderData &r);
 

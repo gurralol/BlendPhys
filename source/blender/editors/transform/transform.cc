@@ -9,6 +9,7 @@
 #include "BLI_listbase.h"
 #include "BLI_math_matrix.h"
 #include "BLI_math_vector.h"
+#include "BLI_math_vector.hh"
 #include "BLI_rect.h"
 
 #include "BKE_context.hh"
@@ -42,6 +43,9 @@
 
 #include "BLF_api.hh"
 #include "BLT_translation.hh"
+
+/* Not in this module's include paths, which would rebuild all of it. */
+#include "../../draw/DRW_panoramic.hh"
 
 #include "transform.hh"
 #include "transform_constraints.hh"
@@ -182,6 +186,74 @@ static void convertViewVec2D_mask(View2D *v2d, float r_vec[3], int dx, int dy)
   r_vec[2] = 0.0f;
 }
 
+/**
+ * Region position of \a co in a panoramic camera view, where the viewport shows the camera's
+ * projection instead of the perspective matrix of the view.
+ */
+static bool project_panoramic(const TransInfo *t, const float3 &co, float2 &r_co)
+{
+  return DRW_view3d_panoramic_project(
+      t->scene, static_cast<const View3D *>(t->view), t->region, co, r_co);
+}
+
+/**
+ * #convertViewVec for panoramic camera views: the movement of the transform center that moves
+ * its projection by the mouse movement. The center moves on the plane facing the camera, to where
+ * the camera sees the mouse position.
+ */
+static bool convert_view_vec_panoramic(TransInfo *t, float r_vec[3], double dx, double dy)
+{
+  const float3 center = t->center_global;
+  float2 center_co;
+  if (!project_panoramic(t, center, center_co)) {
+    return false;
+  }
+  const RegionView3D *rv3d = static_cast<const RegionView3D *>(t->region->regiondata);
+  const float3 camera_pos = float3(rv3d->viewinv[3]);
+  float3 normal = center - camera_pos;
+  const float dist = math::length(normal);
+  float3 dir;
+  if (dist > 1e-6f &&
+      DRW_view3d_panoramic_unproject(t->scene,
+                                     static_cast<const View3D *>(t->view),
+                                     t->region,
+                                     center_co + float2(float(dx), float(dy)),
+                                     dir))
+  {
+    normal /= dist;
+    /* Stop where the plane gets too grazing to follow the mouse. */
+    const float cos_angle = math::dot(dir, normal);
+    if (cos_angle > 0.05f) {
+      copy_v3_v3(r_vec, camera_pos + dir * (dist / cos_angle) - center);
+      return true;
+    }
+  }
+
+  /* Outside of the projection: use the local scale and distortion of the panorama at the center.
+   * View plane steps of a few perspective pixels measure it. */
+  const float px_x[2] = {8.0f, 0.0f};
+  const float px_y[2] = {0.0f, 8.0f};
+  float3 step_x, step_y;
+  ED_view3d_win_to_delta(t->region, px_x, t->zfac, step_x);
+  ED_view3d_win_to_delta(t->region, px_y, t->zfac, step_y);
+  float2 co_x, co_y;
+  if (!project_panoramic(t, center + step_x, co_x) || !project_panoramic(t, center + step_y, co_y))
+  {
+    return false;
+  }
+  const float2 jx = co_x - center_co;
+  const float2 jy = co_y - center_co;
+  const double det = double(jx.x) * jy.y - double(jx.y) * jy.x;
+  if (fabs(det) < 1e-8) {
+    return false;
+  }
+  /* Solve `a * jx + b * jy = (dx, dy)`. */
+  const double a = (dx * jy.y - dy * jy.x) / det;
+  const double b = (jx.x * dy - jx.y * dx) / det;
+  copy_v3_v3(r_vec, float(a) * step_x + float(b) * step_y);
+  return true;
+}
+
 void convertViewVec(TransInfo *t, float r_vec[3], double dx, double dy)
 {
   if ((t->spacetype == SPACE_VIEW3D) && (t->region->regiontype == RGN_TYPE_WINDOW)) {
@@ -189,7 +261,7 @@ void convertViewVec(TransInfo *t, float r_vec[3], double dx, double dy)
       r_vec[0] = dx;
       r_vec[1] = dy;
     }
-    else {
+    else if (!convert_view_vec_panoramic(t, r_vec, dx, dy)) {
       const float xy_delta[2] = {float(dx), float(dy)};
       ED_view3d_win_to_delta(t->region, xy_delta, t->zfac, r_vec);
     }
@@ -286,7 +358,12 @@ void projectIntViewEx(TransInfo *t, const float vec[3], int adr[2], const eV3DPr
 {
   if (t->spacetype == SPACE_VIEW3D) {
     if (t->region->regiontype == RGN_TYPE_WINDOW) {
-      if (ED_view3d_project_int_global(t->region, vec, adr, flag) != V3D_PROJ_RET_OK) {
+      float2 co;
+      if (!(t->options & CTX_PAINT_CURVE) && project_panoramic(t, vec, co)) {
+        adr[0] = int(co.x);
+        adr[1] = int(co.y);
+      }
+      else if (ED_view3d_project_int_global(t->region, vec, adr, flag) != V3D_PROJ_RET_OK) {
         /* This is what was done in 2.64, perhaps we can be smarter? */
         adr[0] = int(2140000000.0f);
         adr[1] = int(2140000000.0f);
@@ -429,6 +506,13 @@ void projectFloatViewEx(TransInfo *t, const float vec[3], float adr[2], const eV
         adr[1] = vec[1];
       }
       else if (t->region->regiontype == RGN_TYPE_WINDOW) {
+        float2 co;
+        if (project_panoramic(t, vec, co)) {
+          /* The viewport shows the panorama, so the transform center and helper lines follow
+           * it. */
+          copy_v2_v2(adr, co);
+          return;
+        }
         /* Allow points behind the view #33643. */
         if (ED_view3d_project_float_global(t->region, vec, adr, flag) != V3D_PROJ_RET_OK) {
           /* XXX, 2.64 and prior did this, weak! */
