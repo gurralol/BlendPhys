@@ -93,6 +93,9 @@ void PanoramicPass::init(const SceneState &scene_state)
   film_extent_ = scene_state.resolution;
   faces_.update(data, film_extent_);
 
+  /* Overlays project points the same way to be occluded by the panorama. */
+  depth_coefs_ = float2(data.winmat[2][2], data.winmat[3][2]);
+
   /* Same as EEVEE's film. */
   const float face_size = eevee::panoramic_face_size_get(data.type, cam, r, frame_extent);
   const int max_size = min_ii(GPU_max_texture_size(),
@@ -123,10 +126,11 @@ void PanoramicPass::sync()
   accumulate_ps_.draw_procedural(GPU_PRIM_TRIS, 1, 3);
 
   resolve_ps_.init();
-  resolve_ps_.state_set(DRW_STATE_WRITE_COLOR);
+  resolve_ps_.state_set(DRW_STATE_WRITE_COLOR | DRW_STATE_WRITE_DEPTH | DRW_STATE_DEPTH_ALWAYS);
   resolve_ps_.shader_set(ShaderCache::get().panoramic_resolve.get());
   resolve_ps_.bind_texture("accum_color_tx", &accum_color_tx_);
   resolve_ps_.bind_texture("accum_weight_tx", &accum_weight_tx_);
+  resolve_ps_.push_constant("depth_coefs", &depth_coefs_);
   resolve_ps_.draw_procedural(GPU_PRIM_TRIS, 1, 3);
 }
 
@@ -194,12 +198,13 @@ void PanoramicPass::resolve(Manager &manager, SceneResources &resources, bool wr
   if (write_distance) {
     distance_tx_.ensure_2d(
         gpu::TextureFormat::SFLOAT_32, film_extent_, GPU_TEXTURE_USAGE_GENERAL);
-    resolve_fb_.ensure(GPU_ATTACHMENT_NONE,
+    resolve_fb_.ensure(GPU_ATTACHMENT_TEXTURE(resources.depth_tx),
                        GPU_ATTACHMENT_TEXTURE(resources.color_tx),
                        GPU_ATTACHMENT_TEXTURE(distance_tx_));
   }
   else {
-    resolve_fb_.ensure(GPU_ATTACHMENT_NONE, GPU_ATTACHMENT_TEXTURE(resources.color_tx));
+    resolve_fb_.ensure(GPU_ATTACHMENT_TEXTURE(resources.depth_tx),
+                       GPU_ATTACHMENT_TEXTURE(resources.color_tx));
   }
   resolve_fb_.bind();
   manager.submit(resolve_ps_);

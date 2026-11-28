@@ -664,6 +664,8 @@ class PanoramicPass {
   PassSimple resolve_ps_ = {"Panoramic.Resolve"};
   Framebuffer accumulate_fb_ = {"Panoramic.Accumulate"};
   Framebuffer resolve_fb_ = {"Panoramic.Resolve"};
+  /** Depth curve of the viewport projection, `winmat[2][2]` and `winmat[3][2]`. */
+  float2 depth_coefs_ = float2(0.0f);
 
   /* Push constants of the face being accumulated. */
   float4x4 face_from_camera_ = float4x4::identity();

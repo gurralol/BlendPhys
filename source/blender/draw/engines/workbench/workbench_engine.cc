@@ -553,11 +553,9 @@ class Instance : public DrawEngine {
     resources_.world_buf.view_to_lighting = float4x4::identity();
     resources_.world_buf.push_update();
 
-    /* The panorama does not match the viewport projection. Draw overlays on top, like Cycles. */
+    /* The resolve writes the depth of the panorama, which the overlays use with the same
+     * projection. The in-front depth is cleared: in-front objects draw over everything. */
     this->bind_targets(depth_tx, depth_in_front_tx, color_tx, false);
-    resources_.clear_depth_only_fb.ensure(GPU_ATTACHMENT_TEXTURE(resources_.depth_tx));
-    resources_.clear_depth_only_fb.bind();
-    GPU_framebuffer_clear_depth_stencil(resources_.clear_depth_only_fb, 1.0f, 0x00);
 
     /* Keep the distance of the first sample, which has no jitter. */
     panoramic_ps_.resolve(manager, resources_, scene_state_.sample == 0);

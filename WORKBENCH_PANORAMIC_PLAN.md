@@ -250,13 +250,15 @@ are unchanged.
   *Done when:* every bone display type follows the panorama.
   Done 2026-11-28. Octahedral, stick, B-bone, envelope and wire bones checked in the same
   window on equidistant, equisolid, mirror ball and equirectangular cameras.
-- [ ] **6.3** Depth from the panorama.
+- [x] **6.3** Depth from the panorama.
   - Workbench's resolve pass writes the depth of the resolved distance with the same curve, and
     1.0 for the background and outside the projection. It no longer clears depth to 1.0. TAA
     keeps the unjittered sample 0 depth.
   - The in-front depth stays cleared, so In Front armatures draw over everything.
 
   *Done when:* a bone behind a mesh is hidden, and shows again with In Front.
+  Done 2026-11-28. The bone's colored pixels went from 756 (no cube) to 0 behind the cube, and
+  600 with In Front.
 - [ ] **6.4** Click selection.
   - `DRW_draw_select_loop` publishes its rectangle (`DRW_select_rect_get`, in
     `DRW_select_buffer.hh`, so few files rebuild).

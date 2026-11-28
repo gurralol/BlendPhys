@@ -103,6 +103,12 @@ PipelineGraphic accumulate(vert, accumulate_frag);
 struct Resolve {
   [[sampler(0)]] sampler2D accum_color_tx;
   [[sampler(1)]] sampler2D accum_weight_tx;
+  /**
+   * `winmat[2][2]` and `winmat[3][2]` of the viewport projection. The depth buffer stores the
+   * perspective depth of the distance from the camera, like the overlays draw with in panoramic
+   * views (see `overlay_panoramic_lib.glsl`).
+   */
+  [[push_constant]] const float2 depth_coefs;
 };
 
 struct ResolveOut {
@@ -113,7 +119,8 @@ struct ResolveOut {
 
 [[fragment]] void resolve_frag([[frag_coord]] const float4 &frag_co,
                                [[resource_table]] Resolve &srt,
-                               [[out]] ResolveOut &frag_out)
+                               [[out]] ResolveOut &frag_out,
+                               [[frag_depth(any)]] float &frag_depth)
 {
   int2 texel = int2(frag_co.xy);
   float2 weight_distance = texelFetch(srt.accum_weight_tx, texel, 0).xy;
@@ -124,6 +131,14 @@ struct ResolveOut {
   else {
     frag_out.color = float4(0.0f, 0.0f, 0.0f, 1.0f);
     frag_out.distance = PANORAMIC_DISTANCE_BACKGROUND;
+  }
+  if (weight_distance.x > 0.0f && frag_out.distance < PANORAMIC_DISTANCE_BACKGROUND) {
+    float distance = frag_out.distance;
+    float ndc_depth = (-srt.depth_coefs.x * distance + srt.depth_coefs.y) / distance;
+    frag_depth = clamp(ndc_depth * 0.5f + 0.5f, 0.0f, 1.0f);
+  }
+  else {
+    frag_depth = 1.0f;
   }
 }
 
