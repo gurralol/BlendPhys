@@ -103,22 +103,23 @@ class VolumeWeightPaintTest(unittest.TestCase):
             group.add(surface, surface_weight, 'REPLACE')
         return group
 
-    def _dab(self, brush, check_radius=True):
+    def _dab(self, brush, check_radius=True, locations=(CENTER,)):
+        """One stroke with a dab at each location, in object space."""
         region = self.context_override["region"]
-        step = {
+        stroke = [{
             "name": "dab",
             "mouse": (0.0, 0.0),
             "mouse_event": (region.width / 2, region.height / 2),
-            "is_start": True,
-            "location": tuple(CENTER),
+            "is_start": i == 0,
+            "location": tuple(location),
             "pressure": 1.0,
-            "time": 1.0,
+            "time": 1.0 + i,
             "size": 1.0,
             "x_tilt": 0,
             "y_tilt": 0,
-        }
+        } for i, location in enumerate(locations)]
         with bpy.context.temp_override(**self.context_override):
-            result = bpy.ops.paint.weight_paint(stroke=[step], override_location=False)
+            result = bpy.ops.paint.weight_paint(stroke=stroke, override_location=False)
         self.assertEqual({'FINISHED'}, result)
         radius = brush.unprojected_size / 2.0
         if check_radius:
@@ -163,6 +164,48 @@ class VolumeWeightPaintTest(unittest.TestCase):
         self.assertGreater(near_inside.sum(), 0)
         self.assertTrue((weights[near_inside] > 0.0).all(), "Average carries weight inside")
         self.assertTrue((weights[near_inside] < 1.0).all(), "The inside's zeros count too")
+
+    def _set_weights(self, group, weights):
+        for value in np.unique(weights):
+            group.add(np.flatnonzero(weights == value).tolist(), float(value), 'REPLACE')
+
+    def test_volume_blur_evens_inside(self):
+        brush = self._brush("Blur", 'VOLUME')
+        group = self._group("Blur")
+        rng = np.random.default_rng(7)
+        before = rng.integers(0, 2, len(self.positions)).astype(float)
+        self._set_weights(group, before)
+        radius = self._dab(brush)
+        after = get_weights(self.cube, group)
+        self.assertTrue(np.isfinite(after).all())
+        near_inside = self.inside & (self.distances < 0.5 * radius)
+        self.assertGreater(near_inside.sum(), 0)
+        self.assertLess(after[near_inside].var(), 0.7 * before[near_inside].var(),
+                        "Blur evens out the inside")
+        outside_ball = self.distances > radius * 1.001
+        self.assertTrue((after[outside_ball] == before[outside_ball]).all())
+
+    def _smear(self, falloff_shape):
+        """Weight 1 left of the middle, 0 right of it, then a stroke to the right."""
+        brush = self._brush("Smear", falloff_shape)
+        group = self._group("Smear " + falloff_shape)
+        before = (self.positions[:, 0] < -0.05).astype(float)
+        self._set_weights(group, before)
+        step = np.array((0.1, 0.0, 0.0))
+        self._dab(brush, locations=[CENTER + step * i for i in range(-3, 4)])
+        after = get_weights(self.cube, group)
+        self.assertTrue(np.isfinite(after).all())
+        return before, after
+
+    def test_volume_smear_carries_inside(self):
+        before, after = self._smear('VOLUME')
+        right_inside = self.inside & (before == 0.0) & (self.distances < 0.5 * BALL_RADIUS)
+        self.assertGreater(right_inside.sum(), 0)
+        self.assertTrue((after[right_inside] > 0.0).any(), "Smear carries weight into the inside")
+
+    def test_sphere_smear_leaves_inside(self):
+        before, after = self._smear('SPHERE')
+        self.assertTrue((after[self.inside] == before[self.inside]).all())
 
 
 def main():

@@ -68,7 +68,7 @@ X-Ray view of the inside edges and points in weight colours.
   paints an applied tet cube and checks the inside gets weight that falls off with distance,
   nothing beyond the radius changes, Average reaches the inside, and Sphere still leaves it at 0.
   *Done when:* the new test and `bl_weight_paint_brushes` pass.
-- [ ] **1.3** Blur and Smear through the volume. In Volume mode, Blur averages each point with
+- [x] **1.3** Blur and Smear through the volume. In Volume mode, Blur averages each point with
   its edge neighbours, so the inside blurs too, and Smear picks the edge neighbour that best
   matches the stroke direction. Other shapes keep their face-based behaviour.
   *Done when:* the test also shows Volume Blur evening out the inside weights and Volume Smear

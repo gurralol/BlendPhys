@@ -37,6 +37,7 @@
 #include "BKE_editmesh.hh"
 #include "BKE_global.hh"
 #include "BKE_mesh.hh"
+#include "BKE_mesh_mapping.hh"
 #include "BKE_object_deform.h"
 #include "BKE_object_types.hh"
 #include "BKE_paint.hh"
@@ -133,6 +134,10 @@ struct WPaintData : public PaintModeData {
   /* Volume falloff shape: the points that belong to no face (the inside of tetrahedral meshes).
    * They are in no BVH node, so each dab visits them in chunks after the gathered nodes. */
   Array<int> faceless_verts;
+  /* Volume Blur and Smear: neighbours along edges, which also reach the face-less points. */
+  Array<int> vert_to_edge_offsets;
+  Array<int> vert_to_edge_indices;
+  GroupedSpan<int> vert_to_edge;
 
   ~WPaintData() override
   {
@@ -1075,6 +1080,12 @@ bool WeightPaintStroke::test_start(wmOperator *op, const float mouse[2])
     wpd->faceless_verts.reinitialize(faceless.size());
     faceless.to_indices(wpd->faceless_verts.as_mutable_span());
   }
+  if (brush->falloff_shape == WPAINT_FALLOFF_SHAPE_VOLUME &&
+      ELEM(brush->weight_brush_type, WPAINT_BRUSH_TYPE_SMEAR, WPAINT_BRUSH_TYPE_BLUR))
+  {
+    wpd->vert_to_edge = bke::mesh::build_vert_to_edge_map(
+        mesh.edges(), mesh.verts_num, wpd->vert_to_edge_offsets, wpd->vert_to_edge_indices);
+  }
 
   mode_data_ = std::move(wpd);
 
@@ -1194,6 +1205,8 @@ static void do_wpaint_brush_blur(const Depsgraph &depsgraph,
   const Span<float3> vert_positions = bke::pbvh::vert_positions_eval(depsgraph, ob);
   const OffsetIndices faces = mesh.faces();
   const Span<int> corner_verts = mesh.corner_verts();
+  const Span<int2> edges = mesh.edges();
+  const bool is_volume = brush_is_volume(brush);
   const Span<float3> vert_normals = bke::pbvh::vert_normals_eval(depsgraph, ob);
   const bke::AttributeAccessor attributes = mesh.attributes();
   const VArraySpan hide_vert = *attributes.lookup<bool>(".hide_vert", bke::AttrDomain::Point);
@@ -1230,13 +1243,27 @@ static void do_wpaint_brush_blur(const Depsgraph &depsgraph,
           continue;
         }
 
-        /* Get the average face weight */
         int total_hit_loops = 0;
         float weight_final = 0.0f;
-        for (const int face : vert_to_face[vert]) {
-          total_hit_loops += faces[face].size();
-          for (const int vert : corner_verts.slice(faces[face])) {
+        if (is_volume) {
+          /* Average the point and its edge neighbours. Edges also reach the inside of
+           * tetrahedral meshes, where points belong to no face. */
+          for (const int edge : wpd.vert_to_edge[vert]) {
+            weight_final += wpd.precomputed_weight[bke::mesh::edge_other_vert(edges[edge], vert)];
+            total_hit_loops++;
+          }
+          if (total_hit_loops > 0) {
             weight_final += wpd.precomputed_weight[vert];
+            total_hit_loops++;
+          }
+        }
+        else {
+          /* Get the average face weight */
+          for (const int face : vert_to_face[vert]) {
+            total_hit_loops += faces[face].size();
+            for (const int vert : corner_verts.slice(faces[face])) {
+              weight_final += wpd.precomputed_weight[vert];
+            }
           }
         }
 
@@ -1305,6 +1332,8 @@ static void do_wpaint_brush_smear(const Depsgraph &depsgraph,
   const Span<float3> vert_positions = bke::pbvh::vert_positions_eval(depsgraph, ob);
   const OffsetIndices faces = mesh.faces();
   const Span<int> corner_verts = mesh.corner_verts();
+  const Span<int2> edges = mesh.edges();
+  const bool is_volume = brush_is_volume(brush);
   const Span<float3> vert_normals = bke::pbvh::vert_normals_eval(depsgraph, ob);
   const bke::AttributeAccessor attributes = mesh.attributes();
   const VArraySpan hide_vert = *attributes.lookup<bool>(".hide_vert", bke::AttrDomain::Point);
@@ -1362,6 +1391,27 @@ static void do_wpaint_brush_smear(const Depsgraph &depsgraph,
         /* Get the color of the loop in the opposite direction of the brush movement
          * (this callback is specifically for smear.) */
         float weight_final = 0.0;
+        if (is_volume) {
+          /* Edge neighbours also reach the inside of tetrahedral meshes. */
+          for (const int edge : wpd.vert_to_edge[vert]) {
+            const int vert_other = bke::mesh::edge_other_vert(edges[edge], vert);
+            float other_dir[3];
+            sub_v3_v3v3(other_dir, vert_positions[vert], vert_positions[vert_other]);
+            project_plane_v3_v3v3(other_dir, other_dir, cache.view_normal_symm);
+            normalize_v3(other_dir);
+            const float stroke_dot = dot_v3v3(other_dir, brush_dir);
+            if (stroke_dot > stroke_dot_max) {
+              stroke_dot_max = stroke_dot;
+              weight_final = wpd.precomputed_weight[vert_other];
+              do_color = true;
+            }
+          }
+          if (do_color) {
+            const float final_alpha = factors[i] * brush_strength * brush_alpha_pressure;
+            do_weight_paint_vertex(vp, ob, wpd, wpi, vert, final_alpha, weight_final);
+          }
+          continue;
+        }
         for (const int face : vert_to_face[vert]) {
           for (const int vert_other : corner_verts.slice(faces[face])) {
             if (vert_other == vert) {
