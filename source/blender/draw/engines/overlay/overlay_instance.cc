@@ -7,11 +7,14 @@
  */
 
 #include "BKE_colorband.hh"
+#include "BLI_rect.h"
 #include "DEG_depsgraph_query.hh"
 
 #include "ED_view3d.hh"
 
 #include "BKE_paint.hh"
+
+#include "DRW_select_buffer.hh"
 
 #include "draw_debug.hh"
 #include "overlay_instance.hh"
@@ -467,6 +470,18 @@ void Resources::update_theme_settings(const DRWContext *ctx, const State &state)
                                          view.viewmat(),
                                          view.winmat(),
                                          float4(state.rv3d->viewcamtexcofac));
+    if (const rcti *select_rect = DRW_select_rect_get()) {
+      /* Selection only draws a rectangle of the region. The projection maps to the whole region,
+       * so map its NDC into the rectangle's. This is what the rectangle's window matrix does to
+       * perspective views (see `view3d_winmatrix_set`). */
+      const rcti &rect = *select_rect;
+      const float2 region_size = float2(state.region->winx, state.region->winy);
+      const float2 rect_size = float2(BLI_rcti_size_x(&rect), BLI_rcti_size_y(&rect));
+      const float2 rect_min = float2(rect.xmin, rect.ymin);
+      const float2 scale = region_size / rect_size;
+      const float2 bias = (region_size - 2.0f * rect_min) / rect_size - 1.0f;
+      gb.panoramic_ndc_scale_bias = float4(scale, bias);
+    }
   }
 
   globals_buf.push_update();

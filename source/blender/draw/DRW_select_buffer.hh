@@ -126,4 +126,10 @@ uint DRW_select_buffer_find_nearest_to_point(Depsgraph *depsgraph,
                                              uint *dist);
 void DRW_select_buffer_context_create(Depsgraph *depsgraph, Span<Base *> bases, short select_mode);
 
+/**
+ * The part of the region that `DRW_draw_select_loop` draws, in region pixels. Null outside of
+ * it. Overlays need it to map panoramic projections into the selection rectangle.
+ */
+const rcti *DRW_select_rect_get();
+
 }  // namespace blender

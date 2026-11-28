@@ -259,13 +259,15 @@ are unchanged.
   *Done when:* a bone behind a mesh is hidden, and shows again with In Front.
   Done 2026-11-28. The bone's colored pixels went from 756 (no cube) to 0 behind the cube, and
   600 with In Front.
-- [ ] **6.4** Click selection.
+- [x] **6.4** Click selection.
   - `DRW_draw_select_loop` publishes its rectangle (`DRW_select_rect_get`, in
     `DRW_select_buffer.hh`, so few files rebuild).
   - The overlay maps the panorama's NDC into the rectangle's, like the rectangle's window
     matrix does in perspective.
 
   *Done when:* clicking a bone where the fisheye shows it selects it.
+  Done 2026-11-28. In pose mode, clicks on three bones (10°, 60° and 72° off-axis) each
+  selected that bone. Their perspective positions (two of them off-screen) selected nothing.
 
 ## Expected cost
 

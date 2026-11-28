@@ -1986,6 +1986,14 @@ static void draw_select_framebuffer_depth_only_setup(const int size[2])
   }
 }
 
+/** Rectangle drawn by the running #DRW_draw_select_loop. */
+static thread_local const rcti *g_select_rect = nullptr;
+
+const rcti *DRW_select_rect_get()
+{
+  return g_select_rect;
+}
+
 void DRW_draw_select_loop(Depsgraph *depsgraph,
                           ARegion *region,
                           View3D *v3d,
@@ -2007,6 +2015,7 @@ void DRW_draw_select_loop(Depsgraph *depsgraph,
                                                       DRWContext::SELECT_OBJECT;
 
   DRWContext draw_ctx(mode, depsgraph, viewport_size, nullptr, region, v3d);
+  g_select_rect = rect;
   draw_ctx.acquire_data();
   draw_ctx.enable_engines(use_gpencil);
   draw_ctx.engines_data_validate();
@@ -2088,6 +2097,7 @@ void DRW_draw_select_loop(Depsgraph *depsgraph,
   DRW_context_get()->viewport_texture_list_get()->depth = nullptr;
 
   draw_ctx.release_data();
+  g_select_rect = nullptr;
 
   GPU_framebuffer_restore();
 }
