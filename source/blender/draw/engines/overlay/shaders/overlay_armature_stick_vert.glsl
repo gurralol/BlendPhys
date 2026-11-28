@@ -9,6 +9,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_armature_stick)
 #include "draw_model_lib.glsl"
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 #include "gpu_shader_utildefines_lib.glsl"
 #include "select_lib.glsl"
 
@@ -39,8 +40,9 @@ void main()
   float4 v1 = drw_view().viewmat * boneEnd_4d;
 
   /* Clip the bone to the camera origin plane (not the clip plane)
-   * to avoid glitches if one end is behind the camera origin (in perspective mode). */
-  float clip_dist = (drw_view().winmat[3][3] == 0.0f) ?
+   * to avoid glitches if one end is behind the camera origin (in perspective mode).
+   * Panoramic cameras can see behind that plane. */
+  float clip_dist = (drw_view().winmat[3][3] == 0.0f && !overlay_is_panoramic()) ?
                         -1e-7f :
                         1e20f; /* hard-coded, -1e-8f is giving glitches. */
   float3 bvec = v1.xyz - v0.xyz;
@@ -52,8 +54,15 @@ void main()
     v1.xyz = clip_pt;
   }
 
-  float4 p0 = drw_view().winmat * v0;
-  float4 p1 = drw_view().winmat * v1;
+  float4 p0, p1;
+  if (overlay_is_panoramic()) {
+    p0 = overlay_point_view_to_homogenous(v0.xyz);
+    p1 = overlay_point_view_to_homogenous(v1.xyz);
+  }
+  else {
+    p0 = drw_view().winmat * v0;
+    p1 = drw_view().winmat * v1;
+  }
 
   bool is_head = flag_test(bone_flag, POS_HEAD);
   bool is_bone = flag_test(bone_flag, POS_BONE);

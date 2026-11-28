@@ -7,6 +7,7 @@
 FRAGMENT_SHADER_CREATE_INFO(overlay_armature_sphere_solid)
 
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 #include "select_lib.glsl"
 
 void main()
@@ -63,7 +64,9 @@ void main()
   t /= ray_len;
 
 #ifndef SELECT_ENABLE
-  gl_FragDepth = drw_depth_view_to_screen(ray_dir_view.z * t + ray_ori_view.z);
+  gl_FragDepth = overlay_is_panoramic() ?
+                     overlay_depth_view_to_screen(ray_dir_view * t + ray_ori_view) :
+                     drw_depth_view_to_screen(ray_dir_view.z * t + ray_ori_view.z);
 #endif
   select_id_output(select_id);
 }

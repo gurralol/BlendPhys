@@ -8,6 +8,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_armature_sphere_outline)
 
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 #include "overlay_common_lib.glsl"
 #include "select_lib.glsl"
 
@@ -69,8 +70,15 @@ void main()
   float3 cam_pos0 = x_axis * pos.x + y_axis * pos.y + z_axis * z_ofs;
 
   float4 V = model_view_matrix * float4(cam_pos0, 1.0f);
-  gl_Position = drw_view().winmat * V;
-  float4 center = drw_view().winmat * float4(model_view_matrix[3].xyz, 1.0f);
+  float4 center;
+  if (overlay_is_panoramic()) {
+    gl_Position = overlay_point_view_to_homogenous(V.xyz);
+    center = overlay_point_view_to_homogenous(model_view_matrix[3].xyz);
+  }
+  else {
+    gl_Position = drw_view().winmat * V;
+    center = drw_view().winmat * float4(model_view_matrix[3].xyz, 1.0f);
+  }
 
   /* Offset away from the center to avoid overlap with solid shape. */
   float2 ofs_dir = normalize(proj(gl_Position) - proj(center));

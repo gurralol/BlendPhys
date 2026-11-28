@@ -8,6 +8,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_armature_sphere_solid)
 
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 #include "overlay_common_lib.glsl"
 #include "select_lib.glsl"
 
@@ -81,7 +82,9 @@ void main()
 
   float4 pos_4d = float4(cam_pos, 1.0f);
   float4 V = model_view_matrix * pos_4d;
-  gl_Position = drw_view().winmat * V;
+  /* In panoramic views, the disc's rim still lies on the cone of rays touching the sphere. */
+  gl_Position = overlay_is_panoramic() ? overlay_point_view_to_homogenous(V.xyz) :
+                                         drw_view().winmat * V;
   view_position = V.xyz;
 
   final_state_color = state_color.xyz;

@@ -240,7 +240,7 @@ are unchanged.
   100% of the wire overlay pixels fall within 2 px of the solid rings, for equidistant and
   equisolid fisheyes, mirror ball, and inside the frame of an equirectangular camera.
   Perspective still gives 100%.
-- [ ] **6.2** Armature shaders that bypass the common helpers:
+- [x] **6.2** Armature shaders that bypass the common helpers:
   - shape and envelope fills;
   - joint spheres: the disc is projected, the view-space ray cast is kept, and depth is written
     with the panoramic curve;
@@ -248,6 +248,8 @@ are unchanged.
   - stick bones: no camera-plane clip, because a fisheye sees behind that plane.
 
   *Done when:* every bone display type follows the panorama.
+  Done 2026-11-28. Octahedral, stick, B-bone, envelope and wire bones checked in the same
+  window on equidistant, equisolid, mirror ball and equirectangular cameras.
 - [ ] **6.3** Depth from the panorama.
   - Workbench's resolve pass writes the depth of the resolved distance with the same curve, and
     1.0 for the background and outside the projection. It no longer clears depth to 1.0. TAA

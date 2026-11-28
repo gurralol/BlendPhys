@@ -8,6 +8,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_armature_shape_solid)
 
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 #include "overlay_common_lib.glsl"
 #include "select_lib.glsl"
 
@@ -37,7 +38,9 @@ void main()
   final_color.a = 1.0f;
 
   float4 world_pos = model_mat * float4(pos, 1.0f);
-  gl_Position = drw_view().winmat * (drw_view().viewmat * world_pos);
+  gl_Position = overlay_is_panoramic() ?
+                    overlay_point_world_to_homogenous(world_pos.xyz) :
+                    drw_view().winmat * (drw_view().viewmat * world_pos);
 
   view_clipping_distances(world_pos.xyz);
 }
