@@ -79,7 +79,7 @@ X-Ray view of the inside edges and points in weight colours.
   the usual screen circle.
   *Done when:* hovering shows the ball, it follows the dabs while painting, and F resizes it
   (checked with GUI screenshots).
-- [ ] **1.5** UI. Front Faces Only and the Front-Face Falloff panel grey out for Volume.
+- [x] **1.5** UI. Front Faces Only and the Front-Face Falloff panel grey out for Volume.
   *Done when:* they grey out for Volume and come back for Sphere and Projected. Tag
   `volume-paint-p1`.
 

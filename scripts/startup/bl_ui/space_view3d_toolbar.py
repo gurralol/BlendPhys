@@ -897,6 +897,8 @@ class VIEW3D_PT_tools_brush_falloff_frontface(View3DPaintPanel, Panel):
         settings = self.paint_settings(context)
         brush = settings.brush
 
+        # Weight paint's Volume shape paints everything inside the ball, whichever way it faces.
+        self.layout.active = brush.falloff_shape != 'VOLUME'
         self.layout.prop(brush, "use_frontface_falloff", text=self.bl_label if self.is_popover else "")
 
     def draw(self, context):
@@ -909,7 +911,7 @@ class VIEW3D_PT_tools_brush_falloff_frontface(View3DPaintPanel, Panel):
         layout.use_property_decorate = False
 
         row = layout.row()
-        row.active = brush.use_frontface_falloff
+        row.active = brush.use_frontface_falloff and brush.falloff_shape != 'VOLUME'
         row.prop(brush, "falloff_angle", text="Angle")
 
 

@@ -1435,7 +1435,10 @@ def brush_settings_advanced(layout, context, settings, brush, popover=False):
         if brush.weight_brush_type != 'SMEAR':
             container.prop(brush, "use_accumulate")
 
-        container.prop(brush, "use_frontface", text="Front Faces Only")
+        # Volume paints everything inside the ball, whichever way it faces.
+        sub = container.column()
+        sub.active = brush.falloff_shape != 'VOLUME'
+        sub.prop(brush, "use_frontface", text="Front Faces Only")
 
     # Sculpt Curves
     elif mode == 'SCULPT_CURVES':
