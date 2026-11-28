@@ -9,11 +9,12 @@ VERTEX_SHADER_CREATE_INFO(overlay_paint_texture)
 #include "draw_model_lib.glsl"
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 void main()
 {
   float3 world_pos = drw_point_object_to_world(pos);
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
 
   uv_interp = mu;
 

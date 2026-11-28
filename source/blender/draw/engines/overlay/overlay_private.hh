@@ -155,6 +155,11 @@ struct State {
   bool draw_background = false;
   /** True if the render engine outputs satisfactory depth information to the depth buffer. */
   bool is_render_depth_available = false;
+  /**
+   * Panoramic camera that Workbench shows the viewport through. Overlays then use the camera's
+   * projection (see `overlay_panoramic_lib.glsl`). Null otherwise.
+   */
+  const Camera *panoramic_camera = nullptr;
   /** Whether we should render a vignette over the scene. */
   bool vignette_enabled = false;
   /** Should text draw in this mode? */

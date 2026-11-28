@@ -141,6 +141,10 @@ class Grid : Overlay {
     }
 
     if (state.is_space_v3d()) {
+      if (state.panoramic_camera) {
+        /* The grid's long lines can't follow a panoramic projection. */
+        return false;
+      }
       return init_v3d(state);
     }
     if (state.is_space_image()) {

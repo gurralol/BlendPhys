@@ -9,6 +9,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_edit_curve_point)
 #include "draw_model_lib.glsl"
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 void main()
 {
@@ -27,7 +28,7 @@ void main()
   }
 
   float3 world_pos = drw_point_object_to_world(pos);
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
   gl_PointSize = (!is_gpencil) ? theme.sizes.vert * 2.0f : theme.sizes.vertex_gpencil * 2.0f;
   view_clipping_distances(world_pos);
 

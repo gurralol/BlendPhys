@@ -8,6 +8,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_armature_dof)
 
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 float3 sphere_project(float ax, float az)
 {
@@ -31,7 +32,7 @@ void main()
                                     pos.y * abs((pos.y > 0.0f) ? amax.y : amin.y));
 
   float3 world_pos = (model_mat * float4(final_pos, 1.0f)).xyz;
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
   final_color = data_buf[gl_InstanceID].color_;
 
   edge_start = edge_pos = ((gl_Position.xy / gl_Position.w) * 0.5f + 0.5f) *

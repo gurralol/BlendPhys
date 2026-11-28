@@ -11,6 +11,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_depth_curves)
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
 #include "select_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 #if defined(GPU_NVIDIA) && defined(GPU_OPENGL)
 /* WORKAROUND: Fix legacy driver compiler issue (see #148472). */
@@ -25,7 +26,7 @@ void main()
   const curves::Point ws_pt = curves::object_to_world(ls_pt, drw_modelmat());
   float3 world_pos = curves::shape_point_get(ws_pt, drw_world_incident_vector(ws_pt.P)).P;
 
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
 
   view_clipping_distances(world_pos);
 }

@@ -15,6 +15,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_depth_mesh_conservative)
 #include "gpu_shader_math_matrix_compare_lib.glsl"
 #include "gpu_shader_utildefines_lib.glsl"
 #include "select_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 struct VertIn {
   float3 ls_P;
@@ -38,7 +39,7 @@ VertOut vertex_main(VertIn v_in)
 {
   VertOut v_out;
   v_out.ws_P = drw_point_object_to_world(v_in.ls_P);
-  v_out.hs_P = drw_point_world_to_homogenous(v_out.ws_P);
+  v_out.hs_P = overlay_point_world_to_homogenous(v_out.ws_P);
 
   return v_out;
 }

@@ -11,6 +11,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_edit_curve_normals)
 #include "draw_view_lib.glsl"
 #include "gpu_shader_attribute_load_lib.glsl"
 #include "gpu_shader_index_load_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 void main()
 {
@@ -42,7 +43,7 @@ void main()
   }
 
   float3 world_pos = drw_point_object_to_world(ls_P);
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
 
   final_color = theme.colors.wire_edit;
 

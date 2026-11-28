@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
+#include "workbench_engine.h"
 #include "workbench_private.hh"
 
 #include "DNA_userdef_types.h"
@@ -120,12 +121,11 @@ void SceneState::init(const DRWContext *context,
                nullptr;
 
   /* The viewport shows the panorama when looking through the camera in Solid and Rendered mode,
-   * including viewport renders. Overlays and selection keep using the camera's perspective
-   * projection, like with Cycles. Wireframe mode stays a perspective view. */
-  const bool is_camera_view = v3d && rv3d && ELEM(v3d->shading.type, OB_SOLID, OB_RENDER) &&
-                              rv3d->persp == RV3D_CAMOB;
-  is_panoramic = camera && (context->is_scene_render() || is_camera_view) &&
-                 eevee::is_panoramic(eevee::camera_type_get(*camera));
+   * including viewport renders. The overlay engine projects overlays the same way. Wireframe mode
+   * stays a perspective view. */
+  const bool is_camera_view = viewport_panoramic_camera_get(*context) != nullptr;
+  is_panoramic = camera && (is_camera_view || (context->is_scene_render() &&
+                                               eevee::is_panoramic(eevee::camera_type_get(*camera))));
   /* Final renders cover the whole camera frame, also with a render region. */
   frame_extent = float2(resolution);
   film_offset = float2(0.0f);

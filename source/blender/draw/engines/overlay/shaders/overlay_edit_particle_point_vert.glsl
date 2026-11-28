@@ -9,6 +9,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_edit_particle_point)
 #include "draw_model_lib.glsl"
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 #define no_active_weight 666.0f
 
@@ -60,7 +61,7 @@ void main()
     world_pos += I * min(radius, max_offset);
   }
 #endif
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
   float end_point_size_factor = 1.0f;
 
   if (use_weight) {

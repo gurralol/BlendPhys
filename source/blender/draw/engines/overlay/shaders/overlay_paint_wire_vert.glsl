@@ -9,6 +9,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_paint_wire)
 #include "draw_model_lib.glsl"
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 void main()
 {
@@ -16,7 +17,7 @@ void main()
   bool is_hidden = (paint_overlay_flag < 0) && use_select;
 
   float3 world_pos = drw_point_object_to_world(pos);
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
   /* Add offset in Z to avoid Z-fighting and render selected wires on top. */
   /* TODO: scale this bias using Z-near and Z-far range. */
   gl_Position.z -= (is_select ? 2e-4f : 1e-4f);

@@ -15,6 +15,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_mesh_loop_normal)
 #include "gpu_shader_attribute_load_lib.glsl"
 #include "gpu_shader_index_load_lib.glsl"
 #include "overlay_common_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 bool test_occlusion()
 {
@@ -128,7 +129,7 @@ void main()
                      theme.sizes.pixel;
       }
       else {
-        float frustrum_fac = mul_project_m4_v3_zfac(uniform_buf.pixel_fac, n) * theme.sizes.pixel;
+        float frustrum_fac = overlay_mul_project_m4_v3_zfac(uniform_buf.pixel_fac, n) * theme.sizes.pixel;
         world_pos += n * normal_screen_size * frustrum_fac;
       }
     }
@@ -137,7 +138,7 @@ void main()
     }
   }
 
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
 
   final_color.a *= (test_occlusion()) ? alpha : 1.0f;
 

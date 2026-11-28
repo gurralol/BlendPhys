@@ -14,6 +14,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_edit_mesh_vert)
 #include "draw_view_lib.glsl"
 #include "overlay_common_lib.glsl"
 #include "overlay_edit_mesh_common_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 #ifdef EDGE
 /* Ugly but needed to keep the same vertex shader code for other passes. */
@@ -41,7 +42,7 @@ void main()
 {
   float3 world_pos = drw_point_object_to_world(pos);
   float3 view_pos = drw_point_world_to_view(world_pos);
-  gl_Position = drw_point_view_to_homogenous(view_pos);
+  gl_Position = overlay_point_view_to_homogenous(view_pos);
 
   /* Offset Z position for retopology overlay. */
   gl_Position.z += get_homogenous_z_offset(

@@ -10,6 +10,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_extra_groundline)
 #include "draw_view_lib.glsl"
 #include "overlay_common_lib.glsl"
 #include "select_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 void main()
 {
@@ -21,10 +22,10 @@ void main()
   float3 inst_pos = data_buf[gl_InstanceID].xyz;
   float3 p = inst_pos;
   p.z *= (pos.z == 0.0f) ? 0.0f : 1.0f;
-  float screen_size = mul_project_m4_v3_zfac(uniform_buf.pixel_fac, p) * theme.sizes.pixel;
+  float screen_size = overlay_mul_project_m4_v3_zfac(uniform_buf.pixel_fac, p) * theme.sizes.pixel;
   float3 world_pos = p + screen_pos * screen_size;
 
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
 
   /* Convert to screen position [0..sizeVp]. */
   edge_pos = edge_start = ((gl_Position.xy / gl_Position.w) * 0.5f + 0.5f) *

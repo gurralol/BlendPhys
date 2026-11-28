@@ -12,6 +12,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_edit_mesh_skin_root)
 #include "draw_model_lib.glsl"
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 #include "gpu_shader_math_constants_lib.glsl"
 
 void main()
@@ -41,7 +42,8 @@ void main()
 #endif
   float3 screen_pos = (right * circle_P.x + up * circle_P.z) * circle_size;
   float4 pos_4d = drw_modelmat() * float4(lP + screen_pos, 1.0f);
-  gl_Position = drw_view().winmat * (drw_view().viewmat * pos_4d);
+  gl_Position = overlay_is_panoramic() ? overlay_point_world_to_homogenous(pos_4d.xyz) :
+                                         drw_view().winmat * (drw_view().viewmat * pos_4d);
 
   edge_start = edge_pos = ((gl_Position.xy / gl_Position.w) * 0.5f + 0.5f) *
                           uniform_buf.size_viewport;

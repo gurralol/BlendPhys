@@ -9,11 +9,12 @@ VERTEX_SHADER_CREATE_INFO(overlay_sculpt_mask)
 #include "draw_model_lib.glsl"
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 void main()
 {
   float3 world_pos = drw_point_object_to_world(pos);
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
 
   faceset_color = mix(float3(1.0f), fset, face_sets_opacity);
   mask_color = 1.0f - (msk * mask_opacity);

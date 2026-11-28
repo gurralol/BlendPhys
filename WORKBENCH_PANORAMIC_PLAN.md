@@ -9,9 +9,9 @@ viewport through the camera (Rendered and, added later on request, Solid mode an
 Render with any render engine). This reuses the method and code of the EEVEE panoramic work
 (commit `d9b09d634b0`, "EEVEE: Panoramic cameras").
 
-**Not the goal:** panoramic Wireframe mode, or panoramic overlays and selection. Those keep the
-camera's perspective projection, like with Cycles. Spherical stereo stays unsupported, as in
-EEVEE.
+**Not the goal:** panoramic Wireframe mode. It keeps the camera's perspective projection, like
+with Cycles. Spherical stereo stays unsupported, as in EEVEE. Overlays and click selection were
+added later on request (phase 6). Text, gizmos and box select stay perspective.
 
 ## Working rules
 
@@ -204,6 +204,65 @@ Workbench paths are in `source/blender/draw/engines/workbench/`, EEVEE paths in
   noisy halo around in-focus objects once the background blur passes about 20 px (radius
   ratio 2.90 in perspective vs 3.04 off-axis).
 
+## Phase 6: Overlays and selection (added on request)
+
+Bones, rig controls (custom bone shapes, empties, wire objects) and the other overlays were
+drawn with the camera's perspective matrix, so they did not line up with the panorama. Wherever
+Workbench shows the panorama in the viewport (Solid mode, or Rendered with Workbench), the
+Overlay engine now projects every point through the camera's projection in the vertex shader
+(`overlay_panoramic_lib.glsl`). It does not render the overlays per cube face. Lines stay crisp
+at viewport resolution, and selection reuses the same shaders. EEVEE views and Wireframe mode
+are unchanged.
+
+- Clip-space position: `(ndc.xy * d, -A * d + B, d)`, with `d` the distance to the camera and
+  `A`, `B` the perspective matrix's depth terms. Near/far clipping and offsets in `NDC * w`
+  keep working. Vertices right behind the camera of a fisheye or mirror ball become NaN, which
+  drops the primitive.
+- Without a panoramic camera, the helpers are the regular `drw_*` functions.
+
+- [x] **6.1** Panoramic projection for overlays.
+  - `workbench::viewport_panoramic_camera_get` and `panoramic_camera_data_set` (in
+    `workbench_engine.h`) decide when the viewport shows the panorama and fill its
+    `CameraData`. Workbench's `SceneState` and the overlay engine both use them.
+  - The data goes in the overlay `UniformData` UBO (`is_panoramic`, `camera`,
+    `panoramic_ndc_scale_bias`).
+  - A script switched the 3D-viewport overlay shaders from `drw_point_*_to_homogenous` to the
+    `overlay_point_*` helpers. Not switched: UV editor, image empties, grid, grease pencil,
+    volumes and clipping bounds.
+  - The overlay view has no frustum culling while panoramic, because the perspective frustum
+    doesn't contain the panorama.
+  - The floor grid is hidden, because its long lines can't bend.
+  - The anti-aliasing composite masks overlays outside the projection, for example outside a
+    fisheye's image circle.
+
+  *Done when:* wire objects line up with the same meshes drawn solid by Workbench.
+  Done 2026-11-28. A scripted window drew five rings 0–85° off-axis plus a bone custom shape.
+  100% of the wire overlay pixels fall within 2 px of the solid rings, for equidistant and
+  equisolid fisheyes, mirror ball, and inside the frame of an equirectangular camera.
+  Perspective still gives 100%.
+- [ ] **6.2** Armature shaders that bypass the common helpers:
+  - shape and envelope fills;
+  - joint spheres: the disc is projected, the view-space ray cast is kept, and depth is written
+    with the panoramic curve;
+  - sphere outlines;
+  - stick bones: no camera-plane clip, because a fisheye sees behind that plane.
+
+  *Done when:* every bone display type follows the panorama.
+- [ ] **6.3** Depth from the panorama.
+  - Workbench's resolve pass writes the depth of the resolved distance with the same curve, and
+    1.0 for the background and outside the projection. It no longer clears depth to 1.0. TAA
+    keeps the unjittered sample 0 depth.
+  - The in-front depth stays cleared, so In Front armatures draw over everything.
+
+  *Done when:* a bone behind a mesh is hidden, and shows again with In Front.
+- [ ] **6.4** Click selection.
+  - `DRW_draw_select_loop` publishes its rectangle (`DRW_select_rect_get`, in
+    `DRW_select_buffer.hh`, so few files rebuild).
+  - The overlay maps the panorama's NDC into the rectangle's, like the rectangle's window
+    matrix does in perspective.
+
+  *Done when:* clicking a bone where the fisheye shows it selects it.
+
 ## Expected cost
 
 | Camera | Output (px) | Faces | Face size (px) | Pixels rendered | vs. output |
@@ -220,9 +279,19 @@ all faces adds about 36 MB in the equirectangular case.
   matcap has no correct answer.
 - Outline, curvature and cavity are computed in face pixels, so their thickness changes with
   lens distortion (for example, thinner at a fisheye's edge).
-- Overlays (wireframes, outlines of selected objects, gizmos) and click selection use the
-  camera's perspective projection, so they don't line up with a panorama in Solid or Rendered
-  camera view. Wireframe mode stays perspective, and spherical stereo is not supported.
+- Overlays are projected per vertex (phase 6), so their edges stay straight between vertices.
+  Long edges, like those of a long bone, don't bend like the panorama does. Dense shapes, like
+  custom shapes and meshes, line up.
+- On equirectangular and cylindrical cameras, primitives that cross the seam behind the camera
+  can streak across the view. Outside the camera frame, the panorama repeats content that the
+  overlays only draw once.
+- These stay perspective:
+  - text (bone and object names), the 3D cursor, gizmos and transform dragging;
+  - box, lasso and edit-mesh selection, and auto-depth;
+  - image empties, camera-space motion paths and grease pencil.
+- The floor grid is hidden in panoramic camera views.
+- Overlays outside the image circle are hidden but can still be clicked.
+- Wireframe mode stays perspective, and spherical stereo is not supported.
 - Depth of field has the same artifacts as Workbench's regular depth of field. It loses
   energy on small bright objects and leaves noisy halos around in-focus objects when the
   background blur is large.

@@ -9,6 +9,11 @@
 #ifndef GPU_SHADER
 #  include "DNA_action_types.h"
 #  include "DNA_view3d_types.h"
+
+#  include "../eevee/eevee_camera_shared.hh"
+using blender::eevee::CameraData;
+#else
+#  include "eevee_camera_shared.hh"
 #endif
 
 enum [[host_shared]] OVERLAY_BackgroundType : uint32_t {
@@ -329,6 +334,20 @@ struct [[host_shared]] UniformData {
   float pixel_fac;
   bool32_t backface_culling;
   float _pad1;
+
+  /**
+   * Panoramic camera view: overlays use the camera's projection instead of the view matrix.
+   * See `overlay_panoramic_lib.glsl`.
+   */
+  bool32_t is_panoramic;
+  float _pad2;
+  float _pad3;
+  float _pad4;
+  /** Maps the full viewport's NDC to the drawn region's NDC (`xy` scale, `zw` bias). Identity,
+   * except while selecting, where only a small rectangle of the viewport is drawn. */
+  float4 panoramic_ndc_scale_bias;
+  /** The film UVs of the projection cover the whole viewport. */
+  struct CameraData camera;
 };
 
 #ifdef GPU_SHADER

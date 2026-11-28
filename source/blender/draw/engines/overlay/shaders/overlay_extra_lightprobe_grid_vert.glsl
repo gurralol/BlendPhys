@@ -11,6 +11,7 @@ VERTEX_SHADER_CREATE_INFO(draw_modelmat)
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
 #include "select_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 float4 color_from_id(float color_id)
 {
@@ -49,7 +50,7 @@ void main()
   ls_cell_location = ls_cell_location * 2.0f - 1.0f;
 
   float3 ws_cell_location = (model_mat * float4(ls_cell_location, 1.0f)).xyz;
-  gl_Position = drw_point_world_to_homogenous(ws_cell_location);
+  gl_Position = overlay_point_world_to_homogenous(ws_cell_location);
   gl_PointSize = theme.sizes.vert * 2.0f;
 
   final_color = color_from_id(color_id);

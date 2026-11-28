@@ -10,13 +10,14 @@ VERTEX_SHADER_CREATE_INFO(draw_modelmat)
 #include "draw_model_lib.glsl"
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 void main()
 {
   final_color = data_buf[gl_VertexID].color_;
 
   float3 world_pos = (drw_modelmat() * float4(data_buf[gl_VertexID].pos_.xyz, 1.0f)).xyz;
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
 
   gl_PointSize = theme.sizes.vert * 2.0f;
 

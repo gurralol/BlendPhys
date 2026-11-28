@@ -12,6 +12,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_outline_prepass_pointcloud)
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
 #include "gpu_shader_utildefines_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 uint outline_colorid_get()
 {
@@ -40,7 +41,7 @@ void main()
   const pointcloud::ShapePoint pt = pointcloud::shape_point_get(
       ws_pt, drw_world_incident_vector(ws_pt.P), drw_view_up(), ob_flag);
 
-  gl_Position = drw_point_world_to_homogenous(pt.P);
+  gl_Position = overlay_point_world_to_homogenous(pt.P);
 
   /* Small bias to always be on top of the geom. */
   gl_Position.z -= 1e-3f;

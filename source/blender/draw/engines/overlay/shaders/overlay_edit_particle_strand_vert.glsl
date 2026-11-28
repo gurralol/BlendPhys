@@ -9,6 +9,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_edit_particle_strand)
 #include "draw_model_lib.glsl"
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 #define no_active_weight 666.0f
 
@@ -30,7 +31,7 @@ float3 weight_to_rgb(float t)
 void main()
 {
   float3 world_pos = drw_point_object_to_world(pos);
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
 
   if (use_weight) {
     final_color = float4(weight_to_rgb(selection), 1.0f);

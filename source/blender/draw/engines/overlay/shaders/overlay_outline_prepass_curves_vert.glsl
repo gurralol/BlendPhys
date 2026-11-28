@@ -12,6 +12,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_outline_prepass_curves)
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
 #include "gpu_shader_utildefines_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 uint outline_colorid_get()
 {
@@ -42,7 +43,7 @@ void main()
   curves::Point ws_pt = curves::object_to_world(ls_pt, drw_modelmat());
 
   const float min_width_px = 1.25f;
-  const float min_width_ws = drw_point_world_to_homogenous(ws_pt.P).w * min_width_px *
+  const float min_width_ws = overlay_point_world_to_homogenous(ws_pt.P).w * min_width_px *
                              uniform_buf.size_viewport_inv.y * drw_view().wininv[1][1];
   /* Make sure that we ribbon and cylinder topology span at least a small amount of pixel to avoid
    * aliasing artifacts. */
@@ -50,7 +51,7 @@ void main()
 
   float3 world_pos = curves::shape_point_get(ws_pt, drw_world_incident_vector(ws_pt.P)).P;
 
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
 
   /* Small bias to always be on top of the geom. */
   gl_Position.z -= 1e-3f;

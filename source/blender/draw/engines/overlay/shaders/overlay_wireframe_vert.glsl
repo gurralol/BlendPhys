@@ -14,6 +14,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_wireframe)
 #include "gpu_shader_utildefines_lib.glsl"
 #include "overlay_common_lib.glsl"
 #include "select_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 #if !defined(POINTS) && !defined(CURVES)
 bool is_edge_sharpness_visible(float wire_data)
@@ -122,7 +123,7 @@ void main()
   float facing = no_attr ? no_nor_facing : dot(wnor, V);
 #endif
 
-  gl_Position = drw_point_world_to_homogenous(wpos);
+  gl_Position = overlay_point_world_to_homogenous(wpos);
 
 #if !defined(POINTS) && !defined(CURVES)
   if (!use_custom_depth_bias) {

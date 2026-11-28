@@ -17,6 +17,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_particle_shape)
 #include "gpu_shader_math_matrix_transform_lib.glsl"
 
 #include "select_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 float3 rotate(float3 vec, float4 quat)
 {
@@ -94,7 +95,7 @@ void main()
   else {
     world_pos += rotate(shape_pos, part.rotation);
   }
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
   edge_start = edge_pos = ((gl_Position.xy / gl_Position.w) * 0.5f + 0.5f) *
                           uniform_buf.size_viewport;
 

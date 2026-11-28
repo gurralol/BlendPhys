@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include "eevee_camera_lib.bsl.hh"
 #include "gpu_shader_compat.hh"
 #include "gpu_shader_fullscreen_lib.glsl"
 #include "infos/overlay_common_infos.hh"
@@ -136,6 +137,17 @@ struct FragOut {
                             [[out]] FragOut &frag)
 {
   int2 texel = int2(frag_coord.xy);
+
+  if (theme.is_panoramic) {
+    /* Like the panorama, show nothing outside of the projection (for example outside of the
+     * image circle of a fisheye lens). */
+    float2 uv = frag_coord.xy * theme.size_viewport_inv;
+    float3 vV = eevee::camera::view_from_uv(theme.camera, uv);
+    if (all(equal(vV, float3(0.0f))) || any(isnan(vV))) {
+      frag.color = float4(0.0f);
+      return;
+    }
+  }
 
   /* Fetch data at the center pixel. */
   TexelData center = srt.fetch_texel(texel, int2(0));

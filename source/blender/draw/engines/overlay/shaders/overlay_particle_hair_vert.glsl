@@ -18,6 +18,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_particle_hair)
 #include "gpu_shader_utildefines_lib.glsl"
 #include "overlay_common_lib.glsl"
 #include "select_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 /* TODO(fclem): Deduplicate wireframe color. */
 
@@ -92,7 +93,7 @@ void main()
   float3 ws_P = drw_point_object_to_world(pos);
   float3 ws_N = normalize(drw_normal_object_to_world(-nor));
 
-  gl_Position = drw_point_world_to_homogenous(ws_P);
+  gl_Position = overlay_point_world_to_homogenous(ws_P);
 
   edge_start = edge_pos = ((gl_Position.xy / gl_Position.w) * 0.5f + 0.5f) *
                           uniform_buf.size_viewport;

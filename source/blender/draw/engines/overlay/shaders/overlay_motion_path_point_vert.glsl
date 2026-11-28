@@ -9,6 +9,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_motion_path_point)
 
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 void main()
 {
@@ -18,7 +19,7 @@ void main()
   int stepSize = mpath_point_settings.w;
 
   float3 ws_P = project_point(camera_object_persinv, pos);
-  gl_Position = drw_point_world_to_homogenous(ws_P);
+  gl_Position = overlay_point_world_to_homogenous(ws_P);
   gl_PointSize = float(pt_size + 2);
 
   int frame = gl_VertexID + cacheStart;

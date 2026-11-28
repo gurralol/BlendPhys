@@ -10,6 +10,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_particle_dot)
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
 #include "select_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 void main()
 {
@@ -20,7 +21,7 @@ void main()
 
   float3 world_pos = part_pos;
 
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
   /* World sized points. */
   gl_PointSize = draw_size * drw_view().winmat[1][1] * uniform_buf.size_viewport.y / gl_Position.w;
 

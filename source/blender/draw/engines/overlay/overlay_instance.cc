@@ -16,6 +16,8 @@
 #include "draw_debug.hh"
 #include "overlay_instance.hh"
 
+#include "../workbench/workbench_engine.h"
+
 namespace blender::draw::overlay {
 
 void Instance::init()
@@ -84,6 +86,12 @@ void Instance::init()
     /* For depth only drawing, no other render engine is expected. Except for Grease Pencil which
      * outputs valid depth. Otherwise depth is cleared and is valid. */
     state.is_render_depth_available |= state.is_depth_only_drawing;
+
+    /* Auto-depth and the other depth-only drawings stay perspective, like the other editor tools
+     * working in screen space. */
+    state.panoramic_camera = state.is_depth_only_drawing ?
+                                 nullptr :
+                                 workbench::viewport_panoramic_camera_get(*ctx);
 
     if (!state.hide_overlays) {
       state.overlay = state.v3d->overlay;
@@ -448,6 +456,19 @@ void Resources::update_theme_settings(const DRWContext *ctx, const State &state)
     gb.backface_culling = false;
   }
 
+  gb.is_panoramic = state.panoramic_camera != nullptr;
+  gb.panoramic_ndc_scale_bias = float4(1.0f, 1.0f, 0.0f, 0.0f);
+  if (state.panoramic_camera) {
+    /* The film UVs of the projection cover the whole viewport, camera frame included. */
+    const View &view = View::default_get();
+    workbench::panoramic_camera_data_set(gb.camera,
+                                         *state.panoramic_camera,
+                                         DEG_get_evaluated_scene(state.depsgraph)->r,
+                                         view.viewmat(),
+                                         view.winmat(),
+                                         float4(state.rv3d->viewcamtexcofac));
+  }
+
   globals_buf.push_update();
 }
 
@@ -730,7 +751,12 @@ void Instance::end_sync()
 void Instance::draw(Manager &manager)
 {
   /* TODO(fclem): Remove global access. */
-  View &view = View::default_get();
+  View &default_view = View::default_get();
+  if (state.panoramic_camera) {
+    panoramic_view.sync(default_view.viewmat(), default_view.winmat());
+    panoramic_view.visibility_test(false);
+  }
+  View &view = state.panoramic_camera ? panoramic_view : default_view;
 
   static gpu::DebugScope select_scope = {"Selection"};
   static gpu::DebugScope draw_scope = {"Overlay"};

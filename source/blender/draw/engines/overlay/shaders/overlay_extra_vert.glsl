@@ -11,6 +11,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_extra_spot_cone)
 #include "gpu_shader_utildefines_lib.glsl"
 #include "overlay_common_lib.glsl"
 #include "select_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 void main()
 {
@@ -171,7 +172,7 @@ void main()
     /* Relative to DPI scaling. Have constant screen size. */
     float3 screen_pos = drw_view().viewinv[0].xyz * vpos.x + drw_view().viewinv[1].xyz * vpos.y;
     float3 p = (obmat * float4(vofs, 1.0f)).xyz;
-    float screen_size = mul_project_m4_v3_zfac(uniform_buf.pixel_fac, p) * theme.sizes.pixel;
+    float screen_size = overlay_mul_project_m4_v3_zfac(uniform_buf.pixel_fac, p) * theme.sizes.pixel;
     world_pos = p + screen_pos * screen_size;
   }
   else if (flag_test(vclass, VCLASS_SCREENALIGNED)) {
@@ -208,7 +209,7 @@ void main()
     }
   }
 
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
 
   /* Convert to screen position [0..sizeVp]. */
   edge_pos = edge_start = ((gl_Position.xy / gl_Position.w) * 0.5f + 0.5f) *

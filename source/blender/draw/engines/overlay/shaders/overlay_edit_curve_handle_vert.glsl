@@ -12,6 +12,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_edit_curve_handle)
 #include "gpu_shader_attribute_load_lib.glsl"
 #include "gpu_shader_index_load_lib.glsl"
 #include "gpu_shader_utildefines_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 struct VertIn {
   /* Local Position. */
@@ -41,7 +42,7 @@ VertOut vertex_main(VertIn vert_in)
   VertOut vert;
   vert.flag = vert_in.e_data;
   vert.ws_P = drw_point_object_to_world(vert_in.ls_P);
-  vert.gpu_position = drw_point_world_to_homogenous(vert.ws_P);
+  vert.gpu_position = overlay_point_world_to_homogenous(vert.ws_P);
   return vert;
 }
 

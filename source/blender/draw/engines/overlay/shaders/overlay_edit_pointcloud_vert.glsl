@@ -9,6 +9,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_edit_pointcloud)
 #include "draw_model_lib.glsl"
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 void main()
 {
@@ -21,7 +22,7 @@ void main()
   /* Offset the position so the selection point is always
    * drawn in from of the point, regardless of the radius. */
   world_pos += V * radius;
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
 
   /* Small offset in Z for depth precision. */
   gl_Position.z -= 3e-4f;

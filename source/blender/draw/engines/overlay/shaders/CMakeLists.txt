@@ -23,6 +23,10 @@ set(INC_GLSL
 
   ../../select
   ../../select/shaders
+
+  # For panoramic cameras.
+  ../../eevee
+  ../../eevee/shaders
 )
 
 set(SRC_GLSL_VERT
@@ -153,6 +157,7 @@ set(SRC_GLSL_LIB
   overlay_common_lib.glsl
   overlay_edit_mesh_common_lib.glsl
   overlay_grid_common_lib.glsl
+  overlay_panoramic_lib.glsl
   # overlay_edit_mesh_lib.glsl # TODO(fclem) Contains reference from the shader interface.
 )
 

@@ -16,6 +16,7 @@ SHADER_LIBRARY_CREATE_INFO(draw_modelmat)
 #include "gpu_shader_utildefines_lib.glsl"
 #include "overlay_common_lib.glsl"
 #include "overlay_edit_mesh_common_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 struct VertIn {
   /* Local Position. */
@@ -54,7 +55,7 @@ VertOut vertex_main(VertIn vert_in)
 
   vert_out.world_position = drw_point_object_to_world(vert_in.lP);
   float3 view_pos = drw_point_world_to_view(vert_out.world_position);
-  vert_out.gpu_position = drw_point_view_to_homogenous(view_pos);
+  vert_out.gpu_position = overlay_point_view_to_homogenous(view_pos);
 
   /* Offset Z position for retopology overlay. */
   vert_out.gpu_position.z += get_homogenous_z_offset(

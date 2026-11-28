@@ -10,6 +10,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_armature_wire)
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
 #include "select_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 void main()
 {
@@ -19,7 +20,7 @@ void main()
   final_color.a = 1.0f;
 
   float3 world_pos = data_buf[gl_VertexID].pos_.xyz;
-  gl_Position = drw_point_world_to_homogenous(world_pos);
+  gl_Position = overlay_point_world_to_homogenous(world_pos);
 
   edge_start = edge_pos = ((gl_Position.xy / gl_Position.w) * 0.5f + 0.5f) *
                           uniform_buf.size_viewport;

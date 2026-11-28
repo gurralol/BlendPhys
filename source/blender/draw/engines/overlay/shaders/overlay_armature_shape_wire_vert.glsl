@@ -13,6 +13,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_armature_shape_wire)
 #include "gpu_shader_utildefines_lib.glsl"
 #include "overlay_common_lib.glsl"
 #include "select_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 struct VertIn {
   float3 lP;
@@ -66,7 +67,7 @@ VertOut vertex_main(VertIn v_in)
   else {
     v_out.world_pos = (model_mat * float4(v_in.lP, 1.0f)).xyz;
   }
-  v_out.gpu_position = drw_point_world_to_homogenous(v_out.world_pos);
+  v_out.gpu_position = overlay_point_world_to_homogenous(v_out.world_pos);
 
   v_out.final_color.rgb = mix(state_color.rgb, bone_color.rgb, 0.5f);
   v_out.final_color.a = 1.0f;

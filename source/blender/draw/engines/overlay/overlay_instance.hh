@@ -65,6 +65,12 @@ class Instance : public DrawEngine {
   Resources resources = {selection_type_, shapes};
   State state;
 
+  /**
+   * Default view without frustum culling, used in panoramic camera views: the perspective frustum
+   * doesn't contain all of the panorama.
+   */
+  View panoramic_view = {"overlay_panoramic_view"};
+
   /** Overlay types. */
   Background background;
   ImagePrepass image_prepass;

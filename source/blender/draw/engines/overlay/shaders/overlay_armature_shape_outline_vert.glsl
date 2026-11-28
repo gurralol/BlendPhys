@@ -16,6 +16,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_armature_shape_outline)
 #include "gpu_shader_utildefines_lib.glsl"
 #include "overlay_common_lib.glsl"
 #include "select_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 struct VertIn {
   float3 ls_P;
@@ -49,7 +50,7 @@ VertOut vertex_main(VertIn v_in)
   VertOut v_out;
   v_out.ws_P = transform_point(model_mat, v_in.ls_P);
   v_out.vs_P = drw_point_world_to_view(v_out.ws_P);
-  v_out.hs_P = drw_point_view_to_homogenous(v_out.vs_P);
+  v_out.hs_P = overlay_point_view_to_homogenous(v_out.vs_P);
   v_out.ss_P = drw_perspective_divide(v_out.hs_P).xy * uniform_buf.size_viewport;
   v_out.inverted = int(dot(cross(model_mat[0].xyz, model_mat[1].xyz), model_mat[2].xyz) < 0.0f);
   v_out.color_size = bone_color;

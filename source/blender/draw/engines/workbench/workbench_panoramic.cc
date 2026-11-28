@@ -16,9 +16,55 @@
 
 #include "GPU_capabilities.hh"
 
+#include "ED_view3d.hh"
+
+#include "workbench_engine.h"
 #include "workbench_private.hh"
 
 namespace blender::workbench {
+
+const Camera *viewport_panoramic_camera_get(const DRWContext &ctx)
+{
+  const View3D *v3d = ctx.v3d;
+  const RegionView3D *rv3d = ctx.rv3d;
+  if (v3d == nullptr || rv3d == nullptr || rv3d->persp != RV3D_CAMOB || v3d->camera == nullptr ||
+      v3d->camera->type != OB_CAMERA)
+  {
+    return nullptr;
+  }
+  /* Same engine choice as `DRWContext::enable_engines`. */
+  const bool workbench_draws = v3d->shading.type == OB_SOLID ||
+                               (v3d->shading.type == OB_RENDER &&
+                                ED_view3d_engine_type(ctx.scene, v3d->shading.type) ==
+                                    &DRW_engine_viewport_workbench_type);
+  if (!workbench_draws) {
+    return nullptr;
+  }
+  const Camera &cam = DRW_object_get_data_for_drawing<Camera>(*v3d->camera);
+  return eevee::is_panoramic(eevee::camera_type_get(cam)) ? &cam : nullptr;
+}
+
+void panoramic_camera_data_set(eevee::CameraData &data,
+                               const Camera &cam,
+                               const RenderData &r,
+                               const float4x4 &viewmat,
+                               const float4x4 &winmat,
+                               const float4 &uv_scale_bias)
+{
+  data.type = eevee::camera_type_get(cam);
+  data.viewmat = viewmat;
+  data.viewinv = math::invert(viewmat);
+  data.winmat = winmat;
+  data.wininv = math::invert(winmat);
+  data.persmat = data.winmat * data.viewmat;
+  data.persinv = math::invert(data.persmat);
+  data.uv_scale = uv_scale_bias.xy();
+  data.uv_bias = uv_scale_bias.zw();
+  data.clip_near = cam.clip_start;
+  data.clip_far = cam.clip_end;
+  eevee::panoramic_data_set(data, cam, r);
+  data.initialized = true;
+}
 
 void PanoramicPass::init(const SceneState &scene_state)
 {
@@ -36,21 +82,12 @@ void PanoramicPass::init(const SceneState &scene_state)
   const View &default_view = View::default_get();
 
   eevee::CameraData &data = camera_buf_;
-  data.type = eevee::camera_type_get(cam);
-  data.viewmat = default_view.viewmat();
-  data.viewinv = default_view.viewinv();
-  data.winmat = default_view.winmat();
-  data.wininv = default_view.wininv();
-  data.persmat = data.winmat * data.viewmat;
-  data.persinv = math::invert(data.persmat);
   /* Film UVs to camera frame UVs. */
   const float2 frame_extent = scene_state.frame_extent;
-  data.uv_scale = float2(scene_state.resolution) / frame_extent;
-  data.uv_bias = float2(scene_state.film_offset) / frame_extent;
-  data.clip_near = cam.clip_start;
-  data.clip_far = cam.clip_end;
-  eevee::panoramic_data_set(data, cam, r);
-  data.initialized = true;
+  const float4 uv_scale_bias = float4(float2(scene_state.resolution) / frame_extent,
+                                      float2(scene_state.film_offset) / frame_extent);
+  panoramic_camera_data_set(
+      data, cam, r, default_view.viewmat(), default_view.winmat(), uv_scale_bias);
   camera_buf_.push_update();
 
   film_extent_ = scene_state.resolution;

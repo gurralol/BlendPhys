@@ -9,6 +9,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_armature_envelope_outline)
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
 #include "select_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 /* project to screen space */
 float2 proj(float4 pos)
@@ -134,9 +135,9 @@ void main()
 
   view_clipping_distances(wpos1);
 
-  float4 p0 = drw_point_world_to_homogenous(wpos0);
-  float4 p1 = drw_point_world_to_homogenous(wpos1);
-  float4 p2 = drw_point_world_to_homogenous(wpos2);
+  float4 p0 = overlay_point_world_to_homogenous(wpos0);
+  float4 p1 = overlay_point_world_to_homogenous(wpos1);
+  float4 p2 = overlay_point_world_to_homogenous(wpos2);
 
   gl_Position = p1;
 

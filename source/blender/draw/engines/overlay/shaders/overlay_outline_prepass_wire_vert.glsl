@@ -14,6 +14,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_outline_prepass_wire)
 #include "gpu_shader_index_load_lib.glsl"
 #include "gpu_shader_math_safe_lib.glsl"
 #include "gpu_shader_utildefines_lib.glsl"
+#include "overlay_panoramic_lib.glsl"
 
 uint outline_colorid_get()
 {
@@ -57,7 +58,7 @@ VertOut vertex_main(VertIn v_in)
 {
   VertOut vert_out;
   vert_out.ws_P = drw_point_object_to_world(v_in.ls_P);
-  vert_out.hs_P = drw_point_world_to_homogenous(vert_out.ws_P);
+  vert_out.hs_P = overlay_point_world_to_homogenous(vert_out.ws_P);
   vert_out.vs_P = drw_point_world_to_view(vert_out.ws_P);
 
   /* Small bias to always be on top of the geom. */
