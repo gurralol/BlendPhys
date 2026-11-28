@@ -53,7 +53,7 @@ X-Ray view of the inside edges and points in weight colours.
 
 ## Phase 1: the Volume brush
 
-- [ ] **1.1** Volume falloff option. Add `{2, "VOLUME", ...}` to `falloff_shape_unit_items` in
+- [x] **1.1** Volume falloff option. Add `{2, "VOLUME", ...}` to `falloff_shape_unit_items` in
   `rna_brush.cc`, with an `itemf` (like `rna_Brush_stroke_itemf`) that offers it only for
   brushes whose `ob_mode` includes Weight Paint, and the full list when there is no data.
   Sculpt, vertex paint and curves brushes can't take Volume, so their code needs no guards.

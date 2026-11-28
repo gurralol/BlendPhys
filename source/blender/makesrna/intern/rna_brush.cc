@@ -66,6 +66,38 @@ static const EnumPropertyItem sculpt_stroke_method_items[] = {
     {0, nullptr, 0, nullptr, nullptr},
 };
 
+/* Volume (2) is not in #eBrushFalloffShape yet, to avoid a DNA header change. Weight paint
+ * defines it locally as `WPAINT_FALLOFF_SHAPE_VOLUME`; keep the values in sync. */
+#define BRUSH_FALLOFF_SHAPE_SPHERE_ITEM \
+  {0, "SPHERE", 0, "Sphere", "Apply brush influence in a Sphere, outwards from the center"}
+#define BRUSH_FALLOFF_SHAPE_PROJECTED_ITEM \
+  {PAINT_FALLOFF_SHAPE_TUBE, \
+   "PROJECTED", \
+   0, \
+   "Projected", \
+   "Apply brush influence in a 2D circle, projected from the view"}
+
+static const EnumPropertyItem brush_falloff_shape_items[] = {
+    BRUSH_FALLOFF_SHAPE_SPHERE_ITEM,
+    BRUSH_FALLOFF_SHAPE_PROJECTED_ITEM,
+    {2,
+     "VOLUME",
+     0,
+     "Volume",
+     "Paint every point inside a ball around the brush, including the inside of tetrahedral "
+     "meshes (weight paint only)"},
+    {0, nullptr, 0, nullptr, nullptr},
+};
+
+static const EnumPropertyItem brush_falloff_shape_surface_items[] = {
+    BRUSH_FALLOFF_SHAPE_SPHERE_ITEM,
+    BRUSH_FALLOFF_SHAPE_PROJECTED_ITEM,
+    {0, nullptr, 0, nullptr, nullptr},
+};
+
+#undef BRUSH_FALLOFF_SHAPE_SPHERE_ITEM
+#undef BRUSH_FALLOFF_SHAPE_PROJECTED_ITEM
+
 static const EnumPropertyItem rna_enum_brush_texture_slot_map_all_mode_items[] = {
     {MTEX_MAP_MODE_VIEW, "VIEW_PLANE", 0, "View Plane", ""},
     {MTEX_MAP_MODE_AREA, "AREA_PLANE", 0, "Area Plane", ""},
@@ -1021,6 +1053,20 @@ static const EnumPropertyItem *rna_Brush_stroke_itemf(bContext *C,
     default:
       return brush_stroke_method_items;
   }
+}
+
+static const EnumPropertyItem *rna_Brush_falloff_shape_itemf(bContext * /*C*/,
+                                                             PointerRNA *ptr,
+                                                             PropertyRNA * /*prop*/,
+                                                             bool * /*r_free*/)
+{
+  /* Only weight paint gathers the points that belong to no face (the inside of tetrahedral
+   * meshes), so only weight paint brushes offer Volume. */
+  const Brush *brush = ptr ? static_cast<const Brush *>(ptr->data) : nullptr;
+  if (brush == nullptr || (brush->ob_mode & OB_MODE_WEIGHT_PAINT)) {
+    return brush_falloff_shape_items;
+  }
+  return brush_falloff_shape_surface_items;
 }
 
 /* Grease Pencil Drawing Brushes Settings */
@@ -2424,16 +2470,6 @@ static void rna_def_brush(BlenderRNA *brna)
       {0, nullptr, 0, nullptr, nullptr},
   };
 
-  static const EnumPropertyItem falloff_shape_unit_items[] = {
-      {0, "SPHERE", 0, "Sphere", "Apply brush influence in a Sphere, outwards from the center"},
-      {PAINT_FALLOFF_SHAPE_TUBE,
-       "PROJECTED",
-       0,
-       "Projected",
-       "Apply brush influence in a 2D circle, projected from the view"},
-      {0, nullptr, 0, nullptr, nullptr},
-  };
-
   static const EnumPropertyItem brush_deformation_target_items[] = {
       {BRUSH_DEFORM_TARGET_GEOMETRY,
        "GEOMETRY",
@@ -2856,7 +2892,8 @@ static void rna_def_brush(BlenderRNA *brna)
 
   prop = RNA_def_property(srna, "falloff_shape", PROP_ENUM, PROP_NONE); /* as an enum */
   RNA_def_property_enum_bitflag_sdna(prop, nullptr, "falloff_shape");
-  RNA_def_property_enum_items(prop, falloff_shape_unit_items);
+  RNA_def_property_enum_items(prop, brush_falloff_shape_items);
+  RNA_def_property_enum_funcs(prop, nullptr, nullptr, "rna_Brush_falloff_shape_itemf");
   RNA_def_property_ui_text(prop, "Falloff Shape", "Use projected or spherical falloff");
   RNA_def_property_update(prop, 0, "rna_Brush_update");
 
