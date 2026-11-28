@@ -55,6 +55,11 @@ rigid bodies is stepped by the scene's Rigid Body World.
    to the rig: each point glues to its nearest bone. The rig whose jiggle bones simulate in the
    world can't also deform that flesh above its body modifier, since that would be a loop.
    Animate and deform the flesh with a separate control rig, or hold it with pin groups.
+   **Stiffness** is how firmly a bone follows its animation, and each bone's spring holds the
+   bone and every jiggle bone beyond it. **Mass** only matters between bones: the same mass on
+   every bone moves a chain exactly alike, a heavy tip lags and swings the bones holding it,
+   and a light tip whips. Heavy bones near the root carry their weight on short lever arms, so
+   such a chain sags more. In World mode, Mass also sets how hard the bones push other bodies.
 
 A second character is set up the same way. With collisions on, both share the world.
 

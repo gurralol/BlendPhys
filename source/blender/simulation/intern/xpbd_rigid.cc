@@ -10,7 +10,10 @@
 #include <cmath>
 #include <limits>
 
+#include "BLI_map.hh"
 #include "BLI_math_base.h"
+#include "BLI_multi_value_map.hh"
+#include "BLI_vector.hh"
 #include "BLI_math_matrix.hh"
 #include "BLI_math_vector.hh"
 
@@ -290,57 +293,306 @@ void solve_ball(Body &a, const JointFrame &frame_a, const JointFrame &b, double 
                    lambda);
 }
 
-void solve_orientation(Body &a,
-                       const JointFrame &frame_a,
-                       const JointFrame &target,
-                       const double strength,
-                       const double inverse_dt_squared,
-                       double3 &turned)
+/**
+ * Solve the symmetric positive definite \a matrix (\a size by \a size, row by row) for
+ * \a values in place, by its Cholesky factorization. False when it isn't positive definite.
+ */
+static bool cholesky_solve(MutableSpan<double> matrix, MutableSpan<double> values, const int size)
 {
-  if (!(strength > 0.0)) {
-    return;
-  }
-  /* The normalized compliance is proportional to the angular weight along the error, so in
-   * terms of the rotation turned the XPBD step is the same along every axis: it corrects what is
-   * left of the error beyond what the compliance allows for the rotation already turned. The ball
-   * joint and this spring pull the bone different ways, so the error's axis turns between
-   * iterations. A multiplier along that axis would push an overshoot on once the axis flips. The
-   * rotation turned, as a vector, pulls it back. */
-  const double compliance = strength_compliance(strength, 1.0, inverse_dt_squared);
-  const double3 error = rotation_vector(frame_a.world_rotation(), target.world_rotation());
-  const double3 step = (error - turned * compliance) / (1.0 + compliance);
-  if (math::is_zero(step)) {
-    return;
-  }
-  /* The impulse that turns the bodies relative to each other by exactly the step, through their
-   * whole inverse inertia. A bone turns far more easily about its own axis than across it, so
-   * one weight along the step would turn it mostly about its axis, and the rotation turned would
-   * no longer be what the spring counts. */
-  double3x3 inverse_inertia = double3x3::zero();
-  for (const int i : IndexRange(3)) {
-    double3 unit(0);
-    unit[i] = 1.0;
-    if (a.is_dynamic()) {
-      inverse_inertia[i] += a.apply_inverse_inertia(unit);
+  for (int j = 0; j < size; j++) {
+    double diagonal = matrix[j * size + j];
+    for (int k = 0; k < j; k++) {
+      diagonal -= matrix[j * size + k] * matrix[j * size + k];
     }
-    if (target.body && target.body->is_dynamic()) {
-      inverse_inertia[i] += target.body->apply_inverse_inertia(unit);
+    if (!(diagonal > 0.0)) {
+      return false;
+    }
+    diagonal = std::sqrt(diagonal);
+    matrix[j * size + j] = diagonal;
+    for (int i = j + 1; i < size; i++) {
+      double sum = matrix[i * size + j];
+      for (int k = 0; k < j; k++) {
+        sum -= matrix[i * size + k] * matrix[j * size + k];
+      }
+      matrix[i * size + j] = sum / diagonal;
     }
   }
-  bool invertible = false;
-  const double3x3 inertia = math::invert(inverse_inertia, invertible);
-  if (!invertible) {
-    return;
+  for (int i = 0; i < size; i++) {
+    double sum = values[i];
+    for (int k = 0; k < i; k++) {
+      sum -= matrix[i * size + k] * values[k];
+    }
+    values[i] = sum / matrix[i * size + i];
   }
-  const double3 impulse = inertia * step;
-  if (a.is_dynamic()) {
-    a.rotation = turn(a.rotation, a.apply_inverse_inertia(impulse));
+  for (int i = size - 1; i >= 0; i--) {
+    double sum = values[i];
+    for (int k = i + 1; k < size; k++) {
+      sum -= matrix[k * size + i] * values[k];
+    }
+    values[i] = sum / matrix[i * size + i];
   }
-  if (target.body && target.body->is_dynamic()) {
-    target.body->rotation = turn(target.body->rotation,
-                                 -target.body->apply_inverse_inertia(impulse));
+  return true;
+}
+
+/** The most, in radians, that one solve of the joints turns any body. */
+constexpr double max_joint_turn = 0.25;
+
+void solve_joints(const Span<BallJoint> joints,
+                  const Span<FollowSpring> springs,
+                  const double inverse_dt_squared)
+{
+  /* Each constraint's sides: the moving body, if any, the world offset of a joint's point from
+   * the body's center, and the sign of an impulse that corrects the constraint. */
+  struct Side {
+    Body *body = nullptr;
+    double3 arm = double3(0);
+    double sign = 1.0;
+  };
+  /* Three rows each: a joint's points, or a spring's rotation. */
+  struct Constraint {
+    bool turn = false;
+    std::array<Side, 2> sides;
+    double3 rhs = double3(0);
+    double compliance = 0.0;
+    double3 *impulse_sum = nullptr;
+    /* The joint this is, to measure its gap again. */
+    const BallJoint *joint = nullptr;
+  };
+  Vector<Constraint> constraints;
+  for (const BallJoint &joint : joints) {
+    const double3 point_a = joint.a.world_point();
+    const double3 point_b = joint.b.world_point();
+    Constraint constraint;
+    if (joint.a.body && joint.a.body->is_dynamic()) {
+      constraint.sides[0] = {joint.a.body, point_a - joint.a.body->position, 1.0};
+    }
+    if (joint.b.body && joint.b.body->is_dynamic()) {
+      constraint.sides[1] = {joint.b.body, point_b - joint.b.body->position, -1.0};
+    }
+    constraint.rhs = point_b - point_a;
+    constraint.joint = &joint;
+    constraints.append(constraint);
   }
-  turned += step;
+  for (const FollowSpring &spring : springs) {
+    if (!(spring.strength > 0.0)) {
+      continue;
+    }
+    Constraint constraint;
+    constraint.turn = true;
+    if (spring.a.body && spring.a.body->is_dynamic()) {
+      constraint.sides[0] = {spring.a.body, double3(0), 1.0};
+    }
+    if (spring.target.body && spring.target.body->is_dynamic()) {
+      constraint.sides[1] = {spring.target.body, double3(0), -1.0};
+    }
+    /* The compliance comes from the load the spring holds, so it is the same however the bodies
+     * are turned, and the spring stores energy like a spring. Its multiplier is the angular
+     * impulse summed over the step, as a vector: the error's axis turns between iterations, and
+     * a multiplier along it would push an overshoot on once the axis flips. */
+    constraint.compliance = strength_compliance(
+        spring.strength, spring.load_weight, inverse_dt_squared);
+    constraint.impulse_sum = spring.impulse_sum;
+    constraint.rhs = rotation_vector(spring.a.world_rotation(), spring.target.world_rotation()) -
+                     *spring.impulse_sum * constraint.compliance;
+    constraints.append(constraint);
+  }
+  constraints.remove_if([](const Constraint &constraint) {
+    return !constraint.sides[0].body && !constraint.sides[1].body;
+  });
+
+  /* How a side's body answers a unit impulse of another constraint on it: the motion of a
+   * joint's point, or the turn of a spring. One column for each direction of the impulse. */
+  const auto response = [](const Constraint &row,
+                           const Side &row_side,
+                           const Constraint &column,
+                           const Side &column_side) {
+    const Body &body = *row_side.body;
+    double3x3 result = double3x3::zero();
+    for (const int i : IndexRange(3)) {
+      double3 unit(0);
+      unit[i] = 1.0;
+      const double3 move = column.turn ? double3(0) : unit * body.inverse_mass;
+      const double3 turn = body.apply_inverse_inertia(
+          column.turn ? unit : math::cross(column_side.arm, unit));
+      result[i] = row.turn ? turn : move + math::cross(turn, row_side.arm);
+    }
+    return result * (row_side.sign * column_side.sign);
+  };
+
+  /* Constraints that share a moving body pull on each other, and are solved together. */
+  const int count = constraints.size();
+  Array<int> group(count);
+  for (const int j : IndexRange(count)) {
+    group[j] = j;
+  }
+  const auto find = [&](int j) {
+    while (group[j] != j) {
+      group[j] = group[group[j]];
+      j = group[j];
+    }
+    return j;
+  };
+  Map<const Body *, int> constraint_of_body;
+  for (const int j : IndexRange(count)) {
+    for (const Side &side : constraints[j].sides) {
+      if (!side.body) {
+        continue;
+      }
+      const int root_a = find(j);
+      const int root_b = find(constraint_of_body.lookup_or_add(side.body, j));
+      group[std::max(root_a, root_b)] = std::min(root_a, root_b);
+    }
+  }
+  MultiValueMap<int, int> members;
+  for (const int j : IndexRange(count)) {
+    members.add(find(j), j);
+  }
+  for (const Span<int> group_constraints : members.values()) {
+    const int size = 3 * int(group_constraints.size());
+    Array<double> matrix(size * size, 0.0);
+    Array<double> impulses(size);
+    for (const int row : group_constraints.index_range()) {
+      const Constraint &a = constraints[group_constraints[row]];
+      for (const int axis : IndexRange(3)) {
+        impulses[3 * row + axis] = a.rhs[axis];
+        matrix[(3 * row + axis) * size + 3 * row + axis] += a.compliance;
+      }
+      for (const int column : group_constraints.index_range()) {
+        const Constraint &b = constraints[group_constraints[column]];
+        for (const Side &side_a : a.sides) {
+          for (const Side &side_b : b.sides) {
+            if (!side_a.body || side_a.body != side_b.body) {
+              continue;
+            }
+            const double3x3 block = response(a, side_a, b, side_b);
+            for (const int r : IndexRange(3)) {
+              for (const int c : IndexRange(3)) {
+                matrix[(3 * row + r) * size + 3 * column + c] += block[c][r];
+              }
+            }
+          }
+        }
+      }
+    }
+    if (!cholesky_solve(matrix, impulses, size)) {
+      continue;
+    }
+    /* The solve is linear in the bodies' turns. Where a light body would turn far in one go,
+     * take part of the step: the next iteration goes on from a closer pose instead of
+     * overshooting from a wrong one. */
+    Map<const Body *, double3> turns;
+    for (const int row : group_constraints.index_range()) {
+      const Constraint &constraint = constraints[group_constraints[row]];
+      const double3 impulse(impulses[3 * row], impulses[3 * row + 1], impulses[3 * row + 2]);
+      for (const Side &side : constraint.sides) {
+        if (side.body) {
+          const double3 push = impulse * side.sign;
+          turns.lookup_or_add(side.body, double3(0)) += side.body->apply_inverse_inertia(
+              constraint.turn ? push : math::cross(side.arm, push));
+        }
+      }
+    }
+    double largest_turn = 0.0;
+    for (const double3 &turn : turns.values()) {
+      largest_turn = std::max(largest_turn, math::length(turn));
+    }
+    double scale = largest_turn > max_joint_turn ? max_joint_turn / largest_turn : 1.0;
+    /* The widest gap among the group's joints. */
+    const auto joint_error = [&]() {
+      double error = 0.0;
+      for (const int j : group_constraints) {
+        if (const BallJoint *joint = constraints[j].joint) {
+          error = std::max(error, math::length(joint->a.world_point() - joint->b.world_point()));
+        }
+      }
+      return error;
+    };
+    Vector<std::pair<Body *, Body>> saved;
+    for (const auto item : turns.items()) {
+      Body *body = const_cast<Body *>(item.key);
+      saved.append({body, *body});
+    }
+    const double error_before = joint_error();
+    /* Each body moves and turns by the sum of what the impulses give it, applied at once. A
+     * light body between a heavy one and a fixed one takes large impulses from both sides that
+     * nearly cancel. Turned by each in turn, it would end up far from where their sum puts it. */
+    Map<const Body *, double3> moves;
+    for (const int row : group_constraints.index_range()) {
+      const Constraint &constraint = constraints[group_constraints[row]];
+      if (constraint.turn) {
+        continue;
+      }
+      const double3 impulse(impulses[3 * row], impulses[3 * row + 1], impulses[3 * row + 2]);
+      for (const Side &side : constraint.sides) {
+        if (side.body) {
+          moves.lookup_or_add(side.body, double3(0)) += impulse * side.sign *
+                                                         side.body->inverse_mass;
+        }
+      }
+    }
+    const auto apply = [&](const double factor) {
+      for (const auto item : turns.items()) {
+        Body &body = *const_cast<Body *>(item.key);
+        body.position += moves.lookup_default(item.key, double3(0)) * factor;
+        body.rotation = turn(body.rotation, item.value * factor);
+      }
+    };
+    /* A step must not open the joints further. Far from its linearization, as when a bone many
+     * times heavier than the one holding it swings far, the full step can, and the chain would
+     * fly apart. Then take half as much, a few times. */
+    for (int attempt = 0; attempt < 4; attempt++) {
+      apply(scale);
+      if (attempt == 3 || joint_error() <= std::max(error_before, 1e-6)) {
+        break;
+      }
+      for (const auto &[body, state] : saved) {
+        *body = state;
+      }
+      scale *= 0.5;
+    }
+    for (const int row : group_constraints.index_range()) {
+      const Constraint &constraint = constraints[group_constraints[row]];
+      if (constraint.impulse_sum) {
+        *constraint.impulse_sum += double3(impulses[3 * row],
+                                           impulses[3 * row + 1],
+                                           impulses[3 * row + 2]) *
+                                   scale;
+      }
+    }
+  }
+}
+
+Array<double> load_weights(const Span<const Body *> bodies,
+                           const Span<int> parents,
+                           const Span<double3> centers)
+{
+  const int count = bodies.size();
+  /* The moment of inertia across a body, its largest principal one. */
+  const auto across = [&](const int i) {
+    const double3 &w = bodies[i]->inverse_inertia;
+    const double smallest = std::min({w.x, w.y, w.z});
+    return smallest > 0.0 ? 1.0 / smallest : 0.0;
+  };
+  Array<double> inertia(count);
+  for (const int i : IndexRange(count)) {
+    inertia[i] = bodies[i]->is_dynamic() ? across(i) : 0.0;
+  }
+  /* Each moving body adds itself to every moving ancestor, up to the first one that doesn't
+   * move. */
+  for (const int d : IndexRange(count)) {
+    if (!bodies[d]->is_dynamic()) {
+      continue;
+    }
+    const double mass = 1.0 / bodies[d]->inverse_mass;
+    for (int b = parents[d]; b >= 0 && bodies[b]->is_dynamic(); b = parents[b]) {
+      inertia[b] += across(d) + mass * math::distance_squared(centers[d], centers[b]);
+    }
+  }
+  Array<double> weights(count);
+  for (const int i : IndexRange(count)) {
+    weights[i] = inertia[i] > 0.0 ? 1.0 / inertia[i] : 0.0;
+  }
+  return weights;
 }
 
 static double3 any_perpendicular(const double3 &v)

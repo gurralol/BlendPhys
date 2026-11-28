@@ -13,6 +13,7 @@
  * the motion of each substep. Bodies with zero inverse mass follow their targets only.
  */
 
+#include "BLI_array.hh"
 #include "BLI_math_matrix_types.hh"
 #include "BLI_math_vector_types.hh"
 #include "BLI_span.hh"
@@ -114,18 +115,45 @@ double strength_compliance(double strength, double weight, double inverse_dt_squ
 /** Hold the joint points of \a a and \a b together (a ball joint). */
 void solve_ball(Body &a, const JointFrame &frame_a, const JointFrame &b, double &lambda);
 
+/** A ball joint between the point of #a, which has a body, and the point of #b. */
+struct BallJoint {
+  JointFrame a;
+  JointFrame b;
+};
+
 /**
- * Turn \a a toward the orientation of its joint frame matching \a target, with the given
- * normalized \a strength. Used to make a bone follow its animation.
- * \param turned: The rotation this spring has turned the bodies by in the current step, as a
- * rotation vector. Zero it at the start of each step.
+ * A spring that turns the body of #a toward the orientation of its joint frame matching
+ * #target, with a normalized #strength. Used to make a bone follow its animation.
  */
-void solve_orientation(Body &a,
-                       const JointFrame &frame_a,
-                       const JointFrame &target,
-                       double strength,
-                       double inverse_dt_squared,
-                       double3 &turned);
+struct FollowSpring {
+  JointFrame a;
+  JointFrame target;
+  double strength;
+  /**
+   * The inverse moment of inertia that the spring holds at its strength: of the bone and the
+   * bones it carries, so a light bone holding a heavy one keeps its shape.
+   */
+  double load_weight;
+  /** The spring's angular impulse summed over the current step. Zero it at each step. */
+  double3 *impulse_sum;
+};
+
+/**
+ * Hold the points of all \a joints together, and turn the bodies of \a springs toward their
+ * targets, at once. The joints and springs that share a moving body are solved as one linear
+ * system. One after another, a light bone holding a heavy one converges slowly across the mass
+ * ratio, and a stiff spring turning a bone about its center fights the joint at its head.
+ */
+void solve_joints(Span<BallJoint> joints, Span<FollowSpring> springs, double inverse_dt_squared);
+
+/**
+ * The inverse moment of inertia that each of \a bodies' follow springs holds: of the body and
+ * of every body that hangs from it through \a parents, about the body's center of mass, with
+ * the bodies at \a centers. A body that doesn't move holds what hangs from it itself, so it
+ * ends the chain.
+ * \param parents: Each body's parent among \a bodies, or -1.
+ */
+Array<double> load_weights(Span<const Body *> bodies, Span<int> parents, Span<double3> centers);
 
 /**
  * Keep the angle between the Y axes of the two joint frames at most \a max_angle (a swing

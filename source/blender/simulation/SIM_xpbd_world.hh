@@ -480,9 +480,9 @@ struct JiggleLink {
   /** The bone's animated head and rotation during the current substep. */
   double3 head = double3(0);
   rigid::Rotation rotation;
-  /** Of the ball joint and of the swing limit or the hinge's two parts. */
-  std::array<double, 3> lambdas = {};
-  /** The rotation the follow spring turned the bone by in the current substep. */
+  /** Of the swing limit, or of the hinge's two parts. */
+  std::array<double, 2> lambdas = {};
+  /** The follow spring's angular impulse summed over the current substep. */
   double3 turned = double3(0);
 };
 

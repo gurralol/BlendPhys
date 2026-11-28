@@ -53,6 +53,35 @@ frame four seconds later.
   1/length). At stiffness 0.1 a chain of 0.2 m bones falls over and hangs while 1 m bones stay
   up. That's how a spring of fixed frequency behaves, so this is a design question, not a bug.
 
+## Mass along the chain (measured after J.1)
+
+Three jiggle bones of 1 m above the same moving root, under gravity, at stiffness 0.1, 0.5 and
+0.9, pointing up and sideways. The gap is the largest distance between a bone's head and its
+parent's tail.
+
+| Masses, root to tip | Joint gap | Settles |
+| --- | --- | --- |
+| 0.01, 0.01, 0.01 kg, or 0.5 or 50 each | 0.1 mm | Yes, and moves exactly like any other uniform mass |
+| 0.05, 0.05, 5 (heavy tip) | 3 to 34 mm | Up: no, it topples slowly |
+| 0.05, 5, 0.05 (heavy middle) | 3 to 20 mm | Mostly |
+| 0.05, 0.5, 5 (rising) | 3 to 37 mm | Up: no, it hangs and keeps sinking |
+| 5, 5, 0.05 (light tip) | 0 mm | Yes, after whipping up to 22° per frame at 0.1 |
+| 5, 0.5, 0.05 (falling) | 0 mm | Yes, after whipping up to 44° per frame at 0.1 |
+
+- **Joints pull apart when a child is heavier than its parent.** The ball joints are solved one
+  after another, which converges slowly across a mass ratio. More iterations only shrink the
+  gap: at 64 per substep a 1:100 tip still opens 1 to 4 mm, and 32 substeps leave up to 7 mm.
+- **A heavy bone collapses the lighter bones below it.** Each bone's spring is scaled to that
+  bone's own inertia, so a light bone holding a heavy one has a spring far too weak for its
+  load. The chain topples or sinks slowly: that is the motion that doesn't settle, not a
+  solver fault. Turning the gyroscopic term off, raising the iterations or giving the spring a
+  compliance that doesn't depend on the bones' orientation all left it unchanged.
+- **The same mass on every bone changes nothing.** Gravity, the springs and the damping are all
+  independent of mass, so Mass only matters between bones and, in World mode, against other
+  bodies.
+- **A light tip on heavy bones whips.** It keeps its joints and settles. A turn of 44° per
+  frame at the tip is what a whip does, so the 15° check of J.1 doesn't suit these chains.
+
 ## Steps
 
 - [x] **J.1** Fix the follow spring, with a stability test.
@@ -85,8 +114,73 @@ frame four seconds later.
   9 s. After the root stops, no bone turns more than 10° in a frame, and the slowest case to
   settle, the softest three-bone chain, ends at 0.38° per frame. The stiffer the chain, the
   sooner it settles. 27 physics tests pass and the reference dump is unchanged. The
-  gyroscopic term is unchanged. Turned off, it helped only partly, and J.2 checks it.
-- [ ] **J.2** Energy and the gyroscopic term.
+  gyroscopic term is unchanged. Turned off, it helped only partly, and J.4 checks it.
+- [x] **J.2** Joints that hold under uneven masses.
+  Solve the ball joints of each group of connected jiggle bones together, as one linear
+  system per iteration, instead of one after another. The system follows the bones'
+  hierarchy, so a chain solves in time linear in its bones. Swing limits, hinges, the follow
+  springs and collisions stay as they are. Add the mass cases of the table above to
+  `physics_body_jiggle_stability.py`:
+  - uniform masses of 0.01, 0.5 and 50 kg move exactly alike;
+  - in every mixed case, at stiffness 0.1, 0.5 and 0.9, up and sideways, the joints stay
+    together within 1 mm and nothing becomes not-a-number;
+  - the light-tip chains settle (their whip is allowed: no limit on the turn per frame).
+
+  *Done when:* those checks pass, the 60 cases of J.1 still pass, and so do the existing
+  jiggle, character, rigid body and world tests.
+  Done 2026-11-28, in one commit with J.3: each needed the other (see J.3).
+  `rigid::solve_joints` replaces `solve_ball` and `solve_orientation` for jiggle bones:
+  - **One system.** Per iteration, the ball joints and the follow springs of each group of
+    bones that share a moving body make one linear system: three rows per joint for its
+    points, three per spring for its rotation, the spring's compliance on the diagonal, and
+    each spring's angular impulse summed over the substep as its multiplier. It is symmetric
+    positive definite and solved by a dense Cholesky factorization. That costs the cube of a
+    group's bones rather than the linear time planned above, which is still small for chains
+    of a few dozen bones. Swing limits, hinges and collisions still follow one at a time.
+  - **Moves summed per body.** Each body moves and turns once, by the sum of what all the
+    impulses give it. A light bone between a heavy one and a fixed one takes large impulses
+    from both sides that nearly cancel. Turned by each in turn, it ended up far from where
+    their sum puts it, and a 1:100 chain flew apart.
+  - **Two guards.** One solve turns no body more than 0.25 rad, and a step that would open
+    the joints further is halved, up to three times. A chain can't fly apart where the solve
+    is far from linear.
+  - **World mode.** The World jiggle links use the same solve. A link whose parent follows
+    its animation exactly is held like one under a fixed parent.
+
+  The joint solve on its own, with each spring scaled to its own bone, closed the joints but
+  let the softest three-bone chain of the J.1 map topple, and a 1:100 heavy tip still opened
+  7.6 mm. Results with J.3 are under J.3.
+- [x] **J.3** What stiffness is relative to. The user chose what it carries (2026-11-28).
+  - **Its own inertia, as now.** The same Mass on every bone changes nothing, and a heavy bone
+    collapses the lighter bones below it. Document both in the guide and the Mass tooltip.
+  - **What it carries.** Scale each bone's spring to its inertia about its head plus that of
+    the bones beyond it. A chain then holds its shape however its mass is spread, and Mass
+    shapes how it swings: a heavy tip lags and swings the bones below it, a light tip whips.
+
+  *Done when:* the guide says what Mass does. For the second option, also when a heavy-tip
+  chain sags no more than the same chain with uniform mass, and the light and heavy-tip chains
+  visibly differ in how they swing.
+  Done 2026-11-28, with J.2. Each spring's compliance comes from the inertia it holds
+  (`rigid::load_weights`): its bone's, plus every moving jiggle bone hanging from it, about the
+  bone's center of mass, at the animated pose. A bone that follows its animation exactly ends
+  the chain. A single bone holds the same as before, and the compliance no longer depends on
+  how the bones are turned, so the spring stores energy like a spring.
+  - **Results.** Every mixed case of the table, from 1:3 to 1:100, at stiffness 0.1, 0.5 and
+    0.9, up and sideways, keeps its joints within 0.1 mm and settles within 200 frames. Before,
+    the joints opened up to 37 mm, and heavy tips toppled. Sideways at stiffness 0.1, a 5 kg tip
+    on 0.05 kg bones sags 0.26 m against 0.29 m for even masses. A light tip swings 2 to 4
+    times as far as a heavy one in the first 40 frames.
+  - **What changed for even chains.** Bones that carry others are stiffer than before, so
+    even chains swing less and settle sooner: the softest three-bone chain ends at 0.09° per
+    frame instead of 0.38°.
+  - **Limit.** Mass near the root sags more: heavy bones there carry their weight on short
+    lever arms. Sideways at stiffness 0.1, 5 kg bones under a 0.05 kg tip sag 0.52 m.
+  - **Tests.** `physics_body_jiggle_stability.py` gained `check_uniform_mass` (0.01, 0.5 and
+    50 kg chains move alike within 0.01 mm), `check_mixed_masses` (the table's five mixed
+    layouts plus two milder ones, 42 runs) and `check_springs_hold_their_load`. It runs in
+    23 s. 27 physics tests pass and the reference dump is unchanged. The guide says what Mass
+    does.
+- [ ] **J.4** Energy and the gyroscopic term.
   Measure each capsule's energy (kinetic, rotational and gravitational) through a frame. With
   damping 0, a chain swinging freely under gravity must not gain energy. With damping on, its
   energy only falls. Treat the gyroscopic torque implicitly, or leave it out for capsules if
@@ -94,14 +188,15 @@ frame four seconds later.
   *Done when:* a free capsule spinning about a tilted axis keeps its energy within 1% over
   10 s without damping, and a swinging two-bone chain without damping doesn't gain energy over
   20 s.
-- [ ] **J.3** World mode and viewport conditions.
+- [ ] **J.5** World mode and viewport conditions.
   Run the stability map with World on, in a world that a flesh body makes. Lock in what
   already measures right: re-evaluating a frame changes nothing, playing every other frame
   stays stable, scrubbing back replays exactly, and a root posed by hand without keyframes
   still drives the chain.
   *Done when:* those checks pass in `physics_body_jiggle_stability.py`.
-- [ ] **J.4** Bone size and stiffness. Decide with the user between documenting it (the
+- [ ] **J.6** Bone size and stiffness. Decide with the user between documenting it (the
   guide and the Stiffness tooltip: short bones droop more at the same stiffness) and a
-  size-aware option. Then do the chosen one.
+  size-aware option. Then do the chosen one. This is the same question as J.3, for length
+  instead of mass, and may be answered with it.
   *Done when:* the guide says how stiffness, bone length and gravity relate, and any option has
   a test showing a short and a long chain sag to the same angle.

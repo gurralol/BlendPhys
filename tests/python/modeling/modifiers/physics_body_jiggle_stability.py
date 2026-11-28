@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 """Jiggle chains stay stable at any stiffness: they swing, settle and stay jointed, whether
-they point up or sideways, with or without gravity, and however many bones they have."""
+they point up or sideways, with or without gravity, however many bones they have, and however
+their mass is spread. Each bone's spring holds the bones it carries."""
 
 import math
 
@@ -123,6 +124,76 @@ def check_reported_rig():
         check(("reported rig", stiffness), obj, ["Bone.001", "Bone.002"])
 
 
+def mass_chain(masses, axis=(1, 0, 0), stiffness=0.3):
+    """A chain of jiggle bones with the given masses, root to tip, under gravity."""
+    obj, names = chain(len(masses), axis, stiffness=stiffness)
+    for name, mass in zip(names, masses):
+        obj.pose.bones[name].constraints["Jiggle"].mass = mass
+    return obj, names
+
+
+def tip_path(obj, names, frames):
+    """Where the last bone's tail is at each frame."""
+    path = []
+    for frame in range(1, frames + 1):
+        bpy.context.scene.frame_set(frame)
+        matrix = np.array(obj.evaluated_get(
+            bpy.context.evaluated_depsgraph_get()).pose.bones[names[-1]].matrix)
+        axis = matrix[:3, 1] / np.linalg.norm(matrix[:3, 1])
+        path.append(matrix[:3, 3] + axis * obj.data.bones[names[-1]].length)
+    return np.array(path)
+
+
+def check_uniform_mass():
+    """The same mass on every bone moves a chain exactly alike: its gravity, springs and damping
+    don't depend on the mass, only on how it is spread."""
+    paths = [tip_path(*mass_chain((mass,) * 3), 60) for mass in (0.01, 0.5, 50.0)]
+    for path in paths[1:]:
+        np.testing.assert_allclose(path, paths[0], rtol=0, atol=1e-5)
+
+
+MIXED_MASSES = (
+    (0.05, 0.05, 5.0),  # A heavy tip on light bones.
+    (0.05, 5.0, 0.05),  # A heavy middle.
+    (0.05, 0.5, 5.0),  # Rising.
+    (5.0, 5.0, 0.05),  # A light tip on heavy bones.
+    (5.0, 0.5, 0.05),  # Falling.
+    (0.5, 0.5, 1.5),
+    (0.5, 1.5, 5.0),
+)
+
+
+def check_mixed_masses():
+    """Neighbors up to a hundred times heavier or lighter than each other stay jointed and
+    settle. A light tip on heavy bones whips, so its turn per frame isn't limited."""
+    for masses in MIXED_MASSES:
+        for axis in ((0, 0, 1), (1, 0, 0)):
+            for stiffness in (0.1, 0.5, 0.9):
+                obj, names = mass_chain(masses, axis, stiffness)
+                _, late, gap = play(obj, names, frames=200)
+                assert late < SETTLED_TURN, (masses, axis, stiffness, "doesn't settle", late)
+                assert gap < 0.001, (masses, axis, stiffness, "comes apart", gap)
+
+
+def check_springs_hold_their_load():
+    """Each bone's spring holds itself and the bones beyond it. A heavy tip on light bones sags
+    no further than the same chain with even masses, and a light tip swings much further than a
+    heavy one."""
+    for stiffness in (0.1, 0.3):
+        even = tip_path(*mass_chain((0.5, 0.5, 0.5), stiffness=stiffness), 200)
+        heavy = tip_path(*mass_chain((0.05, 0.05, 5.0), stiffness=stiffness), 200)
+        light = tip_path(*mass_chain((5.0, 5.0, 0.05), stiffness=stiffness), 200)
+        assert heavy[-1, 2] > even[-1, 2] - 0.005, (stiffness, heavy[-1, 2], even[-1, 2])
+
+        def swing(path):
+            return np.abs(path[:40, 2] - path[-1, 2]).max()
+
+        assert swing(light) > 1.5 * swing(heavy), (stiffness, swing(light), swing(heavy))
+
+
 check_reported_rig()
 check_stability_map()
+check_uniform_mass()
+check_mixed_masses()
+check_springs_hold_their_load()
 print("Jiggle stability checks passed")

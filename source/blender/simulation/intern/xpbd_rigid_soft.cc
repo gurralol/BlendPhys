@@ -533,40 +533,78 @@ void solve_jiggle_links(World &world, const double inverse_dt_squared)
 {
   RigidContents &rigid = *world.rigid;
   const rigid::Rotation to_bone = rigid::conjugate(jiggle_body_to_bone());
-  for (JiggleLink &link : rigid.jiggle) {
-    rigid::RigidBody &body = rigid.body(link.member);
-    /* The bone's head, in its body's frame at the center, and the bone's frame there. */
-    const rigid::JointFrame own{&body.state, double3(0.0, 0.0, -0.5 * link.length), to_bone};
-    rigid::JointFrame anchor{nullptr, link.head, link.rotation};
-    if (link.parent >= 0) {
-      /* The animated pose relative to the parent's animated body. */
-      const JiggleLink &parent = rigid.jiggle[link.parent];
-      const rigid::Rotation parent_body = parent.rotation * jiggle_body_to_bone();
-      const double3 parent_center = parent.head + rigid::rotate(parent.rotation,
-                                                                double3(0.0, 0.5 * parent.length, 0.0));
-      anchor = {&rigid.body(parent.member).state,
-                rigid::rotate(rigid::conjugate(parent_body), link.head - parent_center),
-                rigid::conjugate(parent_body) * link.rotation};
+  /* The bone's head, in its body's frame at the center, and the bone's frame there. */
+  const auto own_of = [&](const JiggleLink &link) {
+    return rigid::JointFrame{
+        &rigid.body(link.member).state, double3(0.0, 0.0, -0.5 * link.length), to_bone};
+  };
+  const auto anchor_of = [&](const JiggleLink &link) {
+    if (link.parent < 0) {
+      return rigid::JointFrame{nullptr, link.head, link.rotation};
     }
+    /* The animated pose relative to the parent's animated body. */
+    const JiggleLink &parent = rigid.jiggle[link.parent];
+    const rigid::Rotation parent_body = parent.rotation * jiggle_body_to_bone();
+    const double3 parent_center = parent.head +
+                                  rigid::rotate(parent.rotation,
+                                                double3(0.0, 0.5 * parent.length, 0.0));
+    rigid::JointFrame anchor{&rigid.body(parent.member).state,
+                             rigid::rotate(rigid::conjugate(parent_body), link.head - parent_center),
+                             rigid::conjugate(parent_body) * link.rotation};
+    if (parent.stiffness >= 1.0) {
+      /* A parent that follows its animation exactly holds its children like the world does. */
+      anchor = {nullptr, anchor.world_point(), anchor.world_rotation()};
+    }
+    return anchor;
+  };
+  for (JiggleLink &link : rigid.jiggle) {
     if (link.stiffness >= 1.0) {
-      place_exactly(body, anchor, link.length);
+      place_exactly(rigid.body(link.member), anchor_of(link), link.length);
+    }
+  }
+  /* What each spring holds: its bone and the bones hanging from it, as animated. */
+  const int count = rigid.jiggle.size();
+  Array<const rigid::Body *> bodies(count);
+  Array<int> parents(count);
+  Array<double3> centers(count);
+  for (const int i : IndexRange(count)) {
+    const JiggleLink &link = rigid.jiggle[i];
+    bodies[i] = &rigid.body(link.member).state;
+    parents[i] = link.parent;
+    centers[i] = link.head + rigid::rotate(link.rotation, double3(0.0, 0.5 * link.length, 0.0));
+  }
+  const Array<double> loads = rigid::load_weights(bodies, parents, centers);
+  /* The heads stay on their parents and the bones follow their animation, all at once. */
+  Vector<rigid::BallJoint> joints;
+  Vector<rigid::FollowSpring> springs;
+  for (const int i : IndexRange(count)) {
+    JiggleLink &link = rigid.jiggle[i];
+    if (link.stiffness < 1.0) {
+      joints.append({own_of(link), anchor_of(link)});
+      springs.append({own_of(link), anchor_of(link), link.stiffness, loads[i], &link.turned});
+    }
+  }
+  rigid::solve_joints(joints, springs, inverse_dt_squared);
+  for (const int i : IndexRange(count)) {
+    JiggleLink &link = rigid.jiggle[i];
+    if (link.stiffness >= 1.0) {
       continue;
     }
-    rigid::solve_ball(body.state, own, anchor, link.lambdas[0]);
+    rigid::RigidBody &body = rigid.body(link.member);
+    const rigid::JointFrame own = own_of(link);
+    const rigid::JointFrame anchor = anchor_of(link);
     if (link.hinge) {
       rigid::solve_hinge(body.state,
                          own,
                          anchor,
                          -link.max_angle,
                          link.max_angle,
-                         link.lambdas[1],
-                         link.lambdas[2]);
+                         link.lambdas[0],
+                         link.lambdas[1]);
     }
     else {
-      rigid::solve_swing_limit(body.state, own, anchor, link.max_angle, link.lambdas[1]);
+      rigid::solve_swing_limit(body.state, own, anchor, link.max_angle, link.lambdas[0]);
     }
-    rigid::solve_orientation(
-        body.state, own, anchor, link.stiffness, inverse_dt_squared, link.turned);
   }
 }
 

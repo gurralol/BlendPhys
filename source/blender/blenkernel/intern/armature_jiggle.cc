@@ -435,8 +435,10 @@ static void step(const Setup &setup, const Inputs &from, const Inputs &to, State
                                                            Vector<ColliderTree>();
   Array<rigid::Body> obstacles(setup.obstacles.size());
   Array<Transform> moved(from.moved.size());
-  Array<double> lambdas(bones_num * 3);
+  Array<double> lambdas(bones_num * 2);
   Array<double3> turned(bones_num);
+  Vector<rigid::BallJoint> joints;
+  Vector<rigid::FollowSpring> springs;
   for (const int substep : IndexRange(setup.steps)) {
     /* The animation moves the kinematic parts smoothly through the frame. */
     const double factor = double(substep + 1) / setup.steps;
@@ -482,32 +484,59 @@ static void step(const Setup &setup, const Inputs &from, const Inputs &to, State
     };
     lambdas.fill(0.0);
     turned.fill(double3(0));
+    /* What each spring holds: its bone and the bones hanging from it, as animated. */
+    Array<const rigid::Body *> body_pointers(bones_num);
+    Array<int> parents(bones_num);
+    Array<double3> centers(bones_num);
+    for (const int b : IndexRange(bones_num)) {
+      const Bone &bone = setup.bones[b];
+      const Transform &animated = moved[bone.moved_index];
+      body_pointers[b] = &state.bodies[b];
+      parents[b] = bone.parent;
+      centers[b] = animated.location + rigid::rotate(animated.rotation, center(bone.length));
+    }
+    const Array<double> loads = rigid::load_weights(body_pointers, parents, centers);
     for ([[maybe_unused]] const int iteration : IndexRange(iterations)) {
       place_exact_bones();
+      /* The bone's head, in its own frame at its center of mass. */
+      const auto own_of = [&](const int b) {
+        return rigid::JointFrame{
+            &state.bodies[b], -center(setup.bones[b].length), rigid::Rotation()};
+      };
+      /* The heads stay on their parents and the bones follow their animation, all at once. */
+      joints.clear();
+      springs.clear();
+      for (const int b : IndexRange(bones_num)) {
+        if (!follows_exactly(setup.bones[b])) {
+          joints.append({own_of(b), anchor_of(b)});
+          springs.append({own_of(b),
+                          anchor_of(b),
+                          setup.bones[b].settings.stiffness,
+                          loads[b],
+                          &turned[b]});
+        }
+      }
+      rigid::solve_joints(joints, springs, inverse_dt_squared);
       for (const int b : IndexRange(bones_num)) {
         const Bone &bone = setup.bones[b];
         if (follows_exactly(bone)) {
           continue;
         }
         rigid::Body &body = state.bodies[b];
-        /* The bone's head, in its own frame at its center of mass. */
-        const rigid::JointFrame own{&body, -center(bone.length), rigid::Rotation()};
+        const rigid::JointFrame own = own_of(b);
         const rigid::JointFrame anchor = anchor_of(b);
-        rigid::solve_ball(body, own, anchor, lambdas[b * 3]);
         if (bone.settings.joint == JIGGLE_JOINT_HINGE) {
           rigid::solve_hinge(body,
                              own,
                              anchor,
                              -bone.settings.max_angle,
                              bone.settings.max_angle,
-                             lambdas[b * 3 + 1],
-                             lambdas[b * 3 + 2]);
+                             lambdas[b * 2],
+                             lambdas[b * 2 + 1]);
         }
         else {
-          rigid::solve_swing_limit(body, own, anchor, bone.settings.max_angle, lambdas[b * 3 + 1]);
+          rigid::solve_swing_limit(body, own, anchor, bone.settings.max_angle, lambdas[b * 2]);
         }
-        rigid::solve_orientation(
-            body, own, anchor, bone.settings.stiffness, inverse_dt_squared, turned[b]);
       }
       const auto capsule = [&](const int b) {
         const Bone &bone = setup.bones[b];
