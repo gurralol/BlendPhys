@@ -39,6 +39,8 @@ double3x3 to_matrix(const Rotation &q);
 double3 rotation_vector(const Rotation &from, const Rotation &to);
 /** Turn \a q by the rotation vector \a v, to first order, and normalize. */
 Rotation turn(const Rotation &q, const double3 &v);
+/** Turn \a q by the rotation vector \a v exactly: by its length, about its direction. */
+Rotation turn_exactly(const Rotation &q, const double3 &v);
 /** Spherical interpolation along the shorter arc. */
 Rotation slerp(const Rotation &a, const Rotation &b, double factor);
 
@@ -73,6 +75,12 @@ struct Body {
 /** Mass properties of a solid capsule (a cylinder with hemispherical ends) along its Y axis. */
 void set_capsule_mass(Body &body, double mass, double length, double radius);
 
+/**
+ * The angular velocity of \a body after \a dt of spinning freely. Its angular momentum stays,
+ * so the angular velocity turns in a body spinning about a tilted axis (the gyroscopic torque).
+ * Solved with the midpoint rule, which keeps the spin's energy and angular momentum exactly.
+ */
+double3 spin_freely(const Body &body, double dt);
 /** Remember the state, then integrate gravity and the velocities over one substep. */
 void integrate(Body &body, const double3 &gravity, double dt);
 /** Derive the velocities from this substep's motion, then keep \a decay of them. */

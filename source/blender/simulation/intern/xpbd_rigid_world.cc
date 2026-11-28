@@ -1668,23 +1668,13 @@ void RigidWorld::begin_step(const double dt)
       s.velocity *= body->linear_factor;
       s.angular_velocity *= body->angular_factor;
       s.position += s.velocity * dt;
-      /* The gyroscopic torque keeps a spinning body's angular momentum. */
-      const double3 local = rotate(conjugate(s.rotation), s.angular_velocity);
-      double3 momentum(0);
-      for (const int i : IndexRange(3)) {
-        if (s.inverse_inertia[i] > 0.0) {
-          momentum[i] = local[i] / s.inverse_inertia[i];
-        }
-      }
-      const double3 torque = -cross(s.angular_velocity, rotate(s.rotation, momentum));
-      s.angular_velocity += s.apply_inverse_inertia(torque) * dt * body->angular_factor;
-      s.rotation = turn(s.rotation, s.angular_velocity * dt);
+      s.angular_velocity += (spin_freely(s, dt) - s.angular_velocity) * body->angular_factor;
+      s.rotation = turn_exactly(s.rotation, s.angular_velocity * dt);
     }
     else if (!body->sleeping) {
       /* Moved by its owner since the last step. */
       s.velocity = (s.position - s.previous_position) / dt;
-      const Rotation d = s.rotation * conjugate(s.previous_rotation);
-      s.angular_velocity = double3(d.x, d.y, d.z) * ((d.w < 0.0 ? -2.0 : 2.0) / dt);
+      s.angular_velocity = rotation_vector(s.previous_rotation, s.rotation) / dt;
       body->velocity_before = s.velocity;
       body->angular_velocity_before = s.angular_velocity;
     }

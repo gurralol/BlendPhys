@@ -3,13 +3,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 """Blender's Rigid Body on the unified XPBD solver: bodies fall, stack, roll, slide, bounce,
-sleep and wake, follow animation, respect collision collections, replay from the cache and bake
-to keyframes."""
+sleep and wake, follow animation, respect collision collections, replay from the cache, bake
+to keyframes and spin freely."""
 
 import math
 
 import bpy
 import numpy as np
+from mathutils import Matrix
 
 
 def reset():
@@ -248,6 +249,58 @@ def check_sweep():
     assert normal[2] > 0.99, normal
 
 
+def free_spin(speed, tilt, frames=24 * 11, release=12):
+    """A capsule spun up by a motor about an axis \\a tilt degrees from its own, let go at frame
+    \\a release, without gravity. Its angular velocity in its own frame for each frame after,
+    as how fast it turns across its axis and about it."""
+    scene = reset()
+    scene.use_gravity = False
+    bpy.ops.mesh.primitive_cube_add(size=0.1, location=(0.0, 0.0, -3.0))
+    anchor = bpy.context.object
+    bpy.ops.rigidbody.object_add(type='PASSIVE')
+    bpy.ops.mesh.primitive_cylinder_add(radius=0.05, depth=0.4)
+    capsule = make_active(bpy.context.object, 'CAPSULE', {"linear_damping": 0.0,
+                                                          "angular_damping": 0.0})
+    scene.rigidbody_world.point_cache.frame_end = frames + 5
+    bpy.ops.object.empty_add(rotation=(0.0, -math.radians(90.0 - tilt), 0.0))
+    joint = bpy.context.object
+    bpy.ops.rigidbody.constraint_add(type='MOTOR')
+    motor = joint.rigid_body_constraint
+    motor.object1 = anchor
+    motor.object2 = capsule
+    motor.use_motor_ang = True
+    motor.motor_ang_target_velocity = speed
+    motor.motor_ang_max_impulse = 100.0
+    motor.keyframe_insert("enabled", frame=1)
+    motor.enabled = False
+    motor.keyframe_insert("enabled", frame=release)
+    rotations = []
+    for frame in range(1, frames + 1):
+        scene.frame_set(frame)
+        m = matrix(capsule)[:3, :3]
+        rotations.append(m / np.linalg.norm(m, axis=0))
+    spins = []
+    for a, b in zip(rotations[release:], rotations[release + 1:]):
+        turn = Matrix(b @ a.T).to_quaternion()
+        if turn.w < 0.0:
+            turn.negate()
+        local = a.T @ (np.array(turn.axis) * turn.angle * scene.render.fps)
+        spins.append((math.hypot(local[0], local[1]), local[2]))
+    return np.array(spins)
+
+
+def check_free_spin():
+    """A capsule spinning freely about a tilted axis, as a tossed prop does, wobbles but keeps
+    its spin for 10 s: how fast it turns across its axis and about it stay, so its energy and
+    angular momentum do. Jiggle bones spin the same way. Before, a fast spin doubled its energy
+    and a slow one lost a quarter of it."""
+    for speed, tilt in ((2.0 * math.pi, 30.0), (4.0 * math.pi, 60.0)):
+        spins = free_spin(speed, tilt)
+        assert spins[0, 0] > 0.3 and spins[0, 1] > 5.0, (speed, tilt, spins[0])
+        change = np.abs(spins / spins[0] - 1.0).max(axis=0)
+        assert change.max() < 0.005, (speed, tilt, change)
+
+
 check_fall_and_stack()
 check_sphere_rolls()
 check_animated_push()
@@ -258,4 +311,5 @@ check_wake()
 check_scrubbing()
 check_bake_to_keyframes()
 check_sweep()
+check_free_spin()
 print("Rigid body checks passed")

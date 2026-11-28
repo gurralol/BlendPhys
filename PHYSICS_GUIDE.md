@@ -127,6 +127,8 @@ by half or more can't flow aside fast enough, so it gives way in a burst.
 - A heavy rigid body on light cloth (about 100 to 1 in mass) needs cloth Collision Quality 10.
 - A point pushed more than two contact distances inside a collider is lost until the collider
   moves away.
+- A jiggle bone with Damping 0 still stops swinging, slowly: its joint takes about as much of
+  the swing as a Damping of 0.05 would.
 
 ## Tests
 

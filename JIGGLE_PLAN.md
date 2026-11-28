@@ -212,7 +212,7 @@ parent's tail.
     upright when carried. J.6 makes that a test.
   - **Tests.** `check_damping_doesnt_drag` and `check_damping_settles_swings` in
     `physics_body_jiggle_stability.py`, which runs in 35 s.
-- [ ] **J.5** Energy and the gyroscopic term.
+- [x] **J.5** Energy and the gyroscopic term (2026-11-28).
   Measure each capsule's energy (kinetic, rotational and gravitational) through a frame. With
   damping 0, a chain swinging freely under gravity must not gain energy. With damping on, its
   energy only falls. Treat the gyroscopic torque implicitly, or leave it out for capsules if
@@ -220,6 +220,28 @@ parent's tail.
   *Done when:* a free capsule spinning about a tilted axis keeps its energy within 1% over
   10 s without damping, and a swinging two-bone chain without damping doesn't gain energy over
   20 s.
+  Done 2026-11-28. The energy is measured from the frames: each bone's motion from one frame
+  to the next gives its speed and spin.
+  - **Spinning was wrong.** A jiggle bone always hangs from a joint, so the free capsule is a
+    rigid body, spun up by a motor about an axis 30° or 60° from its own and let go without
+    gravity. Over 10 s, a slow spin lost a quarter of its energy and a fast one doubled it.
+    There were two causes. The gyroscopic torque, which turns the angular velocity of a body
+    spinning about a tilted axis, was taken a whole substep ahead, and that feeds the spin. And
+    bodies turned to first order, which slows every spin a little each substep.
+  - **The fix.** `rigid::spin_freely` solves Euler's equations by the midpoint rule, which keeps
+    the energy and angular momentum of a free spin exactly. Bodies then turn by
+    `rigid::turn_exactly`, and their angular velocity comes back through the exact rotation
+    vector. The jiggle solver and the rigid world share the code. The free capsule now keeps
+    how fast it turns, across its axis and about it, within 0.01% over 10 s.
+  - **Swinging was right.** No chain gained energy, before the fix or after it. Without springs
+    or damping, a chain falling from level under gravity loses about 4.5% of its energy per
+    second at its fastest. The joints take it: each substep's position correction takes a
+    little of the swing, less with more substeps. That is about what a Damping of 0.05 takes,
+    a fortieth of the default. A chain whose root turns it 120° about its length while it
+    swings never swings up, and the fix didn't change it.
+  - **Tests.** `check_free_spin` in `physics_rigid_body.py`, and `check_energy_never_grows`
+    (one and two bones, damping 0 and 2) and `check_twisting_chain_calms` in
+    `physics_body_jiggle_stability.py`, which runs in 37 s.
 - [ ] **J.6** World mode and viewport conditions.
   Run the stability map with World on, in a world that a flesh body makes. Lock in what
   already measures right: re-evaluating a frame changes nothing, playing every other frame

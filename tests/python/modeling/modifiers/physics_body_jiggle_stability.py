@@ -5,13 +5,14 @@
 """Jiggle chains stay stable at any stiffness: they swing, settle and stay jointed, whether
 they point up or sideways, with or without gravity, however many bones they have, and however
 their mass is spread. The springs are real springs, so heavy bones sag and weigh down the bones
-holding them. Damping slows the swing, not the motion a bone is carried along with."""
+holding them. Damping slows the swing, not the motion a bone is carried along with, and a
+swinging chain never gains energy."""
 
 import math
 
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 # After the root stops, a bone that turns more than this in a frame is thrashing, not swinging.
 # A chain too heavy for its springs topples, and falls at up to about 25 degrees per frame. The
@@ -242,6 +243,97 @@ def check_damping_settles_swings():
     assert lates[0] > 1.0 and lates[1] < lates[0] / 10.0 and lates[2] < lates[1], lates
 
 
+def turn_between(a, b):
+    """The rotation vector, in the world, that turns the rotation matrix \\a a into \\a b."""
+    turn = Matrix(b @ a.T).to_quaternion()
+    if turn.w < 0.0:
+        turn.negate()
+    return np.array(turn.axis) * turn.angle
+
+
+def chain_energy(obj, names, frames):
+    """The jiggle bones' kinetic and gravitational energy in joules, from their motion between
+    each frame and the next, taking each bone as a solid cylinder of its radius."""
+    bones = obj.data.bones
+    fps = bpy.context.scene.render.fps
+    gravity = -bpy.context.scene.gravity[2]
+    previous = None
+    energies = []
+    for frame in range(1, frames + 1):
+        bpy.context.scene.frame_set(frame)
+        pose = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).pose
+        current = []
+        for name in names:
+            m = np.array(pose.bones[name].matrix)
+            rotation = m[:3, :3] / np.linalg.norm(m[:3, :3], axis=0)
+            current.append((m[:3, 3] + rotation[:, 1] * 0.5 * bones[name].length, rotation))
+        if previous is not None:
+            energy = 0.0
+            for name, (c0, r0), (c1, r1) in zip(names, previous, current):
+                settings = obj.pose.bones[name].constraints["Jiggle"]
+                mass, radius, length = settings.mass, settings.radius, bones[name].length
+                across = mass * (3.0 * radius * radius + length * length) / 12.0
+                along = 0.5 * mass * radius * radius
+                velocity = (c1 - c0) * fps
+                spin = r0.T @ turn_between(r0, r1) * fps
+                energy += 0.5 * mass * velocity @ velocity
+                energy += 0.5 * (across * (spin[0] ** 2 + spin[2] ** 2) + along * spin[1] ** 2)
+                energy += mass * gravity * settings.gravity * 0.5 * (c0[2] + c1[2])
+            energies.append(energy)
+        previous = current
+    return np.array(energies)
+
+
+def two_second_means(values):
+    n = 2 * bpy.context.scene.render.fps
+    return [float(np.mean(values[i:i + n])) for i in range(0, len(values) - n + 1, n)]
+
+
+def check_energy_never_grows():
+    """A chain without springs swings freely under gravity for 20 s after the root stops, and
+    its energy never grows. Without damping, the solver takes a little of it, about as much as a
+    Damping of 0.05 would; with damping, it falls faster."""
+    for damping in (0.0, 2.0):
+        for jiggles in (1, 2):
+            obj, names = chain(jiggles, (1, 0, 0), stiffness=0.0)
+            for name in names:
+                obj.pose.bones[name].constraints["Jiggle"].damping = damping
+            means = two_second_means(chain_energy(obj, names, 24 * 20 + 11)[10:])
+            for a, b in zip(means, means[1:]):
+                assert b < a + 0.005, (damping, jiggles, "gains energy", means)
+
+
+def check_twisting_chain_calms():
+    """A sideways chain whose root turns it about its length while it swings spins about a
+    tilted axis. Without damping, its swing doesn't grow over 20 s after the root stops."""
+    for stiffness in (0.1, 0.5):
+        obj, names = chain(2, (1, 0, 0), stiffness=stiffness)
+        for name in names:
+            obj.pose.bones[name].constraints["Jiggle"].damping = 0.0
+        root = obj.pose.bones["Bone"]
+        root.rotation_mode = 'XYZ'
+        root.keyframe_insert("rotation_euler", frame=1)
+        root.rotation_euler = (0.0, math.radians(120.0), 0.0)
+        root.keyframe_insert("rotation_euler", frame=10)
+        previous = None
+        turns = []
+        for frame in range(1, 24 * 20 + 11):
+            bpy.context.scene.frame_set(frame)
+            pose = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).pose
+            rotations = []
+            for name in names:
+                m = np.array(pose.bones[name].matrix)[:3, :3]
+                rotations.append(m / np.linalg.norm(m, axis=0))
+            if previous is not None and frame > 10:
+                turns.append(max(math.degrees(np.linalg.norm(turn_between(a, b)))
+                                 for a, b in zip(previous, rotations)))
+            previous = rotations
+        n = 2 * bpy.context.scene.render.fps
+        largest = [max(turns[i:i + n]) for i in range(0, len(turns) - n + 1, n)]
+        for a, b in zip(largest, largest[1:]):
+            assert b < a + 0.25, (stiffness, "swings up", largest)
+
+
 check_reported_rig()
 check_stability_map()
 check_mixed_masses()
@@ -249,4 +341,6 @@ check_heavy_bone_weighs_down_its_parent()
 check_heavier_chains_sag_more()
 check_damping_doesnt_drag()
 check_damping_settles_swings()
+check_energy_never_grows()
+check_twisting_chain_calms()
 print("Jiggle stability checks passed")

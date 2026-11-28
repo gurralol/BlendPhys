@@ -104,6 +104,16 @@ Rotation turn(const Rotation &q, const double3 &v)
   return normalize({q.w + 0.5 * d.w, q.x + 0.5 * d.x, q.y + 0.5 * d.y, q.z + 0.5 * d.z});
 }
 
+Rotation turn_exactly(const Rotation &q, const double3 &v)
+{
+  const double angle = math::length(v);
+  if (angle < 1e-9) {
+    return turn(q, v);
+  }
+  const double3 axis = v * (std::sin(0.5 * angle) / angle);
+  return normalize(Rotation{std::cos(0.5 * angle), axis.x, axis.y, axis.z} * q);
+}
+
 Rotation slerp(const Rotation &a, const Rotation &b_in, const double factor)
 {
   Rotation b = b_in;
@@ -167,6 +177,45 @@ void set_capsule_mass(Body &body, const double mass, const double length, const 
   body.inverse_inertia = double3(1.0 / across, 1.0 / axial, 1.0 / across);
 }
 
+double3 spin_freely(const Body &body, const double dt)
+{
+  const double3 &inverse_inertia = body.inverse_inertia;
+  if (!(inverse_inertia.x > 0.0 && inverse_inertia.y > 0.0 && inverse_inertia.z > 0.0)) {
+    return body.angular_velocity;
+  }
+  const double3 inertia = 1.0 / inverse_inertia;
+  /* Euler's equations in the body frame, I * (end - start) = -dt * mid x (I * mid) with mid
+   * halfway between start and end, solved for the end by Newton's method. The angular velocity
+   * of the previous substep is already halfway through it in the body frame, since the body
+   * turned about it, so a body spinning freely keeps its energy and angular momentum. */
+  const double3 start = rotate(conjugate(body.rotation), body.angular_velocity);
+  const double3 start_momentum = start * inertia;
+  double3 end = start;
+  for (int iteration = 0; iteration < 8; iteration++) {
+    const double3 mid = 0.5 * (start + end);
+    const double3 mid_momentum = mid * inertia;
+    const double3 residual = end * inertia - start_momentum + dt * math::cross(mid, mid_momentum);
+    double3x3 jacobian;
+    for (const int j : IndexRange(3)) {
+      double3 unit(0);
+      unit[j] = 1.0;
+      jacobian[j] = unit * inertia[j] +
+                    0.5 * dt *
+                        (math::cross(unit, mid_momentum) + math::cross(mid, unit * inertia[j]));
+    }
+    bool invertible = false;
+    const double3 step = math::invert(jacobian, invertible) * residual;
+    if (!invertible) {
+      break;
+    }
+    end -= step;
+    if (math::length(step) <= 1e-12 * (1.0 + math::length(end))) {
+      break;
+    }
+  }
+  return rotate(body.rotation, end);
+}
+
 void integrate(Body &body, const double3 &gravity, const double dt)
 {
   body.previous_position = body.position;
@@ -176,17 +225,10 @@ void integrate(Body &body, const double3 &gravity, const double dt)
   }
   body.velocity += gravity * dt;
   body.position += body.velocity * dt;
-  /* The gyroscopic torque keeps a spinning body's angular momentum. */
-  const double3 local = rotate(conjugate(body.rotation), body.angular_velocity);
-  double3 momentum(0);
-  for (const int i : IndexRange(3)) {
-    if (body.inverse_inertia[i] > 0.0) {
-      momentum[i] = local[i] / body.inverse_inertia[i];
-    }
-  }
-  const double3 torque = -math::cross(body.angular_velocity, rotate(body.rotation, momentum));
-  body.angular_velocity += body.apply_inverse_inertia(torque) * dt;
-  body.rotation = turn(body.rotation, body.angular_velocity * dt);
+  body.angular_velocity = spin_freely(body, dt);
+  /* Exactly, so a body spinning freely turns as fast as its angular velocity says, and
+   * #update_velocities gets that angular velocity back. */
+  body.rotation = turn_exactly(body.rotation, body.angular_velocity * dt);
 }
 
 void update_velocities(Body &body, const double dt, const double decay)
@@ -195,12 +237,7 @@ void update_velocities(Body &body, const double dt, const double decay)
     return;
   }
   body.velocity = (body.position - body.previous_position) / dt * decay;
-  const Rotation d = body.rotation * conjugate(body.previous_rotation);
-  double3 omega = double3(d.x, d.y, d.z) * (2.0 / dt);
-  if (d.w < 0.0) {
-    omega = -omega;
-  }
-  body.angular_velocity = omega * decay;
+  body.angular_velocity = rotation_vector(body.previous_rotation, body.rotation) / dt * decay;
 }
 
 void damp_swing(Body &body,
