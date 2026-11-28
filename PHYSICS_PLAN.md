@@ -767,4 +767,5 @@ Tagged `physics-p9`.
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's
-core, so driver objects and the control/deform rig split are no longer needed.
+core, so driver objects and the control/deform rig split are no longer needed. Planned in
+`EVALUATION_SPLIT_PLAN.md`.

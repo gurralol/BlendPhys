@@ -52,7 +52,9 @@ rigid bodies is stepped by the scene's Rigid Body World.
 5. **Props.** A Rigid Body with collisions on joins the world. Its Attachments panel glues it
    to flesh, cloth or a strand.
 6. **Jiggle bones.** Add a Jiggle constraint to the bones and turn on World, then attach flesh
-   to the rig: each point glues to its nearest bone.
+   to the rig: each point glues to its nearest bone. The rig whose jiggle bones simulate in the
+   world can't also deform that flesh above its body modifier, since that would be a loop.
+   Animate and deform the flesh with a separate control rig, or hold it with pin groups.
 
 A second character is set up the same way. With collisions on, both share the world.
 
