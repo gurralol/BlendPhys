@@ -30,8 +30,8 @@ X-Ray view of the inside edges and points in weight colours.
 ## Working rules
 
 - Branch `blendphys`, never push. One commit per step, prefixed `Weight Paint: <step>`, with the
-  step's checkbox ticked in the same commit. Tag `volume-paint-p1` and `volume-paint-p2` at the
-  phase ends, then stop until the user continues.
+  step's checkbox ticked in the same commit. Tag `volume-paint-pN` at each phase
+  end, then stop until the user continues.
 - No DNA edits: `DNA_brush_enums.h` is under `DNA_scene_types.h`, so touching it rebuilds about
   half of Blender. The Volume value (2) is a local `constexpr` in each `.cc` that needs it,
   kept in sync with `rna_brush.cc`.
@@ -104,6 +104,25 @@ X-Ray view of the inside edges and points in weight colours.
   while painting, and ordinary meshes look as before (screenshot comparison).
 - [x] **2.3** Guide. A "Painting the inside of a soft body" section in `PHYSICS_GUIDE.md`.
   *Done when:* committed. Tag `volume-paint-p2`.
+
+## Phase 3: a real ball for the cursor
+
+The Phase 1 cursor is a flat circle turned toward the eye, which reads as 2D. The user wants a
+ball like Houdini's weight painting brush. The ball stays centred on the surface point under the
+cursor, and painting is unchanged: each dab paints everything inside the ball, with the brush's
+falloff curve from the centre.
+
+- [x] **3.1** Shaded ball cursor with globe lines. The Volume cursor draws a lit, see-through
+  sphere (the GPU sphere preset with the simple lighting shader, near half only), latitude and
+  longitude lines that are bright where they face you and faint behind the ball, a crisp outline,
+  and a fainter outline for the strength. The globe keeps its tilt to the view, so it doesn't
+  wobble over a bumpy surface. Drawn on top of the mesh, while hovering and during strokes. Only
+  `mesh/paint_cursor.cc` changes.
+  *Done when:* GUI screenshots show a ball that reads as 3D in front and tilted views, while
+  hovering and mid-stroke, resized with F, and the usual inactive cursor off the mesh.
+- [ ] **3.2** Guide wording. Describe the ball, and replace the firm-core example (which wanted
+  weight strongest along the bone) with one that suits a ball centred on the skin.
+  *Done when:* committed. Tag `volume-paint-p3`.
 
 ## Verification
 

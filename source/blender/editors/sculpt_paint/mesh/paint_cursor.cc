@@ -23,9 +23,13 @@
 
 #include "ED_view3d.hh"
 
+#include "GPU_batch.hh"
+#include "GPU_batch_presets.hh"
 #include "GPU_immediate.hh"
 #include "GPU_matrix.hh"
+#include "GPU_shader_shared.hh"
 #include "GPU_state.hh"
+#include "GPU_uniform_buffer.hh"
 
 #include "PRF_profile.hh"
 
@@ -819,24 +823,78 @@ void mesh_cursor_inactive_draw(PaintCursorContext &pcontext)
 }
 
 /**
- * The ball of weight paint's Volume shape, in object space: its outline facing the eye, a fainter
- * ring for the strength, and when hovering the ring where the ball cuts the surface.
+ * The ball of weight paint's Volume shape, centred on the surface point under the cursor: a lit,
+ * see-through sphere with lines of latitude and longitude, its outline, and a fainter outline for
+ * the strength. Drawn in object space, on top of the mesh.
  */
 static void volume_cursor_ball_draw(const PaintCursorContext &pcontext,
                                     const float3 &location,
-                                    const float radius,
-                                    const bool draw_surface_ring)
+                                    const float radius)
 {
   const Object &object = *pcontext.vc.obact;
   const RegionView3D &rv3d = *pcontext.vc.rv3d;
   const float4x4 view_inv(rv3d.viewinv);
+  const float4x4 &world_to_object = object.world_to_object();
   const float3 z_axis(0.0f, 0.0f, 1.0f);
 
-  const float3 center_world = math::transform_point(object.object_to_world(), location);
-  const float3 to_eye_world = rv3d.is_persp ? view_inv.location() - center_world :
-                                              view_inv.z_axis();
-  float3 to_eye = math::transform_direction(object.world_to_object(), to_eye_world);
+  /* The eye and the view's axes in object space. */
+  const float3 eye = math::transform_point(world_to_object, view_inv.location());
+  const float3 view_z = math::normalize(
+      math::transform_direction(world_to_object, view_inv.z_axis()));
+  const float3 view_y = math::normalize(
+      math::transform_direction(world_to_object, view_inv.y_axis()));
+  float3 to_eye = rv3d.is_persp ? eye - location : view_z;
   to_eye = math::is_zero(to_eye) ? z_axis : math::normalize(to_eye);
+
+  /* The globe's pole leans from the view's up toward the eye, so the lines of latitude show as
+   * open ellipses. It follows the view rather than the surface, so it doesn't wobble while the
+   * cursor moves over a bumpy mesh. */
+  float3 up = view_y - to_eye * math::dot(view_y, to_eye);
+  up = math::is_zero(up) ? math::orthogonal(to_eye) : up;
+  const float tilt = DEG2RADF(25.0f);
+  const float3 pole = math::normalize(math::normalize(up) * cosf(tilt) + to_eye * sinf(tilt));
+  const float3 axis_a = math::normalize(math::cross(pole, to_eye));
+  const float3 axis_b = math::cross(axis_a, pole);
+
+  /* Split the globe's lines into the segments facing the eye and the ones behind the ball. */
+  Vector<float3> front_lines;
+  Vector<float3> back_lines;
+  auto add_circle = [&](const float3 &center, const float3 &u, const float3 &v) {
+    constexpr int segments = 64;
+    float3 previous = center + u;
+    for (const int i : IndexRange(1, segments)) {
+      const float angle = 2.0f * float(M_PI) * float(i) / float(segments);
+      const float3 point = center + u * cosf(angle) + v * sinf(angle);
+      const float3 middle = (previous + point) * 0.5f;
+      const float3 middle_to_eye = rv3d.is_persp ? eye - middle : view_z;
+      Vector<float3> &lines = math::dot(middle - location, middle_to_eye) > 0.0f ? front_lines :
+                                                                                   back_lines;
+      lines.append(previous);
+      lines.append(point);
+      previous = point;
+    }
+  };
+  for (const float latitude : {-45.0f, 0.0f, 45.0f}) {
+    const float height = radius * sinf(DEG2RADF(latitude));
+    const float ring = radius * cosf(DEG2RADF(latitude));
+    add_circle(location + pole * height, axis_a * ring, axis_b * ring);
+  }
+  for (const float longitude : {0.0f, 45.0f, 90.0f, 135.0f}) {
+    const float3 meridian = axis_a * cosf(DEG2RADF(longitude)) +
+                            axis_b * sinf(DEG2RADF(longitude));
+    add_circle(location, meridian * radius, pole * radius);
+  }
+  auto draw_lines = [&](const Span<float3> lines, const float alpha) {
+    if (lines.is_empty()) {
+      return;
+    }
+    immUniformColor3fvAlpha(pcontext.outline_col, alpha);
+    immBegin(GPU_PRIM_LINES, lines.size());
+    for (const float3 &point : lines) {
+      immVertex3fv(pcontext.pos, point);
+    }
+    immEnd();
+  };
 
   wmViewport(&pcontext.region->winrct);
   GPU_matrix_push_projection();
@@ -850,15 +908,43 @@ static void volume_cursor_ball_draw(const PaintCursorContext &pcontext,
                             nullptr,
                             nullptr);
   GPU_matrix_push();
-  GPU_matrix_mul(math::translate(object.object_to_world(), location).ptr());
+  GPU_matrix_mul(object.object_to_world().ptr());
+  const float alpha = pcontext.outline_alpha;
 
+  /* The far lines first, so the see-through ball dims them. */
+  GPU_line_width(1.0f);
+  draw_lines(back_lines, alpha * 0.2f);
+
+  /* The ball's near half, lit from the upper left of the view. */
+  immUnbindProgram();
   GPU_matrix_push();
+  GPU_matrix_translate_3fv(location);
+  GPU_matrix_scale_1f(radius);
+  GPU_face_culling(math::is_negative(object.object_to_world()) ? GPU_CULL_FRONT : GPU_CULL_BACK);
+  SimpleLightingData lighting{};
+  lighting.l_color = float4(pcontext.outline_col, alpha * 0.3f);
+  lighting.light = math::normalize(float3(-0.4f, 0.5f, 0.77f));
+  gpu::UniformBuf *ubo = GPU_uniformbuf_create_ex(sizeof(lighting), &lighting, __func__);
+  gpu::Batch *sphere = GPU_batch_preset_sphere(2);
+  GPU_batch_program_set_builtin(sphere, GPU_SHADER_SIMPLE_LIGHTING);
+  GPU_batch_uniformbuf_bind(sphere, "simple_lighting_data", ubo);
+  GPU_batch_draw(sphere);
+  GPU_uniformbuf_free(ubo);
+  GPU_face_culling(GPU_CULL_NONE);
+  GPU_matrix_pop();
+  immBindBuiltinProgram(GPU_SHADER_3D_UNIFORM_COLOR);
+
+  draw_lines(front_lines, alpha * 0.6f);
+
+  /* The outline facing the eye, and a fainter one for the strength. */
+  GPU_matrix_push();
+  GPU_matrix_translate_3fv(location);
   GPU_matrix_mul(math::from_rotation<float4x4>(math::AxisAngle(z_axis, to_eye)).ptr());
-  immUniformColor3fvAlpha(pcontext.outline_col, pcontext.outline_alpha);
+  immUniformColor3fvAlpha(pcontext.outline_col, alpha);
   GPU_line_width(2.0f);
   imm_draw_circle_wire_3d(pcontext.pos, 0, 0, radius, 80);
   GPU_line_width(1.0f);
-  immUniformColor3fvAlpha(pcontext.outline_col, pcontext.outline_alpha * 0.5f);
+  immUniformColor3fvAlpha(pcontext.outline_col, alpha * 0.5f);
   imm_draw_circle_wire_3d(
       pcontext.pos,
       0,
@@ -866,16 +952,6 @@ static void volume_cursor_ball_draw(const PaintCursorContext &pcontext,
       radius * clamp_f(BKE_brush_alpha_get(pcontext.paint, pcontext.brush), 0.0f, 1.0f),
       80);
   GPU_matrix_pop();
-
-  if (draw_surface_ring && !math::is_zero(pcontext.normal)) {
-    GPU_matrix_push();
-    GPU_matrix_mul(
-        math::from_rotation<float4x4>(math::AxisAngle(z_axis, math::normalize(pcontext.normal)))
-            .ptr());
-    immUniformColor3fvAlpha(pcontext.outline_col, pcontext.outline_alpha * 0.5f);
-    imm_draw_circle_wire_3d(pcontext.pos, 0, 0, radius, 80);
-    GPU_matrix_pop();
-  }
 
   GPU_matrix_pop();
   GPU_matrix_pop_projection();
@@ -894,10 +970,9 @@ bool mesh_cursor_volume_draw(PaintCursorContext &pcontext)
   const StrokeCache *cache = pcontext.ss->cache;
 
   if (pcontext.is_stroke_active) {
-    /* Follow the dabs. The surface normal isn't updated while painting, so leave out the
-     * surface ring. */
+    /* Follow the dabs. */
     if (cache != nullptr && pcontext.is_cursor_over_mesh) {
-      volume_cursor_ball_draw(pcontext, cache->location, cache->radius, false);
+      volume_cursor_ball_draw(pcontext, cache->location, cache->radius);
     }
     return true;
   }
@@ -907,7 +982,7 @@ bool mesh_cursor_volume_draw(PaintCursorContext &pcontext)
     return true;
   }
   object_space_radius_update(pcontext);
-  volume_cursor_ball_draw(pcontext, pcontext.location, pcontext.radius, true);
+  volume_cursor_ball_draw(pcontext, pcontext.location, pcontext.radius);
   return true;
 }
 
