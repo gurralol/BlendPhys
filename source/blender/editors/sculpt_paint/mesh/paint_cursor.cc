@@ -825,11 +825,13 @@ void mesh_cursor_inactive_draw(PaintCursorContext &pcontext)
 /**
  * The ball of weight paint's Volume shape, centred on the surface point under the cursor: a lit,
  * see-through sphere with lines of latitude and longitude, its outline, and a fainter outline for
- * the strength. Drawn in object space, on top of the mesh.
+ * the strength. The globe's pole is the surface normal, so its equator lies along the surface.
+ * Drawn in object space, on top of the mesh.
  */
 static void volume_cursor_ball_draw(const PaintCursorContext &pcontext,
                                     const float3 &location,
-                                    const float radius)
+                                    const float radius,
+                                    const float3 &surface_normal)
 {
   const Object &object = *pcontext.vc.obact;
   const RegionView3D &rv3d = *pcontext.vc.rv3d;
@@ -846,20 +848,36 @@ static void volume_cursor_ball_draw(const PaintCursorContext &pcontext,
   float3 to_eye = rv3d.is_persp ? eye - location : view_z;
   to_eye = math::is_zero(to_eye) ? z_axis : math::normalize(to_eye);
 
-  /* The globe's pole leans from the view's up toward the eye, so the lines of latitude show as
-   * open ellipses. It follows the view rather than the surface, so it doesn't wobble while the
-   * cursor moves over a bumpy mesh. */
+  /* Start from a globe facing the view: its pole leans from the view's up toward the eye. */
   float3 up = view_y - to_eye * math::dot(view_y, to_eye);
   up = math::is_zero(up) ? math::orthogonal(to_eye) : up;
   const float tilt = DEG2RADF(25.0f);
-  const float3 pole = math::normalize(math::normalize(up) * cosf(tilt) + to_eye * sinf(tilt));
-  const float3 axis_a = math::normalize(math::cross(pole, to_eye));
-  const float3 axis_b = math::cross(axis_a, pole);
+  float3 pole = math::normalize(math::normalize(up) * cosf(tilt) + to_eye * sinf(tilt));
+  float3 axis_a = math::normalize(math::cross(pole, to_eye));
+  float3 axis_b = math::cross(axis_a, pole);
 
-  /* Split the globe's lines into the segments facing the eye and the ones behind the ball. */
+  /* Then turn it the shortest way onto the surface normal, taken on the side facing the eye.
+   * The shortest turn keeps the meridians from spinning while the normal changes. */
+  if (!math::is_zero(surface_normal)) {
+    float3 normal = math::normalize(surface_normal);
+    normal = math::dot(normal, to_eye) < 0.0f ? -normal : normal;
+    const float3x3 turn = math::from_rotation<float3x3>(math::AxisAngle(pole, normal));
+    pole = normal;
+    axis_a = math::normalize(turn * axis_a);
+    axis_b = math::normalize(turn * axis_b);
+  }
+
+  /* Split the globe's lines into the segments facing the eye and the ones behind the ball. The
+   * equator, where the surface cuts the ball, gets its own lists so it can be drawn brighter. */
   Vector<float3> front_lines;
   Vector<float3> back_lines;
-  auto add_circle = [&](const float3 &center, const float3 &u, const float3 &v) {
+  Vector<float3> front_equator;
+  Vector<float3> back_equator;
+  auto add_circle = [&](const float3 &center,
+                        const float3 &u,
+                        const float3 &v,
+                        Vector<float3> &front,
+                        Vector<float3> &back) {
     constexpr int segments = 64;
     float3 previous = center + u;
     for (const int i : IndexRange(1, segments)) {
@@ -867,22 +885,22 @@ static void volume_cursor_ball_draw(const PaintCursorContext &pcontext,
       const float3 point = center + u * cosf(angle) + v * sinf(angle);
       const float3 middle = (previous + point) * 0.5f;
       const float3 middle_to_eye = rv3d.is_persp ? eye - middle : view_z;
-      Vector<float3> &lines = math::dot(middle - location, middle_to_eye) > 0.0f ? front_lines :
-                                                                                   back_lines;
+      Vector<float3> &lines = math::dot(middle - location, middle_to_eye) > 0.0f ? front : back;
       lines.append(previous);
       lines.append(point);
       previous = point;
     }
   };
-  for (const float latitude : {-45.0f, 0.0f, 45.0f}) {
+  for (const float latitude : {-45.0f, 45.0f}) {
     const float height = radius * sinf(DEG2RADF(latitude));
     const float ring = radius * cosf(DEG2RADF(latitude));
-    add_circle(location + pole * height, axis_a * ring, axis_b * ring);
+    add_circle(location + pole * height, axis_a * ring, axis_b * ring, front_lines, back_lines);
   }
+  add_circle(location, axis_a * radius, axis_b * radius, front_equator, back_equator);
   for (const float longitude : {0.0f, 45.0f, 90.0f, 135.0f}) {
     const float3 meridian = axis_a * cosf(DEG2RADF(longitude)) +
                             axis_b * sinf(DEG2RADF(longitude));
-    add_circle(location, meridian * radius, pole * radius);
+    add_circle(location, meridian * radius, pole * radius, front_lines, back_lines);
   }
   auto draw_lines = [&](const Span<float3> lines, const float alpha) {
     if (lines.is_empty()) {
@@ -914,6 +932,7 @@ static void volume_cursor_ball_draw(const PaintCursorContext &pcontext,
   /* The far lines first, so the see-through ball dims them. */
   GPU_line_width(1.0f);
   draw_lines(back_lines, alpha * 0.2f);
+  draw_lines(back_equator, alpha * 0.35f);
 
   /* The ball's near half, lit from the upper left of the view. */
   immUnbindProgram();
@@ -935,6 +954,9 @@ static void volume_cursor_ball_draw(const PaintCursorContext &pcontext,
   immBindBuiltinProgram(GPU_SHADER_3D_UNIFORM_COLOR);
 
   draw_lines(front_lines, alpha * 0.6f);
+  GPU_line_width(1.5f);
+  draw_lines(front_equator, alpha * 0.9f);
+  GPU_line_width(1.0f);
 
   /* The outline facing the eye, and a fainter one for the strength. */
   GPU_matrix_push();
@@ -967,12 +989,17 @@ bool mesh_cursor_volume_draw(PaintCursorContext &pcontext)
   }
   PRF_scope(ProfileCategory::Draw);
   BLI_assert(pcontext.ss != nullptr);
-  const StrokeCache *cache = pcontext.ss->cache;
+  const SculptSession &ss = *pcontext.ss;
+  const StrokeCache *cache = ss.cache;
 
   if (pcontext.is_stroke_active) {
-    /* Follow the dabs. */
+    /* Follow the dabs, turned to the surface normal each dab samples. Until the first dab, use
+     * the normal sampled while hovering. */
     if (cache != nullptr && pcontext.is_cursor_over_mesh) {
-      volume_cursor_ball_draw(pcontext, cache->location, cache->radius);
+      const float3 normal = !math::is_zero(cache->sculpt_normal) ?
+                                cache->sculpt_normal :
+                                ss.cursor_sampled_normal.value_or(ss.cursor_normal);
+      volume_cursor_ball_draw(pcontext, cache->location, cache->radius, normal);
     }
     return true;
   }
@@ -982,7 +1009,7 @@ bool mesh_cursor_volume_draw(PaintCursorContext &pcontext)
     return true;
   }
   object_space_radius_update(pcontext);
-  volume_cursor_ball_draw(pcontext, pcontext.location, pcontext.radius);
+  volume_cursor_ball_draw(pcontext, pcontext.location, pcontext.radius, pcontext.normal);
   return true;
 }
 

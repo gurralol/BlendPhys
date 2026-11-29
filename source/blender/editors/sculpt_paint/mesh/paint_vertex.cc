@@ -237,6 +237,11 @@ IndexMask pbvh_gather_generic(const Depsgraph &depsgraph,
 
     ss.cache->sculpt_normal_symm =
         use_normal ? calc_area_normal(depsgraph, brush, ob, nodes).value_or(float3(0)) : float3(0);
+    /* The Volume cursor turns its ball to the surface under each dab. Painting doesn't read this
+     * normal, so only the first, unmirrored pass samples it. */
+    if (is_volume && ss.cache->mirror_symmetry_pass == 0 && ss.cache->radial_symmetry_pass == 0) {
+      ss.cache->sculpt_normal = calc_area_normal(depsgraph, brush, ob, nodes).value_or(float3(0));
+    }
   }
   else {
     const DistRayAABB_Precalc ray_dist_precalc = dist_squared_ray_to_aabb_v3_precalc(

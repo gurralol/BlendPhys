@@ -123,6 +123,15 @@ falloff curve from the centre.
 - [x] **3.2** Guide wording. Describe the ball, and replace the firm-core example (which wanted
   weight strongest along the bone) with one that suits a ball centred on the skin.
   *Done when:* committed. Tag `volume-paint-p3`.
+- [x] **3.3** Ball aligned to the surface (the user asked after Phase 3). The globe's pole is
+  the surface normal, sampled over the brush area like sculpt's cursor, so its equator lies along
+  the skin and is drawn brighter. The view-facing globe from 3.1 is turned the shortest way onto
+  the normal (taken on the side facing the eye), which keeps the meridians from spinning. While
+  painting, the Volume shape samples the normal on each dab's first, unmirrored pass into
+  `StrokeCache::sculpt_normal`, which weight paint doesn't otherwise use; before the first dab
+  the cursor uses the hover normal.
+  *Done when:* GUI screenshots on a tet ico sphere and cube show the ball tipping with the
+  surface toward the silhouette, at a corner, and mid-stroke, and painting is unchanged.
 
 ## Verification
 

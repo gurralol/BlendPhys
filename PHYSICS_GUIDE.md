@@ -75,7 +75,9 @@ ordinary weight brush only reaches the skin. To paint the inside:
    mesh. With the modifier still live, only the skin has points to paint.
 2. **Pick the Volume falloff.** In Weight Paint mode, set **Falloff Shape** to **Volume** in
    the brush's Falloff popover. The cursor becomes a shaded, see-through ball with globe lines,
-   centered on the surface under the mouse, and it follows each dab while you paint. Every point
+   centered on the surface under the mouse. It turns with the surface: its poles point along the
+   surface normal, and its brighter equator lies along the skin. It follows each dab while you
+   paint. Every point
    inside the ball is painted, skin and inside alike: strongest at the ball's center and fading
    toward its edge with the brush's falloff curve. A flat curve such as Constant paints the whole
    ball evenly. The fainter inner circle shows the brush strength. Press F to resize the ball;
