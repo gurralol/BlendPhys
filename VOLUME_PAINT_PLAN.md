@@ -120,7 +120,7 @@ falloff curve from the centre.
   `mesh/paint_cursor.cc` changes.
   *Done when:* GUI screenshots show a ball that reads as 3D in front and tilted views, while
   hovering and mid-stroke, resized with F, and the usual inactive cursor off the mesh.
-- [ ] **3.2** Guide wording. Describe the ball, and replace the firm-core example (which wanted
+- [x] **3.2** Guide wording. Describe the ball, and replace the firm-core example (which wanted
   weight strongest along the bone) with one that suits a ball centred on the skin.
   *Done when:* committed. Tag `volume-paint-p3`.
 
