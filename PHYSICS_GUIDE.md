@@ -66,6 +66,31 @@ rigid bodies is stepped by the scene's Rigid Body World.
 
 A second character is set up the same way. With collisions on, both share the world.
 
+## Painting the inside of a soft body
+
+Flesh is simulated through its whole volume, but its inside points belong to no face, so an
+ordinary weight brush only reaches the skin. To paint the inside:
+
+1. **Apply the Tetrahedralize modifier**, so the inside points are part of the object's own
+   mesh. With the modifier still live, only the skin has points to paint.
+2. **Pick the Volume falloff.** In Weight Paint mode, set **Falloff Shape** to **Volume** in
+   the brush's Falloff popover. The cursor becomes a ball centered on the surface under the
+   mouse, and every point inside the ball is painted, fading toward its edge with the brush's
+   falloff curve. Press F to resize the ball. Front Faces Only doesn't apply, since the ball
+   paints everything inside it. Blur, Smear and Average work through the inside as well.
+3. **Turn on X-Ray** (Alt+Z) in Solid shading to see what you paint. The skin turns
+   see-through, and the inside edges and points are drawn on top in their weight colors, which
+   follow each dab. X-Ray Alpha sets how see-through the skin is. Without X-Ray, and in
+   Wireframe shading, the view is as usual. With GPU subdivision, a mesh with a Subdivision
+   modifier shows only its skin.
+
+These groups read the weights. In the soft body's **Property Weights** panel, the Density,
+Shear, Volume and Damping groups blend each point from the base value at weight 0 to the
+**At Weight 1** value. For example, a limb with a firm core and soft fat has a Shear and a
+Volume group painted to 1 along the bone and fading to 0 under the skin, with small
+compliances at weight 1. **Pin Groups** and attachments use their vertex groups to pick the
+points they hold, inside points included.
+
 ## Settings, in physical units
 
 **Flesh** (Tetrahedral Soft Body). Density in kg/m³. Shear (edge) compliance is 1/G and volume

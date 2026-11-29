@@ -102,7 +102,7 @@ X-Ray view of the inside edges and points in weight colours.
   shading (whose edges are all drawn on top anyway) take today's path.
   *Done when:* with Alt+Z an applied tet mesh shows its inside in weight colours that update
   while painting, and ordinary meshes look as before (screenshot comparison).
-- [ ] **2.3** Guide. A "Painting the inside of a soft body" section in `PHYSICS_GUIDE.md`.
+- [x] **2.3** Guide. A "Painting the inside of a soft body" section in `PHYSICS_GUIDE.md`.
   *Done when:* committed. Tag `volume-paint-p2`.
 
 ## Verification
