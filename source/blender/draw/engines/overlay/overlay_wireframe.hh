@@ -17,6 +17,7 @@
 
 #include "overlay_base.hh"
 #include "overlay_mesh.hh"
+#include "overlay_paint.hh"
 
 namespace blender::draw::overlay {
 
@@ -197,7 +198,9 @@ class Wireframe : Overlay {
         }
 
         /* Draw loose geometry. */
-        if (!in_edit_paint_mode || bypass_mode_check) {
+        if ((!in_edit_paint_mode || bypass_mode_check) &&
+            !Paints::draws_loose_edges(ob_ref, res, state))
+        {
           const Mesh &mesh = DRW_object_get_data_for_drawing<Mesh>(*ob_ref.object);
           gpu::Batch *geom;
           if ((mesh.edges_num == 0) && (mesh.verts_num > 0)) {

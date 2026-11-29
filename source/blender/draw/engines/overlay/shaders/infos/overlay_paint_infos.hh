@@ -137,6 +137,16 @@ CREATE_INFO_VARIANT(overlay_paint_weight_fake_shading_clipped,
                     overlay_paint_weight_fake_shading,
                     drw_clipped)
 
+/* Vertices drawn as points in their weight color, for the inside of tetrahedral meshes. */
+GPU_SHADER_CREATE_INFO(overlay_paint_weight_point)
+DO_STATIC_COMPILATION()
+BUILTINS(BuiltinBits::POINT_SIZE)
+DEFINE("WEIGHT_POINT")
+ADDITIONAL_INFO(overlay_paint_weight)
+GPU_SHADER_CREATE_END()
+
+CREATE_INFO_VARIANT(overlay_paint_weight_point_clipped, overlay_paint_weight_point, drw_clipped)
+
 /** \} */
 
 /* -------------------------------------------------------------------- */

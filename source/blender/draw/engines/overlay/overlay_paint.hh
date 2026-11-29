@@ -39,6 +39,11 @@ class Paints : Overlay {
   PassSimple::Sub *weight_opaque_ps_ = nullptr;
   /* Used when there's a valid pre-pass (depth ==). */
   PassSimple::Sub *weight_masked_transparency_ps_ = nullptr;
+  /* X-Ray on a mesh with loose edges, like a tetrahedral mesh: a see-through surface with the
+   * inside edges and all vertices drawn on top in their weight colors. */
+  PassSimple::Sub *weight_xray_surface_ps_ = nullptr;
+  PassSimple::Sub *weight_inside_edges_ps_ = nullptr;
+  PassSimple::Sub *weight_inside_verts_ps_ = nullptr;
   /* Black and white mask overlayed on top of mesh to preview painting influence. */
   PassSimple paint_mask_ps_ = {"paint_mask_ps_"};
 
@@ -48,6 +53,20 @@ class Paints : Overlay {
   bool masked_transparency_support_ = false;
 
  public:
+  /**
+   * Whether the loose edges of the object are drawn here in their weight colors, so the
+   * wireframe overlay leaves them out. That is X-Ray in Solid shading in Weight Paint mode, on a
+   * mesh whose inside is made of loose edges, like a tetrahedral mesh. Wireframe shading draws
+   * all edges on top anyway, so it keeps its usual look.
+   */
+  static bool draws_loose_edges(const ObjectRef &ob_ref, const Resources &res, const State &state)
+  {
+    return state.is_space_v3d() && !res.is_selection() && !state.hide_overlays &&
+           state.xray_enabled_and_not_wire && state.ctx_mode == CTX_MODE_PAINT_WEIGHT &&
+           ob_ref.object->type == OB_MESH && ob_ref.object->mode == OB_MODE_WEIGHT_PAINT &&
+           DRW_cache_mesh_loose_edges_weights_get(ob_ref.object) != nullptr;
+  }
+
   void begin_sync(Resources &res, const State &state) final
   {
     enabled_ =
@@ -110,25 +129,53 @@ class Paints : Overlay {
       auto &pass = weight_ps_;
       pass.bind_ubo(OVERLAY_GLOBALS_SLOT, &res.globals_buf);
       pass.bind_ubo(DRW_CLIPPING_UBO_SLOT, &res.clip_planes_buf);
-      auto weight_subpass = [&](const char *name, DRWState drw_state) {
-        auto &sub = pass.sub(name);
-        sub.state_set(drw_state, state.clipping_plane_count);
-        sub.shader_set(shadeless ? res.shaders->paint_weight.get() :
-                                   res.shaders->paint_weight_fake_shading.get());
-        sub.bind_texture("colorramp", &res.weight_ramp_tx);
-        sub.push_constant("draw_contours", draw_contours);
-        sub.push_constant("opacity", state.overlay.weight_paint_mode_opacity);
-        if (!shadeless) {
-          /* Arbitrary light to give a hint of the geometry behind the weights. */
-          sub.push_constant("light_dir", math::normalize(float3(0.0f, 0.5f, 0.86602f)));
-        }
-        return &sub;
-      };
+      auto weight_subpass =
+          [&](const char *name, DRWState drw_state, float opacity_factor = 1.0f) {
+            auto &sub = pass.sub(name);
+            sub.state_set(drw_state, state.clipping_plane_count);
+            sub.shader_set(shadeless ? res.shaders->paint_weight.get() :
+                                       res.shaders->paint_weight_fake_shading.get());
+            sub.bind_texture("colorramp", &res.weight_ramp_tx);
+            sub.push_constant("draw_contours", draw_contours);
+            sub.push_constant("opacity", state.overlay.weight_paint_mode_opacity * opacity_factor);
+            if (!shadeless) {
+              /* Arbitrary light to give a hint of the geometry behind the weights. */
+              sub.push_constant("light_dir", math::normalize(float3(0.0f, 0.5f, 0.86602f)));
+            }
+            return &sub;
+          };
       weight_opaque_ps_ = weight_subpass(
           "Opaque", DRW_STATE_WRITE_COLOR | DRW_STATE_DEPTH_LESS_EQUAL | DRW_STATE_WRITE_DEPTH);
       weight_masked_transparency_ps_ = weight_subpass(
           "Masked Transparency",
           DRW_STATE_WRITE_COLOR | DRW_STATE_DEPTH_EQUAL | DRW_STATE_BLEND_ALPHA);
+
+      weight_xray_surface_ps_ = nullptr;
+      weight_inside_edges_ps_ = nullptr;
+      weight_inside_verts_ps_ = nullptr;
+      if (state.xray_enabled_and_not_wire) {
+        /* Only the front of the surface, without writing depth, so the inside stays visible. */
+        weight_xray_surface_ps_ = weight_subpass("Surface X-Ray",
+                                                 DRW_STATE_WRITE_COLOR |
+                                                     DRW_STATE_DEPTH_LESS_EQUAL |
+                                                     DRW_STATE_BLEND_ALPHA | DRW_STATE_CULL_BACK,
+                                                 state.xray_opacity);
+
+        /* Loose geometry has no normals, so it is always drawn without the fake shading. */
+        auto inside_subpass = [&](const char *name, gpu::Shader *shader) {
+          auto &sub = pass.sub(name);
+          sub.state_set(DRW_STATE_WRITE_COLOR | DRW_STATE_DEPTH_ALWAYS | DRW_STATE_BLEND_ALPHA,
+                        state.clipping_plane_count);
+          sub.shader_set(shader);
+          sub.bind_texture("colorramp", &res.weight_ramp_tx);
+          sub.push_constant("draw_contours", false);
+          sub.push_constant("opacity", state.overlay.weight_paint_mode_opacity);
+          return &sub;
+        };
+        weight_inside_edges_ps_ = inside_subpass("Inside Edges", res.shaders->paint_weight.get());
+        weight_inside_verts_ps_ = inside_subpass("Inside Vertices",
+                                                 res.shaders->paint_weight_point.get());
+      }
     }
 
     if (state.ctx_mode == CTX_MODE_PAINT_TEXTURE) {
@@ -197,7 +244,18 @@ class Paints : Overlay {
     switch (state.ctx_mode) {
       case CTX_MODE_PAINT_WEIGHT: {
         gpu::Batch *geom = DRW_cache_mesh_surface_weights_get(ob_ref.object);
-        if (masked_transparency_support_ && ob_ref.object->dt >= OB_SOLID) {
+        gpu::Batch *inside_edges = weight_xray_surface_ps_ ?
+                                       DRW_cache_mesh_loose_edges_weights_get(ob_ref.object) :
+                                       nullptr;
+        if (inside_edges) {
+          ResourceHandleRange handle = manager.unique_handle(ob_ref);
+          weight_xray_surface_ps_->draw(geom, handle);
+          weight_inside_edges_ps_->draw(inside_edges, handle);
+          if (gpu::Batch *verts = DRW_cache_mesh_verts_weights_get(ob_ref.object)) {
+            weight_inside_verts_ps_->draw(verts, handle);
+          }
+        }
+        else if (masked_transparency_support_ && ob_ref.object->dt >= OB_SOLID) {
           weight_masked_transparency_ps_->draw(geom, manager.unique_handle(ob_ref));
         }
         else {

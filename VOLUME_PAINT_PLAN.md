@@ -94,10 +94,12 @@ X-Ray view of the inside edges and points in weight colours.
   reads that background tests can't catch.
   *Done when:* switching groups, toggling X-Ray, a Subdivision mesh with GPU subdiv and Edit
   mode's weight display all work without crashes or stale colours.
-- [ ] **2.2** X-Ray drawing of the inside. A point variant of the weight shader (it needs
-  `gl_PointSize`). With X-Ray on, a mesh with loose edges draws its weight surface at the X-Ray
-  alpha and its inside lines and points on top, unshaded and not hidden by the surface. Other
-  meshes and views without X-Ray take today's path.
+- [x] **2.2** X-Ray drawing of the inside. A point variant of the weight shader (it needs
+  `gl_PointSize`). With X-Ray on in Solid shading, a mesh with loose edges draws the front of its
+  weight surface at the X-Ray alpha and its inside lines and points on top, unshaded and not
+  hidden by the surface. The wireframe overlay leaves out those loose edges, which would
+  otherwise cover the weight colors in grey. Other meshes, views without X-Ray, and Wireframe
+  shading (whose edges are all drawn on top anyway) take today's path.
   *Done when:* with Alt+Z an applied tet mesh shows its inside in weight colours that update
   while painting, and ordinary meshes look as before (screenshot comparison).
 - [ ] **2.3** Guide. A "Painting the inside of a soft body" section in `PHYSICS_GUIDE.md`.

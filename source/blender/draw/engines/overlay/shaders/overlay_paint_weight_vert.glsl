@@ -15,6 +15,9 @@ void main()
 {
   float3 world_pos = drw_point_object_to_world(pos);
   gl_Position = overlay_point_world_to_homogenous(world_pos);
+#ifdef WEIGHT_POINT
+  gl_PointSize = theme.sizes.vert * 2.0f;
+#endif
 
   /* Separate actual weight and alerts for independent interpolation */
   weight_interp = max(float2(weight, -weight), 0.0f);

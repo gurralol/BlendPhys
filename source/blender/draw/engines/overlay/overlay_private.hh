@@ -506,6 +506,7 @@ class ShaderModule {
   StaticShader paint_weight = shader_clippable("overlay_paint_weight");
   /* TODO(fclem): Specialization constant. */
   StaticShader paint_weight_fake_shading = shader_clippable("overlay_paint_weight_fake_shading");
+  StaticShader paint_weight_point = shader_clippable("overlay_paint_weight_point");
   StaticShader particle_edit_vert = shader_clippable("overlay_edit_particle_point");
   StaticShader particle_edit_edge = shader_clippable("overlay_edit_particle_strand");
   StaticShader pointcloud_points = shader_clippable("overlay_edit_pointcloud");
