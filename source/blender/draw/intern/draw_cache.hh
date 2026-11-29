@@ -74,6 +74,9 @@ gpu::Batch *DRW_cache_mesh_surface_texpaint_single_get(Object *ob);
 gpu::Batch *DRW_cache_mesh_surface_vertpaint_get(Object *ob);
 gpu::Batch *DRW_cache_mesh_surface_sculptcolors_get(Object *ob);
 gpu::Batch *DRW_cache_mesh_surface_weights_get(Object *ob);
+/** The inside of tetrahedral meshes with weights: null when the mesh has no loose edges. */
+gpu::Batch *DRW_cache_mesh_loose_edges_weights_get(Object *ob);
+gpu::Batch *DRW_cache_mesh_verts_weights_get(Object *ob);
 gpu::Batch *DRW_cache_mesh_surface_mesh_analysis_get(Object *ob);
 gpu::Batch *DRW_cache_mesh_face_wireframe_get(Object *ob);
 gpu::Batch *DRW_cache_mesh_surface_viewer_attribute_get(Object *ob);

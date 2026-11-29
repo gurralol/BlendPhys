@@ -85,9 +85,10 @@ X-Ray view of the inside edges and points in weight colours.
 
 ## Phase 2: seeing the inside with X-Ray
 
-- [ ] **2.1** Weights for loose edges and points in the draw cache. The weights buffer takes
+- [x] **2.1** Weights for loose edges and points in the draw cache. The weights buffer takes
   the position buffer's layout (corners, then loose edge ends, then loose points). Loose
-  geometry is computed for weights-only rebuilds too. Two new batches, inside lines and points
+  geometry is computed for weights-only rebuilds too, and for normals-only ones, since the new
+  batches read the normals buffer's loose range as well. Two new batches, inside lines and points
   with weights, are cleared with the surface weights when the active group changes, and are
   null with GPU subdivision. This is the riskiest step: mistakes show up as GPU out-of-bounds
   reads that background tests can't catch.

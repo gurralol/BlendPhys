@@ -190,6 +190,10 @@ struct MeshBatchList {
   gpu::Batch *surface_viewer_attribute;
   gpu::Batch *paint_overlay_verts;
   gpu::Batch *paint_overlay_surface;
+  /* Loose edges and loose vertices with vertex group weights, for showing the inside of
+   * tetrahedral meshes in Weight Paint mode. */
+  gpu::Batch *loose_edges_weights;
+  gpu::Batch *verts_weights;
 };
 
 #define MBC_BATCH_LEN (sizeof(MeshBatchList) / sizeof(void *))
@@ -231,6 +235,8 @@ enum DRWBatchFlag : uint64_t {
   MBC_VIEWER_ATTRIBUTE_OVERLAY = (1u << MBC_BATCH_INDEX(surface_viewer_attribute)),
   MBC_PAINT_OVERLAY_VERTS = (uint64_t(1u) << MBC_BATCH_INDEX(paint_overlay_verts)),
   MBC_PAINT_OVERLAY_SURFACE = (uint64_t(1u) << MBC_BATCH_INDEX(paint_overlay_surface)),
+  MBC_LOOSE_EDGES_WEIGHTS = (uint64_t(1u) << MBC_BATCH_INDEX(loose_edges_weights)),
+  MBC_VERTS_WEIGHTS = (uint64_t(1u) << MBC_BATCH_INDEX(verts_weights)),
   MBC_SURFACE_PER_MAT = (uint64_t(1u) << MBC_BATCH_LEN),
 };
 ENUM_OPERATORS(DRWBatchFlag);

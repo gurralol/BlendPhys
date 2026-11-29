@@ -465,8 +465,10 @@ static void mesh_batch_cache_check_vertex_group(MeshBatchCache &cache,
       mbc->buff.vbos.remove(VBOType::VertexGroupWeight);
     }
     GPU_BATCH_CLEAR_SAFE(cache.batch.surface_weights);
+    GPU_BATCH_CLEAR_SAFE(cache.batch.loose_edges_weights);
+    GPU_BATCH_CLEAR_SAFE(cache.batch.verts_weights);
 
-    cache.batch_ready &= ~MBC_SURFACE_WEIGHTS;
+    cache.batch_ready &= ~(MBC_SURFACE_WEIGHTS | MBC_LOOSE_EDGES_WEIGHTS | MBC_VERTS_WEIGHTS);
 
     drw_mesh_weight_state_clear(&cache.weight_state);
   }
@@ -704,6 +706,35 @@ gpu::Batch *DRW_mesh_batch_cache_get_surface_weights(Mesh &mesh)
   MeshBatchCache &cache = *mesh_batch_cache_get(mesh);
   cache.batch_requested |= MBC_SURFACE_WEIGHTS;
   return DRW_batch_request(&cache.batch.surface_weights);
+}
+
+/**
+ * Whether the loose geometry of the mesh can be drawn with its weights. GPU subdivision only
+ * computes weights for the subdivided corners, so it has none for the loose geometry.
+ */
+static bool mesh_has_loose_weights(const Mesh &mesh)
+{
+  return !mesh.loose_edges().is_empty() && !BKE_subsurf_modifier_has_gpu_subdiv(&mesh);
+}
+
+gpu::Batch *DRW_mesh_batch_cache_get_loose_edges_weights(Mesh &mesh)
+{
+  if (!mesh_has_loose_weights(mesh)) {
+    return nullptr;
+  }
+  MeshBatchCache &cache = *mesh_batch_cache_get(mesh);
+  cache.batch_requested |= MBC_LOOSE_EDGES_WEIGHTS;
+  return DRW_batch_request(&cache.batch.loose_edges_weights);
+}
+
+gpu::Batch *DRW_mesh_batch_cache_get_verts_weights(Mesh &mesh)
+{
+  if (!mesh_has_loose_weights(mesh)) {
+    return nullptr;
+  }
+  MeshBatchCache &cache = *mesh_batch_cache_get(mesh);
+  cache.batch_requested |= MBC_VERTS_WEIGHTS;
+  return DRW_batch_request(&cache.batch.verts_weights);
 }
 
 gpu::Batch *DRW_mesh_batch_cache_get_edge_detection(Mesh &mesh, bool *r_is_manifold)
@@ -1087,9 +1118,12 @@ void DRW_mesh_batch_cache_create_requested(TaskGraph &task_graph,
   DRWBatchFlag batch_requested = cache.batch_requested;
   cache.batch_requested = DRWBatchFlag(0);
 
-  if (batch_requested & MBC_SURFACE_WEIGHTS) {
+  if (batch_requested & (MBC_SURFACE_WEIGHTS | MBC_LOOSE_EDGES_WEIGHTS | MBC_VERTS_WEIGHTS)) {
     /* Check vertex weights. */
-    if ((cache.batch.surface_weights != nullptr) && (ts != nullptr)) {
+    if ((cache.batch.surface_weights != nullptr || cache.batch.loose_edges_weights != nullptr ||
+         cache.batch.verts_weights != nullptr) &&
+        (ts != nullptr))
+    {
       DRW_MeshWeightState wstate;
       BLI_assert(ob.type == OB_MESH);
       drw_mesh_weight_state_extract(ob, mesh, *ts, is_paint_mode, &wstate);
@@ -1325,6 +1359,20 @@ void DRW_mesh_batch_cache_create_requested(TaskGraph &task_graph,
                          GPU_PRIM_TRIS,
                          list,
                          IBOType::Tris,
+                         {VBOType::Position, VBOType::CornerNormal, VBOType::VertexGroupWeight}});
+    }
+    if (batches_to_create & MBC_LOOSE_EDGES_WEIGHTS) {
+      batch_info.append({*cache.batch.loose_edges_weights,
+                         GPU_PRIM_LINES,
+                         list,
+                         IBOType::LinesLoose,
+                         {VBOType::Position, VBOType::CornerNormal, VBOType::VertexGroupWeight}});
+    }
+    if (batches_to_create & MBC_VERTS_WEIGHTS) {
+      batch_info.append({*cache.batch.verts_weights,
+                         GPU_PRIM_POINTS,
+                         list,
+                         IBOType::Points,
                          {VBOType::Position, VBOType::CornerNormal, VBOType::VertexGroupWeight}});
     }
     if (batches_to_create & MBC_PAINT_OVERLAY_WIRE_LOOPS) {
