@@ -123,6 +123,10 @@ is an exact float copy (x → −x), so the twins are exact.
 The simulation may drift slightly out of symmetry over many frames, because the solver works
 through its constraints in index order. The rest shape is exact.
 
-The Uniform Triangles remesher and Conform don't always give the same triangles in two
-sessions (or even in one, for the UV sphere), with or without this work. Each result is exactly
-symmetric, so the tests measure sizes and twins rather than counting points.
+The Uniform Triangles remesher and Conform give the same result for the same mesh, in one
+session or across sessions, so a saved file reopens to the same volume. The UV sphere primitive
+numbers its faces differently each time it is added, though. The remesher builds in an order
+given by the surface alone, so its triangles repeat, and so does a Conform volume made from them
+(Remesh turned on, or a Remesh modifier first). Conform on its own keeps the numbering of its
+input: TetGen's result, and on nearly degenerate input whether it succeeds at all, depends on
+the order of its points and facets.

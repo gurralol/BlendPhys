@@ -4,6 +4,7 @@
 
 """Surface repair, isotropic sizing and Remesh -> Tetrahedralize integration."""
 
+import random
 from collections import defaultdict
 from math import cos, isclose, pi, sin, sqrt, tau
 from statistics import median
@@ -290,6 +291,59 @@ small_mod.min_edge_length = 0.03
 mesh = evaluated(tiny)
 assert len(mesh.polygons) == 4 and isclose(check_shell(mesh), 1e-6 / 6, rel_tol=1e-5)
 assert isclose(small_mod.target_edge_length, 0.025, rel_tol=1e-6)
+
+# The triangles must depend on the surface alone, not on how it is numbered. The UV sphere
+# primitive numbers its faces differently each time it is added, so add it twice, and also
+# renumber the points, faces and face corners of a copy. Tetrahedralize after Remesh, and
+# with its own Remesh after the Symmetry cut, must then repeat too. Conform alone follows the
+# numbering of its input. Also renumber the damaged box, which needs welding, a filled hole
+# and Minimum Size.
+def renumbered(name, source, seed):
+    rng = random.Random(seed)
+    order = list(range(len(source.vertices)))
+    rng.shuffle(order)
+    new_index = {old: new for new, old in enumerate(order)}
+    faces = []
+    for face in source.polygons:
+        corners = [new_index[i] for i in face.vertices]
+        start = rng.randrange(len(corners))
+        faces.append(corners[start:] + corners[:start])
+    rng.shuffle(faces)
+    return make_object(name, [source.vertices[i].co for i in order], faces)
+
+
+def sorted_points(obj, volume=False):
+    mesh = evaluated(obj)
+    assert (".blendphys_tet_ab" in mesh.attributes) == volume, obj.name
+    return sorted(tuple(v.co) for v in mesh.vertices)
+
+
+repeats = defaultdict(list)
+for i in range(3):
+    if i < 2:
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8)
+        sphere_copy = bpy.context.object
+    else:
+        sphere_copy = renumbered("Renumbered sphere", sphere_copy.data, 1)
+    surface = remesh(sphere_copy, 0.25)
+    repeats["Remesh"].append(sorted_points(sphere_copy))
+    tet = sphere_copy.modifiers.new("Volume", 'TETRAHEDRALIZE')
+    tet.method = 'CONFORM'
+    tet.target_size = 0.25
+    repeats["Remesh, Conform"].append(sorted_points(sphere_copy, True))
+    sphere_copy.modifiers.remove(surface)
+    tet.use_remesh = True
+    tet.use_symmetry_axis = (True, False, False)
+    repeats["Conform with Remesh and Symmetry"].append(sorted_points(sphere_copy, True))
+for name, results in repeats.items():
+    assert results[0] == results[1] == results[2], (name, [len(points) for points in results])
+mod.target_edge_length = 0.25
+mod.min_edge_length = 0.2
+box_copy = renumbered("Renumbered box", obj.data, 2)
+box_mod = remesh(box_copy, 0.25)
+box_mod.min_edge_length = 0.2
+assert sorted_points(obj) == sorted_points(box_copy)
+mod.min_edge_length = 0.0
 
 # Invalid sizing must leave the input usable and reevaluate when corrected.
 for bad in (0, 1e-12):

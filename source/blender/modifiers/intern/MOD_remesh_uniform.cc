@@ -9,9 +9,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <memory>
+#include <numeric>
 #include <string>
 
+#include "BLI_hash.h"
 #include "BLI_kdtree.hh"
 #include "BLI_map.hh"
 #include "BLI_math_geom.h"
@@ -80,45 +83,110 @@ static void triangulate(BMesh *bm, int &cap_count)
                       nullptr);
 }
 
+/* Order points by position. Finite points that compare equal differ at most in the sign of
+ * a zero coordinate. */
+static bool position_less(const float3 &a, const float3 &b)
+{
+  for (int axis = 0; axis < 3; axis++) {
+    if (a[axis] != b[axis]) {
+      return a[axis] < b[axis];
+    }
+  }
+  for (int axis = 0; axis < 3; axis++) {
+    if (std::signbit(a[axis]) != std::signbit(b[axis])) {
+      return std::signbit(a[axis]);
+    }
+  }
+  return false;
+}
+
+/* Sorting by coordinates alone would sweep across the mesh in one direction, and on a
+ * regular surface every pass would break its many ties in length the same way. On the
+ * 40-sided barrel in the tests, Conform then failed at most sizes near 0.6. Visit the
+ * points in an order that is hashed from their positions instead. */
+static uint32_t position_key(const float3 &position)
+{
+  uint32_t bits[3];
+  memcpy(bits, &position, sizeof(bits));
+  return BLI_hash_int_3d(bits[0], bits[1], bits[2]);
+}
+
 /* Construct only the surface. Importers commonly leave loose geometry, duplicate polygons
- * and nearly coincident, disconnected vertices along what should be a single seam. */
+ * and nearly coincident, disconnected vertices along what should be a single seam.
+ *
+ * Every later step visits elements in mesh order, and the result depends on that order.
+ * Build in an order given by the surface alone, so that the same surface gives the same
+ * triangles however its points and faces are numbered. Some primitives, such as the UV
+ * sphere, number their faces differently each time they are added. */
 static OwnedBMesh repaired_surface(const Mesh &mesh, const float weld_distance)
 {
   BMeshCreateParams create{};
   create.use_toolflags = true;
   OwnedBMesh bm(BM_mesh_create(&bm_mesh_allocsize_default, &create), BM_mesh_free);
   const Span<float3> positions = mesh.vert_positions();
+  Array<int> point_order(positions.size());
+  std::iota(point_order.begin(), point_order.end(), 0);
+  Array<uint32_t> keys(positions.size());
+  for (const int i : positions.index_range()) {
+    keys[i] = position_key(positions[i]);
+  }
+  std::sort(point_order.begin(), point_order.end(), [&](const int a, const int b) {
+    return keys[a] != keys[b] ? keys[a] < keys[b] : position_less(positions[a], positions[b]);
+  });
+  /* Welding keeps the first point of each cluster, so number the tree in this order. */
   Array<int> remap(positions.size(), -1);
   KDTree<float3> *tree = kdtree_new<float3>(positions.size());
-  for (const int i : positions.index_range()) {
-    kdtree_insert(tree, i, positions[i]);
+  for (const int i : point_order.index_range()) {
+    kdtree_insert(tree, i, positions[point_order[i]]);
   }
   kdtree_balance(tree);
   kdtree_calc_duplicates_fast(tree, weld_distance, true, remap.data());
   kdtree_free(tree);
+  /* The ID, in that order, of the point that each input vertex is welded to. */
+  Array<int> point_ids(positions.size());
+  for (const int i : point_order.index_range()) {
+    point_ids[point_order[i]] = remap[i] >= 0 ? remap[i] : i;
+  }
 
+  /* Start each polygon at its lowest ID, keeping its winding, then sort the polygons. */
   const Span<int> corners = mesh.corner_verts();
+  const OffsetIndices faces = mesh.faces();
+  Vector<int> ids;
+  Vector<IndexRange> polygons;
+  Set<int, 8> unique;
+  for (const int face : faces.index_range()) {
+    unique.clear();
+    const int start = ids.size();
+    for (const int vert : corners.slice(faces[face])) {
+      if (unique.add(point_ids[vert])) {
+        ids.append(point_ids[vert]);
+      }
+    }
+    if (ids.size() - start < 3) {
+      ids.resize(start);
+      continue;
+    }
+    std::rotate(ids.begin() + start, std::min_element(ids.begin() + start, ids.end()), ids.end());
+    polygons.append(IndexRange::from_begin_end(start, ids.size()));
+  }
+  const Span<int> polygon_ids = ids;
+  std::sort(polygons.begin(), polygons.end(), [&](const IndexRange a, const IndexRange b) {
+    const Span<int> x = polygon_ids.slice(a), y = polygon_ids.slice(b);
+    return std::lexicographical_compare(x.begin(), x.end(), y.begin(), y.end());
+  });
+
   Array<BMVert *> verts(positions.size(), nullptr);
   Vector<BMVert *, 8> polygon;
-  Set<int, 8> unique;
-  const OffsetIndices faces = mesh.faces();
-  for (const int face : faces.index_range()) {
+  for (const IndexRange range : polygons) {
     polygon.clear();
-    unique.clear();
-    for (const int i : corners.slice(faces[face])) {
-      const int index = remap[i] >= 0 ? remap[i] : i;
-      if (!unique.add(index)) {
-        continue;
+    for (const int id : polygon_ids.slice(range)) {
+      if (!verts[id]) {
+        verts[id] = BM_vert_create(bm.get(), positions[point_order[id]], nullptr, BM_CREATE_NOP);
       }
-      if (!verts[index]) {
-        verts[index] = BM_vert_create(bm.get(), positions[index], nullptr, BM_CREATE_NOP);
-      }
-      polygon.append(verts[index]);
+      polygon.append(verts[id]);
     }
-    if (polygon.size() >= 3) {
-      BM_face_create_verts(
-          bm.get(), polygon.data(), polygon.size(), nullptr, BM_CREATE_NO_DOUBLE, true);
-    }
+    BM_face_create_verts(
+        bm.get(), polygon.data(), polygon.size(), nullptr, BM_CREATE_NO_DOUBLE, true);
   }
 
   const VArray<bool> sharp = *mesh.attributes().lookup<bool>("sharp_edge", bke::AttrDomain::Edge);
@@ -128,8 +196,8 @@ static OwnedBMesh repaired_surface(const Mesh &mesh, const float weld_distance)
         continue;
       }
       const int2 edge = mesh.edges()[i];
-      BMVert *a = verts[remap[edge.x] >= 0 ? remap[edge.x] : edge.x];
-      BMVert *b = verts[remap[edge.y] >= 0 ? remap[edge.y] : edge.y];
+      BMVert *a = verts[point_ids[edge.x]];
+      BMVert *b = verts[point_ids[edge.y]];
       if (a && b && a != b) {
         if (BMEdge *e = BM_edge_exists(a, b)) {
           BM_elem_flag_disable(e, BM_ELEM_SMOOTH);
