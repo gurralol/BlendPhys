@@ -808,9 +808,16 @@ static const char *read_body(const Depsgraph &depsgraph,
       continue;
     }
     r_body.has_target_group = true;
+    const double strength = std::clamp(pin.strength, 0.0f, 1.0f);
     for (const int i : weights.index_range()) {
-      if (BKE_defvert_find_weight(&weights[i], group) > 0.0f) {
-        strengths[i] = std::max(strengths[i], double(std::clamp(pin.strength, 0.0f, 1.0f)));
+      const float weight = BKE_defvert_find_weight(&weights[i], group);
+      if (weight > 0.0f) {
+        /* Each point holds as firmly as its painted weight: weight 0.5 at Strength 1 pins
+         * like Strength 0.5, so a painted gradient fades from held to free. Interpolated
+         * weights, such as a live Tetrahedralize gives its new surface points, can land a
+         * rounding step below one, and those still pin exactly. */
+        const double held = weight > 1.0f - 1e-6f ? 1.0 : double(weight);
+        strengths[i] = std::max(strengths[i], strength * held);
       }
     }
   }

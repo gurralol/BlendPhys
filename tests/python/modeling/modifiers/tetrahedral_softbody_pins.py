@@ -28,7 +28,7 @@ rest = points(cube)
 top = np.isclose(rest[:, 2], rest[:, 2].max())
 bottom = np.isclose(rest[:, 2], rest[:, 2].min())
 pins = cube.vertex_groups.new(name="Attachments")
-pins.add(np.flatnonzero(top).tolist(), 0.25, 'REPLACE')
+pins.add(np.flatnonzero(top).tolist(), 1.0, 'REPLACE')
 pins.add(np.flatnonzero(bottom).tolist(), 0.0, 'REPLACE')
 
 bpy.ops.object.armature_add()
@@ -102,7 +102,8 @@ with tempfile.TemporaryDirectory() as temp:
     assert points(cube)[:, 2].min() >= body.floor_height - 1e-8
 
 # With a live Tetrahedralize above the solver, use the group's evaluated weights, including
-# newly generated boundary vertices. The pinned underside can extend through the floor.
+# newly generated boundary vertices. The pinned underside can extend through the floor. The
+# new points up the sides get weights between zero and one, and hold only partly.
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 bpy.ops.mesh.primitive_cube_add(size=0.01, location=(0, 0, 0.04))
@@ -113,17 +114,24 @@ volume = cube.modifiers.new("Conform", 'TETRAHEDRALIZE')
 volume.target_size = 0.005
 rest = points(cube)
 mesh = cube.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
-mask = np.array([any(g.group == pins.index and g.weight > 0.0 for g in v.groups) for v in mesh.vertices])
-assert 4 < mask.sum() < len(rest)
+weight = np.array([next((g.weight for g in v.groups if g.group == pins.index), 0.0)
+                   for v in mesh.vertices])
+mask = weight > 0.0
+# Interpolation can land a rounding step below one, which still pins exactly.
+full = weight > 1.0 - 1e-6
+partial = mask & ~full
+assert 4 < full.sum() and partial.sum() > 0 and mask.sum() < len(rest)
 body = cube.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
 body.pin_vertex_group = pins.name
 body.floor_height = rest[~mask, 2].min() + 0.0005
 scene.frame_set(1)
 scene.frame_set(2)
 simulated = points(cube)
-np.testing.assert_array_equal(simulated[mask], rest[mask])
-assert simulated[mask, 2].min() < body.floor_height
+assert np.isfinite(simulated).all()
+np.testing.assert_array_equal(simulated[full], rest[full])
+assert simulated[full, 2].min() < body.floor_height
 assert simulated[~mask, 2].min() >= body.floor_height - 1e-8
+assert np.any(simulated[partial] != rest[partial])
 
 
 # Two disconnected islands distinguish permanent attachment from an independently
@@ -147,7 +155,7 @@ rest = points(cube)
 left = rest[:, 0] < 0
 right = ~left
 permanent = cube.vertex_groups.new(name="Permanent")
-permanent.add(np.flatnonzero(left).tolist(), 0.25, 'REPLACE')
+permanent.add(np.flatnonzero(left).tolist(), 1.0, 'REPLACE')
 temporary = cube.vertex_groups.new(name="Temporary")
 temporary.add(np.flatnonzero(right).tolist(), 1.0, 'REPLACE')
 reference = cube.copy()
@@ -297,4 +305,34 @@ for fps in (30, 60, 120):
 for trajectory in trajectories[1:]:
     np.testing.assert_allclose(trajectory, trajectories[0], atol=1e-8)
 
-print("Multiple animated pin groups: collection, fades, release, overlap, replay and persistence passed")
+# The painted weight scales the strength: weight w at Strength 1 holds like weight 1 at
+# Strength w, and weight 0.5 at Strength 0.5 holds like weight 1 at Strength 0.25.
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.render.fps = 60
+cases = ((0.2, 1.0), (1.0, 0.2), (0.6, 1.0), (1.0, 0.6), (0.5, 0.5), (1.0, 0.25))
+samples = []
+for x, (weight, strength) in enumerate(cases):
+    bpy.ops.mesh.primitive_cube_add(size=0.01, location=(x * 0.1, 0, 0.1))
+    obj = bpy.context.object
+    volume = obj.modifiers.new("Conform", 'TETRAHEDRALIZE')
+    volume.target_size = 0.005
+    bpy.ops.object.modifier_apply(modifier=volume.name)
+    group = obj.vertex_groups.new(name="All")
+    group.add(list(range(len(obj.data.vertices))), weight, 'REPLACE')
+    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_floor = False
+    body.use_collision = False
+    body.pin_groups[0].vertex_group = group.name
+    body.pin_groups[0].strength = strength
+    samples.append((obj, points(obj)))
+for frame in range(1, 10):
+    scene.frame_set(frame)
+    moved = [points(obj) - rest for obj, rest in samples]
+    for painted, scaled in zip(moved[0::2], moved[1::2]):
+        np.testing.assert_allclose(painted, scaled, atol=1e-8)
+# A lighter weight sags further, and the points really move.
+assert moved[0][:, 2].mean() < moved[2][:, 2].mean() < -1e-6, [m[:, 2].mean() for m in moved]
+
+print("Multiple animated pin groups: collection, fades, release, overlap, replay, persistence "
+      "and weighted strength passed")

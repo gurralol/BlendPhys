@@ -7412,16 +7412,18 @@ static void rna_def_tetrahedral_softbody_pin_groups(BlenderRNA *brna)
       prop, nullptr, nullptr, "rna_PhysicsPinGroup_vertex_group_set");
   RNA_def_property_ui_text(prop,
                            "Vertex Group",
-                           "Vertices with positive weight follow their animated positions from "
-                           "earlier in the modifier stack");
+                           "Vertices follow their animated positions from earlier in the "
+                           "modifier stack, held as firmly as their weight times Strength");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
   prop = RNA_def_property(srna, "strength", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0, 1.0);
   RNA_def_property_ui_text(prop,
                            "Strength",
-                           "Attachment strength: zero releases the vertices, one pins them "
-                           "exactly to the target; overlapping groups use the strongest value");
+                           "Attachment strength, scaled by each vertex's weight: zero releases "
+                           "the vertices, one pins vertices of weight one exactly to the "
+                           "target, and weight 0.5 holds like half the strength. Overlapping "
+                           "groups use the strongest value");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
   prop = RNA_def_property(srna, "object", PROP_POINTER, PROP_NONE);
@@ -7682,8 +7684,8 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
                                 "rna_TetrahedralSoftbodyModifier_pin_vertex_group_set");
   RNA_def_property_ui_text(prop,
                            "Pin to Target",
-                           "Vertices with positive weight in this group follow their animated "
-                           "positions from earlier in the modifier stack");
+                           "Vertices in this group follow their animated positions from earlier "
+                           "in the modifier stack, held as firmly as their weight");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
   prop = RNA_def_property(srna, "pin_groups", PROP_COLLECTION, PROP_NONE);

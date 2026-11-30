@@ -94,8 +94,10 @@ Shear, Volume and Damping groups blend each point from the base value at weight 
 **At Weight 1** value. For example, to make a belly jiggle more than the rest of the body, set
 larger Shear and Volume compliances at weight 1 and paint the belly with a ball that reaches
 as deep as the fat. The fat softens all the way in from the skin, where a Sphere brush would
-soften only the skin's own points. **Pin Groups** and attachments use their vertex groups to
-pick the points they hold, inside points included.
+soften only the skin's own points. **Pin Groups** hold each point, inside points included, as
+firmly as its weight times the group's Strength: weight 0.5 at Strength 1 holds like Strength
+0.5, so a painted gradient fades from held to free. Attachments use their vertex groups only to
+pick the points they hold.
 
 ## Settings, in physical units
 
