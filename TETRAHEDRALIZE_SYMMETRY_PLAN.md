@@ -65,7 +65,7 @@ is an exact float copy (x → −x), so the twins are exact.
   Minimum Size stay hidden until 2.2.
   *Done when:* Python sets and reads the properties, they survive save and reload, and the
   existing tests pass.
-- [ ] **1.2** Shared mirror. `tetrahedralize::mirror_volume()` in `MOD_mirror.cc`, declared in
+- [x] **1.2** Shared mirror. `tetrahedralize::mirror_volume()` in `MOD_mirror.cc`, declared in
   `MOD_tetrahedralize.hh`, runs the Mirror modifier's axis mirror with vertex group flipping and
   a merge that takes only vertices exactly on the plane.
   *Done when:* `tetrahedralize_mirror.py` passes unchanged.

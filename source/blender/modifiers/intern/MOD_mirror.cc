@@ -43,6 +43,8 @@
 #include "GEO_mesh_merge_verts.hh"
 #include "GEO_mesh_tetrahedra.hh"
 
+#include "MOD_tetrahedralize.hh"
+
 namespace blender {
 
 static void init_data(ModifierData *md)
@@ -273,6 +275,18 @@ static Mesh *mirror_apply_on_axis(MirrorModifierData *mmd,
   }
 
   return result;
+}
+
+Mesh *tetrahedralize::mirror_volume(Mesh *mesh, Object *ob, ModifierData *md, const int axis)
+{
+  MirrorModifierData mmd;
+  /* Swap .L and .R vertex groups on the mirror image, but leave UVs as they are. */
+  mmd.flag = MOD_MIR_VGROUP;
+  mmd.mirror_ob = nullptr;
+  /* Merge only the vertices exactly on the plane. The square of this tolerance is still a
+   * normal float, so flushing denormals to zero can't turn the merge off. */
+  mmd.tolerance = 1e-18f;
+  return mirror_apply_on_axis(&mmd, ob, md, mesh, axis, true);
 }
 
 static Mesh *mirrorModifier__doMirror(MirrorModifierData *mmd,
