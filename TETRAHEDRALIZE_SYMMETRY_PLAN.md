@@ -77,7 +77,7 @@ is an exact float copy (x → −x), so the twins are exact.
   plane onto it, recheck that every cell keeps a positive volume, and mirror Z, Y, X.
   *Done when:* a symmetric sphere with Conform and Symmetry X gives exact point, cell and face
   twins, and a soft body falls with it.
-- [ ] **1.4** Test `tests/python/modeling/modifiers/tetrahedralize_symmetry.py`. Exact twins
+- [x] **1.4** Test `tests/python/modeling/modifiers/tetrahedralize_symmetry.py`. Exact twins
   for points, cells and faces, positive volumes, boundary = surface, number of volumes, total
   volume. Cases: sphere X (Conform and Radial), cylinder X+Y, a torus with its axis along X
   (a ring-shaped cap), a body crossing the plane plus a separate +X island, a scaled and rotated

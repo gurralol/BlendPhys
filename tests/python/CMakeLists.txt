@@ -632,6 +632,11 @@ add_blender_test(
 )
 
 add_blender_test(
+  modifier_tetrahedralize_symmetry
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedralize_symmetry.py
+)
+
+add_blender_test(
   modifier_tetrahedralize_resolution
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedralize_resolution.py
 )
