@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <mutex>
@@ -182,6 +183,12 @@ static bool find_sliver_neighbor(const Span<double3> points,
   return six_volume <= min_relative_height * std::sqrt(longest_sq * largest_area_sq);
 }
 
+/* An interior point to insert for the next rebuild, and the cell it is meant to split. */
+struct RecoverySample {
+  int cell;
+  float3 position;
+};
+
 /* Certify the local empty-sphere condition across every unconstrained interior face, on
  * the coordinates that Blender will actually store, measured in the world-space metric.
  * A zero result is a legal cospherical tie. Exact predicates distinguish it from a violation. */
@@ -190,7 +197,7 @@ static const char *find_cells_to_recover(const tetgenio &out,
                                          const Span<float3> local,
                                          const double max_volume,
                                          Vector<int> &bad_cells,
-                                         Vector<float3> &sliver_samples)
+                                         Vector<RecoverySample> &sliver_samples)
 {
   /* The stored world coordinates and TetGen's construction coordinates can use different
    * scales. Use adaptive predicates here without TetGen's construction-space filter bound. */
@@ -231,7 +238,7 @@ static const char *find_cells_to_recover(const tetgenio &out,
       for (const int vert : indices.slice(4 * neighbor, 4)) {
         sample += double3(local[vert]) * (cell.contains(vert) ? 2.0 : 1.0);
       }
-      sliver_samples.append(float3(sample / 7.0));
+      sliver_samples.append({neighbor, float3(sample / 7.0)});
       continue;
     }
     if (max_volume > 0.0 && six_volume > 6.0 * max_volume * (1.0 + 1e-5)) {
@@ -589,6 +596,9 @@ Mesh *conform_mesh(const Mesh &surface,
   }
   set_facets(input, facets, {});
   const double grid = std::ldexp(1.0, std::ilogb(extent) - 22);
+  auto to_construction = [&](const float3 &point) -> double3 {
+    return construction * (double3(point) - origin);
+  };
   auto recovery_position = [&](const float3 &point) -> float3 {
     if (!sheared) {
       return point;
@@ -634,7 +644,7 @@ Mesh *conform_mesh(const Mesh &surface,
       for (const int i : local.index_range()) {
         world[i] = linear * (double3(local[i]) - origin);
       }
-      Vector<float3> sliver_samples;
+      Vector<RecoverySample> sliver_samples;
       Vector<int> bad_cells;
       error = find_cells_to_recover(*result, world, local, max_volume, bad_cells, sliver_samples);
       if (error) {
@@ -659,8 +669,31 @@ Mesh *conform_mesh(const Mesh &surface,
           recovered_input_positions[i] = recovery_position(local[i]);
         }
       }
-      for (const float3 &sample : sliver_samples) {
-        recovered_input_positions.append(recovery_position(sample));
+      /* TetGen requires every vertex that is not on a constrained facet to lie off all facets.
+       * Rounding can flatten a cell against the boundary, and the center of that cell then lies
+       * on a facet, where TetGen can crash or never finish. Insert a sample only if it lies
+       * strictly inside the cell it splits, in the coordinates that TetGen receives. */
+      auto add_sample = [&](const int cell, const float3 &sample) {
+        const float3 position = recovery_position(sample);
+        const Span<int> verts(result->tetrahedronlist + 4 * cell, 4);
+        std::array<double3, 4> corners;
+        for (int k = 0; k < 4; k++) {
+          corners[k] = to_construction(recovered_input_positions[verts[k]]);
+        }
+        const double orientation = orient3d(corners[0], corners[1], corners[2], corners[3]);
+        const double3 point = to_construction(position);
+        for (int k = 0; k < 4; k++) {
+          std::array<double3, 4> split = corners;
+          split[k] = point;
+          const double side = orient3d(split[0], split[1], split[2], split[3]);
+          if (orientation == 0.0 || side == 0.0 || (side > 0.0) != (orientation > 0.0)) {
+            return;
+          }
+        }
+        recovered_input_positions.append(position);
+      };
+      for (const RecoverySample &sample : sliver_samples) {
+        add_sample(sample.cell, sample.position);
       }
       /* If the rounded vertices alone don't resolve a near-degenerate configuration, insert
        * representable interior samples in the affected cells before recovering their facets. */
@@ -670,7 +703,7 @@ Mesh *conform_mesh(const Mesh &surface,
           for (const int vert : Span<int>(result->tetrahedronlist + 4 * cell, 4)) {
             center += double3(local[vert]);
           }
-          recovered_input_positions.append(recovery_position(float3(center / 4.0)));
+          add_sample(cell, float3(center / 4.0));
         }
       }
       fixed_positions = recovered_input_positions;
@@ -678,7 +711,7 @@ Mesh *conform_mesh(const Mesh &surface,
       rounded.numberofpoints = int(fixed_positions.size());
       rounded.pointlist = new double[3 * fixed_positions.size()];
       for (const int i : fixed_positions.index_range()) {
-        const double3 point = construction * (double3(fixed_positions[i]) - origin);
+        const double3 point = to_construction(fixed_positions[i]);
         std::copy_n(&point.x, 3, rounded.pointlist + 3 * i);
       }
       Array<int3> subfaces(result->numberoftrifaces);

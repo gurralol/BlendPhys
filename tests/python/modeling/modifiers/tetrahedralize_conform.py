@@ -9,6 +9,7 @@ from fractions import Fraction
 from itertools import combinations
 from math import isclose, sqrt
 from pathlib import Path
+import random
 from tempfile import TemporaryDirectory
 
 import bpy
@@ -215,9 +216,11 @@ child.scale = (-1.5, 0.9, 2.0)
 child.rotation_euler = (0.15, 0.4, 0.2)
 mod = child.modifiers.new("Volume", 'TETRAHEDRALIZE')
 mod.target_size = 0.7
-for parent_scale in ((1, 1, 1), (1.2, 0.8, 1.4)):
-    parent.scale = parent_scale
+
+
+def check_sheared_cube(child):
     result = evaluated(child)
+    assert ".blendphys_tet_ab" in result.attributes, child.name
     local = [tuple(v.co) for v in result.vertices]
     matrix = [[Fraction(x) for x in row] for row in child.matrix_world.to_3x3()]
     world = [tuple(sum(a * Fraction(b) for a, b in zip(row, p)) for row in matrix) for p in local]
@@ -236,6 +239,33 @@ for parent_scale in ((1, 1, 1), (1.2, 0.8, 1.4)):
             face_opposites[tuple(sorted(cell[:i] + cell[i + 1:]))].append(vertex)
     assert isclose(total / 6.0, 8.0, rel_tol=1e-6)
     check_interior_faces(exact, face_opposites)
+
+
+for parent_scale in ((1, 1, 1), (1.2, 0.8, 1.4)):
+    parent.scale = parent_scale
+    check_sheared_cube(child)
+
+# The same child with its points and faces renumbered. With these orders, rounding flattened
+# cells against the surface, and their centers were added on a constrained facet. TetGen
+# then crashed or never finished.
+cube_verts = [tuple(v.co) for v in child.data.vertices]
+cube_faces = [list(p.vertices) for p in child.data.polygons]
+for seed in (2, 18, 28, 32):
+    rng = random.Random(seed)
+    order = list(range(len(cube_verts)))
+    rng.shuffle(order)
+    new_index = {old: new for new, old in enumerate(order)}
+    renumbered = [[new_index[i] for i in face] for face in cube_faces]
+    rng.shuffle(renumbered)
+    mesh = bpy.data.meshes.new(f"Renumbered cube {seed}")
+    mesh.from_pydata([cube_verts[i] for i in order], [], renumbered)
+    obj = bpy.data.objects.new(mesh.name, mesh)
+    bpy.context.collection.objects.link(obj)
+    obj.parent = parent
+    obj.scale = child.scale
+    obj.rotation_euler = child.rotation_euler
+    obj.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = 0.7
+    check_sheared_cube(obj)
 
 # The four equatorial vertices of this octahedron admit a Delaunay sliver.
 # All eight surface triangles are well shaped. Preserve them and repair the volume.

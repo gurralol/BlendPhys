@@ -6,3 +6,8 @@ Upstream version: 1.6.0, libigl/tetgen commit 4f3bfba3997f20aa1f96cfaff604313a8c
 Local modifications:
 * Suppress the diagnostic face-file write when the library caller requests in-memory output.
 * Skip post-optimization when opt_scheme is zero so quality flips cannot undo Delaunay recovery.
+* Store and read refineregion()'s encroached segments as badface records, as insertpoint() writes
+  them. Upstream overran the pool and crashed on a null segment while recovering a facet.
+* Link new Steiner points to their segment or subface before inserting them in
+  delaunizesegments() and refineregion(), as split_segment() does. Upstream crashed in
+  create_a_shorter_edge() when such a point fell within minedgelength of a mesh vertex.

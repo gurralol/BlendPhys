@@ -15287,6 +15287,10 @@ void tetgenmesh::delaunizesegments()
         makepoint(&newpt, FREESEGVERTEX);
         //setpointtype(newpt, FREESEGVERTEX);
         getsteinerptonsegment(&sseg, refpt, newpt);
+        // Blender: for create_a_shorter_edge() called in insertpoint(), as in
+        //   split_segment(). Upstream left it NULL here and crashed when the
+        //   new point was closer than minedgelength to a segment vertex.
+        setpoint2sh(newpt, sencode(sseg));
 
         // Start searching from 'searchtet'.
         ivf.iloc = (int) OUTSIDE;
@@ -17636,6 +17640,9 @@ void tetgenmesh::refineregion(face &splitsh, arraypool *cavpoints,
   for (i = 0; i < 3; i++) {
     steinpt[i] = 0.5 * (pa[i] + pb[i]);
   }
+  // Blender: link each new point below to its parent before insertpoint_cdt(),
+  //   for create_a_shorter_edge(), as split_segment() does.
+  setpoint2sh(steinpt, sencode(splitsh));
 
   ivf.bowywat = 1; // Use the Bowyer-Watson algorrithm.
   ivf.cdtflag = 1; // Only create the initial cavity.
@@ -17654,8 +17661,10 @@ void tetgenmesh::refineregion(face &splitsh, arraypool *cavpoints,
       pointdealloc(steinpt);
       // Split an encroached segment.
       i = randomnation(encseglist->objects);
-      paryseg = (face *) fastlookup(encseglist, i);
-      splitseg = *paryseg;
+      // Blender: read the 'badface' record that insertpoint() wrote. Upstream
+      //   1.6.0 read it as a 'face', i.e. its unset tet handle (NULL), and
+      //   crashed in sorg() below.
+      splitseg = ((badface *) fastlookup(encseglist, i))->ss;
       encseglist->restart();
 
       // Split the segment.
@@ -17666,6 +17675,7 @@ void tetgenmesh::refineregion(face &splitsh, arraypool *cavpoints,
       for (i = 0; i < 3; i++) {
         steinpt[i] = 0.5 * (pa[i] + pb[i]);
       }
+      setpoint2sh(steinpt, sencode(splitseg)); // Blender, see above.
       point2tetorg(pa, searchtet);
       ivf.iloc = (int) OUTSIDE;
       ivf.rejflag = 0;
@@ -17718,6 +17728,7 @@ void tetgenmesh::refineregion(face &splitsh, arraypool *cavpoints,
         // Split the segment.
         makepoint(&steinpt, FREESEGVERTEX);
         getsteinerptonsegment(&splitseg, refpt, steinpt);
+        setpoint2sh(steinpt, sencode(splitseg)); // Blender, see above.
         ivf.iloc = (int) OUTSIDE;
         ivf.rejflag = 0;
         if (!insertpoint_cdt(steinpt, &searchtet, &splitsh, &splitseg, &ivf,
@@ -17782,7 +17793,10 @@ void tetgenmesh::constrainedfacets()
   tg_missingshbds   = new arraypool(sizeof(face), 10);
   tg_missingshverts = new arraypool(sizeof(point), 8);
   // This is a global array used by refineregion().
-  encseglist        = new arraypool(sizeof(face), 4);
+  // Blender: insertpoint() stores encroached segments here as 'badface'
+  //   records, which are larger than 'face'. Upstream 1.6.0 allocated
+  //   sizeof(face) items, so a rejected facet point overran this pool.
+  encseglist        = new arraypool(sizeof(badface), 4);
 
   facetcount = 0;
 
