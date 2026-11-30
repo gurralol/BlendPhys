@@ -8011,6 +8011,36 @@ static void rna_def_modifier_tetrahedralize(BlenderRNA *brna)
   RNA_def_property_clear_flag(size, PROP_ANIMATABLE);
   RNA_def_property_update(size, 0, "rna_Modifier_update");
 
+  PropertyRNA *symmetry = RNA_def_property(srna, "use_symmetry_axis", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_bitset_array_sdna(
+      symmetry, nullptr, "symmetry_axes", MOD_TETRAHEDRALIZE_SYMMETRY_X, 3);
+  RNA_def_property_ui_text(symmetry,
+                           "Symmetry",
+                           "Build the positive side only and mirror it, so the tetrahedra are "
+                           "exactly symmetric across this axis of the object");
+  RNA_def_property_clear_flag(symmetry, PROP_ANIMATABLE);
+  RNA_def_property_update(symmetry, 0, "rna_Modifier_update");
+
+  PropertyRNA *remesh = RNA_def_property(srna, "use_remesh", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(remesh, nullptr, "flag", MOD_TETRAHEDRALIZE_REMESH);
+  RNA_def_property_ui_text(remesh,
+                           "Remesh",
+                           "Rebuild the surface from even triangles of about Target Size before "
+                           "filling it with tetrahedra");
+  RNA_def_property_clear_flag(remesh, PROP_ANIMATABLE);
+  RNA_def_property_update(remesh, 0, "rna_Modifier_update");
+
+  PropertyRNA *min_size = RNA_def_property(srna, "min_size", PROP_FLOAT, PROP_DISTANCE);
+  RNA_def_property_range(min_size, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(min_size, 0.0f, 1024.0f, 0.1f, 4);
+  RNA_def_property_ui_text(min_size,
+                           "Minimum Size",
+                           "World-space edge length of the smallest remeshed triangles, used on "
+                           "thin parts that Target Size triangles can't follow. Zero keeps every "
+                           "triangle near Target Size");
+  RNA_def_property_clear_flag(min_size, PROP_ANIMATABLE);
+  RNA_def_property_update(min_size, 0, "rna_Modifier_update");
+
   PropertyRNA *prop = RNA_def_property(srna, "resolution", PROP_INT, PROP_NONE);
   RNA_def_property_range(prop, 0, 3);
   RNA_def_property_int_funcs(prop, nullptr, "rna_TetrahedralizeModifier_resolution_set", nullptr);

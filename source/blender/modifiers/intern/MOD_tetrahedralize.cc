@@ -33,6 +33,7 @@
 #include "GEO_mesh_triangulate.hh"
 #include "MOD_tetrahedralize.hh"
 #include "MOD_ui_common.hh"
+#include "RNA_access.hh"
 #include "RNA_prototypes.hh"
 #include "RNA_types.hh"
 #include "UI_interface_layout.hh"
@@ -460,6 +461,12 @@ static void panel_draw(const bContext * /*C*/, Panel *panel)
   if (data->method == MOD_TETRAHEDRALIZE_RADIAL && data->target_size == 0.0f) {
     panel->layout->label(RPT_("Using saved subdivision level"), ICON_INFO);
   }
+  const ui::eUI_Item_Flag toggles = ui::ITEM_R_TOGGLE | ui::ITEM_R_FORCE_BLANK_DECORATE;
+  PropertyRNA *symmetry = RNA_struct_find_property(ptr, "use_symmetry_axis");
+  ui::Layout *row = &panel->layout->row(true, IFACE_("Symmetry"));
+  row->prop(ptr, symmetry, 0, 0, toggles, IFACE_("X"), ICON_NONE);
+  row->prop(ptr, symmetry, 1, 0, toggles, IFACE_("Y"), ICON_NONE);
+  row->prop(ptr, symmetry, 2, 0, toggles, IFACE_("Z"), ICON_NONE);
   modifier_error_message_draw(*panel->layout, ptr);
 }
 

@@ -59,7 +59,7 @@ is an exact float copy (x → −x), so the twins are exact.
 
 ## Phase 1: Symmetry
 
-- [ ] **1.1** Settings. `symmetry_axes` (X/Y/Z bits), `flag` (`MOD_TETRAHEDRALIZE_REMESH`) and
+- [x] **1.1** Settings. `symmetry_axes` (X/Y/Z bits), `flag` (`MOD_TETRAHEDRALIZE_REMESH`) and
   `min_size` in `TetrahedralizeModifierData`. RNA `use_symmetry_axis` (bool[3], like Mirror's
   `use_axis`), `use_remesh` and `min_size`. A Symmetry toggle row in the panel. Remesh and
   Minimum Size stay hidden until 2.2.

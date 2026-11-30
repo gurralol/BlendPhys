@@ -2089,6 +2089,21 @@ enum TetrahedralizeMethod : int {
   MOD_TETRAHEDRALIZE_CONFORM = 1,
 };
 
+/** #TetrahedralizeModifierData.symmetry_axes */
+enum TetrahedralizeSymmetryAxis : char {
+  MOD_TETRAHEDRALIZE_SYMMETRY_X = (1 << 0),
+  MOD_TETRAHEDRALIZE_SYMMETRY_Y = (1 << 1),
+  MOD_TETRAHEDRALIZE_SYMMETRY_Z = (1 << 2),
+};
+ENUM_OPERATORS(TetrahedralizeSymmetryAxis);
+
+/** #TetrahedralizeModifierData.flag */
+enum TetrahedralizeFlag : char {
+  /** Rebuild the surface from even triangles before filling it. */
+  MOD_TETRAHEDRALIZE_REMESH = (1 << 0),
+};
+ENUM_OPERATORS(TetrahedralizeFlag);
+
 struct TetrahedralizeModifierData {
   ModifierData modifier;
   /** Subdivision level for cages saved before physical target sizing. */
@@ -2096,7 +2111,13 @@ struct TetrahedralizeModifierData {
   /** World-space length. Zero retains the saved level until a size is entered. */
   float target_size = 1.0f;
   TetrahedralizeMethod method = MOD_TETRAHEDRALIZE_CONFORM;
-  char _pad[4] = {};
+  /** Build the positive side only and mirror it across these object axes. */
+  TetrahedralizeSymmetryAxis symmetry_axes = TetrahedralizeSymmetryAxis(0);
+  TetrahedralizeFlag flag = TetrahedralizeFlag(0);
+  char _pad[2] = {};
+  /** World-space length of the smallest remeshed triangles on thin parts. */
+  float min_size = 0.0f;
+  char _pad1[4] = {};
 };
 
 struct TriangulateModifierData {
