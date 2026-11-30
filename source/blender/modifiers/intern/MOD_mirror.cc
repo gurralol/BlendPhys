@@ -6,6 +6,13 @@
  * \ingroup modifiers
  */
 
+#include <algorithm>
+#include <optional>
+
+#include "BLI_array.hh"
+#include "BLI_map.hh"
+#include "BLI_math_vector_types.hh"
+#include "BLI_set.hh"
 #include "BLI_span.hh"
 
 #include "BLT_translation.hh"
@@ -13,8 +20,10 @@
 #include "DNA_mesh_types.h"
 #include "DNA_screen_types.h"
 
+#include "BKE_attribute.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_lib_query.hh"
+#include "BKE_mesh.hh"
 #include "BKE_mesh_mirror.hh"
 #include "BKE_modifier.hh"
 
@@ -30,7 +39,9 @@
 
 #include "MOD_ui_common.hh"
 
+#include "GEO_mesh_copy_selection.hh"
 #include "GEO_mesh_merge_verts.hh"
+#include "GEO_mesh_tetrahedra.hh"
 
 namespace blender {
 
@@ -56,14 +67,167 @@ static void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphCont
   }
 }
 
+static bool has_tetrahedra(const Mesh &mesh)
+{
+  const bke::AttributeAccessor attributes = mesh.attributes();
+  for (const StringRef name : {tetrahedralize::cell_ab_attribute,
+                               tetrahedralize::cell_cd_attribute,
+                               tetrahedralize::center_attribute,
+                               tetrahedralize::inner_attribute})
+  {
+    if (attributes.contains(name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void remove_tetrahedra(Mesh &mesh)
+{
+  bke::MutableAttributeAccessor attributes = mesh.attributes_for_write();
+  for (const StringRef name : {tetrahedralize::cell_ab_attribute,
+                               tetrahedralize::cell_cd_attribute,
+                               tetrahedralize::center_attribute,
+                               tetrahedralize::inner_attribute})
+  {
+    attributes.remove(name);
+  }
+}
+
+/** The cell's vertices in increasing order, the same for every winding. */
+static int4 cell_key(tetrahedralize::Cell cell)
+{
+  std::sort(cell.begin(), cell.end());
+  return int4(cell[0], cell[1], cell[2], cell[3]);
+}
+
+static int3 triangle_key(std::array<int, 3> triangle)
+{
+  std::sort(triangle.begin(), triangle.end());
+  return int3(triangle[0], triangle[1], triangle[2]);
+}
+
+/**
+ * Remove the faces that lie between two cells. They are where the original and its mirror image
+ * were merged, and are inside the volume now, where the surface of a tetrahedral mesh never is.
+ */
+static Mesh *remove_inner_faces(Mesh *mesh, const Span<tetrahedralize::Cell> cells)
+{
+  Map<int3, int> cells_per_face;
+  for (const tetrahedralize::Cell &cell : cells) {
+    for (const int skip : IndexRange(4)) {
+      std::array<int, 3> triangle;
+      int count = 0;
+      for (const int i : IndexRange(4)) {
+        if (i != skip) {
+          triangle[count++] = cell[i];
+        }
+      }
+      cells_per_face.add_or_modify(
+          triangle_key(triangle), [](int *value) { *value = 1; }, [](int *value) { ++*value; });
+    }
+  }
+  const OffsetIndices faces = mesh->faces();
+  const Span<int> corner_verts = mesh->corner_verts();
+  Array<bool> keep(faces.size(), true);
+  bool any_inner = false;
+  for (const int face : faces.index_range()) {
+    const Span<int> verts = corner_verts.slice(faces[face]);
+    if (verts.size() == 3 &&
+        cells_per_face.lookup_default(triangle_key({verts[0], verts[1], verts[2]}), 0) >= 2)
+    {
+      keep[face] = false;
+      any_inner = true;
+    }
+  }
+  if (!any_inner) {
+    return mesh;
+  }
+  /* Keep every vertex and edge, so that the cell table stays as it is. */
+  const std::optional<Mesh *> result = geometry::mesh_copy_selection_keep_edges(
+      *mesh, VArray<bool>::from_span(keep), bke::AttrDomain::Face);
+  if (!result || !*result) {
+    return mesh;
+  }
+  BKE_id_free(nullptr, mesh);
+  return *result;
+}
+
+/**
+ * Tetrahedralize stores its cells as vertex indices in attributes, which the mirror copies
+ * without renumbering. Write the cells again in the numbering of the result: the original cells,
+ * then their mirror images, whose winding is reversed like the mirror's faces. When vertices on
+ * the mirror plane were merged, \a vert_final_map gives each vertex of the mirrored mesh its index
+ * after the merge.
+ */
+static Mesh *mirror_tetrahedra(Mesh *result,
+                               const Span<tetrahedralize::Cell> src_cells,
+                               const int src_verts_num,
+                               const Span<int> vert_final_map)
+{
+  remove_tetrahedra(*result);
+  const bool merged = !vert_final_map.is_empty();
+  Vector<tetrahedralize::Cell> cells;
+  cells.reserve(src_cells.size() * 2);
+  Set<int4> added;
+  auto add = [&](tetrahedralize::Cell cell) {
+    if (merged) {
+      for (int &vertex : cell) {
+        vertex = vert_final_map[vertex];
+      }
+      /* A cell that lies flat on the mirror plane is its own mirror image. */
+      if (!added.add(cell_key(cell))) {
+        return;
+      }
+    }
+    cells.append(cell);
+  };
+  for (const tetrahedralize::Cell &cell : src_cells) {
+    add(cell);
+  }
+  for (const tetrahedralize::Cell &cell : src_cells) {
+    add({cell[1] + src_verts_num, cell[0] + src_verts_num, cell[2] + src_verts_num,
+         cell[3] + src_verts_num});
+  }
+  if (cells.size() > result->edges_num) {
+    /* The table has one row per edge. Merging removes few edges, so this doesn't happen. */
+    return result;
+  }
+  tetrahedralize::write_cells(*result, cells);
+  return merged ? remove_inner_faces(result, cells) : result;
+}
+
 static Mesh *mirror_apply_on_axis(MirrorModifierData *mmd,
                                   Object *ob,
+                                  ModifierData *md,
                                   Mesh *mesh,
                                   const int axis,
                                   const bool use_correct_order_on_merge)
 {
+  const bool do_bisect = ((axis == 0 && mmd->flag & MOD_MIR_BISECT_AXIS_X) ||
+                          (axis == 1 && mmd->flag & MOD_MIR_BISECT_AXIS_Y) ||
+                          (axis == 2 && mmd->flag & MOD_MIR_BISECT_AXIS_Z));
+  /* Read the cells before mirroring, while their vertex indices are those of the input. */
+  const bool tetrahedra = has_tetrahedra(*mesh);
+  std::optional<Vector<tetrahedralize::Cell>> src_cells;
+  if (tetrahedra) {
+    if (do_bisect) {
+      BKE_modifier_set_warning(
+          ob, md, "Bisect cuts the tetrahedra: place Tetrahedralize below this modifier");
+    }
+    else {
+      src_cells = tetrahedralize::read_cells(*mesh);
+      if (!src_cells || src_cells->size() > mesh->edges_num) {
+        src_cells.reset();
+        BKE_modifier_set_warning(ob, md, "Invalid tetrahedral connectivity");
+      }
+    }
+  }
+  const int src_verts_num = mesh->verts_num;
+
   int *vert_merge_map = nullptr;
   int vert_merge_map_len;
+  Array<int> vert_final_map;
   Mesh *result = mesh;
   result = BKE_mesh_mirror_apply_mirror_on_axis_for_modifier(
       mmd, ob, result, axis, use_correct_order_on_merge, &vert_merge_map, &vert_merge_map_len);
@@ -75,6 +239,23 @@ static Mesh *mirror_apply_on_axis(MirrorModifierData *mmd,
     /* TODO(mano-wii): Polygons with all vertices merged are the ones that form duplicates.
      * Therefore the duplicate face test can be skipped. */
     if (vert_merge_map_len) {
+      if (src_cells) {
+        /* The merge keeps the order of the other vertices. It changes the map, so read it
+         * first. */
+        const Span<int> map(vert_merge_map, result->verts_num);
+        vert_final_map.reinitialize(map.size());
+        int kept = 0;
+        for (const int i : map.index_range()) {
+          if (map[i] == -1) {
+            vert_final_map[i] = kept++;
+          }
+        }
+        for (const int i : map.index_range()) {
+          if (map[i] != -1) {
+            vert_final_map[i] = vert_final_map[map[i]];
+          }
+        }
+      }
       Mesh *tmp = result;
       result = geometry::mesh_merge_verts(
           *tmp, MutableSpan<int>{vert_merge_map, result->verts_num}, vert_merge_map_len, false);
@@ -83,21 +264,32 @@ static Mesh *mirror_apply_on_axis(MirrorModifierData *mmd,
     MEM_delete(vert_merge_map);
   }
 
+  if (src_cells) {
+    result = mirror_tetrahedra(result, *src_cells, src_verts_num, vert_final_map);
+  }
+  else if (tetrahedra) {
+    /* Cells that refer to other vertices would be read as a different, broken volume. */
+    remove_tetrahedra(*result);
+  }
+
   return result;
 }
 
-static Mesh *mirrorModifier__doMirror(MirrorModifierData *mmd, Object *ob, Mesh *mesh)
+static Mesh *mirrorModifier__doMirror(MirrorModifierData *mmd,
+                                      ModifierData *md,
+                                      Object *ob,
+                                      Mesh *mesh)
 {
   Mesh *result = mesh;
   const bool use_correct_order_on_merge = mmd->use_correct_order_on_merge;
 
   /* check which axes have been toggled and mirror accordingly */
   if (mmd->flag & MOD_MIR_AXIS_X) {
-    result = mirror_apply_on_axis(mmd, ob, result, 0, use_correct_order_on_merge);
+    result = mirror_apply_on_axis(mmd, ob, md, result, 0, use_correct_order_on_merge);
   }
   if (mmd->flag & MOD_MIR_AXIS_Y) {
     Mesh *tmp = result;
-    result = mirror_apply_on_axis(mmd, ob, result, 1, use_correct_order_on_merge);
+    result = mirror_apply_on_axis(mmd, ob, md, result, 1, use_correct_order_on_merge);
     if (tmp != mesh) {
       /* free intermediate results */
       BKE_id_free(nullptr, tmp);
@@ -105,7 +297,7 @@ static Mesh *mirrorModifier__doMirror(MirrorModifierData *mmd, Object *ob, Mesh 
   }
   if (mmd->flag & MOD_MIR_AXIS_Z) {
     Mesh *tmp = result;
-    result = mirror_apply_on_axis(mmd, ob, result, 2, use_correct_order_on_merge);
+    result = mirror_apply_on_axis(mmd, ob, md, result, 2, use_correct_order_on_merge);
     if (tmp != mesh) {
       /* free intermediate results */
       BKE_id_free(nullptr, tmp);
@@ -120,7 +312,7 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   Mesh *result;
   MirrorModifierData *mmd = reinterpret_cast<MirrorModifierData *>(md);
 
-  result = mirrorModifier__doMirror(mmd, ctx->object, mesh);
+  result = mirrorModifier__doMirror(mmd, md, ctx->object, mesh);
 
   return result;
 }
