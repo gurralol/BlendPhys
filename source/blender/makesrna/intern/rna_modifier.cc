@@ -1004,6 +1004,19 @@ static void rna_Modifier_dependency_update(Main *bmain, Scene *scene, PointerRNA
   DEG_relations_tag_update(bmain);
 }
 
+static void rna_Modifier_show_viewport_update(Main *bmain, Scene *scene, PointerRNA *ptr)
+{
+  rna_Modifier_update(bmain, scene, ptr);
+  /* A physics body that is turned off is in no world, so turning one on or off can change
+   * which body hosts a world, and which bodies wait for it. */
+  const ModifierData *md = static_cast<const ModifierData *>(ptr->data);
+  if (bmain &&
+      ELEM(md->type, eModifierType_TetrahedralSoftbody, eModifierType_Cloth, eModifierType_Strand))
+  {
+    DEG_relations_tag_update(bmain);
+  }
+}
+
 static void rna_NodesModifier_bake_update(Main *bmain, Scene *scene, PointerRNA *ptr)
 {
   rna_Modifier_update(bmain, scene, ptr);
@@ -12546,7 +12559,7 @@ void RNA_def_modifier(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Realtime", "Display modifier in viewport");
   RNA_def_property_flag(prop, PROP_LIB_EXCEPTION);
   RNA_def_property_override_flag(prop, PROPOVERRIDE_OVERRIDABLE_LIBRARY);
-  RNA_def_property_update(prop, NC_OBJECT | ND_MODIFIER, "rna_Modifier_update");
+  RNA_def_property_update(prop, NC_OBJECT | ND_MODIFIER, "rna_Modifier_show_viewport_update");
   RNA_def_property_ui_icon(prop, ICON_RESTRICT_VIEW_ON, 1);
 
   prop = RNA_def_property(srna, "show_render", PROP_BOOLEAN, PROP_NONE);

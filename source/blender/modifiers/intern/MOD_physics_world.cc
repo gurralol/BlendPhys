@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -934,6 +935,20 @@ const ModifierData *find_body_modifier(const Object &object)
   return nullptr;
 }
 
+/** The modifier mode that \a depsgraph evaluates: the viewport's or the render's. */
+static int modifier_mode(const Depsgraph *depsgraph)
+{
+  return DEG_get_mode(depsgraph) == DAG_EVAL_RENDER ? eModifierMode_Render :
+                                                      eModifierMode_Realtime;
+}
+
+/** Whether \a object has a body modifier that is turned on for \a mode. */
+static bool body_is_enabled(const Object &object, const Scene *scene, const int mode)
+{
+  const ModifierData *md = find_body_modifier(object);
+  return md && BKE_modifier_is_enabled(scene, const_cast<ModifierData *>(md), mode);
+}
+
 /** A stable order of objects, the same for the depsgraph relations and the evaluation. */
 static bool by_name(const Object *a, const Object *b)
 {
@@ -974,15 +989,23 @@ static bool collides(const Object &body)
  * attachment or a rigid body constraint brings a body into the world of its target. The host is
  * the first deformable body by name, so that the depsgraph relations and the evaluation agree on
  * it without anyone choosing it. A world without a deformable body is empty: the Rigid Body
- * World simulates it.
+ * World simulates it. A body whose modifier is turned off for \a mode takes no part, so it can't
+ * host a world that it never simulates.
  */
-static Vector<Object *> world_of(const Span<Object *> bodies, const Scene *scene, Object &object)
+static Vector<Object *> world_of(const Span<Object *> bodies,
+                                 const Scene *scene,
+                                 Object &object,
+                                 const int mode)
 {
   Vector<Object *> sorted;
   for (Object *body : bodies) {
-    if (body != &object && (find_body_modifier(*body) || is_rigid_candidate(*body, scene) ||
-                            is_jiggle_candidate(*body)))
-    {
+    if (body == &object) {
+      continue;
+    }
+    const bool candidate = find_body_modifier(*body) ? body_is_enabled(*body, scene, mode) :
+                                                       is_rigid_candidate(*body, scene) ||
+                                                           is_jiggle_candidate(*body);
+    if (candidate) {
       sorted.append(body);
     }
   }
@@ -1092,8 +1115,10 @@ static Vector<Object *> world_bodies(const ModifierEvalContext &ctx)
   uint count = 0;
   Object **objects = BKE_collision_objects_create(
       ctx.depsgraph, nullptr, nullptr, &count, eModifierType_TetrahedralSoftbody);
-  Vector<Object *> result = world_of(
-      Span(objects, count), DEG_get_evaluated_scene(ctx.depsgraph), *ctx.object);
+  Vector<Object *> result = world_of(Span(objects, count),
+                                     DEG_get_evaluated_scene(ctx.depsgraph),
+                                     *ctx.object,
+                                     modifier_mode(ctx.depsgraph));
   BKE_collision_objects_free(objects);
   return result;
 }
@@ -1480,18 +1505,33 @@ static void simulate(ModifierData *md,
   const bool timing_changed = cache && cache->steps_per_frame != steps_per_frame;
   const bool skin_changed = cache && !cache->bodies.is_empty() &&
                             cache->bodies[0].skin != skin_settings(*md);
-  const bool baked = point_cache.flag & PTCACHE_BAKED;
+  /* Baking a world marks every body's cache as baked, but only the host's cache holds frames.
+   * When the other bodies are turned off, a former member hosts a world of its own with nothing
+   * to replay: it simulates, and leaves its cache as it is. */
+  const bool empty_bake = (point_cache.flag & PTCACHE_BAKED) &&
+                          !BKE_ptcache_id_exist(&pid, start);
+  const bool baked = (point_cache.flag & PTCACHE_BAKED) && !empty_bake;
   if (baked || (scene_time > end && !timing_changed && !skin_changed &&
                 !(point_cache.flag & PTCACHE_OUTDATED) && BKE_ptcache_id_exist(&pid, end)))
   {
     /* Replay the final evaluated local positions, including animated pins. No solver state,
      * rest mesh or collider sampling is needed, even on the first evaluation after loading. */
-    Array<float3> cached(frame.positions.size());
+    Array<float3> cached(frame.positions.size(), float3(std::numeric_limits<float>::quiet_NaN()));
     frame.positions = cached;
-    const bool read = BKE_ptcache_read(&pid, time, false) && frame.has_positions &&
-                      !frame.error;
-    if (read) {
+    const bool any_read = BKE_ptcache_read(&pid, time, false) && frame.has_positions;
+    const bool read = any_read && !frame.error;
+    /* When a body has joined or left a baked world, its frames have a different size. This
+     * body's own points still come first, so it keeps replaying them, but the members' points may
+     * have moved: only a frame of the world's own size is passed on to them. */
+    const bool own_read = read || (baked && any_read &&
+                                   (positions.is_empty() ||
+                                    !std::isnan(cached[positions.size() - 1].x)));
+    if (own_read) {
       positions.copy_from(cached.as_span().take_front(positions.size()));
+      if (!read && shared) {
+        BKE_modifier_set_warning(
+            ctx->object, md, "Bodies joined or left this world after it was baked: bake it again");
+      }
     }
     else {
       BKE_modifier_set_error(
@@ -1674,7 +1714,7 @@ static void simulate(ModifierData *md,
     }
     return true;
   };
-  const bool can_write = DEG_is_active(ctx->depsgraph);
+  const bool can_write = DEG_is_active(ctx->depsgraph) && !empty_bake;
   if (!world_matches()) {
     if (can_write && (cache || time == start || (point_cache.flag & PTCACHE_OUTDATED))) {
       BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
@@ -2081,6 +2121,7 @@ static void simulate(ModifierData *md,
 static Vector<Object *> world_of_member(Depsgraph *depsgraph, Object &original)
 {
   const Scene *scene = DEG_get_input_scene(depsgraph);
+  const int mode = modifier_mode(depsgraph);
   uint count = 0;
   Object **objects = BKE_collision_objects_create(
       depsgraph, nullptr, nullptr, &count, eModifierType_TetrahedralSoftbody);
@@ -2088,14 +2129,14 @@ static Vector<Object *> world_of_member(Depsgraph *depsgraph, Object &original)
   bool any_deformable = false;
   for (const uint i : IndexRange(count)) {
     bodies.append(DEG_get_original(objects[i]));
-    any_deformable |= find_body_modifier(*bodies.last()) != nullptr;
+    any_deformable |= body_is_enabled(*bodies.last(), scene, mode);
   }
   BKE_collision_objects_free(objects);
   if (!any_deformable) {
     /* The Rigid Body World asks for every body on every frame. */
     return {};
   }
-  return world_of(bodies, scene, original);
+  return world_of(bodies, scene, original, mode);
 }
 
 /** The host's result for a member of its world, if it has simulated one. */
@@ -2232,8 +2273,13 @@ static void add_upstream_relations(const ModifierUpdateDepsgraphContext &ctx, Ob
 void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ctx)
 {
   DEG_add_depends_on_transform_relation(ctx->node, "Physics Body");
+  const int mode = modifier_mode(DEG_get_graph_from_handle(ctx->node));
+  if (!BKE_modifier_is_enabled(ctx->scene, md, mode)) {
+    /* A body that is turned off is in no world. Turning it on rebuilds the relations. */
+    return;
+  }
   const Vector<Object *> world = world_of(
-      DEG_physics_bodies(ctx->node), ctx->scene, *ctx->object);
+      DEG_physics_bodies(ctx->node), ctx->scene, *ctx->object, mode);
   if (world.first() != ctx->object) {
     /* The world's host simulates this body. */
     DEG_add_object_relation(ctx->node, world.first(), DEG_OB_COMP_GEOMETRY, "Physics Body World");

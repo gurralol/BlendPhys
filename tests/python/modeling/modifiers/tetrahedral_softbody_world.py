@@ -167,6 +167,35 @@ def check_cache():
         np.testing.assert_allclose(world_coords(member, frame), live[frame][1], rtol=0, atol=1e-6)
 
 
+def check_turned_off():
+    """A body whose modifier is turned off takes no part in its world. When it's the host, the
+    others simulate without it instead of waiting for it, also after the world was baked."""
+    _, reference, reference_host_body, _ = two_bodies(True)
+    # With the host's collisions off, the member has a world of its own.
+    reference_host_body.use_collision = False
+    alone = play([reference], 20)[0]
+
+    host, member, host_body, member_body = two_bodies(True)
+    host_body.show_viewport = False
+    np.testing.assert_array_equal(play([member], 20)[0], alone)
+
+    host_body.show_viewport = True
+    host_body.point_cache.frame_end = 20
+    with bpy.context.temp_override(scene=bpy.context.scene):
+        bpy.ops.ptcache.bake_all(bake=True)
+    baked = [world_coords(host, 20), world_coords(member, 20)]
+    # The bake marks the member's cache too, though only the host's cache holds frames.
+    assert member_body.point_cache.is_baked
+    host_body.show_viewport = False
+    np.testing.assert_array_equal(play([member], 20)[0], alone)
+
+    host_body.show_viewport = True
+    np.testing.assert_allclose(world_coords(member, 20), baked[1], rtol=0, atol=1e-6)
+    # Without the member, the host still replays its own part of the bake.
+    member_body.show_viewport = False
+    np.testing.assert_allclose(world_coords(host, 20), baked[0], rtol=0, atol=1e-6)
+
+
 def check_world_fields():
     """The host's force fields push every body of the world."""
     import math
@@ -307,4 +336,5 @@ check_cloth_member()
 check_scrubbing()
 check_edits()
 check_leaving()
+check_turned_off()
 print("Tetrahedral soft body world checks passed")
