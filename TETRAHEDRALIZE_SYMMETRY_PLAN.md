@@ -90,7 +90,7 @@ is an exact float copy (x → −x), so the twins are exact.
 
 ## Phase 2: built-in Remesh
 
-- [ ] **2.1** Remesher entry. An overload of `remesh_uniform_triangles` that takes the sizes,
+- [x] **2.1** Remesher entry. An overload of `remesh_uniform_triangles` that takes the sizes,
   the feature angle and the modifier that receives errors. The Remesh modifier calls it through
   the old signature.
   *Done when:* `remesh_uniform.py` passes.

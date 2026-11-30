@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <memory>
+#include <string>
 
 #include "BLI_kdtree.hh"
 #include "BLI_map.hh"
@@ -1152,18 +1153,35 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
                                RemeshModifierData &settings,
                                const ModifierEvalContext &ctx)
 {
-  auto fail = [&](const char *message) -> Mesh * {
-    BKE_modifier_set_error(ctx.object, &settings.modifier, "%s", message);
+  return remesh_uniform_triangles(mesh,
+                                  settings.target_edge_length,
+                                  settings.min_edge_length,
+                                  settings.feature_angle,
+                                  ctx.object,
+                                  settings.modifier,
+                                  "Base Size");
+}
+
+Mesh *remesh_uniform_triangles(const Mesh &mesh,
+                               const float base_size,
+                               const float min_size,
+                               const float feature_angle,
+                               Object *ob,
+                               ModifierData &report,
+                               const char *size_name)
+{
+  auto fail = [&](const std::string &message) -> Mesh * {
+    BKE_modifier_set_error(ob, &report, "%s", message.c_str());
     return nullptr;
   };
-  if (!(settings.target_edge_length > 0.0f) || !std::isfinite(settings.target_edge_length)) {
-    return fail("Base Size must be greater than zero");
+  if (!(base_size > 0.0f) || !std::isfinite(base_size)) {
+    return fail(std::string(size_name) + " must be greater than zero");
   }
-  const float minimum = settings.min_edge_length;
+  const float minimum = min_size;
   if (!(minimum >= 0.0f) || !std::isfinite(minimum)) {
     return fail("Minimum Size must be finite and non-negative");
   }
-  const float target = std::max(settings.target_edge_length, minimum);
+  const float target = std::max(base_size, minimum);
   /* The isotropic pass accepts a band of edge lengths around its target. Leave room for
    * that band when the requested minimum approaches or exceeds Base Size. */
   const float spacing = float(std::min(double(FLT_MAX), std::max(double(target), 1.4 * minimum)));
@@ -1176,9 +1194,11 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
     }
   }
 
-  const char *too_dense = "Triangle resolution is too high for this mesh. Increase Base Size";
-  const char *no_volume =
-      "Could not recover a closed volume. Check for flat sheets or try a different Base Size";
+  const std::string too_dense =
+      std::string("Triangle resolution is too high for this mesh. Increase ") + size_name;
+  const std::string no_volume =
+      std::string("Could not recover a closed volume. Check for flat sheets or try a different ") +
+      size_name;
   OwnedBMesh bm = repaired_surface(mesh, target * 0.0001f);
   if (!bm->totface) {
     return fail(no_volume);
@@ -1201,8 +1221,8 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
       int remaining;
       result = apply_minimum_size(bm.get(), std::move(result), target, minimum, sizing, remaining);
       if (remaining) {
-        BKE_modifier_set_warning(ctx.object,
-                                 &settings.modifier,
+        BKE_modifier_set_warning(ob,
+                                 &report,
                                  "Could not reach Minimum Size on %d triangles",
                                  remaining);
       }
@@ -1211,7 +1231,7 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
     return result.release();
   };
   if (OwnedMesh result = regularize(
-          bm, *reference, spacing, minimum, settings.feature_angle, sizing, over_budget))
+          bm, *reference, spacing, minimum, feature_angle, sizing, over_budget))
   {
     return finish(std::move(result));
   }
@@ -1230,7 +1250,7 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
   reference->tag_positions_changed();
   for (const float offset : {0.0f, 0.08f}) {
     OwnedMesh exterior(
-        BKE_mesh_remesh_voxel(reference.get(), 0.4f, 0, offset, ctx.object, &settings.modifier));
+        BKE_mesh_remesh_voxel(reference.get(), 0.4f, 0, offset, ob, &report));
     if (!exterior || !exterior->faces_num) {
       continue;
     }
@@ -1241,7 +1261,7 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
     bm = repaired_surface(*exterior, target * 0.0001f);
     OwnedMesh repaired(BKE_mesh_from_bmesh_for_eval_nomain(bm.get(), nullptr, &mesh));
     if (OwnedMesh result = regularize(
-            bm, *repaired, spacing, minimum, settings.feature_angle, sizing, over_budget))
+            bm, *repaired, spacing, minimum, feature_angle, sizing, over_budget))
     {
       return finish(std::move(result));
     }
