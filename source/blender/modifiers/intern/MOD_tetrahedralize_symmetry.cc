@@ -352,6 +352,50 @@ void set_mirror_seam_sharpness(Mesh &mesh, const Span<int> axes, const float fea
   sharp.finish();
 }
 
+void clear_cap_points(Mesh &mesh, const Span<int> axes)
+{
+  const OffsetIndices faces = mesh.faces();
+  const Span<int> corner_verts = mesh.corner_verts();
+  /* -1: on no face yet, 1: only on caps so far, 0: on another face too. */
+  Array<int8_t> state(mesh.verts_num, -1);
+  for (const int face : faces.index_range()) {
+    const bool cap = std::any_of(
+        axes.begin(), axes.end(), [&](const int axis) { return face_in_plane(mesh, face, axis); });
+    for (const int vert : corner_verts.slice(faces[face])) {
+      if (!cap) {
+        state[vert] = 0;
+      }
+      else if (state[vert] == -1) {
+        state[vert] = 1;
+      }
+    }
+  }
+  IndexMaskMemory memory;
+  const IndexMask cap_points = IndexMask::from_predicate(
+      state.index_range(), memory, [&](const int i) { return state[i] == 1; });
+  if (cap_points.is_empty()) {
+    return;
+  }
+  bke::MutableAttributeAccessor attributes = mesh.attributes_for_write();
+  Vector<std::string> names;
+  attributes.foreach_attribute([&](const bke::AttributeIter &iter) {
+    if (iter.domain == bke::AttrDomain::Point && iter.name != "position" &&
+        !iter.name.startswith("."))
+    {
+      names.append(iter.name);
+    }
+  });
+  for (const std::string &name : names) {
+    bke::GSpanAttributeWriter writer = attributes.lookup_for_write_span(name);
+    if (!writer) {
+      continue;
+    }
+    const CPPType &type = writer.span.type();
+    type.fill_assign_indices(type.default_value(), writer.span.data(), cap_points);
+    writer.finish();
+  }
+}
+
 bool snap_to_planes(Mesh &mesh, const Span<int> axes, const float tolerance)
 {
   snap_faces_to_planes(mesh, axes, tolerance);

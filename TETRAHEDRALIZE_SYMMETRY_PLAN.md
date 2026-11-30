@@ -101,7 +101,11 @@ is an exact float copy (x → −x), so the twins are exact.
   Remesh and Minimum Size in the panel.
   *Done when:* Remesh + Symmetry on a sphere and on the torus gives exact twins and even
   triangles, and vertex groups come through.
-- [ ] **2.3** Test and guide. Remesh cases in `tetrahedralize_symmetry.py`, and Remesh in the
+- [x] **2.3** Cap points start unpainted. With Symmetry, points that are only on a cap end up
+  inside once mirrored, but kept values blended from the rim (vertex groups too). Reset their
+  point attributes, as for any other inside point.
+  *Done when:* no inside point of a painted sphere with Remesh + Symmetry has a weight.
+- [ ] **2.4** Test and guide. Remesh cases in `tetrahedralize_symmetry.py`, and Remesh in the
   guide.
   *Done when:* committed. Tag `tet-symmetry-p2`.
 

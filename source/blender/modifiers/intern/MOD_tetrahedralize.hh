@@ -58,6 +58,13 @@ void mark_cap_rims_sharp(Mesh &mesh, Span<int> axes);
  */
 void set_mirror_seam_sharpness(Mesh &mesh, Span<int> axes, float feature_angle);
 
+/**
+ * Reset the point attributes (vertex groups included) of points that are only on caps. Once
+ * mirrored they are inside, and inside points start unpainted rather than taking values
+ * blended from the rim.
+ */
+void clear_cap_points(Mesh &mesh, Span<int> axes);
+
 /** An error message if the cells aren't a valid volume bounded by exactly the mesh's faces. */
 const char *check_volume(const Mesh &mesh);
 

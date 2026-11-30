@@ -702,6 +702,7 @@ static Mesh *symmetric_volume(ModifierData *md,
         ctx->object, md, "Could not keep the tetrahedra along a symmetry plane valid");
     return nullptr;
   }
+  tetrahedralize::clear_cap_points(*volume, axes);
   for (int i = axes.size() - 1; i >= 0; i--) {
     Mesh *mirrored = tetrahedralize::mirror_volume(volume, ctx->object, md, axes[i]);
     BKE_id_free(nullptr, volume);
