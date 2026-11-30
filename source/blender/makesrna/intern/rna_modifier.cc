@@ -7426,6 +7426,18 @@ static void rna_def_tetrahedral_softbody_pin_groups(BlenderRNA *brna)
                            "groups use the strongest value");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
+  prop = RNA_def_property(srna, "damping", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0, 1.0);
+  RNA_def_property_ui_text(prop,
+                           "Damping",
+                           "Calms vertices that bounce around their target because they are held "
+                           "less than fully: zero keeps the full bounce, one settles them onto the "
+                           "target without overshooting, at any strength. Slows only motion "
+                           "relative to the target, so vertices don't trail behind a moving "
+                           "target. Overlapping groups use the highest value");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
   prop = RNA_def_property(srna, "object", PROP_POINTER, PROP_NONE);
   RNA_def_property_ui_text(prop,
                            "Armature",

@@ -42,6 +42,11 @@ rigid bodies is stepped by the scene's Rigid Body World.
    the panel header. Hold the flesh to the skeleton with **Pin Groups**: a vertex group with a
    bone set pins those points to the bone, as if fully weighted to it. Or keep an Armature
    modifier above the soft body: the host runs it, and the pins follow the deformed mesh.
+   Below full strength a pin is a spring, and the points it holds bounce around their target.
+   The group's **Damping** calms that bounce: at 0 they keep bouncing, at 1 they settle onto
+   the target without overshooting, at any strength. It slows only motion relative to the
+   target, so flesh carried along doesn't trail behind, as it does with the body's own
+   Damping, which slows all motion.
 3. **Clothes.** Add a Cloth modifier and pick a preset. In its **Attachments** panel, bind a
    vertex group (a collar, a waistband, or the whole garment) to the flesh, with Max Distance
    a little more than the gap between them. At full strength an attachment is exact: the

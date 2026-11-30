@@ -176,12 +176,45 @@ struct PinTick {
   Array<double> strengths;
   Array<double3> targets;
   Array<double3> lambdas;
+  /** How fast each target moves during the tick, if the body damps its pins. */
+  Array<double3> target_velocities;
 };
+
+/**
+ * A damper beside each pin's spring. It slows only the point's motion relative to its target,
+ * so a point that the target carries along doesn't trail behind. Its ratio is relative to the
+ * spring: one settles a lone point onto its target without overshooting at any strength, and
+ * the damper fades with the spring as the pin is released.
+ */
+static void damp_pins(const Body &body, const PinTick &pins, const double dt, Particles &sim)
+{
+  const Span<double> ratios = body.settings.pin_damping;
+  if (ratios.is_empty()) {
+    return;
+  }
+  for (const int pin : body.pins.index_range()) {
+    const double strength = pins.strengths[pin];
+    const int vertex = body.pins[pin];
+    if (ratios[pin] <= 0.0 || strength <= 0.0 || strength >= 1.0 ||
+        sim.inverse_masses[vertex] == 0.0)
+    {
+      continue;
+    }
+    /* The pin's compliance in #advance_substep makes its stiffness per unit mass
+     * 3600 * strength / (1 - strength), whatever the point weighs. */
+    const double frequency = 60.0 * std::sqrt(strength / (1.0 - strength));
+    const double kept = std::exp(-2.0 * ratios[pin] * frequency * dt);
+    const double3 &target_velocity = pins.target_velocities[pin];
+    double3 &velocity = sim.velocities[vertex];
+    velocity = target_velocity + (velocity - target_velocity) * kept;
+  }
+}
 
 static void advance_substep(World &world,
                             const double dt,
                             const FrameInputs &from,
                             const FrameInputs &inputs,
+                            const double start_fraction,
                             const double target_fraction,
                             const contact::Frame &colliders,
                             FieldEvaluator *fields,
@@ -205,6 +238,14 @@ static void advance_substep(World &world,
       const int vertex = body.pins[i];
       sim.inverse_masses[vertex] = pins.strengths[i] >= 1.0 ? 0.0 :
                                                               sim.unpinned_inverse_masses[vertex];
+    }
+    if (!body.settings.pin_damping.is_empty()) {
+      pins.target_velocities.reinitialize(body.pins.size());
+      for (const int i : body.pins.index_range()) {
+        const double3 start = math::interpolate(
+            from_body.pins[i], body_inputs.pins[i], start_fraction);
+        pins.target_velocities[i] = (pins.targets[i] - start) / dt;
+      }
     }
   }
   update_embedded_masses(world);
@@ -454,7 +495,8 @@ static void advance_substep(World &world,
     carry_embedded(world);
   }
 
-  for (const Body &body : world.bodies) {
+  for (const int b : world.bodies.index_range()) {
+    const Body &body = world.bodies[b];
     const BodySettings &settings = body.settings;
     std::optional<MaterialProperty> partial_decay;
     const MaterialProperty &decay = dt == world.settings.step_seconds ?
@@ -472,6 +514,7 @@ static void advance_substep(World &world,
         sim.velocities[vertex] = velocity * decay[vertex - int(body.points.start())];
       }
     });
+    damp_pins(body, pin_ticks[b], dt, sim);
   }
   if (rigid) {
     rigid->world.iterations = passes;
@@ -516,11 +559,13 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
           from.colliders, inputs.colliders, factor);
       contact::Frame crossing(previous, current);
       crossing.set_substep(0.0, 1.0);
-      advance_substep(world, dt, from, inputs, factor, crossing, fields.get(), tick);
+      advance_substep(
+          world, dt, from, inputs, fraction_at(step), factor, crossing, fields.get(), tick);
     }
     else {
       colliders.set_substep(fraction_at(step), factor);
-      advance_substep(world, dt, from, inputs, factor, colliders, fields.get(), tick);
+      advance_substep(
+          world, dt, from, inputs, fraction_at(step), factor, colliders, fields.get(), tick);
     }
     step = next;
   }

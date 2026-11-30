@@ -802,6 +802,8 @@ static const char *read_body(const Depsgraph &depsgraph,
   static const ListBaseT<PhysicsPinGroup> no_pin_groups = {nullptr, nullptr};
   const ListBaseT<PhysicsPinGroup> &pin_groups = settings.pin_groups ? *settings.pin_groups :
                                                                        no_pin_groups;
+  /* Damping ratio per vertex, allocated once a group damps. */
+  Array<double> damping;
   for (const PhysicsPinGroup &pin : pin_groups) {
     const int group = group_index(geometry, pin.vertex_group);
     if (group < 0) {
@@ -809,6 +811,10 @@ static const char *read_body(const Depsgraph &depsgraph,
     }
     r_body.has_target_group = true;
     const double strength = std::clamp(pin.strength, 0.0f, 1.0f);
+    const double ratio = std::clamp(pin.damping, 0.0f, 1.0f);
+    if (ratio > 0.0 && damping.is_empty()) {
+      damping = Array<double>(positions.size(), 0.0);
+    }
     for (const int i : weights.index_range()) {
       const float weight = BKE_defvert_find_weight(&weights[i], group);
       if (weight > 0.0f) {
@@ -818,6 +824,11 @@ static const char *read_body(const Depsgraph &depsgraph,
          * rounding step below one, and those still pin exactly. */
         const double held = weight > 1.0f - 1e-6f ? 1.0 : double(weight);
         strengths[i] = std::max(strengths[i], strength * held);
+        if (ratio > 0.0) {
+          /* The ratio is relative to the pin's spring, so a lighter weight, which weakens the
+           * spring, weakens the damper with it. */
+          damping[i] = std::max(damping[i], ratio);
+        }
       }
     }
   }
@@ -845,6 +856,12 @@ static const char *read_body(const Depsgraph &depsgraph,
   Array<double> pin_strengths(pins.size());
   for (const int i : pins.index_range()) {
     pin_strengths[i] = strengths[pins[i]];
+  }
+  if (!damping.is_empty()) {
+    r_body.settings.pin_damping = Array<double>(pins.size());
+    for (const int i : pins.index_range()) {
+      r_body.settings.pin_damping[i] = damping[pins[i]];
+    }
   }
   /* With a driver, the pins follow its evaluated mesh, for example as its rig deforms it.
    * Otherwise they hold on to this body's own positions at this time. */

@@ -343,6 +343,11 @@ struct BodySettings {
   int iterations;
   ShellSettings shell;
   StrandSettings strand;
+  /**
+   * The damping ratio of each pin, in the order of #Body::pins: zero leaves the pin's spring
+   * undamped, and one damps it critically. Empty when no pin is damped.
+   */
+  Array<double> pin_damping;
 
   bool operator==(const BodySettings &) const = default;
 };

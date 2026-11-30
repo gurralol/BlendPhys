@@ -72,9 +72,10 @@ def pin_groups_ui(layout, obj, modifier):
         box.prop(pin, "object")
         if pin.object is not None:
             box.prop_search(pin, "bone", pin.object.data, "bones")
-        row = box.row()
-        row.use_property_decorate = True
-        row.prop(pin, "strength", slider=True)
+        col = box.column()
+        col.use_property_decorate = True
+        col.prop(pin, "strength", slider=True)
+        col.prop(pin, "damping", slider=True)
     layout.operator("object.physics_pin_add", icon='ADD')
 
 

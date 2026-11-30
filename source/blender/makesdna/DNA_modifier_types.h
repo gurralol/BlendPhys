@@ -922,7 +922,8 @@ struct PhysicsPinGroup {
   char name[64] = "Pin";
   char vertex_group[/*MAX_VGROUP_NAME*/ 64] = "";
   float strength = 1.0f;
-  char _pad[4] = {};
+  /** Damping ratio of the pin's spring: 0 keeps its bounce, 1 settles without overshooting. */
+  float damping = 0.0f;
   /** An armature whose bone the vertices follow, instead of their own animated positions. */
   struct Object *object = nullptr;
   char bone[/*MAXBONENAME*/ 64] = "";
