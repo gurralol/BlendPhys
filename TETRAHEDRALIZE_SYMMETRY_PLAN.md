@@ -94,7 +94,7 @@ is an exact float copy (x → −x), so the twins are exact.
   the feature angle and the modifier that receives errors. The Remesh modifier calls it through
   the old signature.
   *Done when:* `remesh_uniform.py` passes.
-- [ ] **2.2** Remesh step. Remesh the closed half (or the whole mesh without Symmetry) at Target
+- [x] **2.2** Remesh step. Remesh the closed half (or the whole mesh without Symmetry) at Target
   Size and Minimum Size, converted to object space with the object's average scale. Snap the
   cap back onto its planes, and check that nothing crosses to the − side. Carry point, face and
   corner attributes over from the surface before the remesh by nearest-surface sampling. Show

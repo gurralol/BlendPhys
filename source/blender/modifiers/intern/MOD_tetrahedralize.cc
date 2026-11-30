@@ -11,18 +11,23 @@
 
 #include "BLI_array.hh"
 #include "BLI_index_mask.hh"
+#include "BLI_math_geom.h"
 #include "BLI_math_matrix.hh"
 #include "BLI_math_vector.hh"
+#include "BLI_memory_utils.hh"
 #include "BLI_ordered_edge.hh"
 #include "BLI_set.hh"
+#include "BLI_task.hh"
 #include "BLI_vector.hh"
 
 #include "BKE_attribute_filters.hh"
 #include "BKE_attribute_storage.hh"
+#include "BKE_bvhutils.hh"
 #include "BKE_customdata.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_mesh.h"
 #include "BKE_mesh.hh"
+#include "BKE_mesh_sample.hh"
 #include "BKE_modifier.hh"
 #include "BLT_translation.hh"
 #include "DEG_depsgraph_build.hh"
@@ -31,6 +36,7 @@
 #include "GEO_join_geometries.hh"
 #include "GEO_mesh_copy_selection.hh"
 #include "GEO_mesh_triangulate.hh"
+#include "MOD_remesh_uniform.hh"
 #include "MOD_tetrahedralize.hh"
 #include "MOD_ui_common.hh"
 #include "RNA_access.hh"
@@ -381,20 +387,183 @@ static Mesh *tetrahedralize_island(ModifierData *md,
   return result;
 }
 
+static bool has_tetrahedra(const Mesh &mesh)
+{
+  const auto attributes = mesh.attributes();
+  return attributes.contains(tetrahedralize::center_attribute) ||
+         attributes.contains(tetrahedralize::inner_attribute) ||
+         attributes.contains(tetrahedralize::cell_ab_attribute) ||
+         attributes.contains(tetrahedralize::cell_cd_attribute);
+}
+
 static bool is_tetrahedral_input(const Mesh &mesh,
                                  Array<int> &face_islands,
                                  int &islands_num)
 {
-  const auto attributes = mesh.attributes();
-  return !attributes.contains(tetrahedralize::center_attribute) &&
-         !attributes.contains(tetrahedralize::inner_attribute) &&
-         !attributes.contains(tetrahedralize::cell_ab_attribute) &&
-         !attributes.contains(tetrahedralize::cell_cd_attribute) &&
-         find_closed_surfaces(mesh, face_islands, islands_num);
+  return !has_tetrahedra(mesh) && find_closed_surfaces(mesh, face_islands, islands_num);
 }
 
 static constexpr char input_error[] =
     "Expected closed, consistently wound surfaces without existing tetrahedra";
+
+/* The Remesh modifier's default. Creases sharper than this are kept as edges. */
+static constexpr float remesh_feature_angle = DEG2RADF(45.0f);
+
+/**
+ * Give a remeshed surface the attributes of the surface it was built from, sampled at the
+ * nearest point. A face takes its corner values (such as UVs) from the source triangle nearest
+ * its center, so that they stay consistent within the face. Edge attributes aren't carried
+ * over: the remeshed edges don't follow the old ones, and the remesher marks its own sharp
+ * edges along creases.
+ */
+static void transfer_surface_attributes(const Mesh &src, Mesh &dst)
+{
+  namespace sample = bke::mesh_surface_sample;
+  using bke::AttrDomain;
+  bke::BVHTreeFromMesh tree = src.bvh_corner_tris();
+  if (!tree.tree) {
+    return;
+  }
+  const Span<float3> src_positions = src.vert_positions();
+  const Span<int> src_corner_verts = src.corner_verts();
+  const Span<int3> src_tris = src.corner_tris();
+  auto nearest_triangle = [&](const float3 &position) {
+    BVHTreeNearest nearest;
+    nearest.index = -1;
+    nearest.dist_sq = FLT_MAX;
+    BLI_bvhtree_find_nearest(tree.tree, position, &nearest, tree.nearest_callback, &tree);
+    return std::max(nearest.index, 0);
+  };
+  auto weights_in = [&](const int tri, const float3 &position) {
+    const int3 &t = src_tris[tri];
+    float3 closest;
+    closest_on_tri_to_point_v3(closest,
+                               position,
+                               src_positions[src_corner_verts[t.x]],
+                               src_positions[src_corner_verts[t.y]],
+                               src_positions[src_corner_verts[t.z]]);
+    return sample::compute_bary_coord_in_triangle(src_positions, src_corner_verts, t, closest);
+  };
+
+  const Span<float3> positions = dst.vert_positions();
+  const OffsetIndices faces = dst.faces();
+  const Span<int> corner_verts = dst.corner_verts();
+  Array<int> point_tris(dst.verts_num);
+  Array<float3> point_weights(dst.verts_num);
+  threading::parallel_for(positions.index_range(), 512, [&](const IndexRange range) {
+    for (const int i : range) {
+      point_tris[i] = nearest_triangle(positions[i]);
+      point_weights[i] = weights_in(point_tris[i], positions[i]);
+    }
+  });
+  Array<int> face_tris(dst.faces_num);
+  Array<int> corner_tris(dst.corners_num);
+  Array<float3> corner_weights(dst.corners_num);
+  threading::parallel_for(faces.index_range(), 512, [&](const IndexRange range) {
+    for (const int face : range) {
+      float3 center(0.0f);
+      for (const int vert : corner_verts.slice(faces[face])) {
+        center += positions[vert];
+      }
+      const int tri = nearest_triangle(center / float(faces[face].size()));
+      face_tris[face] = tri;
+      for (const int corner : faces[face]) {
+        corner_tris[corner] = tri;
+        corner_weights[corner] = weights_in(tri, positions[corner_verts[corner]]);
+      }
+    }
+  });
+
+  bke::MutableAttributeAccessor attributes = dst.attributes_for_write();
+  src.attributes().foreach_attribute([&](const bke::AttributeIter &iter) {
+    if (iter.name == "position" || iter.name.startswith(".") ||
+        !ELEM(iter.domain, AttrDomain::Point, AttrDomain::Face, AttrDomain::Corner))
+    {
+      return;
+    }
+    const auto attr = iter.get();
+    auto writer = attributes.lookup_or_add_for_write_span(iter.name, iter.domain, iter.data_type);
+    if (!attr || !writer) {
+      return;
+    }
+    switch (iter.domain) {
+      case AttrDomain::Point:
+        sample::sample_point_attribute(src_corner_verts,
+                                       src_tris,
+                                       point_tris,
+                                       point_weights,
+                                       *attr,
+                                       IndexMask(dst.verts_num),
+                                       writer.span);
+        break;
+      case AttrDomain::Face:
+        sample::sample_face_attribute(
+            src.corner_tri_faces(), face_tris, *attr, IndexMask(dst.faces_num), writer.span);
+        break;
+      case AttrDomain::Corner:
+        sample::sample_corner_attribute(
+            src_tris, corner_tris, corner_weights, *attr, IndexMask(dst.corners_num), writer.span);
+        break;
+      default:
+        break;
+    }
+    writer.finish();
+  });
+}
+
+/**
+ * Rebuild the surface from even triangles of about Target Size. With symmetry \a axes, the
+ * surface is a closed positive side whose caps lie on the planes; they stay there. Returns an
+ * owned mesh, or null after setting an error.
+ */
+static Mesh *remesh_surface(ModifierData *md,
+                            const ModifierEvalContext *ctx,
+                            const Mesh &mesh,
+                            const Span<int> axes)
+{
+  const auto *data = reinterpret_cast<const TetrahedralizeModifierData *>(md);
+  if (!(data->target_size > 0.0f)) {
+    BKE_modifier_set_error(ctx->object, md, "Remesh needs a Target Size above zero");
+    return nullptr;
+  }
+  /* The sizes are in world space, the remesher works in object space. */
+  const float scale = std::cbrt(
+      std::abs(math::determinant(float3x3(ctx->object->object_to_world()))));
+  if (!(scale > 0.0f) || !std::isfinite(scale)) {
+    BKE_modifier_set_error(ctx->object, md, "Remesh needs an object scale above zero");
+    return nullptr;
+  }
+  const float base_size = data->target_size / scale;
+  Mesh *input = BKE_mesh_copy_for_eval(mesh);
+  /* Keep the rim of each cap a crease, so that it stays on its plane. */
+  tetrahedralize::mark_cap_rims_sharp(*input, axes);
+  Mesh *remeshed = remesh_uniform_triangles(*input,
+                                            base_size,
+                                            data->min_size / scale,
+                                            remesh_feature_angle,
+                                            ctx->object,
+                                            *md,
+                                            "Target Size");
+  BKE_id_free(nullptr, input);
+  if (!remeshed) {
+    return nullptr;
+  }
+  if (!axes.is_empty()) {
+    /* Relaxation projects the cap points onto the caps, up to rounding. */
+    tetrahedralize::snap_faces_to_planes(*remeshed, axes, 1e-3f * base_size);
+    if (!tetrahedralize::is_on_positive_side(*remeshed, axes)) {
+      BKE_id_free(nullptr, remeshed);
+      BKE_modifier_set_error(ctx->object,
+                             md,
+                             "Remesh moved the surface across a symmetry plane. Try a different "
+                             "Target Size");
+      return nullptr;
+    }
+    tetrahedralize::set_mirror_seam_sharpness(*remeshed, axes, remesh_feature_angle);
+  }
+  transfer_surface_attributes(mesh, *remeshed);
+  return remeshed;
+}
 
 /* Fill every closed surface of the mesh. Returns an owned mesh, or null after setting an
  * error. */
@@ -464,9 +633,24 @@ static Mesh *tetrahedralize_surfaces(ModifierData *md,
  * exact float copy, so every point, cell and face has an exact twin. Returns an owned mesh, or
  * null after setting an error.
  */
-static Mesh *symmetric_volume(ModifierData *md, const ModifierEvalContext *ctx, const Mesh &mesh)
+static Mesh *symmetric_volume(ModifierData *md,
+                              const ModifierEvalContext *ctx,
+                              const Mesh &input,
+                              const bool closed)
 {
   const auto *data = reinterpret_cast<const TetrahedralizeModifierData *>(md);
+  const bool remesh = data->flag & MOD_TETRAHEDRALIZE_REMESH;
+  /* A surface with holes or loose parts can only be cut once the remesher has closed it. */
+  Mesh *repaired = closed ? nullptr : remesh_surface(md, ctx, input, {});
+  if (!closed && !repaired) {
+    return nullptr;
+  }
+  const Mesh &mesh = repaired ? *repaired : input;
+  BLI_SCOPED_DEFER([&]() {
+    if (repaired) {
+      BKE_id_free(nullptr, repaired);
+    }
+  });
   const std::optional<Bounds<float3>> bounds = mesh.bounds_min_max();
   const float extent = math::reduce_max(bounds->max - bounds->min);
   /* Shape differences smaller than this are taken as symmetric, and points this close to a
@@ -496,6 +680,14 @@ static Mesh *symmetric_volume(ModifierData *md, const ModifierEvalContext *ctx, 
       return nullptr;
     }
     half = cut;
+  }
+  if (remesh) {
+    Mesh *remeshed = remesh_surface(md, ctx, *half, axes);
+    BKE_id_free(nullptr, half);
+    if (!remeshed) {
+      return nullptr;
+    }
+    half = remeshed;
   }
   Mesh *volume = tetrahedralize_surfaces(md, ctx, *half);
   BKE_id_free(nullptr, half);
@@ -538,17 +730,31 @@ static Mesh *symmetric_volume(ModifierData *md, const ModifierEvalContext *ctx, 
 static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh *mesh)
 {
   const auto *data = reinterpret_cast<const TetrahedralizeModifierData *>(md);
+  const bool remesh = data->flag & MOD_TETRAHEDRALIZE_REMESH;
   Array<int> face_islands;
   int islands_num;
-  if (!is_tetrahedral_input(*mesh, face_islands, islands_num)) {
+  /* The remesher closes holes and joins loose parts, like the Remesh modifier. */
+  const bool closed = is_tetrahedral_input(*mesh, face_islands, islands_num);
+  if (has_tetrahedra(*mesh) || (!closed && !remesh)) {
     BKE_modifier_set_error(ctx->object, md, input_error);
     return mesh;
   }
   const bool symmetric = data->symmetry_axes & (MOD_TETRAHEDRALIZE_SYMMETRY_X |
                                                 MOD_TETRAHEDRALIZE_SYMMETRY_Y |
                                                 MOD_TETRAHEDRALIZE_SYMMETRY_Z);
-  Mesh *result = symmetric ? symmetric_volume(md, ctx, *mesh) :
-                             tetrahedralize_surfaces(md, ctx, *mesh);
+  Mesh *result = nullptr;
+  if (symmetric) {
+    result = symmetric_volume(md, ctx, *mesh, closed);
+  }
+  else if (remesh) {
+    if (Mesh *remeshed = remesh_surface(md, ctx, *mesh, {})) {
+      result = tetrahedralize_surfaces(md, ctx, *remeshed);
+      BKE_id_free(nullptr, remeshed);
+    }
+  }
+  else {
+    result = tetrahedralize_surfaces(md, ctx, *mesh);
+  }
   return result ? result : mesh;
 }
 
@@ -563,6 +769,10 @@ static void panel_draw(const bContext * /*C*/, Panel *panel)
   if (data->method == MOD_TETRAHEDRALIZE_RADIAL && data->target_size == 0.0f) {
     panel->layout->label(RPT_("Using saved subdivision level"), ICON_INFO);
   }
+  panel->layout->prop(ptr, "use_remesh", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  ui::Layout &remesh = panel->layout->column(false);
+  remesh.active_set(data->flag & MOD_TETRAHEDRALIZE_REMESH);
+  remesh.prop(ptr, "min_size", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   const ui::eUI_Item_Flag toggles = ui::ITEM_R_TOGGLE | ui::ITEM_R_FORCE_BLANK_DECORATE;
   PropertyRNA *symmetry = RNA_struct_find_property(ptr, "use_symmetry_axis");
   ui::Layout *row = &panel->layout->row(true, IFACE_("Symmetry"));

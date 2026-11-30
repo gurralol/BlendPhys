@@ -43,6 +43,21 @@ Mesh *cut_half(const Mesh &mesh, int axis, float tolerance, std::string &r_error
  */
 bool snap_to_planes(Mesh &mesh, Span<int> axes, float tolerance);
 
+/** The first part of #snap_to_planes, for a surface without cells. */
+void snap_faces_to_planes(Mesh &mesh, Span<int> axes, float tolerance);
+
+/** Whether no vertex lies on the negative side of any of the planes. */
+bool is_on_positive_side(const Mesh &mesh, Span<int> axes);
+
+/** Mark the edges where a cap on a plane meets the rest of the surface sharp. */
+void mark_cap_rims_sharp(Mesh &mesh, Span<int> axes);
+
+/**
+ * After mirroring, the rim of each cap is where a face meets its own mirror image. Make those
+ * edges sharp only where that is a crease of more than \a feature_angle.
+ */
+void set_mirror_seam_sharpness(Mesh &mesh, Span<int> axes, float feature_angle);
+
 /** An error message if the cells aren't a valid volume bounded by exactly the mesh's faces. */
 const char *check_volume(const Mesh &mesh);
 

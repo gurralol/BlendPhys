@@ -23,6 +23,7 @@
 #include "BLI_task.hh"
 #include "BLI_vector.hh"
 
+#include "BKE_attribute.hh"
 #include "BKE_bvhutils.hh"
 #include "BKE_customdata.hh"
 #include "BKE_mesh.h"
@@ -244,7 +245,7 @@ Mesh *cut_half(const Mesh &mesh, const int axis, const float tolerance, std::str
   return result;
 }
 
-bool snap_to_planes(Mesh &mesh, const Span<int> axes, const float tolerance)
+void snap_faces_to_planes(Mesh &mesh, const Span<int> axes, const float tolerance)
 {
   MutableSpan<float3> positions = mesh.vert_positions_for_write();
   const OffsetIndices faces = mesh.faces();
@@ -263,6 +264,98 @@ bool snap_to_planes(Mesh &mesh, const Span<int> axes, const float tolerance)
     }
   }
   mesh.tag_positions_changed();
+}
+
+bool is_on_positive_side(const Mesh &mesh, const Span<int> axes)
+{
+  for (const float3 &position : mesh.vert_positions()) {
+    for (const int axis : axes) {
+      if (position[axis] < 0.0f) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+static bool face_in_plane(const Mesh &mesh, const int face, const int axis)
+{
+  const Span<float3> positions = mesh.vert_positions();
+  const Span<int> verts = mesh.corner_verts().slice(mesh.faces()[face]);
+  return std::all_of(
+      verts.begin(), verts.end(), [&](const int vert) { return positions[vert][axis] == 0.0f; });
+}
+
+/**
+ * Call \a fn with each edge along the rim of a cap: an edge between a face lying in a plane
+ * and a face that doesn't, and with that other face.
+ */
+template<typename Fn>
+static void foreach_cap_rim_edge(const Mesh &mesh, const Span<int> axes, const Fn &fn)
+{
+  const OffsetIndices faces = mesh.faces();
+  const Span<int> corner_edges = mesh.corner_edges();
+  Array<int2> edge_faces(mesh.edges_num, int2(-1));
+  for (const int face : faces.index_range()) {
+    for (const int edge : corner_edges.slice(faces[face])) {
+      int2 &pair = edge_faces[edge];
+      (pair[0] == -1 ? pair[0] : pair[1]) = face;
+    }
+  }
+  for (const int axis : axes) {
+    Array<bool> in_plane(faces.size());
+    for (const int face : faces.index_range()) {
+      in_plane[face] = face_in_plane(mesh, face, axis);
+    }
+    for (const int edge : edge_faces.index_range()) {
+      const int2 pair = edge_faces[edge];
+      if (pair[0] == -1 || pair[1] == -1 || in_plane[pair[0]] == in_plane[pair[1]]) {
+        continue;
+      }
+      fn(edge, axis, in_plane[pair[0]] ? pair[1] : pair[0]);
+    }
+  }
+}
+
+void mark_cap_rims_sharp(Mesh &mesh, const Span<int> axes)
+{
+  if (axes.is_empty()) {
+    return;
+  }
+  bke::SpanAttributeWriter<bool> sharp =
+      mesh.attributes_for_write().lookup_or_add_for_write_span<bool>("sharp_edge",
+                                                                    bke::AttrDomain::Edge);
+  if (!sharp) {
+    return;
+  }
+  foreach_cap_rim_edge(mesh, axes, [&](const int edge, int /*axis*/, int /*face*/) {
+    sharp.span[edge] = true;
+  });
+  sharp.finish();
+}
+
+void set_mirror_seam_sharpness(Mesh &mesh, const Span<int> axes, const float feature_angle)
+{
+  bke::SpanAttributeWriter<bool> sharp =
+      mesh.attributes_for_write().lookup_or_add_for_write_span<bool>("sharp_edge",
+                                                                    bke::AttrDomain::Edge);
+  if (!sharp) {
+    return;
+  }
+  /* The mirror image of a face's normal n has the same components but the axis one negated,
+   * so the angle between them has cosine 1 - 2 n[axis]^2. */
+  const float limit = std::sin(feature_angle / 2.0f);
+  const Span<float3> normals = mesh.face_normals();
+  foreach_cap_rim_edge(mesh, axes, [&](const int edge, const int axis, const int face) {
+    sharp.span[edge] = std::abs(normals[face][axis]) >= limit;
+  });
+  sharp.finish();
+}
+
+bool snap_to_planes(Mesh &mesh, const Span<int> axes, const float tolerance)
+{
+  snap_faces_to_planes(mesh, axes, tolerance);
+  const Span<float3> positions = mesh.vert_positions();
   const std::optional<Vector<Cell>> cells = read_cells(mesh);
   if (!cells) {
     return false;
