@@ -381,36 +381,45 @@ static Mesh *tetrahedralize_island(ModifierData *md,
   return result;
 }
 
-static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh *mesh)
+static bool is_tetrahedral_input(const Mesh &mesh,
+                                 Array<int> &face_islands,
+                                 int &islands_num)
+{
+  const auto attributes = mesh.attributes();
+  return !attributes.contains(tetrahedralize::center_attribute) &&
+         !attributes.contains(tetrahedralize::inner_attribute) &&
+         !attributes.contains(tetrahedralize::cell_ab_attribute) &&
+         !attributes.contains(tetrahedralize::cell_cd_attribute) &&
+         find_closed_surfaces(mesh, face_islands, islands_num);
+}
+
+static constexpr char input_error[] =
+    "Expected closed, consistently wound surfaces without existing tetrahedra";
+
+/* Fill every closed surface of the mesh. Returns an owned mesh, or null after setting an
+ * error. */
+static Mesh *tetrahedralize_surfaces(ModifierData *md,
+                                     const ModifierEvalContext *ctx,
+                                     const Mesh &mesh)
 {
   Array<int> face_islands;
   int islands_num;
-  const auto attributes = mesh->attributes();
-  if (attributes.contains(tetrahedralize::center_attribute) ||
-      attributes.contains(tetrahedralize::inner_attribute) ||
-      attributes.contains(tetrahedralize::cell_ab_attribute) ||
-      attributes.contains(tetrahedralize::cell_cd_attribute) ||
-      !find_closed_surfaces(*mesh, face_islands, islands_num))
-  {
-    BKE_modifier_set_error(
-        ctx->object,
-        md,
-        "Expected closed, consistently wound surfaces without existing tetrahedra");
-    return mesh;
+  if (!is_tetrahedral_input(mesh, face_islands, islands_num)) {
+    BKE_modifier_set_error(ctx->object, md, input_error);
+    return nullptr;
   }
   if (islands_num == 1) {
-    Mesh *result = tetrahedralize_island(md, ctx, mesh);
-    return result ? result : mesh;
+    return tetrahedralize_island(md, ctx, &mesh);
   }
 
   IndexMaskMemory memory;
   Array<IndexMask> face_masks(islands_num);
   IndexMask::from_groups<int>(
-      IndexMask(mesh->faces_num),
+      IndexMask(mesh.faces_num),
       memory,
       [&](const int face) { return face_islands[face]; },
       face_masks);
-  Array<bool> selected(mesh->faces_num, false);
+  Array<bool> selected(mesh.faces_num, false);
   Vector<bke::GeometrySet> pieces;
   Vector<tetrahedralize::Cell> cells;
   int vertex_offset = 0;
@@ -418,12 +427,12 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   for (const IndexMask &faces : face_masks) {
     index_mask::masked_fill(selected.as_mutable_span(), true, faces);
     Mesh *island = *geometry::mesh_copy_selection(
-        *mesh, VArray<bool>::from_span(selected), bke::AttrDomain::Face, filter);
+        mesh, VArray<bool>::from_span(selected), bke::AttrDomain::Face, filter);
     index_mask::masked_fill(selected.as_mutable_span(), false, faces);
     Mesh *volume = tetrahedralize_island(md, ctx, island);
     BKE_id_free(nullptr, island);
     if (!volume) {
-      return mesh;
+      return nullptr;
     }
     pieces.append(bke::GeometrySet::from_mesh(volume));
     if (!tetrahedralize::append_cells(*volume, vertex_offset, false, cells) ||
@@ -433,7 +442,7 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
                              md,
                              "More than one million tetrahedra requested across surface islands. "
                              "Increase Target Size or simplify the mesh");
-      return mesh;
+      return nullptr;
     }
     vertex_offset += volume->verts_num;
   }
@@ -448,6 +457,99 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   Mesh *result = joined.get_component_for_write<bke::MeshComponent>().release();
   tetrahedralize::write_cells(*result, cells);
   return result;
+}
+
+/**
+ * Fill only the positive side of each symmetry plane, then mirror it. The mirror image is an
+ * exact float copy, so every point, cell and face has an exact twin. Returns an owned mesh, or
+ * null after setting an error.
+ */
+static Mesh *symmetric_volume(ModifierData *md, const ModifierEvalContext *ctx, const Mesh &mesh)
+{
+  const auto *data = reinterpret_cast<const TetrahedralizeModifierData *>(md);
+  const std::optional<Bounds<float3>> bounds = mesh.bounds_min_max();
+  const float extent = math::reduce_max(bounds->max - bounds->min);
+  /* Shape differences smaller than this are taken as symmetric, and points this close to a
+   * plane are put on it. */
+  const float tolerance = 1e-4f * extent;
+  Vector<int> axes;
+  std::string asymmetric;
+  for (const int axis : IndexRange(3)) {
+    if (data->symmetry_axes & (1 << axis)) {
+      axes.append(axis);
+      if (!tetrahedralize::is_symmetric(mesh, axis, tolerance)) {
+        asymmetric += asymmetric.empty() ? "" : " and ";
+        asymmetric += "XYZ"[axis];
+      }
+    }
+  }
+
+  Mesh *half = nullptr;
+  for (const int axis : axes) {
+    std::string error;
+    Mesh *cut = tetrahedralize::cut_half(half ? *half : mesh, axis, tolerance, error);
+    if (half) {
+      BKE_id_free(nullptr, half);
+    }
+    if (!cut) {
+      BKE_modifier_set_error(ctx->object, md, "%s", error.c_str());
+      return nullptr;
+    }
+    half = cut;
+  }
+  Mesh *volume = tetrahedralize_surfaces(md, ctx, *half);
+  BKE_id_free(nullptr, half);
+  if (!volume) {
+    return nullptr;
+  }
+  /* TetGen's points on a cap are rounded to float coordinates. Put them back on the plane,
+   * so that they merge with their own mirror image. */
+  if (!tetrahedralize::snap_to_planes(*volume, axes, 1e-5f * extent)) {
+    BKE_id_free(nullptr, volume);
+    BKE_modifier_set_error(
+        ctx->object, md, "Could not keep the tetrahedra along a symmetry plane valid");
+    return nullptr;
+  }
+  for (int i = axes.size() - 1; i >= 0; i--) {
+    Mesh *mirrored = tetrahedralize::mirror_volume(volume, ctx->object, md, axes[i]);
+    BKE_id_free(nullptr, volume);
+    volume = mirrored;
+  }
+  if (const char *error = tetrahedralize::check_volume(*volume)) {
+    BKE_id_free(nullptr, volume);
+    BKE_modifier_set_error(ctx->object, md, "%s", error);
+    return nullptr;
+  }
+  if (!asymmetric.empty()) {
+    BKE_modifier_set_warning(ctx->object,
+                             md,
+                             axes.size() == 1 ?
+                                 "The mesh isn't symmetric across %s: the -%s side is built "
+                                 "from the +%s side" :
+                                 "The mesh isn't symmetric across %s: the negative sides are "
+                                 "built from the positive sides",
+                             asymmetric.c_str(),
+                             asymmetric.c_str(),
+                             asymmetric.c_str());
+  }
+  return volume;
+}
+
+static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh *mesh)
+{
+  const auto *data = reinterpret_cast<const TetrahedralizeModifierData *>(md);
+  Array<int> face_islands;
+  int islands_num;
+  if (!is_tetrahedral_input(*mesh, face_islands, islands_num)) {
+    BKE_modifier_set_error(ctx->object, md, input_error);
+    return mesh;
+  }
+  const bool symmetric = data->symmetry_axes & (MOD_TETRAHEDRALIZE_SYMMETRY_X |
+                                                MOD_TETRAHEDRALIZE_SYMMETRY_Y |
+                                                MOD_TETRAHEDRALIZE_SYMMETRY_Z);
+  Mesh *result = symmetric ? symmetric_volume(md, ctx, *mesh) :
+                             tetrahedralize_surfaces(md, ctx, *mesh);
+  return result ? result : mesh;
 }
 
 static void panel_draw(const bContext * /*C*/, Panel *panel)

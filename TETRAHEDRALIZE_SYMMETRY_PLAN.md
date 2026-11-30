@@ -69,7 +69,7 @@ is an exact float copy (x → −x), so the twins are exact.
   `MOD_tetrahedralize.hh`, runs the Mirror modifier's axis mirror with vertex group flipping and
   a merge that takes only vertices exactly on the plane.
   *Done when:* `tetrahedralize_mirror.py` passes unchanged.
-- [ ] **1.3** Cut, cap, snap and mirror, in the new `MOD_tetrahedralize_symmetry.cc`. Check the
+- [x] **1.3** Cut, cap, snap and mirror, in the new `MOD_tetrahedralize_symmetry.cc`. Check the
   input's symmetry (BVH distance of each mirrored vertex to the surface) for the warning. Cut
   each enabled axis in turn: bisect, put plane points exactly on the plane, delete the − side,
   drop faces lying in the plane that face + (they belonged to the removed side), mark the cut

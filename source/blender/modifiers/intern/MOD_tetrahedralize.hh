@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <string>
+
 #include "GEO_mesh_tetrahedra.hh"
 
 namespace blender {
@@ -24,5 +26,24 @@ Mesh *conform_mesh(const Mesh &surface,
  * Returns a new mesh and leaves \a mesh as it is. Warnings go to \a md.
  */
 Mesh *mirror_volume(Mesh *mesh, Object *ob, ModifierData *md, int axis);
+
+/** Whether the mirror image of every vertex lies within \a tolerance of the surface. */
+bool is_symmetric(const Mesh &mesh, int axis, float tolerance);
+
+/**
+ * Cut a closed surface where \a axis is zero, keep the positive side and close the cut with a
+ * flat cap that faces the negative side. Points within \a tolerance of the plane are put on it.
+ * Returns null with an error message when no closed surface is left.
+ */
+Mesh *cut_half(const Mesh &mesh, int axis, float tolerance, std::string &r_error);
+
+/**
+ * Put the vertices of surface faces lying within \a tolerance of a plane where one of \a axes
+ * is zero exactly on that plane. Returns false if a cell no longer has a positive volume.
+ */
+bool snap_to_planes(Mesh &mesh, Span<int> axes, float tolerance);
+
+/** An error message if the cells aren't a valid volume bounded by exactly the mesh's faces. */
+const char *check_volume(const Mesh &mesh);
 
 }  // namespace blender::tetrahedralize
