@@ -216,51 +216,77 @@ static bool BLI_windows_system_backtrace_run_trace(FILE *fp, HANDLE hThread, PCO
   machineType = IMAGE_FILE_MACHINE_ARM64;
 #endif
 
-  while (true) {
-    if (StackWalk64(machineType,
-                    GetCurrentProcess(),
-                    hThread,
-                    &frame,
-                    context,
-                    nullptr,
-                    SymFunctionTableAccess64,
-                    SymGetModuleBase64,
-                    0))
+  /* Keep walking past frames without symbols (such as GPU driver code), so that the Blender code
+   * that called into them is still listed. The limit guards against corrupt stacks. */
+  const int max_frames = 128;
+  for (int frame_index = 0; frame_index < max_frames; frame_index++) {
+    if (!StackWalk64(machineType,
+                     GetCurrentProcess(),
+                     hThread,
+                     &frame,
+                     context,
+                     nullptr,
+                     SymFunctionTableAccess64,
+                     SymGetModuleBase64,
+                     0))
     {
-      if (frame.AddrPC.Offset) {
-        char module[MAX_PATH];
-
-        bli_windows_get_module_name((LPVOID)frame.AddrPC.Offset, module, sizeof(module));
-
-        if (SymFromAddr(GetCurrentProcess(), (DWORD64)(frame.AddrPC.Offset), 0, symbolinfo)) {
-          fprintf(fp, "%-20s:0x%p  %s", module, (LPVOID)symbolinfo->Address, symbolinfo->Name);
-          IMAGEHLP_LINE lineinfo;
-          lineinfo.SizeOfStruct = sizeof(lineinfo);
-          DWORD displacement = 0;
-          if (SymGetLineFromAddr(
-                  GetCurrentProcess(), (DWORD64)(frame.AddrPC.Offset), &displacement, &lineinfo))
-          {
-            fprintf(fp, " %s:%lu", lineinfo.FileName, lineinfo.LineNumber);
-          }
-          fprintf(fp, "\n");
-        }
-        else {
-          fprintf(fp,
-                  "%-20s:0x%p  %s\n",
-                  module,
-                  (LPVOID)frame.AddrPC.Offset,
-                  "Symbols not available");
-          result = false;
-          break;
-        }
-      }
-      else {
-        break;
-      }
-    }
-    else {
       break;
     }
+    if (!frame.AddrPC.Offset) {
+      break;
+    }
+    char module[MAX_PATH];
+
+    bli_windows_get_module_name((LPVOID)frame.AddrPC.Offset, module, sizeof(module));
+
+    if (SymFromAddr(GetCurrentProcess(), (DWORD64)(frame.AddrPC.Offset), 0, symbolinfo)) {
+      fprintf(fp, "%-20s:0x%p  %s", module, (LPVOID)symbolinfo->Address, symbolinfo->Name);
+      IMAGEHLP_LINE lineinfo;
+      lineinfo.SizeOfStruct = sizeof(lineinfo);
+      DWORD displacement = 0;
+      if (SymGetLineFromAddr(
+              GetCurrentProcess(), (DWORD64)(frame.AddrPC.Offset), &displacement, &lineinfo))
+      {
+        fprintf(fp, " %s:%lu", lineinfo.FileName, lineinfo.LineNumber);
+      }
+      fprintf(fp, "\n");
+    }
+    else {
+      fprintf(fp,
+              "%-20s:0x%p  %s\n",
+              module,
+              (LPVOID)frame.AddrPC.Offset,
+              "Symbols not available");
+      result = false;
+    }
+
+#if defined(_M_AMD64)
+    if (SymGetModuleBase64(GetCurrentProcess(), frame.AddrPC.Offset) == 0) {
+      /* The program counter is outside any module, for example after a call through a corrupt
+       * function pointer. There is no unwind data for it, so assume it was reached by a call and
+       * continue from the return address on top of the stack. */
+      DWORD64 return_address = 0;
+      if (!ReadProcessMemory(GetCurrentProcess(),
+                             (LPCVOID)frame.AddrStack.Offset,
+                             &return_address,
+                             sizeof(return_address),
+                             nullptr) ||
+          SymGetModuleBase64(GetCurrentProcess(), return_address) == 0)
+      {
+        break;
+      }
+      fprintf(fp, "  (continuing from the return address on the stack)\n");
+      context->Rip = return_address;
+      context->Rsp = frame.AddrStack.Offset + sizeof(DWORD64);
+      frame = STACKFRAME{{0}};
+      frame.AddrPC.Offset = context->Rip;
+      frame.AddrPC.Mode = AddrModeFlat;
+      frame.AddrFrame.Offset = context->Rsp;
+      frame.AddrFrame.Mode = AddrModeFlat;
+      frame.AddrStack.Offset = context->Rsp;
+      frame.AddrStack.Mode = AddrModeFlat;
+    }
+#endif
   }
   free(symbolinfo);
   fprintf(fp, "\n\n");
@@ -362,8 +388,9 @@ static void bli_windows_system_backtrace_threads(FILE *fp)
 static bool bli_windows_system_backtrace_stack(FILE *fp, const EXCEPTION_POINTERS *exception_info)
 {
   fprintf(fp, "Stack trace:\n");
-  /* If we are handling an exception use the context record from that. */
-  if (exception_info && exception_info->ExceptionRecord->ExceptionAddress) {
+  /* If we are handling an exception use the context record from that. This includes a call
+   * through a null function pointer, where the exception address is zero. */
+  if (exception_info && exception_info->ContextRecord) {
     /* The back trace code will write to the context record, to protect the original record from
      * modifications give the backtrace a copy to work on. */
     CONTEXT TempContext = *exception_info->ContextRecord;
@@ -437,11 +464,11 @@ void BLI_system_backtrace_with_os_info(FILE *fp, const void *os_info)
   if (exception_info) {
     bli_windows_system_backtrace_exception_record(fp, exception_info->ExceptionRecord);
   }
-  if (bli_windows_system_backtrace_stack(fp, exception_info)) {
-    /* When the blender symbols are missing the stack traces will be unreliable
-     * so only run if the previous step completed successfully. */
-    bli_windows_system_backtrace_threads(fp);
-  }
+  /* Always list the other threads. Crashes inside code without symbols (such as GPU drivers) are
+   * the ones where the other threads matter most. Without Blender symbols the stacks may be
+   * unreliable. */
+  bli_windows_system_backtrace_stack(fp, exception_info);
+  bli_windows_system_backtrace_threads(fp);
   bli_windows_system_backtrace_modules(fp);
 }
 
