@@ -521,16 +521,16 @@ static Mesh *symmetric_volume(ModifierData *md, const ModifierEvalContext *ctx, 
     return nullptr;
   }
   if (!asymmetric.empty()) {
-    BKE_modifier_set_warning(ctx->object,
-                             md,
-                             axes.size() == 1 ?
-                                 "The mesh isn't symmetric across %s: the -%s side is built "
-                                 "from the +%s side" :
-                                 "The mesh isn't symmetric across %s: the negative sides are "
-                                 "built from the positive sides",
-                             asymmetric.c_str(),
-                             asymmetric.c_str(),
-                             asymmetric.c_str());
+    /* The negative side is rebuilt from the positive side. Short enough for the panel. */
+    if (asymmetric.size() == 1) {
+      BKE_modifier_set_warning(
+          ctx->object, md, "Not symmetric across %s: using the +%s side", asymmetric.c_str(),
+          asymmetric.c_str());
+    }
+    else {
+      BKE_modifier_set_warning(
+          ctx->object, md, "Not symmetric across %s: using the + sides", asymmetric.c_str());
+    }
   }
   return volume;
 }

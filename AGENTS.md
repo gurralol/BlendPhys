@@ -7,7 +7,7 @@ For the unified character physics work, follow `PHYSICS_PLAN.md`: one commit per
 | Feature | Implementation | Tests or related code |
 | --- | --- | --- |
 | Remesh (Uniform Triangles) | `MOD_remesh.cc`, `MOD_remesh_uniform.cc` | `remesh_uniform.py` |
-| Tetrahedralize | `MOD_tetrahedralize.cc`, `MOD_tetrahedralize.hh`, `MOD_tetrahedralize_conform.cc` | `tetrahedralize_resolution.py`, `tetrahedralize_conform.py` |
+| Tetrahedralize | `MOD_tetrahedralize.cc`, `MOD_tetrahedralize.hh`, `MOD_tetrahedralize_conform.cc`, `MOD_tetrahedralize_symmetry.cc` (Symmetry: cut, cap, snap; the mirror itself is `tetrahedralize::mirror_volume` in `MOD_mirror.cc`) | `tetrahedralize_resolution.py`, `tetrahedralize_conform.py`, `tetrahedralize_symmetry.py`, `tetrahedralize_mirror.py` |
 | Tetrahedral Soft Body | Adapter: `MOD_tetrahedral_softbody.cc`, `MOD_tetrahedral_collision.cc`. Solver core (plain C++, no DNA): `source/blender/simulation/SIM_xpbd_world.hh` (world, bodies, constraint sets, replay), `SIM_xpbd_contact.hh`, and `intern/xpbd_world.cc`, `xpbd_tetrahedral.cc`, `xpbd_contact.cc` | `tetrahedral_softbody_*.py` |
 | Deform Points | `MOD_deform_points.cc` | Bind and unbind operators live in `source/blender/editors/object/object_modifier.cc`. |
 

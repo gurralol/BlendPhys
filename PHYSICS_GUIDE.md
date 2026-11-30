@@ -38,7 +38,11 @@ rigid bodies is stepped by the scene's Rigid Body World.
 
 1. **Rig.** Animate the armature as usual.
 2. **Flesh.** Give the body mesh a Tetrahedralize modifier (Target Size about the thickness of
-   the thinnest part you care about) and a Tetrahedral Soft Body below it. Pick a preset in
+   the thinnest part you care about) and a Tetrahedral Soft Body below it. For a symmetric
+   body, turn on **Symmetry X**: the modifier fills only the +X half and mirrors it, so every
+   inside point and tetrahedron has an exact twin on the other side. Vertex groups follow the
+   Mirror modifier: hand.L on the +X side becomes hand.R on the -X side. If the mesh isn't
+   quite symmetric, a warning says so, and the -X side is built from the +X side. Pick a preset in
    the panel header. Hold the flesh to the skeleton with **Pin Groups**: a vertex group with a
    bone set pins those points to the bone, as if fully weighted to it. Or keep an Armature
    modifier above the soft body: the host runs it, and the pins follow the deformed mesh.
@@ -93,6 +97,9 @@ ordinary weight brush only reaches the skin. To paint the inside:
    follow each dab. X-Ray Alpha sets how see-through the skin is. Without X-Ray, and in
    Wireframe shading, the view is as usual. With GPU subdivision, a mesh with a Subdivision
    modifier shows only its skin.
+4. **Paint both sides at once.** If the mesh was built with Symmetry, turn on X in the
+   Mirror options of Weight Paint mode. Every point, inside points included, has an exact
+   twin, so each dab paints the other side too.
 
 These groups read the weights. In the soft body's **Property Weights** panel, the Density,
 Shear, Volume and Damping groups blend each point from the base value at weight 0 to the

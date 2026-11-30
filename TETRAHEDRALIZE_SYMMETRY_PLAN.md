@@ -84,7 +84,7 @@ is an exact float copy (x → −x), so the twins are exact.
   object, an asymmetric input (warning, still symmetric), hand.L → hand.R on the −X side, and a
   soft body that falls.
   *Done when:* it passes with all `tetrahedralize_*` and `tetrahedral_softbody_*` tests.
-- [ ] **1.5** Docs. Symmetry in the guide's character setup, and the new file and test in
+- [x] **1.5** Docs. Symmetry in the guide's character setup, and the new file and test in
   `AGENTS.md`.
   *Done when:* committed. Tag `tet-symmetry-p1`.
 
