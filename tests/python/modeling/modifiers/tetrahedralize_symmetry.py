@@ -9,6 +9,7 @@ import tempfile
 from collections import Counter
 from itertools import combinations
 from pathlib import Path
+from statistics import median
 
 import bpy
 import numpy as np
@@ -51,7 +52,10 @@ def volume(obj, method, size, axes=(True, False, False)):
 
 
 def check_volume(mesh, total, pieces):
-    """Positive cells whose boundary is exactly the surface, in the given number of volumes."""
+    """Positive cells whose boundary is exactly the surface, in the given number of volumes.
+    A total of None takes the volume the surface encloses."""
+    if total is None:
+        total = surface_volume(mesh)
     points = positions(mesh)
     cells = cells_of(mesh)
     assert np.array_equal(np.unique(cells), np.arange(len(points)))
@@ -78,7 +82,7 @@ def check_volume(mesh, total, pieces):
     for cell in cells.tolist():
         for v in cell[1:]:
             parent[find(v)] = find(cell[0])
-    assert len({find(i) for i in range(len(points))}) == pieces
+    assert pieces is None or len({find(i) for i in range(len(points))}) == pieces
 
 
 def twins(points, axis):
@@ -117,6 +121,32 @@ def falls(obj):
 def sphere(location=(0, 0, 3)):
     bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=8, radius=1, location=location)
     return bpy.context.object
+
+
+def remeshed(obj, size, axes=(True, False, False), minimum=0.0):
+    mod = volume(obj, 'CONFORM', size, axes)
+    mod.use_remesh = True
+    mod.min_size = minimum
+    return mod
+
+
+def check_even(mesh, size, scale=1.0):
+    """Surface edges of about the Target Size. Conform splits a few of them further."""
+    surface = {frozenset(edge) for p in mesh.polygons for edge in p.edge_keys}
+    lengths = [scale * (mesh.vertices[a].co - mesh.vertices[b].co).length for a, b in surface]
+    assert 0.65 * size < median(lengths) < 1.35 * size, (size, median(lengths))
+    assert sum(0.55 * size < length < 1.5 * size for length in lengths) > 0.75 * len(lengths)
+
+
+def lidless_box(location=(0, 0, 3)):
+    """A cube without its top face: not closed, so only Remesh can build a volume from it."""
+    cube = [(x, y, z) for z in (-1, 1) for y in (-1, 1) for x in (-1, 1)]
+    mesh = bpy.data.meshes.new("Box")
+    mesh.from_pydata(cube, [], [(0, 2, 3, 1), (0, 1, 5, 4), (1, 3, 7, 5), (3, 2, 6, 7), (2, 0, 4, 6)])
+    obj = bpy.data.objects.new("Box", mesh)
+    obj.location = location
+    bpy.context.collection.objects.link(obj)
+    return obj
 
 
 # The settings default to off, and are saved with the file.
@@ -265,5 +295,127 @@ reset()
 obj = sphere()
 volume(obj, 'CONFORM', 0.4, axes=(False, False, False))
 check_volume(evaluated(obj), surface_volume(obj.data), 1)
+
+# Remesh: the surface is rebuilt from even triangles of about Target Size first, on the half
+# with Symmetry. The remesher doesn't give exactly the same triangles in every session, so these
+# checks measure rather than count.
+reset()
+obj = sphere()
+total = surface_volume(obj.data)
+remeshed(obj, 0.25)
+mesh = evaluated(obj)
+check_volume(mesh, None, 1)
+assert math.isclose(surface_volume(mesh), total, rel_tol=0.03)
+check_symmetric(mesh, (0,))
+check_even(mesh, 0.25)
+falls(obj)
+
+# The torus's annulus cap, remeshed with the rest of the half.
+reset()
+bpy.ops.mesh.primitive_torus_add(major_radius=1, minor_radius=0.35, major_segments=24,
+                                 minor_segments=12, rotation=(0, math.pi / 2, 0),
+                                 location=(0, 0, 3))
+obj = bpy.context.object
+bpy.ops.object.transform_apply(location=False, rotation=True, scale=False)
+remeshed(obj, 0.15)
+mesh = evaluated(obj)
+check_volume(mesh, None, 1)
+check_symmetric(mesh, (0,))
+check_even(mesh, 0.15)
+
+# A cube across X and Y keeps its corners and creases. Where a face meets its mirror image the
+# edge is smooth, unless the shape has a crease there.
+reset()
+bpy.ops.mesh.primitive_cube_add(size=2, location=(0, 0, 3))
+obj = bpy.context.object
+remeshed(obj, 0.3, axes=(True, True, False))
+mesh = evaluated(obj)
+check_volume(mesh, 8, 1)
+check_symmetric(mesh, (0, 1))
+points = positions(mesh)
+for corner in [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]:
+    assert np.linalg.norm(points - corner, axis=1).min() < 1e-5, corner
+sharp = mesh.attributes["sharp_edge"].data
+edge_index = {frozenset(e.vertices): e.index for e in mesh.edges}
+seams = creases = 0
+for key in {frozenset(k) for p in mesh.polygons for k in p.edge_keys}:
+    a, b = (points[i] for i in key)
+    is_sharp = sharp[edge_index[key]].value
+    if any(a[axis] == b[axis] == 0 for axis in (0, 1)):
+        assert not is_sharp, "a flat side must stay smooth where it meets its mirror image"
+        seams += 1
+    if sum(abs(a[i] - b[i]) < 1e-5 and abs(abs(a[i]) - 1) < 1e-5 for i in range(3)) == 2:
+        assert is_sharp, "the cube's own edges stay sharp"
+        creases += 1
+assert seams and creases
+
+# A mesh with a hole is closed by the remesher, as with a Remesh modifier above. Without Remesh it
+# can't be filled.
+reset()
+obj = lidless_box()
+volume(obj, 'CONFORM', 0.3)
+assert ".blendphys_tet_ab" not in evaluated(obj).attributes
+obj.modifiers["Volume"].use_remesh = True
+mesh = evaluated(obj)
+check_volume(mesh, None, 1)
+check_symmetric(mesh, (0,))
+falls(obj)
+
+# The sizes are in world space, like Target Size without Remesh.
+reset()
+obj = sphere()
+obj.scale = (2, 2, 2)
+remeshed(obj, 0.5)
+mesh = evaluated(obj)
+check_volume(mesh, None, 1)
+check_symmetric(mesh, (0,))
+check_even(mesh, 0.5, scale=2.0)
+
+# Painted vertex groups and UVs are carried over to the remeshed surface. Inside points, including
+# the ones that were on the cut, start unpainted.
+reset()
+obj = sphere()
+groups = {name: obj.vertex_groups.new(name=name) for name in ("hand.L", "hand.R")}
+for v in obj.data.vertices:
+    groups["hand.L"].add([v.index], min(max(v.co.x, 0.0), 1.0), 'REPLACE')
+remeshed(obj, 0.25)
+mesh = evaluated(obj)
+points = positions(mesh)
+twin = twins(points, 0)
+on_surface = {i for p in mesh.polygons for i in p.vertices}
+for i in on_surface:
+    v, mirror = mesh.vertices[i], mesh.vertices[twin[i]]
+    if points[i][0] > 0:
+        assert abs(weight(v, "hand.L") - min(points[i][0], 1.0)) < 0.05, points[i]
+        assert math.isclose(weight(mirror, "hand.R"), weight(v, "hand.L"), abs_tol=1e-6)
+inside = set(range(len(points))) - on_surface
+assert inside
+assert all(weight(mesh.vertices[i], name) == 0.0 for i in inside for name in groups)
+uv = mesh.uv_layers.active
+assert uv and np.ptp(np.array([d.uv[:] for d in uv.data]), axis=0).min() > 0.5
+
+# Without symmetry, Remesh replaces a Remesh modifier above.
+reset()
+obj = sphere()
+remeshed(obj, 0.25, axes=(False, False, False))
+mesh = evaluated(obj)
+check_volume(mesh, None, 1)
+check_even(mesh, 0.25)
+
+# Minimum Size keeps thin parts such as the ears from getting triangles too small to fill.
+reset()
+bpy.ops.mesh.primitive_monkey_add(location=(0, 0, 3))
+obj = bpy.context.object
+remeshed(obj, 0.1, minimum=0.04)
+mesh = evaluated(obj)
+check_volume(mesh, None, None)
+check_symmetric(mesh, (0,))
+falls(obj)
+
+# A Target Size of zero can't be remeshed.
+reset()
+obj = sphere()
+remeshed(obj, 0.0)
+assert ".blendphys_tet_ab" not in evaluated(obj).attributes
 
 print("Verified symmetric tetrahedral volumes")

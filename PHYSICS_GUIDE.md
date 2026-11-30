@@ -42,7 +42,12 @@ rigid bodies is stepped by the scene's Rigid Body World.
    body, turn on **Symmetry X**: the modifier fills only the +X half and mirrors it, so every
    inside point and tetrahedron has an exact twin on the other side. Vertex groups follow the
    Mirror modifier: hand.L on the +X side becomes hand.R on the -X side. If the mesh isn't
-   quite symmetric, a warning says so, and the -X side is built from the +X side. Pick a preset in
+   quite symmetric, a warning says so, and the -X side is built from the +X side. For a
+   sculpted mesh, or one with holes, loose parts or uneven triangles, turn on **Remesh**: the
+   surface is rebuilt from even triangles of about Target Size first, so a Remesh modifier
+   above isn't needed. With Symmetry the new triangles are mirrored too. Thin parts such as
+   ears get smaller triangles. If filling fails there, raise **Minimum Size**. Vertex groups,
+   materials and UVs are taken from the nearest point of the original surface. Pick a preset in
    the panel header. Hold the flesh to the skeleton with **Pin Groups**: a vertex group with a
    bone set pins those points to the bone, as if fully weighted to it. Or keep an Armature
    modifier above the soft body: the host runs it, and the pins follow the deformed mesh.

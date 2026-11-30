@@ -105,8 +105,9 @@ is an exact float copy (x → −x), so the twins are exact.
   inside once mirrored, but kept values blended from the rim (vertex groups too). Reset their
   point attributes, as for any other inside point.
   *Done when:* no inside point of a painted sphere with Remesh + Symmetry has a weight.
-- [ ] **2.4** Test and guide. Remesh cases in `tetrahedralize_symmetry.py`, and Remesh in the
-  guide.
+- [x] **2.4** Test and guide. Remesh cases in `tetrahedralize_symmetry.py`, and Remesh in the
+  guide. Check the mesh as given for symmetry, not the remesher's repair of an open mesh,
+  which isn't symmetric itself.
   *Done when:* committed. Tag `tet-symmetry-p2`.
 
 ## Verification
@@ -121,3 +122,7 @@ is an exact float copy (x → −x), so the twins are exact.
 
 The simulation may drift slightly out of symmetry over many frames, because the solver works
 through its constraints in index order. The rest shape is exact.
+
+The Uniform Triangles remesher and Conform don't always give the same triangles in two
+sessions (or even in one, for the UV sphere), with or without this work. Each result is exactly
+symmetric, so the tests measure sizes and twins rather than counting points.

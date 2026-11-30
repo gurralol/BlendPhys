@@ -661,7 +661,8 @@ static Mesh *symmetric_volume(ModifierData *md,
   for (const int axis : IndexRange(3)) {
     if (data->symmetry_axes & (1 << axis)) {
       axes.append(axis);
-      if (!tetrahedralize::is_symmetric(mesh, axis, tolerance)) {
+      /* Check the mesh as it was given. The remesher's repair isn't symmetric itself. */
+      if (!tetrahedralize::is_symmetric(input, axis, tolerance)) {
         asymmetric += asymmetric.empty() ? "" : " and ";
         asymmetric += "XYZ"[axis];
       }
