@@ -784,8 +784,14 @@ Tagged `physics-p9`.
   The first kernel predicts deformable positions. The RTX 4070 passed the forced-device drop,
   fractional sampling, backward replay, and repeated fresh-run checks. The CPU path passed
   all 29 physics and tetrahedralization tests in the CUDA build.
-- [ ] **10.3** Port deformable prediction, material constraints, pins, embeddings, strands,
-  floor and velocity updates. Keep solver state on the device between passes.
+- [x] **10.3** Port deformable integration, tetrahedral shear, bulk and orientation, triangle
+  stretch, hinge bending, attachments, pins, embedding displacement transfer, strand chains
+  and loop closures, floor friction and velocity updates. Material buffers and positions stay
+  on CUDA between passes until a host operation needs them. Fields are sampled on the CPU.
+  The CPU and CUDA build passed 50 tests, including forced-device tests which inspect the
+  evaluated world host. Enable those hardware tests with `WITH_XPBD_CUDA_TESTS=ON`.
+  Before moving contact search off the CPU, dense hug median was 0.893 s on CUDA and
+  1.230 s on CPU; small hug median was 0.169 s on CUDA and 0.129 s on CPU.
 - [ ] **10.4** Port contact search and projection with deterministic ordering and overflow retry.
 - [ ] **10.5** Port rigid integration, constraints, contacts and jiggle coupling in both world
   entry points.

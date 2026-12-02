@@ -430,7 +430,7 @@ int active_device(const ModifierData &md)
   if (!cache || cache->bodies.is_empty()) {
     return PHYS_DEVICE_AUTO;
   }
-  return cache->predictor ? PHYS_DEVICE_CUDA : PHYS_DEVICE_CPU;
+  return cache->device_solver ? PHYS_DEVICE_CUDA : PHYS_DEVICE_CPU;
 }
 
 void free_runtime(void *runtime)
@@ -1761,8 +1761,8 @@ static void simulate(ModifierData *md,
     md->runtime = cache;
     cache->settings = world_settings;
     if (world_settings.device == xpbd::Device::CUDA) {
-      cache->predictor = xpbd::create_cuda_predictor(cache->device_error);
-      if (!cache->predictor) {
+      cache->device_solver = xpbd::create_cuda_solver(cache->device_error);
+      if (!cache->device_solver) {
         BKE_modifier_set_error(ctx->object, md, "CUDA physics: %s", cache->device_error.c_str());
         clear_runtime(md);
         return;

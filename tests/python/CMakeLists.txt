@@ -761,6 +761,25 @@ add_blender_test(
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_cache.py
 )
 
+if(WITH_XPBD_CUDA)
+  option(WITH_XPBD_CUDA_TESTS "Run character physics tests on a local CUDA device" OFF)
+  if(WITH_XPBD_CUDA_TESTS)
+    set(_physics_dir ${TEST_PYTHON_DIR}/modeling/modifiers)
+    add_blender_test(physics_cuda_drop --python ${_physics_dir}/physics_device_cuda.py)
+    get_property(_tests DIRECTORY PROPERTY TESTS)
+    foreach(_test IN LISTS _tests)
+      if(_test MATCHES "^modifier_(tetrahedral_softbody_.+|physics_body_(cloth|strands|hair|rigid_world|rigid_attachments|character|characters|pinch|hug))$")
+        add_blender_test(
+          ${_test}_cuda
+          --python ${_physics_dir}/physics_run_device.py -- CUDA ${_physics_dir}/${CMAKE_MATCH_1}.py
+        )
+      endif()
+    endforeach()
+    unset(_physics_dir)
+    unset(_tests)
+  endif()
+endif()
+
 if(TEST_SRC_DIR_EXISTS)
   add_blender_test(
     object_modifier_array

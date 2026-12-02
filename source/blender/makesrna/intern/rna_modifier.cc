@@ -5297,7 +5297,7 @@ static void rna_def_physics_active_device(StructRNA *srna)
   static const EnumPropertyItem devices[] = {
       {0, "NONE", 0, "No Live Solver", "This modifier currently hosts no live physics world"},
       {1, "CPU", 0, "CPU", "Physics runs on the CPU"},
-      {2, "CUDA", 0, "CUDA Prediction", "Particle prediction runs on CUDA"},
+      {2, "CUDA", 0, "CUDA", "Deformable dynamics and material constraints run on CUDA"},
       {0, nullptr, 0, nullptr, nullptr},
   };
   PropertyRNA *prop = RNA_def_property(srna, "active_physics_device", PROP_ENUM, PROP_NONE);

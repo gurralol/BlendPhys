@@ -131,7 +131,9 @@ Coloring color_constraints(Span<int> points, int stride);
  */
 class ConstraintSet {
  public:
+  enum class Kind { Volume, Stretch, Bending, Attachment, Strand };
   virtual ~ConstraintSet() = default;
+  virtual Kind kind() const = 0;
   /** Forget the multipliers accumulated during the previous tick. */
   virtual void begin_substep() = 0;
   virtual void solve(Particles &particles, double inverse_dt_squared) = 0;
@@ -150,6 +152,7 @@ struct Tetrahedron {
 /** The volume of a tetrahedral body: shear and volume constraints for each cell. */
 class TetrahedronSet final : public ConstraintSet {
  public:
+  Kind kind() const override { return Kind::Volume; }
   Array<Tetrahedron> cells;
   Coloring coloring;
   /** Cells with a movable skin vertex. They are kept from turning inside out. */
@@ -191,6 +194,7 @@ struct SkinHinge {
 /** In-plane stretch and shear of a membrane, one constraint per triangle. */
 class TriangleStretchSet final : public ConstraintSet {
  public:
+  Kind kind() const override { return Kind::Stretch; }
   Vector<SkinTriangle> triangles;
   Coloring coloring;
 
@@ -203,6 +207,7 @@ class TriangleStretchSet final : public ConstraintSet {
 /** Bending of a membrane across each edge shared by exactly two of its triangles. */
 class HingeBendingSet final : public ConstraintSet {
  public:
+  Kind kind() const override { return Kind::Bending; }
   Vector<SkinHinge> hinges;
   Coloring coloring;
 
@@ -248,6 +253,7 @@ struct Embedding {
 /** Attachments of a body. Both the point and the triangle move, by their masses. */
 class AttachmentSet final : public ConstraintSet {
  public:
+  Kind kind() const override { return Kind::Attachment; }
   Vector<Attachment> attachments;
   Coloring coloring;
 
@@ -288,6 +294,7 @@ struct StrandBend {
  */
 class StrandSet final : public ConstraintSet {
  public:
+  Kind kind() const override { return Kind::Strand; }
   Vector<StrandEdge> edges;
   Vector<StrandBend> bends;
   /** The constraints of each chain in order along it: edge i as i, and bend i as -1 - i. */
@@ -574,13 +581,30 @@ RigidMember make_capsule_member(double radius,
                                 const double3 &position,
                                 const rigid::Rotation &rotation);
 
-class DevicePredictor {
- public:
-  virtual ~DevicePredictor() = default;
-  virtual bool predict(Particles &particles, double3 gravity, double dt, std::string &error) = 0;
+/** The pins of one body during one tick. */
+struct PinTick {
+  Array<double> strengths;
+  Array<double3> targets;
+  Array<double3> lambdas;
+  /** How fast each target moves during the tick, if the body damps its pins. */
+  Array<double3> target_velocities;
 };
 
-std::unique_ptr<DevicePredictor> create_cuda_predictor(std::string &error);
+class DeviceSolver {
+ public:
+  virtual ~DeviceSolver() = default;
+  virtual bool predict(World &world, Span<PinTick> pins, double dt) = 0;
+  virtual bool solve_materials(Particles &particles, Body &body, double inverse_dt_squared,
+                               bool first_pass, std::string &error) = 0;
+  virtual void invalidate_materials() = 0;
+  virtual bool finish_pass(World &world) = 0;
+  virtual bool update_velocities(World &world, double dt) = 0;
+  /** Publish current positions before an operation can read or mutate them on the CPU. */
+  virtual bool host_positions(World &world) = 0;
+  virtual bool embed(World &world, bool carry) = 0;
+};
+
+std::unique_ptr<DeviceSolver> create_cuda_solver(std::string &error);
 
 enum class Device { Auto, CPU, CUDA };
 
@@ -595,7 +619,7 @@ struct WorldSettings {
 
 struct World {
   WorldSettings settings;
-  std::unique_ptr<DevicePredictor> predictor;
+  std::unique_ptr<DeviceSolver> device_solver;
   std::string device_error;
   Particles particles;
   Vector<Body> bodies;
@@ -621,6 +645,9 @@ struct World {
   /** Return every body to its rest pose at the start frame. */
   void reset()
   {
+    if (device_solver) {
+      device_solver->invalidate_materials();
+    }
     particles.positions.as_mutable_span().copy_from(particles.rest);
     particles.velocities.fill(double3(0));
     if (rigid) {

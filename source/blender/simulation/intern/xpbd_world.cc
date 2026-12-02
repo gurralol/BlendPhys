@@ -21,7 +21,7 @@
 namespace blender::xpbd {
 
 #ifndef WITH_XPBD_CUDA
-std::unique_ptr<DevicePredictor> create_cuda_predictor(std::string &error)
+std::unique_ptr<DeviceSolver> create_cuda_solver(std::string &error)
 {
   error = "This build does not include CUDA physics";
   return nullptr;
@@ -179,15 +179,6 @@ static void apply_fields(World &world,
   }
 }
 
-/** The pins of one body during one tick. */
-struct PinTick {
-  Array<double> strengths;
-  Array<double3> targets;
-  Array<double3> lambdas;
-  /** How fast each target moves during the tick, if the body damps its pins. */
-  Array<double3> target_velocities;
-};
-
 /**
  * A damper beside each pin's spring. It slows only the point's motion relative to its target,
  * so a point that the target carries along doesn't trail behind. Its ratio is relative to the
@@ -259,37 +250,57 @@ static void advance_substep(World &world,
   update_embedded_masses(world);
   apply_fields(world, fields, dt, tick);
   sim.previous.as_mutable_span().copy_from(sim.positions);
-  const bool predicted = world.predictor &&
-                         world.predictor->predict(sim, world.settings.gravity, dt, world.device_error);
-  if (world.predictor && !predicted) {
-    world.predictor.reset();
+  if (world.device_solver) {
+    if (!world.device_solver->predict(world, pin_ticks, dt)) {
+      return;
+    }
   }
-  threading::parallel_for(sim.positions.index_range(), 1024, [&](const IndexRange range) {
-    for (const int vertex : range) {
-      if (sim.inverse_masses[vertex] == 0.0) {
-        continue;
-      }
-      sim.velocities[vertex] += world.settings.gravity * dt;
-      if (!predicted) {
+  else {
+    threading::parallel_for(sim.positions.index_range(), 1024, [&](const IndexRange range) {
+      for (const int vertex : range) {
+        if (sim.inverse_masses[vertex] == 0.0) {
+          continue;
+        }
+        sim.velocities[vertex] += world.settings.gravity * dt;
         sim.positions[vertex] += sim.velocities[vertex] * dt;
       }
-    }
-  });
-  for (const int b : world.bodies.index_range()) {
-    const Body &body = world.bodies[b];
-    const PinTick &pins = pin_ticks[b];
-    for (const int i : inputs.bodies[b].pins.index_range()) {
-      if (pins.strengths[i] >= 1.0) {
-        sim.positions[body.pins[i]] = pins.targets[i];
+    });
+    for (const int b : world.bodies.index_range()) {
+      const Body &body = world.bodies[b];
+      const PinTick &pins = pin_ticks[b];
+      for (const int i : inputs.bodies[b].pins.index_range()) {
+        if (pins.strengths[i] >= 1.0) {
+          sim.positions[body.pins[i]] = pins.targets[i];
+        }
       }
     }
   }
-  place_embedded(world);
+  const auto embed = [&](bool carry) {
+    if (world.embeddings.is_empty()) {
+      return true;
+    }
+    if (world.device_solver) {
+      return world.device_solver->embed(world, carry);
+    }
+    if (carry) {
+      carry_embedded(world);
+    }
+    else {
+      place_embedded(world);
+    }
+    return true;
+  };
+  if (!embed(false)) {
+    return;
+  }
   /* Rigid bodies take the same substep: animated ones move along their animation, the others
    * integrate, and contacts with the deformable bodies are found after both have moved. */
   RigidContents *rigid = world.rigid.get();
   Vector<SoftRigidContact> soft_rigid;
   if (rigid) {
+    if (world.device_solver && !world.device_solver->host_positions(world)) {
+      return;
+    }
     for (const int m : rigid->members.index_range()) {
       if (!rigid->members[m].kinematic || m >= from.rigid.size() || m >= inputs.rigid.size()) {
         continue;
@@ -329,8 +340,10 @@ static void advance_substep(World &world,
   Array<int> quality(world.bodies.size());
   for (const int b : world.bodies.index_range()) {
     Body &body = world.bodies[b];
-    for (std::unique_ptr<ConstraintSet> &set : body.constraints) {
-      set->begin_substep();
+    if (!world.device_solver) {
+      for (std::unique_ptr<ConstraintSet> &set : body.constraints) {
+        set->begin_substep();
+      }
     }
     quality[b] = colliders.has_contacts(body.surface) ? inputs.bodies[b].collision.quality : 0;
     if (quality[b] > 0 && !body.strand_edges.is_empty()) {
@@ -399,35 +412,51 @@ static void advance_substep(World &world,
       /* Interleave material and contact passes, and finish both on the last pass. */
       if ((i + 1) * settings.iterations / passes != i * settings.iterations / passes) {
         /* Let the volume respond to surface corrections before projecting contacts. */
-        for (std::unique_ptr<ConstraintSet> &set : body.constraints) {
-          set->solve(sim, inverse_dt_squared);
-        }
-        PinTick &pins = pin_ticks[b];
-        for (const int pin : body.pins.index_range()) {
-          const double strength = pins.strengths[pin];
-          if (strength <= 0.0 || strength >= 1.0) {
-            continue;
+        if (world.device_solver) {
+          if (!world.device_solver->solve_materials(sim,
+                                                    body,
+                                                    inverse_dt_squared,
+                                                    i * settings.iterations / passes == 0,
+                                                    world.device_error))
+          {
+            return;
           }
-          const int vertex = body.pins[pin];
-          const double weight = sim.inverse_masses[vertex];
-          /* A normalized XPBD attachment: at 60 Hz, strength is the correction fraction
-           * of an isolated particle. Compliance keeps it independent of solver iterations
-           * and the substep duration. The endpoints are exactly free and kinematic. */
-          const double alpha = weight * (1.0 - strength) / strength *
-                               (inverse_dt_squared / (60.0 * 60.0));
-          const double3 correction = -(sim.positions[vertex] - pins.targets[pin] +
-                                       alpha * pins.lambdas[pin]) /
-                                     (weight + alpha);
-          pins.lambdas[pin] += correction;
-          sim.positions[vertex] += weight * correction;
+        }
+        else {
+          for (std::unique_ptr<ConstraintSet> &set : body.constraints) {
+            set->solve(sim, inverse_dt_squared);
+          }
+          PinTick &pins = pin_ticks[b];
+          for (const int pin : body.pins.index_range()) {
+            const double strength = pins.strengths[pin];
+            if (strength <= 0.0 || strength >= 1.0) {
+              continue;
+            }
+            const int vertex = body.pins[pin];
+            const double weight = sim.inverse_masses[vertex];
+            /* A normalized XPBD attachment: at 60 Hz, strength is the correction fraction
+             * of an isolated particle. Compliance keeps it independent of solver iterations
+             * and the substep duration. The endpoints are exactly free and kinematic. */
+            const double alpha = weight * (1.0 - strength) / strength *
+                                 (inverse_dt_squared / (60.0 * 60.0));
+            const double3 correction = -(sim.positions[vertex] - pins.targets[pin] +
+                                         alpha * pins.lambdas[pin]) /
+                                       (weight + alpha);
+            pins.lambdas[pin] += correction;
+            sim.positions[vertex] += weight * correction;
+          }
         }
       }
       if ((i + 1) * quality[b] / passes != i * quality[b] / passes) {
+        if (world.device_solver && !world.device_solver->host_positions(world)) {
+          return;
+        }
         /* Deformable bodies move each point by its average correction. */
         const auto apply = [&](MutableSpan<double3> corrections,
                                MutableSpan<int> counts,
                                const double max_displacement) {
-          contact::apply_average(body.points, corrections, counts, sim.positions, max_displacement);
+          contact::apply_average(
+              body.points, corrections, counts, sim.positions, max_displacement);
         };
         colliders.solve(body.surface,
                         inputs.bodies[b].collision,
@@ -440,9 +469,14 @@ static void advance_substep(World &world,
                         apply);
       }
       /* Whatever moved an embedded point, or its triangle, the two move together again. */
-      carry_embedded(world);
+      if (!embed(true)) {
+        return;
+      }
     }
     if ((i + 1) * between_quality / passes != i * between_quality / passes) {
+      if (world.device_solver && !world.device_solver->host_positions(world)) {
+        return;
+      }
       const auto apply = [&](MutableSpan<double3> corrections,
                              MutableSpan<int> counts,
                              const double /*max_displacement*/) {
@@ -463,73 +497,96 @@ static void advance_substep(World &world,
                                     sim.positions,
                                     dt,
                                     apply);
-      carry_embedded(world);
+      if (!embed(true)) {
+        return;
+      }
     }
     if (rigid) {
+      if (world.device_solver && !world.device_solver->host_positions(world)) {
+        return;
+      }
       rigid->world.solve_pass(dt);
       solve_jiggle_links(world, inverse_dt_squared);
       solve_rigid_attachments(world, inverse_dt_squared);
       solve_soft_rigid_contacts(world, soft_rigid);
-      carry_embedded(world);
+      if (!embed(true)) {
+        return;
+      }
     }
-    for (const int b : world.bodies.index_range()) {
-      Body &body = world.bodies[b];
-      const BodySettings &settings = body.settings;
-      if (body.volume) {
-        body.volume->preserve_orientation(sim);
+    if (world.device_solver) {
+      if (!world.device_solver->finish_pass(world)) {
+        return;
       }
-      if (!settings.use_floor) {
-        continue;
-      }
-      threading::parallel_for(body.points, 1024, [&](const IndexRange range) {
-        for (const int vertex : range) {
-          if (sim.inverse_masses[vertex] == 0.0) {
-            continue;
-          }
-          double3 &position = sim.positions[vertex];
-          const double penetration = settings.floor_height - position.z;
-          if (penetration <= 0.0) {
-            continue;
-          }
-          position.z = settings.floor_height;
-          /* Apply Coulomb friction to the displacement while projecting contact. Correcting
-           * velocity alone lets the material projection move resting vertices along the
-           * floor on every substep, even when their final tangential velocity is zero. */
-          const double2 slip = position.xy() - sim.previous[vertex].xy();
-          const double distance = math::length(slip);
-          if (distance > 0.0) {
-            const double2 correction = slip * std::min(1.0,
-                                                       settings.floor_friction * penetration /
-                                                           distance);
-            position.x -= correction.x;
-            position.y -= correction.y;
-          }
+    }
+    else {
+      for (const int b : world.bodies.index_range()) {
+        Body &body = world.bodies[b];
+        const BodySettings &settings = body.settings;
+        if (body.volume) {
+          body.volume->preserve_orientation(sim);
         }
-      });
+        if (!settings.use_floor) {
+          continue;
+        }
+        threading::parallel_for(body.points, 1024, [&](const IndexRange range) {
+          for (const int vertex : range) {
+            if (sim.inverse_masses[vertex] == 0.0) {
+              continue;
+            }
+            double3 &position = sim.positions[vertex];
+            const double penetration = settings.floor_height - position.z;
+            if (penetration <= 0.0) {
+              continue;
+            }
+            position.z = settings.floor_height;
+            /* Apply Coulomb friction to the displacement while projecting contact. Correcting
+             * velocity alone lets the material projection move resting vertices along the
+             * floor on every substep, even when their final tangential velocity is zero. */
+            const double2 slip = position.xy() - sim.previous[vertex].xy();
+            const double distance = math::length(slip);
+            if (distance > 0.0) {
+              const double2 correction = slip * std::min(1.0,
+                                                         settings.floor_friction * penetration /
+                                                             distance);
+              position.x -= correction.x;
+              position.y -= correction.y;
+            }
+          }
+        });
+      }
     }
-    carry_embedded(world);
+    if (!embed(true)) {
+      return;
+    }
   }
 
-  for (const int b : world.bodies.index_range()) {
-    const Body &body = world.bodies[b];
-    const BodySettings &settings = body.settings;
-    std::optional<MaterialProperty> partial_decay;
-    const MaterialProperty &decay = dt == world.settings.step_seconds ?
-                                        body.substep_decay :
-                                        partial_decay.emplace(
-                                            damping_factors(settings.damping, dt));
-    threading::parallel_for(body.points, 1024, [&](const IndexRange range) {
-      for (const int vertex : range) {
-        const double3 &position = sim.positions[vertex];
-        double3 velocity = (position - sim.previous[vertex]) / dt;
-        if (settings.use_floor && position.z == settings.floor_height) {
-          /* Inelastic contact. The stored strain provides the rebound. */
-          velocity.z = 0.0;
+  if (world.device_solver) {
+    if (!world.device_solver->update_velocities(world, dt)) {
+      return;
+    }
+  }
+  else {
+    for (const int b : world.bodies.index_range()) {
+      const Body &body = world.bodies[b];
+      const BodySettings &settings = body.settings;
+      std::optional<MaterialProperty> partial_decay;
+      const MaterialProperty &decay = dt == world.settings.step_seconds ?
+                                          body.substep_decay :
+                                          partial_decay.emplace(
+                                              damping_factors(settings.damping, dt));
+      threading::parallel_for(body.points, 1024, [&](const IndexRange range) {
+        for (const int vertex : range) {
+          const double3 &position = sim.positions[vertex];
+          double3 velocity = (position - sim.previous[vertex]) / dt;
+          if (settings.use_floor && position.z == settings.floor_height) {
+            /* Inelastic contact. The stored strain provides the rebound. */
+            velocity.z = 0.0;
+          }
+          sim.velocities[vertex] = velocity * decay[vertex - int(body.points.start())];
         }
-        sim.velocities[vertex] = velocity * decay[vertex - int(body.points.start())];
-      }
-    });
-    damp_pins(body, pin_ticks[b], dt, sim);
+      });
+      damp_pins(body, pin_ticks[b], dt, sim);
+    }
   }
   if (rigid) {
     rigid->world.iterations = passes;
@@ -561,7 +618,7 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
   const auto fraction_at = [&](const double tick) {
     return end == start ? 1.0 : std::clamp((tick - start) / (end - start), 0.0, 1.0);
   };
-  while (step < stop) {
+  while (step < stop && world.device_error.empty()) {
     const double next = std::min(step + 1.0, stop);
     const double factor = fraction_at(next);
     const double dt = (next - step) * world.settings.step_seconds;
@@ -709,11 +766,11 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
   if (whole_frame < world.frame || world.frame > world.history_end) {
     world.reset();
   }
-  while (world.frame < std::min(whole_frame, world.history_end)) {
+  while (world.frame < std::min(whole_frame, world.history_end) && world.device_error.empty()) {
     advance(world, world.frame + 1, world.inputs_at(world.frame + 1));
     world.frame++;
   }
-  while (world.frame < whole_frame) {
+  while (world.frame < whole_frame && world.device_error.empty()) {
     /* The depsgraph supplies one pose per evaluation. Interpolate across any skipped frames. */
     const FrameInputs &from = world.inputs_at(world.frame);
     if (!(from == inputs)) {

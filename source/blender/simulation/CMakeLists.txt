@@ -59,7 +59,7 @@ if(WITH_XPBD_CUDA)
     COMMAND "${CUDAToolkit_NVCC_EXECUTABLE}" --ptx --gpu-architecture=compute_89
             --fmad=false --compiler-bindir "${CMAKE_CXX_COMPILER}"
             "${CMAKE_CURRENT_SOURCE_DIR}/intern/xpbd_kernel.cu" -o "${kernel}"
-    DEPENDS intern/xpbd_kernel.cu
+    DEPENDS intern/xpbd_kernel.cu intern/xpbd_cuda_material.hh intern/xpbd_cuda_strand.cuh
     VERBATIM
   )
   data_to_c("${kernel}" "${kernel}.c" SRC xpbd_kernel_ptx)

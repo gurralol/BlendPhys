@@ -9219,7 +9219,7 @@ void RNA_def_scene(BlenderRNA *brna)
   static const EnumPropertyItem physics_devices[] = {
       {PHYS_DEVICE_AUTO, "AUTO", 0, "Automatic", "Use the default physics backend"},
       {PHYS_DEVICE_CPU, "CPU", 0, "CPU", "Use the CPU solver"},
-      {PHYS_DEVICE_CUDA, "CUDA", 0, "CUDA", "Use CUDA for deformable particle prediction"},
+      {PHYS_DEVICE_CUDA, "CUDA", 0, "CUDA", "Use CUDA for deformable dynamics and material constraints"},
       {0, nullptr, 0, nullptr, nullptr},
   };
   prop = RNA_def_property(srna, "physics_device", PROP_ENUM, PROP_NONE);
