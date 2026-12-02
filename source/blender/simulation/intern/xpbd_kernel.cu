@@ -316,13 +316,16 @@ extern "C" __global__ void xpbd_embed(Vec *positions,
                                       CudaEmbedding *links,
                                       const int *offsets,
                                       const int *corners,
+                                      int first,
                                       int count,
                                       int carry)
 {
-  const int index = blockIdx.x * blockDim.x + threadIdx.x;
-  if (index >= count) {
+  /* The carry pass runs over a range of points, the placing pass over a range of embeddings. */
+  const int offset = blockIdx.x * blockDim.x + threadIdx.x;
+  if (offset >= count) {
     return;
   }
+  const int index = first + offset;
   if (carry) {
     /* Each triangle vertex gathers displacements in the CPU attachment order. An embedded
      * point cannot itself be a triangle corner, so its displacement is stable in this pass. */
@@ -365,6 +368,7 @@ extern "C" __global__ void xpbd_embed(Vec *positions,
 }
 
 #include "xpbd_cuda_strand.cuh"
+#include "xpbd_cuda_contact.cuh"
 
 /* For small volumes and surfaces, advance all independent color groups within one block.
  * The barrier enforces the same ordering as a kernel launch per group. */

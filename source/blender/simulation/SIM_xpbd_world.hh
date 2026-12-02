@@ -599,9 +599,20 @@ class DeviceSolver {
   virtual void invalidate_materials() = 0;
   virtual bool finish_pass(World &world) = 0;
   virtual bool update_velocities(World &world, double dt) = 0;
-  /** Publish current positions before an operation can read or mutate them on the CPU. */
+  /**
+   * Publish the particles (positions, velocities and the positions at the start of the substep)
+   * before an operation can read or mutate them on the CPU. They stay on the device between
+   * substeps otherwise, until the frame is done.
+   */
   virtual bool host_positions(World &world) = 0;
   virtual bool embed(World &world, bool carry) = 0;
+  virtual bool contacts(World &world, const FrameInputs &inputs, const contact::Frame &colliders,
+                        Span<int> attached_to, int body, double dt) = 0;
+  /**
+   * Whether contacts since the last call found more hits than the device had room for, so the
+   * frame must be solved again from where it started. The room grows to fit them.
+   */
+  virtual bool contacts_overflowed(World &world, bool &overflowed) = 0;
 };
 
 std::unique_ptr<DeviceSolver> create_cuda_solver(std::string &error);

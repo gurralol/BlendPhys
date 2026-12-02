@@ -2,11 +2,19 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
+#include <array>
+#include <bit>
+#include <cstring>
 #include <numeric>
+#include <unordered_map>
+
+#include "BLI_map.hh"
 
 #include "SIM_xpbd_world.hh"
 
 #include "cuew.h"
+#include "xpbd_cuda_contact_host.hh"
+#include "xpbd_cuda_driver.hh"
 #include "xpbd_cuda_material.hh"
 
 extern "C" const char datatoc_xpbd_kernel_ptx[];
@@ -29,23 +37,123 @@ struct ContextScope {
   }
 };
 
+/** Bodies whose points a launch touches, one bit each. Bodies past the last bit share it. */
+using BodyMask = uint64_t;
+constexpr BodyMask all_bodies = ~BodyMask(0);
+
+static BodyMask body_bit(const int body)
+{
+  return BodyMask(1) << std::min(body, 63);
+}
+
+/**
+ * A recorded kernel launch. Its arguments are kept by value, so that the same launches recorded
+ * again compare equal and can replay one cached graph.
+ */
+struct Command {
+  CUfunction kernel = nullptr;
+  unsigned grid = 0, block = 0;
+  BodyMask bodies = all_bodies;
+  Vector<uint64_t, 24> words;
+  Vector<int, 16> offsets;
+
+  bool operator==(const Command &other) const
+  {
+    return kernel == other.kernel && grid == other.grid && block == other.block &&
+           bodies == other.bodies && words.as_span() == other.words.as_span() &&
+           offsets.as_span() == other.offsets.as_span();
+  }
+
+  template<typename T> void push(const T &value)
+  {
+    static_assert(std::is_trivially_copyable_v<T>);
+    const int64_t start = words.size();
+    offsets.append(int(start));
+    words.append_n_times(0, int64_t((sizeof(T) + 7) / 8));
+    std::memcpy(words.data() + start, &value, sizeof(T));
+  }
+
+  CUresult launch(CUstream stream) const
+  {
+    std::array<void *, 16> params;
+    for (const int i : offsets.index_range()) {
+      params[i] = const_cast<uint64_t *>(words.data() + offsets[i]);
+    }
+    return cuLaunchKernel(kernel, grid, 1, 1, block, 1, 1, 0, stream, params.data(), nullptr);
+  }
+};
+
+static uint64_t hash_commands(const Span<Command> commands)
+{
+  uint64_t hash = 1469598103934665603ull;
+  const auto mix = [&](const uint64_t value) { hash = (hash ^ value) * 1099511628211ull; };
+  for (const Command &c : commands) {
+    mix(uint64_t(reinterpret_cast<uintptr_t>(c.kernel)));
+    mix((uint64_t(c.grid) << 32) | c.block);
+    mix(c.bodies);
+    for (const uint64_t word : c.words) {
+      mix(word);
+    }
+  }
+  return hash;
+}
+
 class CudaSolver final : public DeviceSolver {
  public:
   CUdevice device{};
   CUcontext context = nullptr;
   CUmodule module = nullptr;
   CUstream stream = nullptr;
+  /**
+   * Launches wait here until the host needs their results. Then they replay as a CUDA graph,
+   * cached by the launches it holds, which cuts each launch's cost on the host to almost
+   * nothing. Launches on separate bodies become parallel branches of the graph, so the bodies
+   * of several characters advance side by side. Launches that share a body keep their order,
+   * so the results are those of launching them one after another.
+   */
+  Vector<Command> pending;
+  CudaGraphApi graph_api;
+  bool use_graphs = false;
+  struct CachedGraph {
+    Vector<Command> commands;
+    CudaGraphExec exec;
+  };
+  std::unordered_multimap<uint64_t, CachedGraph> graphs;
+  /** The first branch is #stream. */
+  static constexpr int branch_count = 8;
+  std::array<CUstream, branch_count> branches{};
+  std::array<CUevent, branch_count> branch_events{};
+  CUevent fork_event = nullptr;
+  /** The first error of a recorded launch, reported by the next operation. */
+  CUresult deferred_status = CUDA_SUCCESS;
+  /** The world's bodies' points, to find the bodies a constraint set or a range touches. */
+  Vector<IndexRange> body_points;
+  /** Bodies written since their embeddings were last placed. */
+  BodyMask unplaced = all_bodies;
+  struct EmbeddingGroup {
+    IndexRange embeddings;
+    /** The points of its bodies, as contiguous ranges. */
+    Vector<IndexRange> points;
+    BodyMask bodies = 0;
+  };
+  /** Embeddings that join the same bodies, placed and carried apart from the others. */
+  Vector<EmbeddingGroup> embedding_groups;
+  /** Whether the groups have no body bit in common, so a group of unchanged bodies can wait. */
+  bool groups_disjoint = false;
   CUfunction predict_kernel = nullptr;
   CUfunction material_kernel = nullptr;
   CUfunction strand_kernel = nullptr;
   CUfunction particle_kernel = nullptr;
   CUfunction embedding_kernel = nullptr;
+  std::unique_ptr<CudaContacts> contact_solver;
   CUdeviceptr links = 0, corner_offsets = 0, corners = 0;
   bool on_device = false;
   struct MaterialBuffer {
     CUdeviceptr elements = 0;
     CUdeviceptr offsets = 0;
     const Coloring *colors = nullptr;
+    /** The bodies of the points its constraints move, such as an attachment's target. */
+    BodyMask bodies = all_bodies;
   };
   std::map<const ConstraintSet *, MaterialBuffer> materials;
   std::map<const TetrahedronSet *, MaterialBuffer> orientations;
@@ -56,6 +164,59 @@ class CudaSolver final : public DeviceSolver {
   Array<CudaParticleSettings> particle_settings;
   int capacity = 0;
   Array<double3> result;
+  /**
+   * Page-locked copies of what each substep uploads. A copy from ordinary memory waits for the
+   * device to catch up, which would leave it idle while the host queues the next substep. Each
+   * buffer is refilled once the device has read it, so the host may run a few substeps ahead.
+   */
+  struct Staging {
+    void *host = nullptr;
+    size_t size = 0;
+    CUevent copied = nullptr;
+  };
+  std::array<Staging, 3> staging;
+  int next_staging = 0;
+
+  struct Upload {
+    CUdeviceptr to;
+    const void *from;
+    size_t bytes;
+  };
+  CUresult stage(const std::initializer_list<Upload> uploads)
+  {
+    Staging &s = staging[next_staging];
+    next_staging = (next_staging + 1) % int(staging.size());
+    size_t total = 0;
+    for (const Upload &upload : uploads) {
+      total += upload.bytes;
+    }
+    CUresult status = s.copied ? cuEventSynchronize(s.copied) :
+                                 cuEventCreate(&s.copied, CU_EVENT_DISABLE_TIMING);
+    if (status == CUDA_SUCCESS && s.size < total) {
+      if (s.host) {
+        cuMemFreeHost(s.host);
+      }
+      s.host = nullptr;
+      s.size = 0;
+      status = cuMemAllocHost(&s.host, total);
+      if (status == CUDA_SUCCESS) {
+        s.size = total;
+      }
+    }
+    char *at = static_cast<char *>(s.host);
+    for (const Upload &upload : uploads) {
+      if (status != CUDA_SUCCESS) {
+        break;
+      }
+      std::memcpy(at, upload.from, upload.bytes);
+      status = cuMemcpyHtoDAsync(upload.to, at, upload.bytes, stream);
+      at += upload.bytes;
+    }
+    if (status == CUDA_SUCCESS) {
+      status = cuEventRecord(s.copied, stream);
+    }
+    return status;
+  }
 
   ~CudaSolver() override
   {
@@ -65,9 +226,35 @@ class CudaSolver final : public DeviceSolver {
     {
       ContextScope current(context);
       if (current.active) {
+        if (stream) {
+          cuStreamSynchronize(stream);
+        }
+        clear_graphs();
+        contact_solver.reset();
         clear_materials();
         if (storage) {
           cuMemFree(storage);
+        }
+        for (int i = 1; i < branch_count; i++) {
+          if (branches[i]) {
+            cuStreamDestroy(branches[i]);
+          }
+        }
+        for (CUevent event : branch_events) {
+          if (event) {
+            cuEventDestroy(event);
+          }
+        }
+        if (fork_event) {
+          cuEventDestroy(fork_event);
+        }
+        for (const Staging &s : staging) {
+          if (s.host) {
+            cuMemFreeHost(s.host);
+          }
+          if (s.copied) {
+            cuEventDestroy(s.copied);
+          }
         }
         if (stream) {
           cuStreamDestroy(stream);
@@ -115,7 +302,196 @@ class CudaSolver final : public DeviceSolver {
     if (status == CUDA_SUCCESS) {
       status = cuStreamCreate(&stream, CU_STREAM_NON_BLOCKING);
     }
+    branches[0] = stream;
+    for (int i = 1; i < branch_count && status == CUDA_SUCCESS; i++) {
+      status = cuStreamCreate(&branches[i], CU_STREAM_NON_BLOCKING);
+    }
+    for (int i = 0; i < branch_count && status == CUDA_SUCCESS; i++) {
+      status = cuEventCreate(&branch_events[i], CU_EVENT_DISABLE_TIMING);
+    }
+    if (status == CUDA_SUCCESS) {
+      status = cuEventCreate(&fork_event, CU_EVENT_DISABLE_TIMING);
+    }
+    if (status == CUDA_SUCCESS) {
+      contact_solver = create_cuda_contacts(module, stream, status);
+    }
+    /* Without graphs, the recorded launches run one after another as before. */
+    use_graphs = status == CUDA_SUCCESS && graph_api.load();
     return status;
+  }
+
+  /** Record a launch of \a grid blocks of \a block threads that touches \a bodies. */
+  template<typename... Args>
+  void record(CUfunction kernel, int grid, int block, BodyMask bodies, const Args &...args)
+  {
+    if (grid <= 0) {
+      return;
+    }
+    pending.append_as();
+    Command &command = pending.last();
+    command.kernel = kernel;
+    command.grid = unsigned(grid);
+    command.block = unsigned(block);
+    command.bodies = bodies ? bodies : all_bodies;
+    (command.push(args), ...);
+    unplaced |= command.bodies;
+  }
+
+  static int blocks(const int count, const int block)
+  {
+    return count > 0 ? 1 + (count - 1) / block : 0;
+  }
+
+  /** Run the recorded launches. Call before anything else uses #stream. */
+  CUresult flush()
+  {
+    if (pending.is_empty() || deferred_status != CUDA_SUCCESS) {
+      pending.clear();
+      return deferred_status;
+    }
+    CUresult status = use_graphs ? launch_graph() : launch_direct();
+    pending.clear();
+    if (status != CUDA_SUCCESS) {
+      deferred_status = status;
+    }
+    return status;
+  }
+
+  CUresult launch_direct()
+  {
+    for (const Command &command : pending) {
+      const CUresult status = command.launch(stream);
+      if (status != CUDA_SUCCESS) {
+        return status;
+      }
+    }
+    return CUDA_SUCCESS;
+  }
+
+  CUresult launch_graph()
+  {
+    const uint64_t key = hash_commands(pending);
+    const auto [first, last] = graphs.equal_range(key);
+    for (auto it = first; it != last; ++it) {
+      if (it->second.commands.as_span() == pending.as_span()) {
+        return graph_api.launch(it->second.exec, stream);
+      }
+    }
+    CudaGraphExec exec = nullptr;
+    if (capture(exec) != CUDA_SUCCESS) {
+      /* Capture failed, so launch as before from now on. */
+      use_graphs = false;
+      clear_graphs();
+      return launch_direct();
+    }
+    if (graphs.size() >= 256) {
+      clear_graphs();
+    }
+    const CUresult status = graph_api.launch(exec, stream);
+    graphs.emplace(key, CachedGraph{pending, exec});
+    return status;
+  }
+
+  /** Record the pending launches into a graph, a branch per body as far as they allow. */
+  CUresult capture(CudaGraphExec &exec)
+  {
+    CUresult status = graph_api.begin_capture(stream, CudaGraphApi::capture_relaxed);
+    if (status != CUDA_SUCCESS) {
+      return status;
+    }
+    std::array<int, 64> last_branch;
+    last_branch.fill(-1);
+    std::array<bool, branch_count> joined{};
+    joined[0] = true;
+    status = cuEventRecord(fork_event, stream);
+    for (const Command &command : pending) {
+      const int branch = std::countr_zero(command.bodies) % branch_count;
+      CUstream target = branches[branch];
+      if (status == CUDA_SUCCESS && !joined[branch]) {
+        status = cuStreamWaitEvent(target, fork_event, 0);
+        joined[branch] = true;
+      }
+      /* Wait for whichever branches touched these bodies last. */
+      uint32_t waits = 0;
+      for (BodyMask bits = command.bodies; bits; bits &= bits - 1) {
+        const int other = last_branch[std::countr_zero(bits)];
+        if (other >= 0 && other != branch) {
+          waits |= 1u << other;
+        }
+      }
+      for (; waits && status == CUDA_SUCCESS; waits &= waits - 1) {
+        status = cuStreamWaitEvent(target, branch_events[std::countr_zero(waits)], 0);
+      }
+      if (status == CUDA_SUCCESS) {
+        status = command.launch(target);
+      }
+      if (status == CUDA_SUCCESS) {
+        status = cuEventRecord(branch_events[branch], target);
+      }
+      for (BodyMask bits = command.bodies; bits; bits &= bits - 1) {
+        last_branch[std::countr_zero(bits)] = branch;
+      }
+    }
+    /* Every branch joins the stream again before the capture ends. */
+    for (int i = 1; i < branch_count && status == CUDA_SUCCESS; i++) {
+      if (joined[i]) {
+        status = cuEventRecord(branch_events[i], branches[i]);
+        if (status == CUDA_SUCCESS) {
+          status = cuStreamWaitEvent(stream, branch_events[i], 0);
+        }
+      }
+    }
+    CudaGraph graph = nullptr;
+    const CUresult ended = graph_api.end_capture(stream, &graph);
+    if (status == CUDA_SUCCESS) {
+      status = ended;
+    }
+    if (status == CUDA_SUCCESS) {
+      status = graph_api.instantiate(&exec, graph, 0);
+    }
+    if (graph) {
+      graph_api.destroy(graph);
+    }
+    return status;
+  }
+
+  void clear_graphs()
+  {
+    for (const auto &item : graphs) {
+      graph_api.destroy_exec(item.second.exec);
+    }
+    graphs.clear();
+  }
+
+  BodyMask bodies_of(const IndexRange points) const
+  {
+    BodyMask mask = 0;
+    for (const int b : body_points.index_range()) {
+      if (!body_points[b].intersect(points).is_empty()) {
+        mask |= body_bit(b);
+      }
+    }
+    return mask ? mask : all_bodies;
+  }
+
+  int body_of(const int point) const
+  {
+    for (const int b : body_points.index_range()) {
+      if (body_points[b].contains(point)) {
+        return b;
+      }
+    }
+    return 63;
+  }
+
+  /** The bodies of every point index in \a points. */
+  BodyMask bodies_of(const Span<int> points) const
+  {
+    BodyMask mask = 0;
+    for (const int point : points) {
+      mask |= body_bit(body_of(point));
+    }
+    return mask ? mask : all_bodies;
   }
 
   bool predict(World &world, Span<PinTick> pins, double dt) override
@@ -128,9 +504,13 @@ class CudaSolver final : public DeviceSolver {
       return true;
     }
     ContextScope current(context);
-    CUresult status = current.active ? CUDA_SUCCESS : CUDA_ERROR_INVALID_CONTEXT;
+    CUresult status = current.active ? flush() : CUDA_ERROR_INVALID_CONTEXT;
     if (current.active && materials_dirty) {
       clear_materials();
+    }
+    body_points.clear();
+    for (const Body &body : world.bodies) {
+      body_points.append(body.points);
     }
     const size_t vectors = size_t(count) * sizeof(double3);
     if (status == CUDA_SUCCESS && count > capacity) {
@@ -139,6 +519,8 @@ class CudaSolver final : public DeviceSolver {
           &grown, 3 * vectors + size_t(count) * (sizeof(double) + sizeof(CudaParticleSettings)));
       if (status == CUDA_SUCCESS) {
         if (storage) {
+          cuStreamSynchronize(stream);
+          clear_graphs();
           cuMemFree(storage);
         }
         storage = grown;
@@ -180,40 +562,42 @@ class CudaSolver final : public DeviceSolver {
         }
       }
     }
-    if (status == CUDA_SUCCESS) {
+    /* After the first substep of a frame, the particles are still on the device. */
+    if (status == CUDA_SUCCESS && !on_device) {
       status = cuMemcpyHtoDAsync(storage, particles.positions.data(), vectors, stream);
     }
-    if (status == CUDA_SUCCESS) {
+    if (status == CUDA_SUCCESS && !on_device) {
       status = cuMemcpyHtoDAsync(velocities, particles.velocities.data(), vectors, stream);
     }
     if (status == CUDA_SUCCESS) {
-      status = cuMemcpyHtoDAsync(
-          masses, particles.inverse_masses.data(), count * sizeof(double), stream);
+      status = stage({{masses, particles.inverse_masses.data(), count * sizeof(double)},
+                      {settings,
+                       particle_settings.data(),
+                       size_t(count) * sizeof(CudaParticleSettings)}});
     }
     if (status == CUDA_SUCCESS) {
       status = cuMemcpyDtoDAsync(previous, storage, vectors, stream);
     }
     if (status == CUDA_SUCCESS) {
-      status = cuMemcpyHtoDAsync(settings,
-                                 particle_settings.data(),
-                                 size_t(count) * sizeof(CudaParticleSettings),
-                                 stream);
-    }
-    if (status == CUDA_SUCCESS) {
-      void *args[] = {&storage,
-                      &velocities,
-                      &masses,
-                      &settings,
-                      &count,
-                      &gravity.x,
-                      &gravity.y,
-                      &gravity.z,
-                      &dt};
-      status = cuLaunchKernel(
-          predict_kernel, 1 + (count - 1) / 256, 1, 1, 256, 1, 1, 0, stream, args, nullptr);
+      record(predict_kernel,
+             blocks(count, 256),
+             256,
+             all_bodies,
+             storage,
+             velocities,
+             masses,
+             settings,
+             count,
+             gravity.x,
+             gravity.y,
+             gravity.z,
+             dt);
     }
     if (status == CUDA_SUCCESS && world.rigid) {
-      status = cuMemcpyDtoHAsync(particles.velocities.data(), velocities, vectors, stream);
+      status = flush();
+      if (status == CUDA_SUCCESS) {
+        status = cuMemcpyDtoHAsync(particles.velocities.data(), velocities, vectors, stream);
+      }
     }
     on_device = status == CUDA_SUCCESS;
     return check(status, world.device_error);
@@ -233,10 +617,17 @@ class CudaSolver final : public DeviceSolver {
   CUresult ensure_positions(const Particles &particles)
   {
     if (on_device) {
-      return CUDA_SUCCESS;
+      return deferred_status;
     }
-    const CUresult status = cuMemcpyHtoDAsync(
-        storage, particles.positions.data(), particles.positions.size() * sizeof(double3), stream);
+    CUresult status = flush();
+    if (status == CUDA_SUCCESS) {
+      status = cuMemcpyHtoDAsync(storage,
+                                 particles.positions.data(),
+                                 particles.positions.size() * sizeof(double3),
+                                 stream);
+    }
+    /* The host may have moved any point. */
+    unplaced = all_bodies;
     on_device = status == CUDA_SUCCESS;
     return status;
   }
@@ -247,10 +638,30 @@ class CudaSolver final : public DeviceSolver {
       return true;
     }
     ContextScope current(context);
-    return read_positions(world.particles,
-                          current.active ? CUDA_SUCCESS : CUDA_ERROR_INVALID_CONTEXT,
-                          current,
-                          world.device_error);
+    Particles &particles = world.particles;
+    const size_t bytes = particles.positions.size() * sizeof(double3);
+    CUresult status = current.active ? flush() : CUDA_ERROR_INVALID_CONTEXT;
+    if (status == CUDA_SUCCESS) {
+      status = cuMemcpyDtoHAsync(particles.velocities.data(), velocities, bytes, stream);
+    }
+    if (status == CUDA_SUCCESS) {
+      status = cuMemcpyDtoHAsync(particles.previous.data(), previous, bytes, stream);
+    }
+    return read_positions(particles, status, current, world.device_error);
+  }
+
+  bool contacts_overflowed(World &world, bool &overflowed) override
+  {
+    overflowed = false;
+    if (!contact_solver) {
+      return true;
+    }
+    ContextScope current(context);
+    CUresult status = current.active ? flush() : CUDA_ERROR_INVALID_CONTEXT;
+    if (status == CUDA_SUCCESS) {
+      status = contact_solver->overflowed(overflowed);
+    }
+    return check(status, world.device_error);
   }
 
   bool read_positions(Particles &particles,
@@ -258,6 +669,9 @@ class CudaSolver final : public DeviceSolver {
                       const ContextScope &current,
                       std::string &error)
   {
+    if (status == CUDA_SUCCESS) {
+      status = flush();
+    }
     if (status == CUDA_SUCCESS) {
       result.reinitialize(particles.positions.size());
       status = cuMemcpyDtoHAsync(result.data(), storage, result.size() * sizeof(double3), stream);
@@ -278,10 +692,17 @@ class CudaSolver final : public DeviceSolver {
 
   void clear_materials()
   {
+    /* Cached graphs launch into these buffers. */
+    pending.clear();
+    if (stream) {
+      cuStreamSynchronize(stream);
+    }
+    clear_graphs();
     if (links) {
       cuMemFree(links);
       links = corner_offsets = corners = 0;
     }
+    embedding_groups.clear();
     for (const auto &item : orientations) {
       if (item.second.elements) {
         cuMemFree(item.second.elements);
@@ -308,12 +729,29 @@ class CudaSolver final : public DeviceSolver {
     materials_dirty = true;
   }
 
+  BodyMask element_bodies(const CudaTetrahedron &element) const
+  {
+    return bodies_of(Span<int>(element.vertices, 4));
+  }
+  BodyMask element_bodies(const CudaSurfaceConstraint &element) const
+  {
+    return bodies_of(Span<int>(element.vertices, 4));
+  }
+  BodyMask element_bodies(const CudaStrandRow &element) const
+  {
+    return bodies_of(Span<int>(element.points, 3));
+  }
+
   template<typename T>
   CUresult upload(Span<T> packed, const Coloring &colors, MaterialBuffer &buffer)
   {
     buffer.colors = &colors;
     if (packed.is_empty()) {
       return CUDA_SUCCESS;
+    }
+    buffer.bodies = 0;
+    for (const T &element : packed) {
+      buffer.bodies |= element_bodies(element);
     }
     const size_t bytes = packed.size() * sizeof(T);
     const size_t offsets_bytes = colors.offsets.size() * sizeof(int);
@@ -384,8 +822,10 @@ class CudaSolver final : public DeviceSolver {
     const size_t offsets_bytes = colors.offsets.size() * sizeof(int);
     buffer.colors = &colors;
     if (!rows.is_empty()) {
+      buffer.bodies = 0;
       for (const int j : rows.index_range()) {
         rows[j] = strand_row(set, set.chain_constraints[j]);
+        buffer.bodies |= element_bodies(rows[j]);
       }
       for (const int i : chains.index_range()) {
         const int c = colors.order[i];
@@ -473,38 +913,31 @@ class CudaSolver final : public DeviceSolver {
     const int groups = int(colors.offsets.size()) - 1;
     int serial = colors.last_is_serial ? groups - 1 : -1;
     const bool single_block = colors.order.size() <= (kind == 5 ? 128 : 2048);
+    /* Double precision runs on few units per multiprocessor, so a color's constraints are spread
+     * over as many multiprocessors as possible, a warp each. */
+    const int block = single_block ? 128 : 32;
     for (int group = 0; group < groups;) {
       int end = single_block ? groups : group + 1;
       const int count = colors.offsets[end] - colors.offsets[group];
       if (count) {
-        void *args[] = {&storage,
-                        &masses,
-                        &buffer.elements,
-                        &buffer.offsets,
-                        &group,
-                        &end,
-                        &serial,
-                        &kind,
-                        &inv_dt2,
-                        &reset};
-        const CUresult status = cuLaunchKernel(kind >= 5 ? strand_kernel : material_kernel,
-                                               single_block ? 1 : 1 + (count - 1) / 128,
-                                               1,
-                                               1,
-                                               128,
-                                               1,
-                                               1,
-                                               0,
-                                               stream,
-                                               args,
-                                               nullptr);
-        if (status != CUDA_SUCCESS) {
-          return status;
-        }
+        record(kind >= 5 ? strand_kernel : material_kernel,
+               single_block ? 1 : blocks(count, block),
+               block,
+               buffer.bodies,
+               storage,
+               masses,
+               buffer.elements,
+               buffer.offsets,
+               group,
+               end,
+               serial,
+               kind,
+               inv_dt2,
+               reset);
       }
       group = end;
     }
-    return CUDA_SUCCESS;
+    return deferred_status;
   }
 
   bool solve_materials(Particles &particles,
@@ -553,21 +986,21 @@ class CudaSolver final : public DeviceSolver {
 
   CUresult particle_pass(IndexRange points, int operation, double timestep)
   {
-    int start = int(points.start()), count = int(points.size());
-    if (count == 0) {
-      return CUDA_SUCCESS;
-    }
-    void *args[] = {&storage,
-                    &previous,
-                    &velocities,
-                    &masses,
-                    &settings,
-                    &start,
-                    &count,
-                    &operation,
-                    &timestep};
-    return cuLaunchKernel(
-        particle_kernel, 1 + (count - 1) / 256, 1, 1, 256, 1, 1, 0, stream, args, nullptr);
+    const int start = int(points.start()), count = int(points.size());
+    record(particle_kernel,
+           blocks(count, 256),
+           256,
+           bodies_of(points),
+           storage,
+           previous,
+           velocities,
+           masses,
+           settings,
+           start,
+           count,
+           operation,
+           timestep);
+    return deferred_status;
   }
 
   bool finish_pass(World &world) override
@@ -608,8 +1041,11 @@ class CudaSolver final : public DeviceSolver {
         status = solve_set(buffer, masses, 4, 0, false);
       }
     }
-    if (status == CUDA_SUCCESS && floor) {
-      status = particle_pass(p.positions.index_range(), 1, 0);
+    /* A pass per body, so that the bodies stay on their own branches. */
+    for (const Body &b : world.bodies) {
+      if (status == CUDA_SUCCESS && b.settings.use_floor) {
+        status = particle_pass(b.points, 1, 0);
+      }
     }
     return check(status, world.device_error);
   }
@@ -623,18 +1059,101 @@ class CudaSolver final : public DeviceSolver {
     if (status == CUDA_SUCCESS) {
       status = particle_pass(p.positions.index_range(), 2, dt);
     }
+    /* The particles stay on the device for the next substep, unless rigid bodies use them. */
+    if (!world.rigid) {
+      if (status == CUDA_SUCCESS) {
+        status = deferred_status;
+      }
+      return check(status, world.device_error);
+    }
+    if (status == CUDA_SUCCESS) {
+      status = flush();
+    }
     if (status == CUDA_SUCCESS) {
       status = cuMemcpyDtoHAsync(p.velocities.data(), velocities, bytes, stream);
     }
     return read_positions(p, status, current, world.device_error);
   }
 
+  /**
+   * Group the embeddings by the bodies they join, such as each character's cloth and flesh, in
+   * their order otherwise. Each point then gathers its triangles' corners in the same order.
+   */
+  Array<int> group_embeddings(const World &world)
+  {
+    const int bodies = int(world.bodies.size());
+    Array<int> parent(bodies + 1);
+    std::iota(parent.begin(), parent.end(), 0);
+    const auto find = [&](int b) {
+      while (parent[b] != b) {
+        b = parent[b] = parent[parent[b]];
+      }
+      return b;
+    };
+    /* Points outside every body share the last entry. */
+    Array<int> body(world.particles.positions.size(), bodies);
+    for (const int b : IndexRange(bodies)) {
+      body.as_mutable_span().slice(world.bodies[b].points).fill(b);
+    }
+    for (const Embedding &e : world.embeddings) {
+      for (const int corner : {e.triangle.x, e.triangle.y, e.triangle.z}) {
+        parent[find(body[corner])] = find(body[e.point]);
+      }
+    }
+    Map<int, int> group_of_root;
+    Array<int> group(world.embeddings.size());
+    for (const int i : world.embeddings.index_range()) {
+      const int root = find(body[world.embeddings[i].point]);
+      group[i] = group_of_root.lookup_or_add(root, int(group_of_root.size()));
+    }
+    Array<int> order(world.embeddings.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(
+        order.begin(), order.end(), [&](const int a, const int b) { return group[a] < group[b]; });
+    embedding_groups.clear();
+    embedding_groups.resize(group_of_root.size());
+    for (const int b : IndexRange(bodies + 1)) {
+      if (const int *index = group_of_root.lookup_ptr(find(b))) {
+        embedding_groups[*index].bodies |= b < bodies ? body_bit(b) : all_bodies;
+      }
+    }
+    /* A point gathers every displacement on it, so each group carries over its own points only:
+     * those of its bodies, and for the group of points outside the bodies, those points. */
+    for (const int point : body.index_range()) {
+      const int *index = group_of_root.lookup_ptr(find(body[point]));
+      if (!index) {
+        continue;
+      }
+      Vector<IndexRange> &points = embedding_groups[*index].points;
+      if (!points.is_empty() && points.last().one_after_last() == point) {
+        points.last() = IndexRange(points.last().start(), points.last().size() + 1);
+      }
+      else {
+        points.append(IndexRange(point, 1));
+      }
+    }
+    for (const int i : order.index_range()) {
+      EmbeddingGroup &g = embedding_groups[group[order[i]]];
+      g.embeddings = g.embeddings.is_empty() ?
+                         IndexRange(i, 1) :
+                         IndexRange(g.embeddings.start(), g.embeddings.size() + 1);
+    }
+    groups_disjoint = true;
+    BodyMask seen = 0;
+    for (const EmbeddingGroup &g : embedding_groups) {
+      groups_disjoint &= (seen & g.bodies) == 0;
+      seen |= g.bodies;
+    }
+    return order;
+  }
+
   CUresult upload_embeddings(const World &world)
   {
+    const Array<int> order = group_embeddings(world);
     Array<CudaEmbedding> packed(world.embeddings.size());
     Array<int> offsets(world.particles.positions.size() + 1, 0);
     for (const int i : packed.index_range()) {
-      const Embedding &e = world.embeddings[i];
+      const Embedding &e = world.embeddings[order[i]];
       packed[i] = {e.point,
                    {e.triangle.x, e.triangle.y, e.triangle.z},
                    {e.weights.x, e.weights.y, e.weights.z},
@@ -671,19 +1190,82 @@ class CudaSolver final : public DeviceSolver {
     return status == CUDA_SUCCESS ? finished : status;
   }
 
+  bool contacts(World &world,
+                const FrameInputs &inputs,
+                const contact::Frame &frame,
+                Span<int> attached,
+                int body,
+                double dt) override
+  {
+    ContextScope current(context);
+    CUresult status = current.active ? ensure_positions(world.particles) :
+                                       CUDA_ERROR_INVALID_CONTEXT;
+    /* The contact solver launches on the stream itself, after what was recorded before it. */
+    if (status == CUDA_SUCCESS) {
+      status = flush();
+    }
+    if (status == CUDA_SUCCESS) {
+      status = contact_solver->solve(
+          world, inputs, frame, attached, body, dt, storage, previous, masses, !world.rigid);
+    }
+    unplaced |= body >= 0 ? body_bit(body) : all_bodies;
+    return check(status, world.device_error);
+  }
+
   bool embed(World &world, bool carry) override
   {
     ContextScope current(context);
     CUresult status = current.active ? ensure_positions(world.particles) :
                                        CUDA_ERROR_INVALID_CONTEXT;
     if (status == CUDA_SUCCESS && !links) {
-      status = upload_embeddings(world);
+      status = flush();
+      if (status == CUDA_SUCCESS) {
+        status = upload_embeddings(world);
+      }
     }
-    for (int project = int(carry); project >= 0 && status == CUDA_SUCCESS; project--) {
-      int count = project ? int(world.particles.positions.size()) : int(world.embeddings.size());
-      void *args[] = {&storage, &masses, &links, &corner_offsets, &corners, &count, &project};
-      status = cuLaunchKernel(
-          embedding_kernel, 1 + (count - 1) / 128, 1, 1, 128, 1, 1, 0, stream, args, nullptr);
+    for (const EmbeddingGroup &group : embedding_groups) {
+      if (status != CUDA_SUCCESS) {
+        break;
+      }
+      /* Embeddings already placed on bodies that haven't moved since would stay where they are,
+       * so they wait. The other character's embeddings then don't hold up this one's bodies. */
+      if (carry && groups_disjoint && !(unplaced & group.bodies)) {
+        continue;
+      }
+      if (carry) {
+        for (const IndexRange points : group.points) {
+          record(embedding_kernel,
+                 blocks(int(points.size()), 128),
+                 128,
+                 group.bodies,
+                 storage,
+                 masses,
+                 links,
+                 corner_offsets,
+                 corners,
+                 int(points.start()),
+                 int(points.size()),
+                 1);
+        }
+      }
+      record(embedding_kernel,
+             blocks(int(group.embeddings.size()), 128),
+             128,
+             group.bodies,
+             storage,
+             masses,
+             links,
+             corner_offsets,
+             corners,
+             int(group.embeddings.start()),
+             int(group.embeddings.size()),
+             0);
+      if (groups_disjoint) {
+        unplaced &= ~group.bodies;
+      }
+    }
+    if (status == CUDA_SUCCESS) {
+      status = deferred_status;
     }
     return check(status, world.device_error);
   }

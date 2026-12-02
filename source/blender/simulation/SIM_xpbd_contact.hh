@@ -122,16 +122,19 @@ void solve_between_bodies(Span<BodyFaces> bodies,
 
 /* One swept tree per moving collider covers the whole frame. Static colliders reuse their tree. */
 class Frame {
- private:
+ public:
   struct Motion {
     const Collider *from, *to;
     Tree swept;
     Array<double3> previous, current;
   };
+
+ private:
   Vector<Motion> colliders_;
 
  public:
   Frame(const Colliders &from, const Colliders &to);
+  Span<Motion> motions() const { return colliders_; }
   bool has_contacts(const Surface &surface) const
   {
     return !surface.self_faces.is_empty() ||

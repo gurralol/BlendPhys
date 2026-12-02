@@ -792,7 +792,48 @@ Tagged `physics-p9`.
   evaluated world host. Enable those hardware tests with `WITH_XPBD_CUDA_TESTS=ON`.
   Before moving contact search off the CPU, dense hug median was 0.893 s on CUDA and
   1.230 s on CPU; small hug median was 0.169 s on CUDA and 0.129 s on CPU.
-- [ ] **10.4** Port contact search and projection with deterministic ordering and overflow retry.
+- [x] **10.4** Port contact search and projection with deterministic ordering and overflow retry.
+  Collider, self and between-body contacts are found and projected on CUDA, with the CPU's
+  rules for closed surfaces, pinched points, attached points and the push-out limit. Nothing
+  in a contact pass waits for the CPU.
+  - **Search.** Each pass gathers its faces (and the colliders' substep samples) into face-pair
+    groups. A kernel bounds each 16-face tile by its swept box, and a broad phase lists the
+    tile pairs whose boxes overlap. Each block of the narrow phase takes a tile pair, compacts
+    the face pairs whose boxes overlap, and spreads their features over its threads. Features
+    whose crossing needs bisection wait for a second round, so a warp's threads stay together.
+  - **Deterministic.** Each pinched point keeps the face the CPU keeps: the deepest pinch, then
+    the first in the CPU's order of group, faces and feature. Points sum their corrections in
+    fixed point (2^-40 m), so the sums don't depend on the order the hits arrive in, and a run
+    repeats exactly. `physics_cuda_drop` runs the dressed hug twice on CUDA and compares every
+    frame.
+  - **Overflow.** Hits and tile pairs that don't fit their buffers are counted and dropped.
+    Without rigid bodies the particles stay on the device for the whole frame, and the counts
+    are read once it is done. If a search dropped any, the buffers grow to fit and the frame
+    is solved again from where it started, up to four times. With rigid bodies, each search
+    checks right away. Waiting for the device inside a frame costs more than the search
+    itself, because the GPU idles while the next launches are submitted.
+  - **Launches.** A substep's material, embedding and velocity passes are recorded into one
+    cached CUDA graph. Bodies that share no constraints run on parallel branches, and
+    embeddings are grouped by the bodies they join, so one character's don't wait for the
+    other's. Masses and particle settings are uploaded through pinned staging buffers.
+  - **Tests.** The CPU and CUDA build passed all 50 tests (29 on CPU, 21 forced to CUDA).
+    `physics_cuda_drop` also runs the hug with room for only 16 hits and tile pairs. Frames
+    12–14 overflow and are solved again, at twice their usual time, and every frame matches
+    the run with room to spare.
+  - **Benchmark** (RTX 4070, seconds, two CUDA runs within 1%). In brackets, this step's first
+    version, which sorted the hits on the CPU:
+
+    | Scene | CPU median | CUDA median | CPU total | CUDA total |
+    | --- | ---: | ---: | ---: | ---: |
+    | Dressed hug | 0.128 | 0.063 (0.195) | 4.46 | 2.43 (6.75) |
+    | Dense dressed hug | 1.219 | 0.154 (1.015) | 41.44 | 5.06 (32.63) |
+
+    The dense hug plays 8.2× faster than on the CPU. Its frames before contact take 0.076 s
+    against 0.74 s (9.7×), and those in contact 0.156 s against 1.23 s (7.9×). The dressed hug,
+    at 650 vertices, has too little work per launch to fill the GPU and gains 2×. In contact
+    frames the GPU is busy 94% of the time, mostly in the narrow phase and the material passes.
+    Both are double precision, which the RTX 4070 runs at 1/64 of its single-precision rate.
+    Single precision is the next large gain, if the solver stays accurate enough.
 - [ ] **10.5** Port rigid integration, constraints, contacts and jiggle coupling in both world
   entry points.
 - [ ] **10.6** Verify cache/replay, fallback and background/viewport evaluation. Run both test

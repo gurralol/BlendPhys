@@ -60,10 +60,11 @@ if(WITH_XPBD_CUDA)
             --fmad=false --compiler-bindir "${CMAKE_CXX_COMPILER}"
             "${CMAKE_CURRENT_SOURCE_DIR}/intern/xpbd_kernel.cu" -o "${kernel}"
     DEPENDS intern/xpbd_kernel.cu intern/xpbd_cuda_material.hh intern/xpbd_cuda_strand.cuh
+            intern/xpbd_cuda_contact_types.hh intern/xpbd_cuda_contact.cuh
     VERBATIM
   )
   data_to_c("${kernel}" "${kernel}.c" SRC xpbd_kernel_ptx)
-  list(APPEND SRC intern/xpbd_cuda.cc)
+  list(APPEND SRC intern/xpbd_cuda.cc intern/xpbd_cuda_contact_host.cc intern/xpbd_cuda_driver.cc)
   list(APPEND INC ../../../extern/cuew/include)
   list(APPEND LIB extern_cuew)
   add_definitions(-DWITH_XPBD_CUDA)

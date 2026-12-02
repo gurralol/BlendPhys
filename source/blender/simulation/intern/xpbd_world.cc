@@ -248,6 +248,10 @@ static void advance_substep(World &world,
     }
   }
   update_embedded_masses(world);
+  /* Fields push the particles on the CPU. */
+  if (fields && world.device_solver && !world.device_solver->host_positions(world)) {
+    return;
+  }
   apply_fields(world, fields, dt, tick);
   sim.previous.as_mutable_span().copy_from(sim.positions);
   if (world.device_solver) {
@@ -448,25 +452,29 @@ static void advance_substep(World &world,
         }
       }
       if ((i + 1) * quality[b] / passes != i * quality[b] / passes) {
-        if (world.device_solver && !world.device_solver->host_positions(world)) {
-          return;
+        if (world.device_solver) {
+          if (!world.device_solver->contacts(world, inputs, colliders, {}, b, dt)) {
+            return;
+          }
         }
-        /* Deformable bodies move each point by its average correction. */
-        const auto apply = [&](MutableSpan<double3> corrections,
-                               MutableSpan<int> counts,
-                               const double max_displacement) {
-          contact::apply_average(
-              body.points, corrections, counts, sim.positions, max_displacement);
-        };
-        colliders.solve(body.surface,
-                        inputs.bodies[b].collision,
-                        sim.rest,
-                        sim.previous,
-                        sim.inverse_masses,
-                        sim.pieces,
-                        sim.positions,
-                        dt,
-                        apply);
+        else {
+          /* Deformable bodies move each point by its average correction. */
+          const auto apply = [&](MutableSpan<double3> corrections,
+                                 MutableSpan<int> counts,
+                                 const double max_displacement) {
+            contact::apply_average(
+                body.points, corrections, counts, sim.positions, max_displacement);
+          };
+          colliders.solve(body.surface,
+                          inputs.bodies[b].collision,
+                          sim.rest,
+                          sim.previous,
+                          sim.inverse_masses,
+                          sim.pieces,
+                          sim.positions,
+                          dt,
+                          apply);
+        }
       }
       /* Whatever moved an embedded point, or its triangle, the two move together again. */
       if (!embed(true)) {
@@ -474,29 +482,33 @@ static void advance_substep(World &world,
       }
     }
     if ((i + 1) * between_quality / passes != i * between_quality / passes) {
-      if (world.device_solver && !world.device_solver->host_positions(world)) {
-        return;
-      }
-      const auto apply = [&](MutableSpan<double3> corrections,
-                             MutableSpan<int> counts,
-                             const double /*max_displacement*/) {
-        for (const int b : world.bodies.index_range()) {
-          contact::apply_average(world.bodies[b].points,
-                                 corrections,
-                                 counts,
-                                 sim.positions,
-                                 inputs.bodies[b].collision.impulse_clamp * dt);
+      if (world.device_solver) {
+        if (!world.device_solver->contacts(world, inputs, colliders, attached_to, -1, dt)) {
+          return;
         }
-      };
-      contact::solve_between_bodies(between,
-                                    sim.rest,
-                                    sim.previous,
-                                    sim.inverse_masses,
-                                    sim.pieces,
-                                    attached_to,
-                                    sim.positions,
-                                    dt,
-                                    apply);
+      }
+      else {
+        const auto apply = [&](MutableSpan<double3> corrections,
+                               MutableSpan<int> counts,
+                               const double /*max_displacement*/) {
+          for (const int b : world.bodies.index_range()) {
+            contact::apply_average(world.bodies[b].points,
+                                   corrections,
+                                   counts,
+                                   sim.positions,
+                                   inputs.bodies[b].collision.impulse_clamp * dt);
+          }
+        };
+        contact::solve_between_bodies(between,
+                                      sim.rest,
+                                      sim.previous,
+                                      sim.inverse_masses,
+                                      sim.pieces,
+                                      attached_to,
+                                      sim.positions,
+                                      dt,
+                                      apply);
+      }
       if (!embed(true)) {
         return;
       }
@@ -605,8 +617,8 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
   const double start = world.step_at_frame(world.frame);
   const double end = world.step_at_frame(time);
   const double stop = sample_remainder ? end : std::floor(end);
-  double step = std::floor(start);
-  if (step >= stop) {
+  const double first_step = std::floor(start);
+  if (first_step >= stop) {
     return;
   }
   const FrameInputs &from = world.inputs_at(world.frame);
@@ -618,28 +630,64 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
   const auto fraction_at = [&](const double tick) {
     return end == start ? 1.0 : std::clamp((tick - start) / (end - start), 0.0, 1.0);
   };
-  while (step < stop && world.device_error.empty()) {
-    const double next = std::min(step + 1.0, stop);
-    const double factor = fraction_at(next);
-    const double dt = (next - step) * world.settings.step_seconds;
-    const uint32_t tick = uint32_t(int64_t(step));
-    if (step < start && !inputs.colliders.empty()) {
-      /* A tick can straddle scene frames. Sweep from the pose at its actual start. */
-      const double frame = world.settings.start_frame + step / world.steps_per_frame;
-      const contact::Colliders previous = world.colliders_at(frame);
-      const contact::Colliders current = contact::interpolate(
-          from.colliders, inputs.colliders, factor);
-      contact::Frame crossing(previous, current);
-      crossing.set_substep(0.0, 1.0);
-      advance_substep(
-          world, dt, from, inputs, fraction_at(step), factor, crossing, fields.get(), tick);
+  const auto advance_ticks = [&]() {
+    double step = first_step;
+    while (step < stop && world.device_error.empty()) {
+      const double next = std::min(step + 1.0, stop);
+      const double factor = fraction_at(next);
+      const double dt = (next - step) * world.settings.step_seconds;
+      const uint32_t tick = uint32_t(int64_t(step));
+      if (step < start && !inputs.colliders.empty()) {
+        /* A tick can straddle scene frames. Sweep from the pose at its actual start. */
+        const double frame = world.settings.start_frame + step / world.steps_per_frame;
+        const contact::Colliders previous = world.colliders_at(frame);
+        const contact::Colliders current = contact::interpolate(
+            from.colliders, inputs.colliders, factor);
+        contact::Frame crossing(previous, current);
+        crossing.set_substep(0.0, 1.0);
+        advance_substep(
+            world, dt, from, inputs, fraction_at(step), factor, crossing, fields.get(), tick);
+      }
+      else {
+        colliders.set_substep(fraction_at(step), factor);
+        advance_substep(
+            world, dt, from, inputs, fraction_at(step), factor, colliders, fields.get(), tick);
+      }
+      step = next;
     }
-    else {
-      colliders.set_substep(fraction_at(step), factor);
-      advance_substep(
-          world, dt, from, inputs, fraction_at(step), factor, colliders, fields.get(), tick);
+  };
+  if (!world.device_solver) {
+    advance_ticks();
+    return;
+  }
+  /* On the device, the particles stay there until the frame is done, and contacts don't wait
+   * to learn whether they had room for every hit. If one didn't, the frame is solved again from
+   * where it started, with room for them all. With rigid bodies, the particles come back every
+   * substep, so contacts find out right away instead. */
+  const bool retry = !world.rigid;
+  Particles &sim = world.particles;
+  Array<double3> start_positions, start_previous, start_velocities;
+  if (retry) {
+    start_positions = sim.positions;
+    start_previous = sim.previous;
+    start_velocities = sim.velocities;
+  }
+  for (int attempt = 0;; attempt++) {
+    advance_ticks();
+    if (!world.device_error.empty() || !world.device_solver->host_positions(world)) {
+      return;
     }
-    step = next;
+    bool overflowed = false;
+    if (!world.device_solver->contacts_overflowed(world, overflowed) || !overflowed) {
+      return;
+    }
+    if (!retry || attempt == 3) {
+      world.device_error = "Contacts found more hits than the device has room for";
+      return;
+    }
+    sim.positions.as_mutable_span().copy_from(start_positions);
+    sim.previous.as_mutable_span().copy_from(start_previous);
+    sim.velocities.as_mutable_span().copy_from(start_velocities);
   }
 }
 
