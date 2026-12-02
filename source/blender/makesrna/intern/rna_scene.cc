@@ -9216,6 +9216,18 @@ void RNA_def_scene(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Unit Settings", "Unit editing settings");
 
   /* Physics Settings */
+  static const EnumPropertyItem physics_devices[] = {
+      {PHYS_DEVICE_AUTO, "AUTO", 0, "Automatic", "Use the default physics backend"},
+      {PHYS_DEVICE_CPU, "CPU", 0, "CPU", "Use the CPU solver"},
+      {PHYS_DEVICE_CUDA, "CUDA", 0, "CUDA", "Use CUDA for deformable particle prediction"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "physics_device", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_sdna(prop, nullptr, "physics_settings.device");
+  RNA_def_property_enum_items(prop, physics_devices);
+  RNA_def_property_ui_text(prop, "Physics Device", "Execution device for character physics");
+  RNA_def_property_update(prop, 0, "rna_Physics_update");
+
   prop = RNA_def_property(srna, "gravity", PROP_FLOAT, PROP_ACCELERATION);
   RNA_def_property_float_sdna(prop, nullptr, "physics_settings.gravity");
   RNA_def_property_array(prop, 3);

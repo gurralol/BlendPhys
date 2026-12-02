@@ -158,6 +158,14 @@ class PHYSICS_PT_add(PhysicButtonsPanel, Panel):
         )
 
 
+        if any(md.type in {'CLOTH', 'TETRAHEDRAL_SOFT_BODY', 'STRAND'} for md in obj.modifiers):
+            evaluated = obj.evaluated_get(context.evaluated_depsgraph_get())
+            for md in evaluated.modifiers:
+                if getattr(md, "active_physics_device", 'NONE') != 'NONE':
+                    layout.prop(md, "active_physics_device")
+                    break
+
+
 # cache-type can be 'PSYS' 'HAIR' etc. ('FLUID' uses its own cache)
 
 def point_cache_ui(self, cache, enabled, cachetype):

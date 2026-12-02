@@ -20,6 +20,14 @@
 
 namespace blender::xpbd {
 
+#ifndef WITH_XPBD_CUDA
+std::unique_ptr<DevicePredictor> create_cuda_predictor(std::string &error)
+{
+  error = "This build does not include CUDA physics";
+  return nullptr;
+}
+#endif
+
 static rigid::Rotation to_rotation(const double4 &q)
 {
   return rigid::normalize(rigid::Rotation{q.x, q.y, q.z, q.w});
@@ -251,13 +259,20 @@ static void advance_substep(World &world,
   update_embedded_masses(world);
   apply_fields(world, fields, dt, tick);
   sim.previous.as_mutable_span().copy_from(sim.positions);
+  const bool predicted = world.predictor &&
+                         world.predictor->predict(sim, world.settings.gravity, dt, world.device_error);
+  if (world.predictor && !predicted) {
+    world.predictor.reset();
+  }
   threading::parallel_for(sim.positions.index_range(), 1024, [&](const IndexRange range) {
     for (const int vertex : range) {
       if (sim.inverse_masses[vertex] == 0.0) {
         continue;
       }
       sim.velocities[vertex] += world.settings.gravity * dt;
-      sim.positions[vertex] += sim.velocities[vertex] * dt;
+      if (!predicted) {
+        sim.positions[vertex] += sim.velocities[vertex] * dt;
+      }
     }
   });
   for (const int b : world.bodies.index_range()) {

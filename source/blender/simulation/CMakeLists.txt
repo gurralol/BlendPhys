@@ -51,4 +51,22 @@ set(LIB
 )
 
 
+if(WITH_XPBD_CUDA)
+  find_package(CUDAToolkit REQUIRED)
+  set(kernel "${CMAKE_CURRENT_BINARY_DIR}/xpbd_kernel.ptx")
+  add_custom_command(
+    OUTPUT "${kernel}"
+    COMMAND "${CUDAToolkit_NVCC_EXECUTABLE}" --ptx --gpu-architecture=compute_89
+            --fmad=false --compiler-bindir "${CMAKE_CXX_COMPILER}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/intern/xpbd_kernel.cu" -o "${kernel}"
+    DEPENDS intern/xpbd_kernel.cu
+    VERBATIM
+  )
+  data_to_c("${kernel}" "${kernel}.c" SRC xpbd_kernel_ptx)
+  list(APPEND SRC intern/xpbd_cuda.cc)
+  list(APPEND INC ../../../extern/cuew/include)
+  list(APPEND LIB extern_cuew)
+  add_definitions(-DWITH_XPBD_CUDA)
+endif()
+
 blender_add_lib(bf_simulation "${SRC}" "${INC}" "${INC_SYS}" "${LIB}")

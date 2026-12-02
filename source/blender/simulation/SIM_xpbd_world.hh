@@ -24,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <string>
 
 #include "BLI_array.hh"
 #include "BLI_index_range.hh"
@@ -573,16 +574,29 @@ RigidMember make_capsule_member(double radius,
                                 const double3 &position,
                                 const rigid::Rotation &rotation);
 
+class DevicePredictor {
+ public:
+  virtual ~DevicePredictor() = default;
+  virtual bool predict(Particles &particles, double3 gravity, double dt, std::string &error) = 0;
+};
+
+std::unique_ptr<DevicePredictor> create_cuda_predictor(std::string &error);
+
+enum class Device { Auto, CPU, CUDA };
+
 struct WorldSettings {
   double step_seconds;
   double3 gravity;
   int start_frame;
+  Device device = Device::Auto;
 
   bool operator==(const WorldSettings &) const = default;
 };
 
 struct World {
   WorldSettings settings;
+  std::unique_ptr<DevicePredictor> predictor;
+  std::string device_error;
   Particles particles;
   Vector<Body> bodies;
   double steps_per_frame;

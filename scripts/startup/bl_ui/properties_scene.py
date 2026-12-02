@@ -326,6 +326,7 @@ class SCENE_PT_simulation(SceneButtonsPanel, Panel):
         layout.use_property_split = True
 
         scene = context.scene
+        layout.prop(scene, "physics_device")
 
         col = layout.column()
         col.prop(scene, "use_custom_simulation_range", text="Simulation Range")

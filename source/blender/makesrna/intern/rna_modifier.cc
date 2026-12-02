@@ -902,6 +902,7 @@ static const EnumPropertyItem grease_pencil_build_time_mode_items[] = {
 #  include "DEG_depsgraph_query.hh"
 
 #  include "MOD_nodes.hh"
+#  include "intern/MOD_physics_world.hh"
 
 #  include "NOD_nodes_srna.hh"
 
@@ -2236,6 +2237,11 @@ static void rna_Modifier_show_expanded_set(PointerRNA *ptr, bool value)
  * maintaining compatibility with older versions where there was only one expansion
  * value.
  */
+static int rna_PhysicsModifier_active_device_get(PointerRNA *ptr)
+{
+  return physics_world::active_device(*static_cast<const ModifierData *>(ptr->data));
+}
+
 static bool rna_Modifier_show_expanded_get(PointerRNA *ptr)
 {
   ModifierData *md = static_cast<ModifierData *>(ptr->data);
@@ -5286,6 +5292,21 @@ static void rna_def_modifier_explode(BlenderRNA *brna)
   RNA_define_lib_overridable(false);
 }
 
+static void rna_def_physics_active_device(StructRNA *srna)
+{
+  static const EnumPropertyItem devices[] = {
+      {0, "NONE", 0, "No Live Solver", "This modifier currently hosts no live physics world"},
+      {1, "CPU", 0, "CPU", "Physics runs on the CPU"},
+      {2, "CUDA", 0, "CUDA Prediction", "Particle prediction runs on CUDA"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  PropertyRNA *prop = RNA_def_property(srna, "active_physics_device", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, devices);
+  RNA_def_property_enum_funcs(prop, "rna_PhysicsModifier_active_device_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+  RNA_def_property_ui_text(prop, "Active Physics Device", "Backend on the evaluated world host");
+}
+
 static void rna_def_modifier_cloth(BlenderRNA *brna)
 {
   StructRNA *srna;
@@ -5294,6 +5315,7 @@ static void rna_def_modifier_cloth(BlenderRNA *brna)
   srna = RNA_def_struct(brna, "ClothModifier", "Modifier");
   RNA_def_struct_ui_text(srna, "Cloth Modifier", "Cloth simulation modifier");
   RNA_def_struct_sdna(srna, "ClothModifierData");
+  rna_def_physics_active_device(srna);
   RNA_def_struct_ui_icon(srna, ICON_MOD_CLOTH);
 
   RNA_define_lib_overridable(true);
@@ -7551,6 +7573,7 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
   StructRNA *srna = RNA_def_struct(brna, "TetrahedralSoftbodyModifier", "Modifier");
   RNA_def_struct_ui_text(srna, "Tetrahedral Soft Body Modifier", "Simulate tetrahedral meshes");
   RNA_def_struct_sdna(srna, "TetrahedralSoftbodyModifierData");
+  rna_def_physics_active_device(srna);
   RNA_def_struct_ui_icon(srna, ICON_MOD_SOFT);
 
   PropertyRNA *prop = RNA_def_property(srna, "point_cache", PROP_POINTER, PROP_NONE);
@@ -7801,6 +7824,7 @@ static void rna_def_modifier_strand(BlenderRNA *brna)
   RNA_def_struct_ui_text(
       srna, "Strand Modifier", "Simulate strings and hair with the other physics bodies");
   RNA_def_struct_sdna(srna, "StrandModifierData");
+  rna_def_physics_active_device(srna);
   RNA_def_struct_ui_icon(srna, ICON_STRANDS);
 
   PropertyRNA *prop = RNA_def_property(srna, "point_cache", PROP_POINTER, PROP_NONE);

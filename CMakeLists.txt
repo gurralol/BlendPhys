@@ -301,6 +301,7 @@ Enable Legacy IK solver (only disable for development)"
 option(WITH_FFTW3 "Enable FFTW3 support (Used for smoke, ocean sim, glare, and audio effects)" ON)
 option(WITH_PUGIXML "Enable PugiXML support (Used for OpenImageIO, Grease Pencil SVG export)" ON)
 option(WITH_BULLET "Enable Bullet (Physics Engine)" ON)
+option(WITH_XPBD_CUDA "Build the CUDA backend for character physics" OFF)
 option(WITH_SYSTEM_BULLET "\
 Use the system's Bullet library (currently unsupported due to missing features in upstream)"
   OFF

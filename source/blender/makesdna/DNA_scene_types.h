@@ -2509,11 +2509,17 @@ enum ePhysics_Flag : int {
 };
 ENUM_OPERATORS(ePhysics_Flag)
 
+enum ePhysics_Device : int {
+  PHYS_DEVICE_AUTO = 0,
+  PHYS_DEVICE_CPU = 1,
+  PHYS_DEVICE_CUDA = 2,
+};
+
 struct PhysicsSettings {
   float gravity[3] = {0.0f, 0.0f, -9.81f};
   ePhysics_Flag flag = PHYS_GLOBAL_GRAVITY;
   int quick_cache_step = 0;
-  char _pad0[4] = {};
+  ePhysics_Device device = PHYS_DEVICE_AUTO;
 };
 
 /**

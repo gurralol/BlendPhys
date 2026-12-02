@@ -6,6 +6,7 @@
 
 import json
 import runpy
+import sys
 from pathlib import Path
 from statistics import median
 from time import perf_counter
@@ -16,6 +17,11 @@ import numpy as np
 
 def benchmark(scene_name, setup):
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    device = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else 'CPU'
+    if hasattr(bpy.context.scene, "physics_device"):
+        bpy.context.scene.physics_device = device
+    elif device != 'CPU':
+        raise RuntimeError("This binary only supports CPU physics")
     objects = setup()
     timings = []
     for frame in range(1, 41):
@@ -29,7 +35,13 @@ def benchmark(scene_name, setup):
             vertices.foreach_get("co", coords)
             assert np.isfinite(coords).all() and np.isfinite(np.array(evaluated.matrix_world)).all()
         timings.append(perf_counter() - start)
-    print(json.dumps(dict(scene=scene_name, vertices=sum(len(o.data.vertices) for o in objects),
+    hosts = [md.active_physics_device for obj in objects
+             for md in obj.evaluated_get(depsgraph).modifiers
+             if getattr(md, "active_physics_device", 'NONE') != 'NONE']
+    if hasattr(bpy.context.scene, "physics_device") and scene_name != "rigid_stack":
+        assert hosts and (device == 'AUTO' or set(hosts) == {device}), hosts
+    print(json.dumps(dict(scene=scene_name, requested=device, hosts=hosts,
+                          vertices=sum(len(o.data.vertices) for o in objects),
                           first_s=timings[0], median_s=median(timings[1:]), total_s=sum(timings))),
           flush=True)
 

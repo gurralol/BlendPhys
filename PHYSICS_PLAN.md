@@ -777,8 +777,13 @@ Tagged `physics-p9`.
   | Rigid stack | 136 | 0.0011 | 0.0081 | 0.279 |
 
   All 29 tetrahedralization and physics regression tests passed on CPU.
-- [ ] **10.2** Build optional CUDA physics kernels independently of Cycles. Add scene device
-  selection, backend reporting, and driver availability handling.
+- [x] **10.2** Build embedded CUDA physics kernels independently of Cycles with
+  `WITH_XPBD_CUDA=ON`. Scene > Simulation selects the device. Each evaluated deformable world
+  host exposes `active_physics_device` in Python and the Physics panel. Forced CUDA reports
+  initialization or execution errors on the modifier. Automatic uses CPU until 10.6.
+  The first kernel predicts deformable positions. The RTX 4070 passed the forced-device drop,
+  fractional sampling, backward replay, and repeated fresh-run checks. The CPU path passed
+  all 29 physics and tetrahedralization tests in the CUDA build.
 - [ ] **10.3** Port deformable prediction, material constraints, pins, embeddings, strands,
   floor and velocity updates. Keep solver state on the device between passes.
 - [ ] **10.4** Port contact search and projection with deterministic ordering and overflow retry.

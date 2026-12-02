@@ -424,6 +424,15 @@ static Array<double3> gather_pins(const Span<double3> positions, const Span<int>
   return result;
 }
 
+int active_device(const ModifierData &md)
+{
+  const auto *cache = static_cast<const TetSoftbodyCache *>(md.runtime);
+  if (!cache || cache->bodies.is_empty()) {
+    return PHYS_DEVICE_AUTO;
+  }
+  return cache->predictor ? PHYS_DEVICE_CUDA : PHYS_DEVICE_CPU;
+}
+
 void free_runtime(void *runtime)
 {
   MEM_delete(static_cast<TetSoftbodyCache *>(runtime));
@@ -1527,6 +1536,8 @@ static void simulate(ModifierData *md,
   const int steps_per_second = 60 * std::clamp(substeps, 1, 32);
   const double steps_per_frame = steps_per_second * double(scene.r.frs_sec_base) / scene.r.frs_sec;
   const bool timing_changed = cache && cache->steps_per_frame != steps_per_frame;
+  const bool device_changed = cache && !cache->bodies.is_empty() &&
+                              cache->settings.device != static_cast<xpbd::Device>(scene.physics_settings.device);
   const bool skin_changed = cache && !cache->bodies.is_empty() &&
                             cache->bodies[0].skin != skin_settings(*md);
   /* Baking a world marks every body's cache as baked, but only the host's cache holds frames.
@@ -1535,7 +1546,7 @@ static void simulate(ModifierData *md,
   const bool empty_bake = (point_cache.flag & PTCACHE_BAKED) &&
                           !BKE_ptcache_id_exist(&pid, start);
   const bool baked = (point_cache.flag & PTCACHE_BAKED) && !empty_bake;
-  if (baked || (scene_time > end && !timing_changed && !skin_changed &&
+  if (baked || (scene_time > end && !timing_changed && !device_changed && !skin_changed &&
                 !(point_cache.flag & PTCACHE_OUTDATED) && BKE_ptcache_id_exist(&pid, end)))
   {
     /* Replay the final evaluated local positions, including animated pins. No solver state,
@@ -1595,7 +1606,8 @@ static void simulate(ModifierData *md,
                               double3(scene.physics_settings.gravity) :
                               double3(0);
   const xpbd::WorldSettings world_settings{
-      1.0 / steps_per_second, gravity * meters_per_unit, start};
+      1.0 / steps_per_second, gravity * meters_per_unit, start,
+      static_cast<xpbd::Device>(scene.physics_settings.device)};
 
   /* This object is the first body, followed by the members. */
   Array<BodySource> sources(1 + members.size());
@@ -1748,6 +1760,14 @@ static void simulate(ModifierData *md,
     cache->slot = &point_cache;
     md->runtime = cache;
     cache->settings = world_settings;
+    if (world_settings.device == xpbd::Device::CUDA) {
+      cache->predictor = xpbd::create_cuda_predictor(cache->device_error);
+      if (!cache->predictor) {
+        BKE_modifier_set_error(ctx->object, md, "CUDA physics: %s", cache->device_error.c_str());
+        clear_runtime(md);
+        return;
+      }
+    }
     cache->steps_per_frame = steps_per_frame;
     for (BodySource &source : sources) {
       const std::optional<int> added = xpbd::add_deformable_body(*cache,
@@ -2062,6 +2082,11 @@ static void simulate(ModifierData *md,
   }
   else {
     rigid_output = rigid_transforms(*cache, meters_per_unit);
+  }
+  if (!cache->device_error.empty()) {
+    BKE_modifier_set_error(ctx->object, md, "CUDA physics: %s", cache->device_error.c_str());
+    clear_runtime(md);
+    return;
   }
   for (const float4x4 &transform : rigid_output) {
     if (!std::all_of(transform.base_ptr(), transform.base_ptr() + 16, [](const float v) {
