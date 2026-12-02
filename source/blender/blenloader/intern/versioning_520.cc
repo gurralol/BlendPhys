@@ -593,6 +593,18 @@ void blo_do_versions_520(FileData *fd, Library * /*lib*/, Main *bmain)
     }
   }
 
+  if (!DNA_struct_member_exists_with_alias(
+          fd->filesdna, "DeformPointsModifierData", "float", "strength"))
+  {
+    for (Object &object : bmain->objects) {
+      for (ModifierData &md : object.modifiers) {
+        if (md.type == eModifierType_DeformPoints) {
+          reinterpret_cast<DeformPointsModifierData &>(md).strength = 1.0f;
+        }
+      }
+    }
+  }
+
   if (!MAIN_VERSION_FILE_ATLEAST(bmain, 502, 1)) {
     for (Scene &scene : bmain->scenes) {
       scene.r.mode |= R_SAVE_OUTPUT;

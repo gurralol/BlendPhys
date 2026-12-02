@@ -2081,6 +2081,9 @@ struct DeformPointsModifierData {
   uint32_t target_topology[2] = {};
   int bind_verts_num = 0;
   int bind_requested = 0;
+  /** Multiplies the vertex group weight. */
+  float strength = 1.0f;
+  char _pad[4] = {};
   char defgrp_name[/*MAX_VGROUP_NAME*/ 64] = "";
 };
 

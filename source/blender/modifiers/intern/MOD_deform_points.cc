@@ -514,6 +514,10 @@ static void deform_verts(ModifierData *md,
     BKE_modifier_set_error(ctx->object, md, "The source transform must be invertible");
     return;
   }
+  const float strength = data.strength;
+  if (strength <= 0.0f) {
+    return;
+  }
   const float4x4 target_to_source = world_to_source * data.target->object_to_world();
   const Span<float3> target_positions = target->vert_positions();
   const MDeformVert *dvert = nullptr;
@@ -526,7 +530,8 @@ static void deform_verts(ModifierData *md,
   }
   threading::parallel_for(positions.index_range(), 1024, [&](const IndexRange range) {
     for (const int i : range) {
-      const float influence = dvert ? BKE_defvert_find_weight(&dvert[i], group_index) : 1.0f;
+      const float influence = strength *
+                              (dvert ? BKE_defvert_find_weight(&dvert[i], group_index) : 1.0f);
       if (influence == 0.0f) {
         continue;
       }
@@ -538,6 +543,12 @@ static void deform_verts(ModifierData *md,
       positions[i] = math::interpolate(positions[i], deformed, influence);
     }
   });
+}
+
+static void init_data(ModifierData *md)
+{
+  auto *data = reinterpret_cast<DeformPointsModifierData *>(md);
+  INIT_DEFAULT_STRUCT_AFTER(data, modifier);
 }
 
 static void required_data_mask(ModifierData *md, CustomData_MeshMasks *r_cddata_masks)
@@ -608,6 +619,7 @@ static void panel_draw(const bContext * /*C*/, Panel *panel)
   target_row.enabled_set(!bound);
   target_row.prop(ptr, "target", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   modifier_vgroup_ui(layout, ptr, &ob_ptr, "vertex_group", std::nullopt, std::nullopt);
+  layout.prop(ptr, "strength", ui::ITEM_R_SLIDER, std::nullopt, ICON_NONE);
   ui::Layout &bind_row = layout.row(false);
   bind_row.enabled_set(bound || !RNA_pointer_is_null(&target));
   bind_row.op("OBJECT_OT_deform_points_bind", bound ? IFACE_("Unbind") : IFACE_("Bind"), ICON_NONE);
@@ -637,7 +649,7 @@ ModifierTypeInfo modifierType_DeformPoints = {
     /*modify_mesh*/ nullptr,
     /*modify_geometry_set*/ nullptr,
 
-    /*init_data*/ nullptr,
+    /*init_data*/ init_data,
     /*required_data_mask*/ required_data_mask,
     /*free_data*/ free_data,
     /*is_disabled*/ nullptr,

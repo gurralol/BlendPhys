@@ -7998,6 +7998,14 @@ static void rna_def_modifier_deform_points(BlenderRNA *brna)
       "Source vertex weights that control how strongly points follow the target");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
+  prop = RNA_def_property(srna, "strength", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(
+      prop,
+      "Strength",
+      "How strongly points follow the target, multiplied by the vertex group weight");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
   prop = RNA_def_property(srna, "is_bound", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_funcs(prop, "rna_DeformPointsModifier_is_bound_get", nullptr);
   RNA_def_property_ui_text(prop, "Bound", "Whether points have been bound to the target");

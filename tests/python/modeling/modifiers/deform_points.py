@@ -60,6 +60,7 @@ for vertex, p in zip(source.data.vertices, rest):
 source.data.update()
 bpy.context.view_layer.objects.active = source
 mod = source.modifiers.new("Follow", 'DEFORM_POINTS')
+assert mod.strength == 1.0
 mod.target = target
 group = source.vertex_groups.new(name="Influence")
 mod.vertex_group = group.name
@@ -97,6 +98,18 @@ incoming = [p + source.matrix_world.to_3x3() @ offset for p in rest_world]
 expected = [a.lerp(b, w) for a, b, w in zip(incoming, follow, weights)]
 check_points(source, expected)
 
+# Strength multiplies the vertex group weight, or acts alone without a group.
+mod.strength = 0.5
+check_points(source, [a.lerp(b, w * 0.5) for a, b, w in zip(incoming, follow, weights)])
+mod.vertex_group = ""
+check_points(source, [a.lerp(b, 0.5) for a, b in zip(incoming, follow)])
+mod.strength = 0.0
+check_points(source, incoming)
+mod.vertex_group = group.name
+mod.strength = 0.8
+saved = [a.lerp(b, w * 0.8) for a, b, w in zip(incoming, follow, weights)]
+check_points(source, saved)
+
 with TemporaryDirectory() as directory:
     path = str(Path(directory) / "weighted-exterior.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
@@ -104,6 +117,9 @@ with TemporaryDirectory() as directory:
     source = bpy.data.objects["Follower"]
     mod = source.modifiers["Follow"]
     assert mod.is_bound and mod.vertex_group == "Influence"
+    assert abs(mod.strength - 0.8) < 1e-6
+    check_points(source, saved)
+    mod.strength = 1.0
     check_points(source, expected)
     mod.vertex_group = ""
     check_points(source, follow)
