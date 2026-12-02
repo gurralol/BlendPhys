@@ -23,13 +23,13 @@ def apply_preset(subdir, name, menu, **context):
         bpy.ops.script.execute_preset(filepath=path, menu_idname=menu)
 
 
-def dressed(name, x, direction, step):
+def dressed(name, x, direction, step, target_size=0.015, grid=7):
     """A character with a vest bound all over to its flesh's front, 1 mm in front of it. The
     flesh and the vest use the Flesh and Cotton presets."""
-    flesh, middle = characters["character"](name, x, direction, step)
+    flesh, middle = characters["character"](name, x, direction, step, target_size)
     apply_preset("tetrahedral_soft_body", "Flesh", "PHYSICS_PT_tetrahedral_soft_body_presets",
                  object=flesh, active_object=flesh)
-    bpy.ops.mesh.primitive_grid_add(x_subdivisions=7, y_subdivisions=7, size=0.06,
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=grid, y_subdivisions=grid, size=0.06,
                                     location=(x + direction * 0.031, 0, 0.1),
                                     rotation=(0, 1.5707963, 0))
     vest = bpy.context.object
@@ -81,5 +81,6 @@ def check_dressed_characters_hug():
             np.testing.assert_array_equal(before, after)
 
 
-check_dressed_characters_hug()
-print("Hug checks passed")
+if __name__ == "__main__":
+    check_dressed_characters_hug()
+    print("Hug checks passed")

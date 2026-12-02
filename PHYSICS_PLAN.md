@@ -764,6 +764,29 @@ Tagged `physics-p9`.
     from the surface, the way an attachment at full strength with a rest distance could turn
     about the point it holds to.
 
+## Phase 10 — CUDA physics
+
+- [x] **10.1** Fix CPU benchmarks before changing the solver. Run
+  `physics_device_benchmark.py` in a fresh background Release process. It evaluates frames
+  1–40 and reads evaluated geometry and transforms. Baseline on c67dd0b34fb (seconds):
+
+  | Scene | Vertices | Frame 1 | Median frames 2–40 | Total |
+  | --- | ---: | ---: | ---: | ---: |
+  | Dressed hug | 650 | 0.0049 | 0.1294 | 4.520 |
+  | Dense dressed hug | 3992 | 0.0340 | 1.2585 | 43.535 |
+  | Rigid stack | 136 | 0.0011 | 0.0081 | 0.279 |
+
+  All 29 tetrahedralization and physics regression tests passed on CPU.
+- [ ] **10.2** Build optional CUDA physics kernels independently of Cycles. Add scene device
+  selection, backend reporting, and driver availability handling.
+- [ ] **10.3** Port deformable prediction, material constraints, pins, embeddings, strands,
+  floor and velocity updates. Keep solver state on the device between passes.
+- [ ] **10.4** Port contact search and projection with deterministic ordering and overflow retry.
+- [ ] **10.5** Port rigid integration, constraints, contacts and jiggle coupling in both world
+  entry points.
+- [ ] **10.6** Verify cache/replay, fallback and background/viewport evaluation. Run both test
+  configurations and benchmark the RTX 4070. Enable automatic selection and update the guide.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's
