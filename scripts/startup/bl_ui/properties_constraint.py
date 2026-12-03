@@ -4,6 +4,7 @@
 
 from bpy.types import Panel
 from bpy.app.translations import contexts as i18n_contexts
+from bl_ui.properties_physics_common import physics_group_ui
 
 
 class ObjectConstraintPanel:
@@ -511,8 +512,11 @@ class ConstraintButtonsPanel:
         sub = layout.column()
         sub.active = con.use_collision or con.use_bone_collision
         sub.prop(con, "radius")
-        layout.prop(con, "substeps")
         layout.prop(con, "use_world")
+        if con.use_world:
+            physics_group_ui(layout, context)
+        else:
+            layout.prop(con, "substeps")
 
         # Influence blends the simulated pose with the animation.
         self.draw_influence(layout, con)

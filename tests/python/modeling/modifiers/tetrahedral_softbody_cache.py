@@ -157,7 +157,8 @@ def check_preroll(directory, disk):
     np.testing.assert_allclose(points(obj, -1, 0.5), (expected[-1] + expected[0]) / 2, atol=1e-7)
 
 
-assert hasattr(bpy.types, "PHYSICS_PT_tetrahedral_soft_body_cache")
+assert hasattr(bpy.types, "SCENE_PT_physics_groups")
+assert not hasattr(bpy.types, "PHYSICS_PT_tetrahedral_soft_body_cache")
 with TemporaryDirectory() as temp:
     check_group_isolation(Path(temp))
     for disk in (False, True):

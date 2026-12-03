@@ -370,11 +370,19 @@ struct JiggleKey {
  * The world of a soft body object. Its first body is the object itself, followed by the other
  * soft bodies that are set to simulate with it.
  */
+struct RecordedRigid {
+  Object *original;
+  std::string bone;
+  double radius, length;
+  bool operator==(const RecordedRigid &) const = default;
+};
+
 struct TetSoftbodyCache : xpbd::World {
   /* Runtime history belongs to one editable cache slot. */
   const PointCache *slot;
   Vector<BodyKey> keys;
   Vector<RigidKey> rigid_keys;
+  Vector<RecordedRigid> recorded_rigid;
   Vector<JointKey> joint_keys;
   Vector<JiggleKey> jiggle_keys;
   /** Each rigid member's object (session UID) and its world transform without scale, in scene
@@ -436,14 +444,25 @@ static const TetSoftbodyCache *group_runtime(const Scene &scene, const Object &o
   return slot ? slot->get() : nullptr;
 }
 
-int active_device(const Object &object)
+int active_device(const Scene &scene, const int group_id)
 {
-  Depsgraph *graph = DEG_get_depsgraph_by_id(object.id);
-  const TetSoftbodyCache *cache = graph ? group_runtime(*DEG_get_evaluated_scene(graph), object) : nullptr;
+  const auto *slot = scene.runtime->physics_groups.lookup_ptr(group_id);
+  const TetSoftbodyCache *cache = slot ? slot->get() : nullptr;
   if (!cache || cache->bodies.is_empty()) {
     return PHYS_DEVICE_AUTO;
   }
   return cache->device_solver ? PHYS_DEVICE_CUDA : PHYS_DEVICE_CPU;
+}
+
+int active_device(const Object &object)
+{
+  Depsgraph *graph = DEG_get_depsgraph_by_id(object.id);
+  if (!graph) {
+    return PHYS_DEVICE_AUTO;
+  }
+  const Scene &scene = *DEG_get_evaluated_scene(graph);
+  const PhysicsGroup *group = BKE_scene_physics_group_for_object(scene, object);
+  return group ? active_device(scene, group->identifier) : PHYS_DEVICE_AUTO;
 }
 void free_runtime(void *runtime)
 {
@@ -1425,6 +1444,74 @@ static float4x4 transform_from_points(const float3 &origin, const float3 &x, con
   return transform;
 }
 
+/** A receiver can stop earlier than its source. Sample the stored frame at that time
+ * without moving the source's published pose or changing its point-cache bookkeeping. */
+static bool sample_baked_input(Scene &scene, PhysicsGroup &group, const double time,
+                               const TetSoftbodyCache &published, TetSoftbodyCache &result)
+{
+  PointCache snapshot = *group.cache->active;
+  if (time < snapshot.startframe || time > snapshot.endframe) {
+    return false;
+  }
+  int64_t total = 0;
+  for (const PhysicsCacheMember &member : snapshot.physics_members) {
+    if (member.point_count < 0 || total + member.point_count > INT_MAX) {
+      return false;
+    }
+    total += member.point_count;
+  }
+  const bool legacy_solo = snapshot.physics_members.is_empty() && published.output_objects.size() == 1;
+  if (legacy_solo) {
+    total = published.output.size();
+  }
+  result.output.reinitialize(total);
+  PhysicsBodyCacheFrame frame{result.output.as_mutable_span()};
+  PTCacheID pid;
+  BKE_ptcache_id_from_physics_group(&pid, scene, group, &frame);
+  pid.cache = &snapshot;
+  if (!BKE_ptcache_read(&pid, time, false) || frame.error || !frame.has_positions) {
+    return false;
+  }
+  result.output_time = time;
+  if (legacy_solo) {
+    result.output_objects = published.output_objects;
+    result.output_ranges = published.output_ranges;
+    result.output_transforms = published.output_transforms;
+    return true;
+  }
+  int64_t offset = 0;
+  for (const PhysicsCacheMember &member : snapshot.physics_members) {
+    const IndexRange range(offset, member.point_count);
+    offset += range.size();
+    if (!member.object) {
+      continue;
+    }
+    const unsigned int uid = original_uid(*member.object);
+    const int deformable = published.output_objects.first_index_of_try(uid);
+    if (deformable >= 0 && !member.bone[0]) {
+      result.output_objects.append(uid);
+      result.output_ranges.append(range);
+      result.output_transforms.append(published.output_transforms[deformable]);
+    }
+    else if (deformable >= 0 && range.size() == 4 && STREQ(member.bone, "@object_to_world")) {
+      const int index = result.output_objects.first_index_of_try(uid);
+      if (index < 0) {
+        return false;
+      }
+      for (const int col : IndexRange(4)) {
+        result.output_transforms[index][col] = float4(result.output[range[col]], col == 3);
+      }
+    }
+    else if (range.size() == 3 && published.output_rigid_objects.contains(uid)) {
+      result.output_rigid_objects.append(uid);
+      result.output_rigid_bones.append(member.bone);
+      result.output_rigid.append(transform_from_points(result.output[range[0]],
+                                 result.output[range[1]], result.output[range[2]]));
+    }
+  }
+  return true;
+}
+
 /** Copy a rigid body's solver state, to step it ahead for a sample and come back. */
 struct RigidSnapshot {
   xpbd::rigid::Body state;
@@ -1540,7 +1627,7 @@ static void simulate(ModifierData *md,
   constexpr const char *transform_key = "@object_to_world";
   bool record_transforms = !(point_cache.flag & PTCACHE_BAKED);
   for (const PhysicsCacheMember &member : point_cache.physics_members) {
-    if (STREQ(member.bone, transform_key)) {
+    if (member.point_count == 4 && STREQ(member.bone, transform_key)) {
       record_transforms = true;
       break;
     }
@@ -1732,8 +1819,11 @@ static void simulate(ModifierData *md,
   }
 
   Vector<unsigned int> attachment_targets = layout_objects;
+  Vector<unsigned int> rigid_targets = member_objects;
+  Vector<RecordedRigid> recorded_rigid;
+  Vector<xpbd::RigidInputs> recorded_poses;
   if (group.source_identifier) {
-    const PhysicsGroup *source = BKE_scene_physics_group_find(scene, group.source_identifier);
+    PhysicsGroup *source = BKE_scene_physics_group_find(scene, group.source_identifier);
     const auto *slot = scene.runtime->physics_groups.lookup_ptr(group.source_identifier);
     const auto *sample = slot ? slot->get() : nullptr;
     if (!source || !(source->cache->active->flag & PTCACHE_BAKED) ||
@@ -1742,6 +1832,16 @@ static void simulate(ModifierData *md,
       BKE_modifier_set_error(ctx->object, md, "The selected input needs a valid bake");
       runtime.reset();
       return;
+    }
+    std::optional<TetSoftbodyCache> retimed;
+    if (*sample->output_time != time) {
+      retimed.emplace();
+      if (!sample_baked_input(scene, *source, time, *sample, *retimed)) {
+        BKE_modifier_set_error(ctx->object, md, "Input bake does not cover the simulation time");
+        runtime.reset();
+        return;
+      }
+      sample = &*retimed;
     }
     uint count = 0;
     Object **objects = BKE_collision_objects_create(ctx->depsgraph, nullptr, nullptr, &count,
@@ -1776,6 +1876,54 @@ static void simulate(ModifierData *md,
       sources.append(std::move(input));
       attachment_targets.append(original_uid(*target));
     }
+    /* A recorded prop or bone is kinematic inside the receiving solver. Its shape and
+     * attachment constraints are local to the receiver, just like recorded deformables. */
+    for (const int index : sample->output_rigid_objects.index_range()) {
+      const unsigned int uid = sample->output_rigid_objects[index];
+      const std::string &bone = sample->output_rigid_bones[index];
+      Object *original = nullptr;
+      for (const PhysicsCacheMember &entry : source->cache->active->physics_members) {
+        if (entry.object && original_uid(*entry.object) == uid && bone == entry.bone) {
+          original = entry.object;
+          break;
+        }
+      }
+      if (!original) {
+        continue;
+      }
+      Object *target = DEG_get_evaluated(ctx->depsgraph, original);
+      RecordedRigid shape{original, bone, 0, 0};
+      const float4x4 &matrix = sample->output_rigid[index];
+      float loc[3], quat[4];
+      mat4_to_loc_quat(loc, quat, matrix.ptr());
+      xpbd::RigidInputs pose{double3(float3(loc)) * meters_per_unit,
+                             double4(quat[0], quat[1], quat[2], quat[3])};
+      if (!bone.empty()) {
+        for (const JiggleBone &joint : BKE_pose_jiggle_bones(*target)) {
+          if (bone == joint.pchan->name) {
+            const Bone *rest = joint.pchan->bone_get(*target);
+            const float3 axes = math::to_scale(target->object_to_world());
+            const double scale = (axes.x + axes.y + axes.z) / 3.0 * meters_per_unit;
+            shape.radius = std::max(joint.settings->radius * scale, 1e-6);
+            shape.length = std::max((rest ? rest->length : 0.0) * scale, 1e-6);
+            break;
+          }
+        }
+        if (shape.length == 0) {
+          continue;
+        }
+        const xpbd::rigid::Rotation rotation{quat[0], quat[1], quat[2], quat[3]};
+        pose.location += xpbd::rigid::rotate(rotation, double3(0, 0.5 * shape.length, 0));
+        const xpbd::rigid::Rotation capsule = rotation * xpbd::jiggle_body_to_bone();
+        pose.rotation = double4(capsule.w, capsule.x, capsule.y, capsule.z);
+      }
+      else if (!target->rigidbody_object) {
+        continue;
+      }
+      rigid_targets.append(uid);
+      recorded_rigid.append(std::move(shape));
+      recorded_poses.append(pose);
+    }
   }
 
   /* Rigid members, made by the Rigid Body World's own rules, and the joints between them. */
@@ -1808,6 +1956,12 @@ static void simulate(ModifierData *md,
                            double4(quat[0], quat[1], quat[2], quat[3])});
     }
     jiggle_keys.append(std::move(key));
+  }
+  rigid_inputs.extend(recorded_poses);
+  for (const RecordedRigid &record : recorded_rigid) {
+    if (record.bone.empty()) {
+      rigid_keys.append(rigid_key(*DEG_get_evaluated(ctx->depsgraph, record.original)));
+    }
   }
   Vector<JointKey> joint_keys;
   Vector<Object *> joint_objects;
@@ -1862,7 +2016,8 @@ static void simulate(ModifierData *md,
   const auto world_matches = [&]() {
     if (!cache || !(cache->settings == world_settings) ||
         cache->bodies.size() != sources.size() || cache->rigid_keys != rigid_keys ||
-        cache->joint_keys != joint_keys || cache->jiggle_keys != jiggle_keys)
+        cache->joint_keys != joint_keys || cache->jiggle_keys != jiggle_keys ||
+        cache->recorded_rigid != recorded_rigid)
     {
       return false;
     }
@@ -1938,7 +2093,7 @@ static void simulate(ModifierData *md,
     for (const int b : sources.index_range()) {
       for (const AttachmentSpec &spec : sources[b].key.attachments) {
         const int64_t target = attachment_targets.first_index_of_try(spec.target);
-        if (target == -1 && member_objects.contains(spec.target)) {
+        if (target == -1 && rigid_targets.contains(spec.target)) {
           rigid_specs.append({b, &spec});
           continue;
         }
@@ -1962,7 +2117,7 @@ static void simulate(ModifierData *md,
                               spec.strength);
       }
     }
-    if (!member_objects.is_empty()) {
+    if (!rigid_targets.is_empty()) {
       cache->rigid = std::make_unique<xpbd::RigidContents>();
       xpbd::RigidContents &rigid = *cache->rigid;
       Vector<rbRigidBody *> handles;
@@ -2053,12 +2208,39 @@ static void simulate(ModifierData *md,
         }
       }
     }
+    for (const int i : recorded_rigid.index_range()) {
+      const RecordedRigid &record = recorded_rigid[i];
+      Object *target = DEG_get_evaluated(ctx->depsgraph, record.original);
+      const xpbd::RigidInputs &pose = recorded_poses[i];
+      xpbd::RigidMember member;
+      if (record.bone.empty()) {
+        const float3 loc(pose.location);
+        const float4 rot(pose.rotation);
+        member.shape = BKE_rigidbody_shape_new(rbw, target);
+        member.body = BKE_rigidbody_body_new(target, member.shape, loc, rot);
+        RB_xpbd_body(member.body).scale = double3(math::to_scale(target->object_to_world())) *
+                                         meters_per_unit;
+      }
+      else {
+        member = xpbd::make_capsule_member(record.radius, record.length, 1.0, pose.location,
+                    {pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w});
+      }
+      auto &body = RB_xpbd_body(member.body);
+      member.rest_position = body.state.position;
+      member.rest_rotation = body.state.rotation;
+      member.kinematic = true;
+      member.use_collision = true;
+      body.kinematic = true;
+      cache->rigid->members.append(member);
+      cache->rigid->world.add_body(body);
+    }
+    cache->recorded_rigid = recorded_rigid;
     cache->jiggle_keys = jiggle_keys;
     /* A point near a rigid body's surface at rest is glued to the body where it is. */
     for (const auto &[b, spec] : rigid_specs) {
       Vector<int> candidates;
-      for (const int m : member_objects.index_range()) {
-        if (member_objects[m] == spec->target) {
+      for (const int m : rigid_targets.index_range()) {
+        if (rigid_targets[m] == spec->target) {
           candidates.append(m);
           cache->rigid->body(m).update_geometry();
           /* A body doesn't touch what it is attached to. */
@@ -2276,7 +2458,7 @@ static void simulate(ModifierData *md,
                                      rest[i];
       }
     }
-    for (const int r : rigid_output.index_range()) {
+    for (const int r : member_objects.index_range()) {
       const float4x4 &transform = rigid_output[r];
       const int64_t i = rigid_start + 3 * r;
       world_frame[i] = transform.location();
@@ -2605,20 +2787,27 @@ int BKE_modifier_version_physics_groups(Scene &scene)
     PTCacheID old;
     BKE_ptcache_id_from_physics_body(&old, world.first(),
                                      const_cast<ModifierData *>(find_body_modifier(*world.first())));
-    bool readable = world.size() == 1;
-    bool baked = false;
-    for (const PointCache &slot : *old.ptcaches) {
-      baked |= (slot.flag & PTCACHE_BAKED) != 0;
-      readable &= !(slot.flag & (PTCACHE_DISK_CACHE | PTCACHE_EXTERNAL));
-    }
+    const bool readable = world.size() == 1;
     BKE_ptcache_free_list(&group.cache->slots);
     BKE_ptcache_copy_list(&group.cache->slots, old.ptcaches, readable ? LIB_ID_COPY_CACHES : 0);
     group.cache->active = static_cast<PointCache *>(BLI_findlink(
         &group.cache->slots, BLI_findindex(old.ptcaches, host.point_cache)));
-    if (baked && !readable) {
-      invalid++;
-      group.cache->active->flag |= PTCACHE_OUTDATED;
+    bool needs_rebake = false;
+    for (auto [index, slot] : group.cache->slots.enumerate()) {
+      const auto &original = *static_cast<const PointCache *>(BLI_findlink(old.ptcaches, index));
+      if (!(original.flag & PTCACHE_BAKED)) {
+        continue;
+      }
+      if (!readable) {
+        slot.flag |= PTCACHE_OUTDATED | PTCACHE_SOURCE_CHANGED;
+        needs_rebake = true;
+      }
+      else if ((original.flag & PTCACHE_DISK_CACHE) && !(original.flag & PTCACHE_EXTERNAL) &&
+               !original.name[0]) {
+        STRNCPY(slot.physics_legacy_owner, world.first()->id.name + 2);
+      }
     }
+    invalid += needs_rebake;
   }
   return invalid;
 }

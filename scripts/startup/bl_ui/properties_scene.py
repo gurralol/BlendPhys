@@ -396,10 +396,13 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
         if not 0 <= index < len(scene.physics_groups):
             return
         group = scene.physics_groups[index]
+        evaluated = scene.evaluated_get(context.evaluated_depsgraph_get()).physics_groups[index]
+        if evaluated.active_device != 'NONE':
+            layout.prop(evaluated, "active_device")
         layout.operator("scene.physics_group_assign")
         layout.prop_search(group, "baked_source", scene, "physics_groups", text="Baked Input")
         if group.needs_rebake:
-            layout.label(text="Input bake changed. Free and rebake this group.", icon='ERROR')
+            layout.label(text="This group needs a new bake.", icon='ERROR')
         layout.prop(group, "override_substeps", text="Override Substeps")
         if group.override_substeps:
             layout.prop(group, "substeps")

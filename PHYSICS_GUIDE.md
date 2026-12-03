@@ -20,14 +20,19 @@ The skeleton follows its keyframes. Physics is the secondary motion on top.
 
 ## Worlds
 
-Every body whose collision checkbox is on simulates in one world with every other body that
-has it on, and they all collide with each other. Bodies joined by an attachment or a Rigid
-Body Constraint share a world even with collisions off. Nobody picks a host: the first
-deformable body by object name hosts the world, and its point cache stores it. A world of only
-rigid bodies is stepped by the scene's Rigid Body World.
+Open **Scene Properties > Simulation** to choose the substeps, frame range and collider
+collection. Each simulation group has its own point cache and can override these defaults.
 
-- **Substeps** count per 1/60 s, so the results don't depend on the frame rate. The world uses
-  the most substeps of its bodies. The default of 8 is 20 ticks per frame at 24 fps.
+| Workflow | Setup |
+| --- | --- |
+| Joint simulation | Leave both parts in the default group. Enable collisions on both for two-way contact, or add an attachment on a body. |
+| Independent passes | Create a second group. Select the objects for that pass and assign them to the group. Bake or free either group from its cache panel. |
+| Simulate against a recorded result | Bake the source group. In the receiving group, choose it under **Baked Input**. A coat can collide with the recorded body or attach to it. The source must have a frame for every frame of the receiving bake. |
+
+Freeing or replacing a source bake marks dependent bakes for an update. Free and bake
+each affected group again. Rigid-only simulations use the scene's **Rigid Body World**.
+
+- **Substeps** count per 1/60 s. The default of 8 is 20 ticks per frame at 24 fps.
 - **Iterations** are material passes per tick. Contacts between bodies run in Collision
   Quality of them.
 - Collision objects (the Collision physics) are the one-way environment: floors, walls, and
@@ -50,7 +55,7 @@ rigid bodies is stepped by the scene's Rigid Body World.
    materials and UVs are taken from the nearest point of the original surface. Pick a preset in
    the panel header. Hold the flesh to the skeleton with **Pin Groups**: a vertex group with a
    bone set pins those points to the bone, as if fully weighted to it. Or keep an Armature
-   modifier above the soft body: the host runs it, and the pins follow the deformed mesh.
+   modifier above the soft body so the pins follow the deformed mesh.
    Below full strength a pin is a spring, and the points it holds bounce around their target.
    The group's **Damping** calms that bounce: at 0 they keep bouncing, at 1 they settle onto
    the target without overshooting, at any strength. It slows only motion relative to the

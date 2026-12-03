@@ -61,6 +61,18 @@ def strand_modifier(obj):
     return next((md for md in obj.modifiers if md.type == 'STRAND'), None)
 
 
+def physics_group(scene, obj):
+    for group in scene.physics_groups:
+        if any(member.object == obj for member in group.members):
+            return group
+    return scene.physics_groups[0]
+
+
+def physics_group_ui(layout, context):
+    group = physics_group(context.scene, context.object)
+    layout.label(text="Simulation Group: " + group.name)
+
+
 def pin_groups_ui(layout, obj, modifier):
     """The pin groups of a physics body modifier, each following its animation or a bone."""
     for index, pin in enumerate(modifier.pin_groups):
@@ -79,11 +91,12 @@ def pin_groups_ui(layout, obj, modifier):
     layout.operator("object.physics_pin_add", icon='ADD')
 
 
-def attachments_ui(layout, obj, modifier):
+def attachments_ui(layout, context, modifier):
     """The attachments of a physics body modifier: Tetrahedral Soft Body, Cloth or Strand."""
     layout.use_property_split = True
     layout.use_property_decorate = False
-    layout.active = not modifier.point_cache.is_baked
+    layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
+    obj = context.object
     for index, attachment in enumerate(modifier.attachments):
         box = layout.box()
         row = box.row()
@@ -156,15 +169,6 @@ class PHYSICS_PT_add(PhysicButtonsPanel, Panel):
             "rigidbody.constraint_remove",
             'RIGID_BODY_CONSTRAINT',
         )
-
-
-        if any(md.type in {'CLOTH', 'TETRAHEDRAL_SOFT_BODY', 'STRAND'} for md in obj.modifiers):
-            evaluated = obj.evaluated_get(context.evaluated_depsgraph_get())
-            for md in evaluated.modifiers:
-                if getattr(md, "active_physics_device", 'NONE') != 'NONE':
-                    layout.prop(md, "active_physics_device")
-                    break
-
 
 # cache-type can be 'PSYS' 'HAIR' etc. ('FLUID' uses its own cache)
 
@@ -434,8 +438,8 @@ class PHYSICS_PT_tetrahedral_soft_body(TetrahedralSoftBodyPanel, Panel):
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
-        layout.active = not modifier.point_cache.is_baked
-        layout.prop(modifier, "substeps")
+        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
+        physics_group_ui(layout, context)
         layout.prop(modifier, "iterations")
 
 
@@ -448,7 +452,7 @@ class PHYSICS_PT_tetrahedral_soft_body_physical_properties(TetrahedralSoftBodyPa
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
-        layout.active = not modifier.point_cache.is_baked
+        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
         layout.prop(modifier, "density", text="Density (kg/m³)")
         layout.prop(modifier, "edge_compliance")
         layout.prop(modifier, "volume_compliance")
@@ -462,7 +466,7 @@ class PHYSICS_PT_tetrahedral_soft_body_skin(TetrahedralSoftBodyPanel, Panel):
 
     def draw_header(self, context):
         modifier = tetrahedral_soft_body_modifier(context.object)
-        self.layout.active = not modifier.point_cache.is_baked
+        self.layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
         self.layout.prop(modifier, "use_skin", text="")
 
     def draw(self, context):
@@ -470,7 +474,7 @@ class PHYSICS_PT_tetrahedral_soft_body_skin(TetrahedralSoftBodyPanel, Panel):
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
-        layout.active = modifier.use_skin and not modifier.point_cache.is_baked
+        layout.active = modifier.use_skin and not physics_group(context.scene, context.object).point_cache.is_baked
         layout.prop(modifier, "skin_stretch_compliance")
         layout.prop(modifier, "skin_bending_compliance")
 
@@ -485,7 +489,7 @@ class PHYSICS_PT_tetrahedral_soft_body_property_weights(TetrahedralSoftBodyPanel
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
-        layout.active = not modifier.point_cache.is_baked
+        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
 
         flow = layout.grid_flow(row_major=True, columns=0, even_columns=True, even_rows=False, align=True)
         for group, value in (
@@ -502,16 +506,6 @@ class PHYSICS_PT_tetrahedral_soft_body_property_weights(TetrahedralSoftBodyPanel
             col.separator()
 
 
-class PHYSICS_PT_tetrahedral_soft_body_cache(TetrahedralSoftBodyPanel, Panel):
-    bl_label = "Cache"
-    bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        cache = tetrahedral_soft_body_modifier(context.object).point_cache
-        point_cache_ui(self, cache, not cache.is_baked, 'TETRAHEDRAL_SOFT_BODY')
-
-
 class PHYSICS_PT_tetrahedral_soft_body_shape(TetrahedralSoftBodyPanel, Panel):
     bl_label = "Shape"
     bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
@@ -522,7 +516,7 @@ class PHYSICS_PT_tetrahedral_soft_body_shape(TetrahedralSoftBodyPanel, Panel):
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
-        layout.active = not modifier.point_cache.is_baked
+        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
         row = layout.row(align=True)
         row.prop(modifier, "driver_object")
         if modifier.driver_object is None:
@@ -537,7 +531,7 @@ class PHYSICS_PT_tetrahedral_soft_body_attachments(TetrahedralSoftBodyPanel, Pan
     bl_options = {'DEFAULT_CLOSED'}
 
     def draw(self, context):
-        attachments_ui(self.layout, context.object, tetrahedral_soft_body_modifier(context.object))
+        attachments_ui(self.layout, context, tetrahedral_soft_body_modifier(context.object))
 
 
 class PHYSICS_PT_tetrahedral_soft_body_collisions(TetrahedralSoftBodyPanel, Panel):
@@ -549,7 +543,7 @@ class PHYSICS_PT_tetrahedral_soft_body_collisions(TetrahedralSoftBodyPanel, Pane
         modifier = tetrahedral_soft_body_modifier(context.object)
         layout = self.layout
         layout.use_property_split = True
-        layout.active = not modifier.point_cache.is_baked and (modifier.use_collision or modifier.use_self_collision)
+        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked and (modifier.use_collision or modifier.use_self_collision)
         layout.prop(modifier, "collision_quality")
 
 
@@ -559,20 +553,19 @@ class PHYSICS_PT_tetrahedral_soft_body_object_collision(TetrahedralSoftBodyPanel
 
     def draw_header(self, context):
         modifier = tetrahedral_soft_body_modifier(context.object)
-        self.layout.active = not modifier.point_cache.is_baked
+        self.layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
         self.layout.prop(modifier, "use_collision", text="")
 
     def draw(self, context):
         modifier = tetrahedral_soft_body_modifier(context.object)
         layout = self.layout
         layout.use_property_split = True
-        layout.active = not modifier.point_cache.is_baked and modifier.use_collision
+        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked and modifier.use_collision
         layout.prop(modifier, "distance_min")
         # Contacts with other physics bodies use the self collision friction.
         layout.prop(modifier, "self_friction", text="Body Friction")
         layout.prop(modifier, "impulse_clamp")
         layout.prop_search(modifier, "vertex_group_object_collisions", context.object, "vertex_groups")
-        layout.prop(modifier, "collision_collection")
 
 
 class PHYSICS_PT_tetrahedral_soft_body_self_collision(TetrahedralSoftBodyPanel, Panel):
@@ -581,14 +574,14 @@ class PHYSICS_PT_tetrahedral_soft_body_self_collision(TetrahedralSoftBodyPanel, 
 
     def draw_header(self, context):
         modifier = tetrahedral_soft_body_modifier(context.object)
-        self.layout.active = not modifier.point_cache.is_baked
+        self.layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
         self.layout.prop(modifier, "use_self_collision", text="")
 
     def draw(self, context):
         modifier = tetrahedral_soft_body_modifier(context.object)
         layout = self.layout
         layout.use_property_split = True
-        layout.active = not modifier.point_cache.is_baked and modifier.use_self_collision
+        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked and modifier.use_self_collision
         layout.prop(modifier, "self_friction")
         layout.prop(modifier, "self_distance_min")
         layout.prop(modifier, "self_impulse_clamp")
@@ -602,7 +595,7 @@ class PHYSICS_PT_tetrahedral_soft_body_floor(TetrahedralSoftBodyPanel, Panel):
 
     def draw_header(self, context):
         modifier = tetrahedral_soft_body_modifier(context.object)
-        self.layout.active = not modifier.point_cache.is_baked
+        self.layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
         self.layout.prop(modifier, "use_floor", text="")
 
     def draw(self, context):
@@ -610,7 +603,7 @@ class PHYSICS_PT_tetrahedral_soft_body_floor(TetrahedralSoftBodyPanel, Panel):
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
-        layout.active = not modifier.point_cache.is_baked and modifier.use_floor
+        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked and modifier.use_floor
         layout.prop(modifier, "floor_height")
         layout.prop(modifier, "floor_friction")
 
@@ -632,8 +625,8 @@ class PHYSICS_PT_strand(StrandPanel, Panel):
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
-        layout.active = not modifier.point_cache.is_baked
-        layout.prop(modifier, "substeps")
+        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
+        physics_group_ui(layout, context)
         layout.prop(modifier, "iterations")
 
 
@@ -646,22 +639,12 @@ class PHYSICS_PT_strand_physical_properties(StrandPanel, Panel):
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
-        layout.active = not modifier.point_cache.is_baked
+        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
         layout.prop(modifier, "density", text="Density (kg/m)")
         layout.prop(modifier, "stretch_compliance")
         layout.prop(modifier, "bending_compliance")
         layout.prop(modifier, "radius")
         layout.prop(modifier, "damping")
-
-
-class PHYSICS_PT_strand_cache(StrandPanel, Panel):
-    bl_label = "Cache"
-    bl_parent_id = "PHYSICS_PT_strand"
-    bl_options = {'DEFAULT_CLOSED'}
-
-    def draw(self, context):
-        cache = strand_modifier(context.object).point_cache
-        point_cache_ui(self, cache, not cache.is_baked, 'TETRAHEDRAL_SOFT_BODY')
 
 
 class PHYSICS_PT_strand_shape(StrandPanel, Panel):
@@ -679,7 +662,7 @@ class PHYSICS_PT_strand_shape(StrandPanel, Panel):
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
-        layout.active = not modifier.point_cache.is_baked
+        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
         pin_groups_ui(layout, context.object, modifier)
 
 
@@ -694,7 +677,7 @@ class PHYSICS_PT_strand_attachments(StrandPanel, Panel):
         return super().poll(context) and context.object.type == 'MESH'
 
     def draw(self, context):
-        attachments_ui(self.layout, context.object, strand_modifier(context.object))
+        attachments_ui(self.layout, context, strand_modifier(context.object))
 
 
 class PHYSICS_PT_strand_collisions(StrandPanel, Panel):
@@ -706,7 +689,7 @@ class PHYSICS_PT_strand_collisions(StrandPanel, Panel):
         modifier = strand_modifier(context.object)
         layout = self.layout
         layout.use_property_split = True
-        layout.active = not modifier.point_cache.is_baked and (modifier.use_collision or modifier.use_self_collision)
+        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked and (modifier.use_collision or modifier.use_self_collision)
         layout.prop(modifier, "collision_quality")
 
 
@@ -716,21 +699,20 @@ class PHYSICS_PT_strand_object_collision(StrandPanel, Panel):
 
     def draw_header(self, context):
         modifier = strand_modifier(context.object)
-        self.layout.active = not modifier.point_cache.is_baked
+        self.layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
         self.layout.prop(modifier, "use_collision", text="")
 
     def draw(self, context):
         modifier = strand_modifier(context.object)
         layout = self.layout
         layout.use_property_split = True
-        layout.active = not modifier.point_cache.is_baked and modifier.use_collision
+        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked and modifier.use_collision
         layout.prop(modifier, "distance_min")
         # Contacts with other physics bodies use the self collision friction.
         layout.prop(modifier, "self_friction", text="Body Friction")
         layout.prop(modifier, "impulse_clamp")
         if context.object.type == 'MESH':
             layout.prop_search(modifier, "vertex_group_object_collisions", context.object, "vertex_groups")
-        layout.prop(modifier, "collision_collection")
 
 
 class PHYSICS_PT_strand_self_collision(StrandPanel, Panel):
@@ -739,14 +721,14 @@ class PHYSICS_PT_strand_self_collision(StrandPanel, Panel):
 
     def draw_header(self, context):
         modifier = strand_modifier(context.object)
-        self.layout.active = not modifier.point_cache.is_baked
+        self.layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
         self.layout.prop(modifier, "use_self_collision", text="")
 
     def draw(self, context):
         modifier = strand_modifier(context.object)
         layout = self.layout
         layout.use_property_split = True
-        layout.active = not modifier.point_cache.is_baked and modifier.use_self_collision
+        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked and modifier.use_self_collision
         layout.prop(modifier, "self_friction")
         layout.prop(modifier, "self_distance_min")
         layout.prop(modifier, "self_impulse_clamp")
@@ -761,7 +743,6 @@ classes = (
     PHYSICS_PT_tetrahedral_soft_body_physical_properties,
     PHYSICS_PT_tetrahedral_soft_body_skin,
     PHYSICS_PT_tetrahedral_soft_body_property_weights,
-    PHYSICS_PT_tetrahedral_soft_body_cache,
     PHYSICS_PT_tetrahedral_soft_body_shape,
     PHYSICS_PT_tetrahedral_soft_body_attachments,
     PHYSICS_PT_tetrahedral_soft_body_collisions,
@@ -770,7 +751,6 @@ classes = (
     PHYSICS_PT_tetrahedral_soft_body_floor,
     PHYSICS_PT_strand,
     PHYSICS_PT_strand_physical_properties,
-    PHYSICS_PT_strand_cache,
     PHYSICS_PT_strand_shape,
     PHYSICS_PT_strand_attachments,
     PHYSICS_PT_strand_collisions,

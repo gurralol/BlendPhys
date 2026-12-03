@@ -9,8 +9,7 @@
  *
  * The shared adapter between Blender's physics body modifiers (Tetrahedral Soft Body for flesh,
  * Cloth, Strand) and the XPBD world in `SIM_xpbd_world.hh`. It reads a body from whichever
- * modifier holds it, simulates the bodies of one world together on the object that hosts the
- * world, and lets the other members copy their results.
+ * modifier holds it. The scene evaluates each group and the members publish its results.
  */
 
 #include "BLI_math_vector_types.hh"
@@ -25,6 +24,7 @@ struct ModifierData;
 struct ModifierEvalContext;
 struct ModifierUpdateDepsgraphContext;
 struct Object;
+struct Scene;
 }  // namespace blender
 
 namespace blender::physics_world {
@@ -32,15 +32,15 @@ namespace blender::physics_world {
 /** Whether the modifier simulates a body in a world. */
 bool is_body_modifier(const ModifierData &md);
 
-/** Device used by a live solver on its evaluated host, or automatic for no live solver. */
+/** Device used by a live evaluated group, or automatic when there is no live solver. */
 int active_device(const Object &object);
+int active_device(const Scene &scene, int group_id);
 
 /** The object's physics body modifier, if it has one. */
 const ModifierData *find_body_modifier(const Object &object);
 
 /**
- * Evaluate a body modifier on its mesh. On the object that hosts the world, simulate every body
- * of the world. On a member, copy the member's positions from the host.
+ * Copy the member's evaluated positions into its modifier stack.
  */
 void deform(ModifierData *md,
             const ModifierEvalContext *ctx,

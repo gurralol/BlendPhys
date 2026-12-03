@@ -9,12 +9,13 @@ from bl_ui.utils import PresetPanel
 
 from bl_ui.properties_physics_common import (
     attachments_ui,
-    point_cache_ui,
+    physics_group,
+    physics_group_ui,
 )
 
 
-def cloth_panel_enabled(md):
-    return md.point_cache.is_baked is False
+def cloth_panel_enabled(context):
+    return not physics_group(context.scene, context.object).point_cache.is_baked
 
 
 class CLOTH_PT_presets(PresetPanel, Panel):
@@ -50,16 +51,7 @@ class PHYSICS_PT_cloth(PhysicButtonsPanel, Panel):
         layout = self.layout
         layout.use_property_split = True
 
-        md = context.cloth
-        cloth = md.settings
-
-        layout.active = cloth_panel_enabled(md)
-
-        flow = layout.grid_flow(row_major=False, columns=0, even_columns=True, even_rows=False, align=True)
-
-        col = flow.column()
-        # Cloth simulates with the other physics bodies, in steps of 1/60 s divided by this.
-        col.prop(cloth, "quality", text="Substeps")
+        physics_group_ui(layout, context)
 
 
 class PHYSICS_PT_cloth_physical_properties(PhysicButtonsPanel, Panel):
@@ -78,7 +70,7 @@ class PHYSICS_PT_cloth_physical_properties(PhysicButtonsPanel, Panel):
         md = context.cloth
         cloth = md.settings
 
-        layout.active = cloth_panel_enabled(md)
+        layout.active = cloth_panel_enabled(context)
 
         flow = layout.grid_flow(row_major=False, columns=0, even_columns=True, even_rows=False, align=True)
 
@@ -104,7 +96,7 @@ class PHYSICS_PT_cloth_stiffness(PhysicButtonsPanel, Panel):
         md = context.cloth
         cloth = md.settings
 
-        layout.active = cloth_panel_enabled(md)
+        layout.active = cloth_panel_enabled(context)
 
         flow = layout.grid_flow(row_major=False, columns=0, even_columns=True, even_rows=False, align=True)
 
@@ -112,21 +104,6 @@ class PHYSICS_PT_cloth_stiffness(PhysicButtonsPanel, Panel):
         col.prop(cloth, "tension_stiffness", text="Stretch")
         col = flow.column()
         col.prop(cloth, "bending_stiffness", text="Bending")
-
-
-class PHYSICS_PT_cloth_cache(PhysicButtonsPanel, Panel):
-    bl_label = "Cache"
-    bl_parent_id = "PHYSICS_PT_cloth"
-    bl_options = {'DEFAULT_CLOSED'}
-    COMPAT_ENGINES = {
-        'BLENDER_RENDER',
-        'BLENDER_EEVEE',
-        'BLENDER_WORKBENCH',
-    }
-
-    def draw(self, context):
-        md = context.cloth
-        point_cache_ui(self, md.point_cache, cloth_panel_enabled(md), 'CLOTH')
 
 
 class PHYSICS_PT_cloth_shape(PhysicButtonsPanel, Panel):
@@ -147,7 +124,7 @@ class PHYSICS_PT_cloth_shape(PhysicButtonsPanel, Panel):
         ob = context.object
         cloth = md.settings
 
-        layout.active = cloth_panel_enabled(md)
+        layout.active = cloth_panel_enabled(context)
 
         flow = layout.grid_flow(row_major=False, columns=0, even_columns=True, even_rows=False, align=True)
 
@@ -174,7 +151,7 @@ class PHYSICS_PT_cloth_collision(PhysicButtonsPanel, Panel):
         cloth = context.cloth.collision_settings
         md = context.cloth
 
-        layout.active = (cloth.use_collision or cloth.use_self_collision) and cloth_panel_enabled(md)
+        layout.active = (cloth.use_collision or cloth.use_self_collision) and cloth_panel_enabled(context)
 
         flow = layout.grid_flow(row_major=False, columns=0, even_columns=True, even_rows=False, align=True)
 
@@ -194,7 +171,7 @@ class PHYSICS_PT_cloth_object_collision(PhysicButtonsPanel, Panel):
     def draw_header(self, context):
         cloth = context.cloth.collision_settings
 
-        self.layout.active = cloth_panel_enabled(context.cloth)
+        self.layout.active = cloth_panel_enabled(context)
         self.layout.prop(cloth, "use_collision", text="")
 
     def draw(self, context):
@@ -205,7 +182,7 @@ class PHYSICS_PT_cloth_object_collision(PhysicButtonsPanel, Panel):
         md = context.cloth
         ob = context.object
 
-        layout.active = cloth.use_collision and cloth_panel_enabled(md)
+        layout.active = cloth.use_collision and cloth_panel_enabled(context)
 
         flow = layout.grid_flow(row_major=False, columns=0, even_columns=True, even_rows=False, align=True)
 
@@ -222,8 +199,6 @@ class PHYSICS_PT_cloth_object_collision(PhysicButtonsPanel, Panel):
         col = flow.column()
         col.prop_search(cloth, "vertex_group_object_collisions", ob, "vertex_groups", text="Vertex Group")
 
-        col = flow.column()
-        col.prop(cloth, "collection")
 
 
 class PHYSICS_PT_cloth_self_collision(PhysicButtonsPanel, Panel):
@@ -238,7 +213,7 @@ class PHYSICS_PT_cloth_self_collision(PhysicButtonsPanel, Panel):
     def draw_header(self, context):
         cloth = context.cloth.collision_settings
 
-        self.layout.active = cloth_panel_enabled(context.cloth)
+        self.layout.active = cloth_panel_enabled(context)
         self.layout.prop(cloth, "use_self_collision", text="")
 
     def draw(self, context):
@@ -249,7 +224,7 @@ class PHYSICS_PT_cloth_self_collision(PhysicButtonsPanel, Panel):
         md = context.cloth
         ob = context.object
 
-        layout.active = cloth.use_self_collision and cloth_panel_enabled(md)
+        layout.active = cloth.use_self_collision and cloth_panel_enabled(context)
 
         flow = layout.grid_flow(row_major=False, columns=0, even_columns=True, even_rows=False, align=True)
 
@@ -278,7 +253,7 @@ class PHYSICS_PT_cloth_attachments(PhysicButtonsPanel, Panel):
     }
 
     def draw(self, context):
-        attachments_ui(self.layout, context.object, context.cloth)
+        attachments_ui(self.layout, context, context.cloth)
 
 
 classes = (
@@ -286,7 +261,6 @@ classes = (
     PHYSICS_PT_cloth,
     PHYSICS_PT_cloth_physical_properties,
     PHYSICS_PT_cloth_stiffness,
-    PHYSICS_PT_cloth_cache,
     PHYSICS_PT_cloth_shape,
     PHYSICS_PT_cloth_collision,
     PHYSICS_PT_cloth_object_collision,

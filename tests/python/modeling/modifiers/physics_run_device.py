@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-"""Run an existing physics scene on a specified backend and verify the live world host."""
+"""Run a physics scene on a specified backend and verify the evaluated groups."""
 
 import runpy
 import sys
@@ -23,12 +23,9 @@ def select_device(*_args):
 def record_device(scene, depsgraph):
     if depsgraph is None:
         return
-    for obj in scene.objects:
-        evaluated = obj.evaluated_get(depsgraph)
-        for md in evaluated.modifiers:
-            active = getattr(md, "active_physics_device", 'NONE')
-            if active != 'NONE':
-                observed.add(active)
+    for group in depsgraph.scene_eval.physics_groups:
+        if group.active_device != 'NONE':
+            observed.add(group.active_device)
 
 
 bpy.app.handlers.load_factory_startup_post.append(select_device)

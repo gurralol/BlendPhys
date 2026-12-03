@@ -766,6 +766,11 @@ add_blender_test(
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_baked_input.py
 )
 
+add_blender_test(
+  modifier_physics_group_compatibility
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_group_compatibility.py
+)
+
 if(WITH_XPBD_CUDA)
   option(WITH_XPBD_CUDA_TESTS "Run character physics tests on a local CUDA device" OFF)
   if(WITH_XPBD_CUDA_TESTS)

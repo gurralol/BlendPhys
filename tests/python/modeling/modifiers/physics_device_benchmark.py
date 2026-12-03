@@ -38,11 +38,12 @@ def benchmark(scene_name, setup, *, measure_edit=False):
 
     timings = [evaluate(frame) for frame in range(1, 41)]
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    hosts = [md.active_physics_device for obj in objects
-             for md in obj.evaluated_get(depsgraph).modifiers
-             if getattr(md, "active_physics_device", 'NONE') != 'NONE']
+    groups = {g.identifier: {"name": g.name, "device": g.active_device}
+              for g in depsgraph.scene_eval.physics_groups if g.active_device != 'NONE'}
     if hasattr(bpy.context.scene, "physics_device") and scene_name != "rigid_stack":
-        assert hosts and (device == 'AUTO' or set(hosts) == {device}), hosts
+        assert groups and (device == 'AUTO' or all(g["device"] == device for g in groups.values())), groups
+    if measure_edit:
+        assert len(groups) == (2 if scene_name == "unrelated_independent" else 1), groups
     edit = {}
     if measure_edit:
         # Measure the rebuild and replay after editing only A's material.
@@ -52,7 +53,7 @@ def benchmark(scene_name, setup, *, measure_edit=False):
         evaluate(1)
         edit["edit_update_s"] = perf_counter() - start
         edit["edit_playback_s"] = sum(evaluate(frame) for frame in range(2, 41))
-    print(json.dumps(dict(scene=scene_name, requested=device, hosts=hosts, **edit,
+    print(json.dumps(dict(scene=scene_name, requested=device, groups=groups, **edit,
                           vertices=sum(len(o.data.vertices) for o in objects),
                           first_s=timings[0], median_s=median(timings[1:]), total_s=sum(timings))),
           flush=True)
@@ -83,6 +84,10 @@ def unrelated(joint):
     objects = []
     for name, x in (("A", -1.0), ("B", 1.0)):
         flesh, _, vest = dressed(name, x, 1, 0.026)
+        if not joint and name == "B":
+            group = bpy.context.scene.physics_groups.new("B")
+            group.assign(flesh)
+            group.assign(vest)
         flesh.modifiers["Simulation"].use_collision = joint
         vest.modifiers["Cloth"].collision_settings.use_collision = joint
         objects.extend((flesh, vest))

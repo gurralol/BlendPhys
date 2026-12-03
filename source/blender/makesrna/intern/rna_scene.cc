@@ -768,6 +768,7 @@ static const EnumPropertyItem eevee_resolution_scale_items[] = {
 #  include "BKE_node_runtime.hh"
 #  include "BKE_pointcache.h"
 #  include "BKE_scene.hh"
+#  include "intern/MOD_physics_world.hh"
 #  include "BKE_screen.hh"
 #  include "BKE_unit.hh"
 
@@ -1856,6 +1857,12 @@ static void rna_PhysicsGroup_dependency_update(Main *bmain, Scene *, PointerRNA 
   DEG_id_tag_update(ptr->owner_id, ID_RECALC_SYNC_TO_EVAL);
 }
 
+static int rna_PhysicsGroup_device_get(PointerRNA *ptr)
+{
+  const PhysicsGroup &group = *static_cast<const PhysicsGroup *>(ptr->data);
+  return physics_world::active_device(*id_cast<Scene *>(ptr->owner_id), group.identifier);
+}
+
 static bool rna_PhysicsGroup_needs_rebake_get(PointerRNA *ptr)
 {
   return static_cast<PhysicsGroup *>(ptr->data)->cache->active->flag & PTCACHE_SOURCE_CHANGED;
@@ -1881,6 +1888,16 @@ static void rna_PhysicsGroup_assign(
   }
   for (const PhysicsGroup *affected : {previous, group}) {
     for (const PointCache &slot : affected->cache->slots) {
+      if (affected == previous && (slot.flag & PTCACHE_BAKED) &&
+          !(slot.flag & PTCACHE_BAKING) && !slot.physics_members.is_empty()) {
+        bool recorded = false;
+        for (const PhysicsCacheMember &member : slot.physics_members) {
+          recorded |= member.object == object;
+        }
+        if (!recorded) {
+          continue;
+        }
+      }
       if (slot.flag & (PTCACHE_BAKED | PTCACHE_BAKING)) {
         BKE_report(reports, RPT_ERROR, "Free the affected group's bakes before moving members");
         return;
@@ -8966,6 +8983,17 @@ static void rna_def_physics_group(BlenderRNA *brna)
 
   srna = RNA_def_struct(brna, "PhysicsGroup", nullptr);
   RNA_def_struct_ui_text(srna, "Physics Group", "Bodies that simulate and bake together");
+  static const EnumPropertyItem devices[] = {
+      {PHYS_DEVICE_AUTO, "NONE", 0, "No Live Solver", "The group has no live solver"},
+      {PHYS_DEVICE_CPU, "CPU", 0, "CPU", "Physics runs on the CPU"},
+      {PHYS_DEVICE_CUDA, "CUDA", 0, "CUDA", "Deformable dynamics run on CUDA"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "active_device", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, devices);
+  RNA_def_property_enum_funcs(prop, "rna_PhysicsGroup_device_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+  RNA_def_property_ui_text(prop, "Active Device", "Backend used by this evaluated group");
   prop = RNA_def_property(srna, "baked_source", PROP_POINTER, PROP_NONE);
   RNA_def_property_struct_type(prop, "PhysicsGroup");
   RNA_def_property_flag(prop, PROP_EDITABLE);

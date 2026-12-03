@@ -57,7 +57,7 @@ ctest --test-dir build -C Release -R "^(modifier_(tetrahedral|physics)|physics_c
   source when editing or freeing a receiver. Flag dependent bakes for rebake
   when their source is freed or replaced. Test a coat against a moving baked
   body, a baked attachment target, and two completely independent groups.
-- [ ] **1.5 Update panels, presets, guides and diagnostics.** Show assignment
+- [x] **1.5 Update panels, presets, guides and diagnostics.** Show assignment
   on participating bodies and world controls in Scene > Simulation. Preserve
   classic particle-hair cloth settings and cache behavior. Keep body presets
   limited to body settings. Document independent, staged and joint workflows.
@@ -79,3 +79,20 @@ also enables collision detection, so the timings include its cost.
 | CPU | Joint | 82.7 | 3.24 | 4.37 | 3.23 |
 | CUDA | Independent | 49.4 | 2.58 | 672 | 1.91 |
 | CUDA | Joint | 53.1 | 2.82 | 740 | 2.06 |
+
+## Scene-group measurements
+
+The same RTX 4070, scene, frame range and material edit were used for one
+Release run per device. The benchmark checked the active backend for both
+independent groups and for the single joint group.
+
+| Device | Scene groups | Median frame, ms | Playback, s | Edit update, ms | Edit replay, s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| CPU | Independent | 33.3 | 1.30 | 2.65 | 1.28 |
+| CPU | Joint | 82.5 | 3.23 | 4.55 | 3.23 |
+| CUDA | Independent | 50.2 | 3.24 | 701 | 1.84 |
+| CUDA | Joint | 53.8 | 2.87 | 777 | 2.16 |
+
+Independent CUDA playback took 0.66 s longer than the baseline, with 1.27 s
+spent on its first frame. Its median frame increased by 0.8 ms. CPU playback
+times for both configurations were within 0.01 s of baseline.

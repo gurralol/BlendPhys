@@ -5,6 +5,7 @@
 from bpy.types import (
     Panel,
 )
+from bl_ui.properties_physics_common import physics_group_ui
 
 
 def rigid_body_warning(layout, text):
@@ -55,6 +56,7 @@ class PHYSICS_PT_rigid_body(PHYSICS_PT_rigidbody_panel, Panel):
 
         if parent is None or parent.rigid_body is None:
             layout.prop(rbo, "type", text="Type")
+            physics_group_ui(layout, context)
 
 
 class PHYSICS_PT_rigid_body_settings(PHYSICS_PT_rigidbody_panel, Panel):

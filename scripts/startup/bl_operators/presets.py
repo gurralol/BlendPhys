@@ -446,7 +446,6 @@ class AddPresetCloth(AddPresetBase, Operator):
 
     # What the physics world reads of a cloth's settings.
     preset_values = [
-        "cloth.settings.quality",
         "cloth.settings.density",
         "cloth.settings.air_damping",
         "cloth.settings.tension_stiffness",

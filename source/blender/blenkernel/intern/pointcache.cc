@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <sys/stat.h>
 #include <sys/types.h>
 
@@ -1508,20 +1509,24 @@ static size_t ptcache_filepath_ext_append(PTCacheID *pid,
   *filename_ext = '\0';
 
   /* PointCaches are inserted in object's list on demand, we need a valid index now. */
-  if (pid->cache->index < 0) {
-    if (GS(pid->owner_id->name) == ID_SCE) {
+  if (GS(pid->owner_id->name) == ID_SCE) {
+    /* Two independent groups can write their first disk frames concurrently. */
+    static std::mutex index_mutex;
+    std::lock_guard lock(index_mutex);
+    if (pid->cache->index < 0) {
       int next_index = 0;
       for (const PhysicsGroup &group : id_cast<Scene *>(pid->owner_id)->physics_groups) {
         for (const PointCache &slot : group.cache->slots) {
           next_index = std::max(next_index, slot.index + 1);
         }
       }
-      pid->cache->index = pid->stack_index = next_index;
+      pid->cache->index = next_index;
     }
-    else {
-      pid->cache->index = pid->stack_index = BKE_object_insert_ptcache(
-          id_cast<Object *>(pid->owner_id));
-    }
+    pid->stack_index = pid->cache->index;
+  }
+  else if (pid->cache->index < 0) {
+    pid->cache->index = pid->stack_index = BKE_object_insert_ptcache(
+        id_cast<Object *>(pid->owner_id));
   }
 
   const char *ext = ptcache_file_extension(pid);
@@ -1584,7 +1589,8 @@ static int ptcache_filepath(PTCacheID *pid,
     newname += len;
   }
   if (pid->cache->name[0] == '\0' && (pid->cache->flag & PTCACHE_EXTERNAL) == 0) {
-    idname = (pid->owner_id->name + 2);
+    idname = pid->cache->physics_legacy_owner[0] ? pid->cache->physics_legacy_owner :
+                                                  pid->owner_id->name + 2;
     /* convert chars to hex so they are always a valid filename */
     while ('\0' != *idname) {
       /* Always 2 unless there isn't enough room in the string. */
@@ -3493,6 +3499,9 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
 
   /* clear baking flag */
   if (pid && cache) {
+    if (!cancel && bake && (cache->flag & PTCACHE_BAKING)) {
+      cache->flag &= ~PTCACHE_SOURCE_CHANGED;
+    }
     cache->flag &= ~(PTCACHE_BAKING | PTCACHE_REDO_NEEDED);
     cache->flag |= PTCACHE_SIMULATION_VALID;
     if (bake) {
@@ -3534,6 +3543,9 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
           continue;
         }
 
+        if (!cancel && bake && (cache->flag & PTCACHE_BAKING)) {
+          cache->flag &= ~PTCACHE_SOURCE_CHANGED;
+        }
         if (baker->quick_step > 1) {
           cache->flag &= ~(PTCACHE_BAKING | PTCACHE_OUTDATED);
         }

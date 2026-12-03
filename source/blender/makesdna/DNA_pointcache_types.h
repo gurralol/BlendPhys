@@ -162,6 +162,8 @@ struct PointCache {
 
   char name[64] = "";
   char prev_name[64] = "";
+  /** Original object filename prefix of an unnamed, migrated physics disk bake. */
+  char physics_legacy_owner[/*MAX_ID_NAME - 2*/ 256] = "";
   char info[128] = "";
   /** File path. */
   char path[/*FILE_MAX*/ 1024] = "";

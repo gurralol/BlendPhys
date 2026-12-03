@@ -180,6 +180,10 @@ static void ptcache_free_bake(Scene &scene, PointCache *cache)
     ptcache_source_changed(scene, cache);
   }
   cache->flag &= ~PTCACHE_SOURCE_CHANGED;
+  if (cache->physics_legacy_owner[0]) {
+    cache->physics_legacy_owner[0] = '\0';
+    cache->index = -1;
+  }
   if (cache->edit) {
     if (!cache->edit->edited || true) {  // XXX okee("Lose changes done in particle mode?")) {
       PE_free_ptcache_edit(cache->edit);
