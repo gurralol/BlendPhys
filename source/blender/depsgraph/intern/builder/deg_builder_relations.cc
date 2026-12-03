@@ -76,6 +76,7 @@
 #include "BKE_node.hh"
 #include "BKE_node_runtime.hh"
 #include "BKE_pointcache.h"
+#include "BKE_scene.hh"
 #include "BKE_shader_fx.hh"
 #include "BKE_shrinkwrap.hh"
 
@@ -964,7 +965,24 @@ void DepsgraphRelationBuilder::build_object_modifiers(Object *object)
     if (mti->update_depsgraph) {
       const BuilderStack::ScopedEntry stack_entry = stack_.trace(modifier);
 
-      DepsNodeHandle handle = create_node_handle(modifier_key);
+      OperationKey update_key = modifier_key;
+      if (ELEM(modifier.type, eModifierType_TetrahedralSoftbody, eModifierType_Strand,
+               eModifierType_Cloth)) {
+        const PhysicsGroup *group = BKE_scene_physics_group_for_object(*scene_, *object);
+        const int mode = graph_->mode == DAG_EVAL_RENDER ? eModifierMode_Render :
+                                                           eModifierMode_Realtime;
+        if (group && BKE_modifier_is_enabled(scene_, &modifier, mode)) {
+          update_key = OperationKey(&scene_->id, NodeType::POINT_CACHE,
+                                    OperationCode::PHYSICS_GROUP_SIM, "Physics Group",
+                                    group->identifier);
+          add_relation(previous_key, update_key, "Physics Group Input");
+          add_relation(update_key, modifier_key, "Physics Group Result");
+          add_relation(TimeSourceKey(), update_key, "Physics Group Time");
+          add_relation(ComponentKey(&object->id, NodeType::PARAMETERS), update_key,
+                       "Physics Group Settings");
+        }
+      }
+      DepsNodeHandle handle = create_node_handle(update_key);
       ctx.node = reinterpret_cast<blender::DepsNodeHandle *>(&handle);
       mti->update_depsgraph(&modifier, &ctx);
     }

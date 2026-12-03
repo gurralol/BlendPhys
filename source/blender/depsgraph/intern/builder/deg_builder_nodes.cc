@@ -941,6 +941,17 @@ void DepsgraphNodeBuilder::build_object_modifiers(Object *object)
                      });
 
   for (const auto [modifier_index, modifier] : object->modifiers.enumerate()) {
+    if (ELEM(modifier.type, eModifierType_TetrahedralSoftbody, eModifierType_Strand,
+             eModifierType_Cloth)) {
+      if (const PhysicsGroup *group = BKE_scene_physics_group_for_object(*scene_, *object)) {
+        Scene *scene_eval = get_cow_datablock(scene_);
+        const int group_id = group->identifier;
+        ensure_operation_node(&scene_->id, NodeType::POINT_CACHE, OperationCode::PHYSICS_GROUP_SIM,
+                              [scene_eval, group_id](blender::Depsgraph *graph) {
+                                BKE_modifier_eval_physics_group(graph, scene_eval, group_id);
+                              }, "Physics Group", group_id);
+      }
+    }
     OperationNode *modifier_node = add_operation_node(
         &object->id, NodeType::GEOMETRY, OperationCode::MODIFIER, nullptr, modifier.name);
     if (modifier.type == eModifierType_Nodes) {

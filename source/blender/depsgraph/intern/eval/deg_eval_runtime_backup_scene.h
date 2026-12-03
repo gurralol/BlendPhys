@@ -31,6 +31,7 @@ class SceneBackup {
   void restore_to_scene(Scene *scene);
 
   bke::SceneAudioRuntime audio_runtime;
+  decltype(bke::SceneRuntime::physics_groups) physics_groups;
   float rigidbody_last_time;
   SequencerBackup sequencer_backup;
 };

@@ -77,7 +77,6 @@ void DEG_add_world_member_relations(DepsNodeHandle *handle,
  * transform waits for the host.
  */
 void DEG_add_rigid_world_member_relations(DepsNodeHandle *handle,
-                                          Object *host,
                                           Span<Object *> members,
                                           const char *name);
 /**
@@ -85,7 +84,6 @@ void DEG_add_rigid_world_member_relations(DepsNodeHandle *handle,
  * bones' animated pose, before the rig's jiggle solver, which then reads the host's result.
  */
 void DEG_add_jiggle_world_member_relations(DepsNodeHandle *handle,
-                                           Object *host,
                                            Object *armature,
                                            const char *name);
 void DEG_add_forcefield_relations(DepsNodeHandle *handle,

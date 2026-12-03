@@ -33,7 +33,7 @@ namespace blender::physics_world {
 bool is_body_modifier(const ModifierData &md);
 
 /** Device used by a live solver on its evaluated host, or automatic for no live solver. */
-int active_device(const ModifierData &md);
+int active_device(const Object &object);
 
 /** The object's physics body modifier, if it has one. */
 const ModifierData *find_body_modifier(const Object &object);

@@ -13,11 +13,15 @@
 #include "BKE_sound_types.hh"
 
 #include "BLI_set.hh"
+#include "BLI_map.hh"
 #include "BLI_utility_mixins.hh"
 
 namespace blender {
 
 struct Depsgraph;
+namespace physics_world {
+struct TetSoftbodyCache;
+}
 
 namespace nodes::eval_log {
 class NodesEvalLog;
@@ -60,6 +64,8 @@ class SceneRuntime : NonCopyable, NonMovable {
   CompositorRuntime compositor;
   SequencerRuntime sequencer;
   SceneAudioRuntime audio;
+  /** One slot per group on this evaluated scene. Group operations only update their own slot. */
+  Map<int, std::shared_ptr<physics_world::TetSoftbodyCache>> physics_groups;
 };
 
 }  // namespace bke

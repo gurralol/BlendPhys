@@ -87,6 +87,7 @@ enum class OperationCode {
   /* Perform Simulation */
   RIGIDBODY_REBUILD,
   RIGIDBODY_SIM,
+  PHYSICS_GROUP_SIM,
   /* Copy results to object */
   RIGIDBODY_TRANSFORM_COPY,
 

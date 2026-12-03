@@ -108,6 +108,14 @@ struct PTCacheMem {
   ListBaseT<PTCacheExtra> extradata = {nullptr, nullptr};
 };
 
+struct PhysicsCacheMember {
+  struct PhysicsCacheMember *next = nullptr, *prev = nullptr;
+  struct Object *object = nullptr;
+  int point_count = 0;
+  char _pad[4] = {};
+  char bone[64] = "";
+};
+
 struct PointCache {
   struct PointCache *next = nullptr, *prev = nullptr;
   /** Generic flag. */
@@ -166,6 +174,8 @@ struct PointCache {
   char _pad1[4] = {};
 
   ListBaseT<PTCacheMem> mem_cache = {nullptr, nullptr};
+  /** Scene group frame layout, in storage order, shared by memory and disk frames. */
+  ListBaseT<PhysicsCacheMember> physics_members = {nullptr, nullptr};
 
   struct PTCacheEdit *edit = nullptr;
   /** Free callback. */

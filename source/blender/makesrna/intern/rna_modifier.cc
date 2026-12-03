@@ -2239,7 +2239,7 @@ static void rna_Modifier_show_expanded_set(PointerRNA *ptr, bool value)
  */
 static int rna_PhysicsModifier_active_device_get(PointerRNA *ptr)
 {
-  return physics_world::active_device(*static_cast<const ModifierData *>(ptr->data));
+  return physics_world::active_device(*id_cast<Object *>(ptr->owner_id));
 }
 
 static bool rna_Modifier_show_expanded_get(PointerRNA *ptr)

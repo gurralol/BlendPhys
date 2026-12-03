@@ -219,6 +219,10 @@ void DEG_add_object_pointcache_relation(DepsNodeHandle *node_handle,
   relation_builder->add_node_handle_relation(comp_key, deg_node_handle, description);
   /* Node deduct point cache component and connect source to it. */
   ID *id = DEG_get_id_from_handle(node_handle);
+  if (deg_node_handle->node->opcode == deg::OperationCode::PHYSICS_GROUP_SIM) {
+    /* The source already invalidates this scene-owned simulation directly. */
+    return;
+  }
   deg::ComponentKey point_cache_key(id, deg::NodeType::POINT_CACHE);
   deg::Relation *rel = relation_builder->add_relation(comp_key, point_cache_key, "Point Cache");
   if (rel != nullptr) {

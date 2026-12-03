@@ -233,14 +233,12 @@ Vector<Object *> DEG_physics_bodies(DepsNodeHandle *handle)
 }
 
 void DEG_add_rigid_world_member_relations(DepsNodeHandle *handle,
-                                          Object *host,
                                           const Span<Object *> members,
                                           const char *name)
 {
   auto *node = reinterpret_cast<deg::DepsNodeHandle *>(handle);
   deg::DepsgraphRelationBuilder &builder = *node->builder;
-  const deg::OperationKey host_key(
-      &host->id, deg::NodeType::GEOMETRY, deg::OperationCode::GEOMETRY_EVAL);
+  const deg::OperationKey group_key(DEG_get_id_from_handle(handle), deg::NodeType::POINT_CACHE, deg::OperationCode::PHYSICS_GROUP_SIM, "Physics Group", node->node->name_tag);
   for (Object *member : members) {
     const deg::OperationKey input_key(
         &member->id, deg::NodeType::TRANSFORM, deg::OperationCode::TRANSFORM_SIMULATION_INIT);
@@ -257,13 +255,12 @@ void DEG_add_rigid_world_member_relations(DepsNodeHandle *handle,
       const deg::OperationKey output_key(&member->id,
                                          deg::NodeType::TRANSFORM,
                                          deg::OperationCode::RIGIDBODY_TRANSFORM_COPY);
-      builder.add_relation(host_key, output_key, name);
+      builder.add_relation(group_key, output_key, name);
     }
   }
 }
 
 void DEG_add_jiggle_world_member_relations(DepsNodeHandle *handle,
-                                           Object *host,
                                            Object *armature,
                                            const char *name)
 {
@@ -276,11 +273,10 @@ void DEG_add_jiggle_world_member_relations(DepsNodeHandle *handle,
         &armature->id, deg::NodeType::BONE, bone.pchan->name, deg::OperationCode::BONE_READY);
     builder.add_node_handle_relation(ready_key, node, name);
   }
-  const deg::OperationKey host_key(
-      &host->id, deg::NodeType::GEOMETRY, deg::OperationCode::GEOMETRY_EVAL);
+  const deg::OperationKey group_key(DEG_get_id_from_handle(handle), deg::NodeType::POINT_CACHE, deg::OperationCode::PHYSICS_GROUP_SIM, "Physics Group", node->node->name_tag);
   const deg::OperationKey solver_key(
       &armature->id, deg::NodeType::EVAL_POSE, deg::OperationCode::POSE_JIGGLE_SOLVER);
-  builder.add_relation(host_key, solver_key, name);
+  builder.add_relation(group_key, solver_key, name);
 }
 
 void DEG_add_world_member_relations(DepsNodeHandle *handle,

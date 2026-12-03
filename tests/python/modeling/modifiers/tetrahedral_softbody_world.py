@@ -2,8 +2,10 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-"""Physics bodies with collisions on simulate together in one world, hosted by one of them."""
+"""Deformable bodies in a scene physics group share a solver and a bake."""
 
+import os
+import tempfile
 import bpy
 import numpy as np
 
@@ -167,6 +169,18 @@ def check_cache():
     for frame in (20, 30, 10):
         np.testing.assert_allclose(world_coords(host, frame), live[frame][0], rtol=0, atol=1e-6)
         np.testing.assert_allclose(world_coords(member, frame), live[frame][1], rtol=0, atol=1e-6)
+
+    # Equal-sized meshes must keep their own cached points when ID order changes on load.
+    host.name = "Zebra"
+    member.name = "Ant"
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "renamed.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        for frame in (30, 10):
+            for name, expected in zip(("Zebra", "Ant"), live[frame]):
+                np.testing.assert_allclose(world_coords(bpy.data.objects[name], frame),
+                                           expected, rtol=0, atol=1e-6)
 
 
 def check_turned_off():

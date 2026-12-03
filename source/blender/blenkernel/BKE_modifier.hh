@@ -432,6 +432,7 @@ struct ModifierTypeInfo {
 void BKE_modifier_init();
 /** Convert the implicit worlds of files saved before scene simulation groups. */
 int BKE_modifier_version_physics_groups(Scene &scene);
+void BKE_modifier_eval_physics_group(Depsgraph *depsgraph, Scene *scene, int group_id);
 
 const ModifierTypeInfo *BKE_modifier_get_info(ModifierType type);
 

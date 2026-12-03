@@ -43,7 +43,7 @@ ctest --test-dir build -C Release -R "^(modifier_(tetrahedral|physics)|physics_c
   removing host election. Expose bake, free, status and cache slots per group.
   Verify memory and disk replay after save/reopen, migrating old files with
   different effective settings and isolating A's bake from edits and frees on B.
-- [ ] **1.3 Evaluate groups from the scene.** Supply the geometry entering each
+- [x] **1.3 Evaluate groups from the scene.** Supply the geometry entering each
   participating modifier, then publish the group's output to body modifiers,
   rigid transforms and jiggle poses. Preserve viewport/render enablement and
   avoid depsgraph cycles. Store a persistent member-to-frame mapping across

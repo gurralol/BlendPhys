@@ -36,6 +36,7 @@ void SceneBackup::init_from_scene(Scene *scene)
   }
 
   audio_runtime = std::move(scene->runtime->audio);
+  physics_groups = std::move(scene->runtime->physics_groups);
   scene->runtime->audio = {};
 
   sequencer_backup.init_from_scene(scene);
@@ -44,6 +45,12 @@ void SceneBackup::init_from_scene(Scene *scene)
 void SceneBackup::restore_to_scene(Scene *scene)
 {
   scene->runtime->audio = std::move(audio_runtime);
+  for (auto item : scene->runtime->physics_groups.items()) {
+    if (auto *previous = physics_groups.lookup_ptr(item.key)) {
+      item.value = std::move(*previous);
+    }
+  }
+  physics_groups.clear();
 
   if (scene->rigidbody_world != nullptr) {
     scene->rigidbody_world->ltime = rigidbody_last_time;

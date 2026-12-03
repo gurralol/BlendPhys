@@ -3178,6 +3178,7 @@ void BKE_ptcache_free_mem(ListBaseT<PTCacheMem> *mem_cache)
 }
 void BKE_ptcache_free(PointCache *cache)
 {
+  cache->physics_members.free_no_destruct();
   BKE_ptcache_free_mem(&cache->mem_cache);
   if (cache->edit && cache->free_edit) {
     cache->free_edit(cache->edit);
@@ -3201,6 +3202,10 @@ static PointCache *ptcache_copy(PointCache *cache, const bool copy_data)
   ncache = MEM_dupalloc(cache);
 
   ncache->mem_cache.clear_no_delete();
+  ncache->physics_members.clear_no_delete();
+  if (copy_data) {
+    BLI_duplicatelist(&ncache->physics_members, &cache->physics_members);
+  }
 
   if (copy_data == false) {
     ncache->cached_frames = nullptr;
@@ -3953,6 +3958,9 @@ void BKE_ptcache_blend_write(BlendWriter *writer, ListBaseT<PointCache> *ptcache
 {
   for (PointCache &cache : *ptcaches) {
     writer->write_struct(&cache);
+    for (const PhysicsCacheMember &member : cache.physics_members) {
+      writer->write_struct(&member);
+    }
 
     if ((cache.flag & PTCACHE_DISK_CACHE) == 0) {
       for (PTCacheMem &pm : cache.mem_cache) {
@@ -4040,6 +4048,7 @@ static void direct_link_pointcache_mem(BlendDataReader *reader, PTCacheMem *pm)
 
 static void direct_link_pointcache(BlendDataReader *reader, PointCache *cache)
 {
+  BLO_read_struct_list(reader, PhysicsCacheMember, &cache->physics_members);
   if ((cache->flag & PTCACHE_DISK_CACHE) == 0) {
     BLO_read_struct_list(reader, PTCacheMem, &cache->mem_cache);
     for (PTCacheMem &pm : cache->mem_cache) {

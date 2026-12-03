@@ -203,10 +203,10 @@ static void add_orco_mesh(Object &ob,
  * The purpose of the geometry set is to store all geometry components that are generated
  * by modifiers to allow outputting non-mesh data from modifiers.
  */
-static Mesh *modifier_modify_mesh_and_geometry_set(ModifierData *md,
-                                                   const ModifierEvalContext &mectx,
-                                                   Mesh *input_mesh,
-                                                   GeometrySet &geometry_set)
+Mesh *modifier_modify_mesh_and_geometry_set(ModifierData *md,
+                                          const ModifierEvalContext &mectx,
+                                          Mesh *input_mesh,
+                                          GeometrySet &geometry_set)
 {
   Mesh *mesh_output = nullptr;
   const ModifierTypeInfo *mti = BKE_modifier_get_info(md->type);

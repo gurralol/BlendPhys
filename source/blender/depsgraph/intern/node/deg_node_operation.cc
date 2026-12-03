@@ -81,6 +81,8 @@ const char *operationCodeAsString(OperationCode opcode)
       return "RIGIDBODY_REBUILD";
     case OperationCode::RIGIDBODY_SIM:
       return "RIGIDBODY_SIM";
+    case OperationCode::PHYSICS_GROUP_SIM:
+      return "PHYSICS_GROUP_SIM";
     case OperationCode::RIGIDBODY_TRANSFORM_COPY:
       return "RIGIDBODY_TRANSFORM_COPY";
     /* Geometry. */

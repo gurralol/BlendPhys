@@ -19,6 +19,7 @@ struct CustomData_MeshMasks;
 struct Depsgraph;
 struct KeyBlock;
 struct ModifierData;
+struct ModifierEvalContext;
 struct Mesh;
 struct Object;
 struct Scene;
@@ -47,6 +48,12 @@ void BKE_mesh_runtime_clear_geometry(Mesh *mesh);
 void BKE_mesh_runtime_clear_cache(Mesh *mesh);
 
 namespace bke {
+
+struct GeometrySet;
+Mesh *modifier_modify_mesh_and_geometry_set(ModifierData *md,
+                                            const ModifierEvalContext &context,
+                                            Mesh *mesh,
+                                            GeometrySet &geometry);
 
 void mesh_get_mapped_verts_coords(Mesh *mesh_eval, MutableSpan<float3> r_cos);
 

@@ -412,6 +412,9 @@ static void scene_copy_data(Main *bmain,
   BKE_scene_copy_data_eevee(scene_dst, scene_src);
 
   scene_dst->runtime = MEM_new<SceneRuntime>(__func__);
+  for (const PhysicsGroup &group : scene_dst->physics_groups) {
+    scene_dst->runtime->physics_groups.add_new(group.identifier, nullptr);
+  }
 }
 
 static void scene_free_markers(Scene *scene, bool do_id_user)
@@ -999,6 +1002,14 @@ static void scene_foreach_id(ID *id, LibraryForeachIDData *data)
   BKE_LIB_FOREACHID_PROCESS_IDSUPER(data, scene->physics_settings.colliders, IDWALK_CB_USER);
   for (PhysicsGroup &group : scene->physics_groups) {
     BKE_LIB_FOREACHID_PROCESS_IDSUPER(data, group.colliders, IDWALK_CB_USER);
+    /* Cache payloads are shared with evaluated scene copies and reference original IDs. */
+    if (!(scene->id.tag & ID_TAG_COPIED_ON_EVAL)) {
+      for (PointCache &slot : group.cache->slots) {
+        for (PhysicsCacheMember &member : slot.physics_members) {
+          BKE_LIB_FOREACHID_PROCESS_IDSUPER(data, member.object, IDWALK_CB_NOP);
+        }
+      }
+    }
     for (PhysicsGroupMember &member : group.members) {
       BKE_LIB_FOREACHID_PROCESS_IDSUPER(data, member.object, IDWALK_CB_NOP);
     }
