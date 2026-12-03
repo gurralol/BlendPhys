@@ -15,7 +15,7 @@ import bpy
 import numpy as np
 
 
-def benchmark(scene_name, setup):
+def benchmark(scene_name, setup, *, measure_edit=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     device = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else 'CPU'
     if hasattr(bpy.context.scene, "physics_device"):
@@ -23,8 +23,8 @@ def benchmark(scene_name, setup):
     elif device != 'CPU':
         raise RuntimeError("This binary only supports CPU physics")
     objects = setup()
-    timings = []
-    for frame in range(1, 41):
+
+    def evaluate(frame):
         start = perf_counter()
         bpy.context.scene.frame_set(frame)
         depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -34,13 +34,25 @@ def benchmark(scene_name, setup):
             coords = np.empty(3 * len(vertices), dtype=np.float32)
             vertices.foreach_get("co", coords)
             assert np.isfinite(coords).all() and np.isfinite(np.array(evaluated.matrix_world)).all()
-        timings.append(perf_counter() - start)
+        return perf_counter() - start
+
+    timings = [evaluate(frame) for frame in range(1, 41)]
+    depsgraph = bpy.context.evaluated_depsgraph_get()
     hosts = [md.active_physics_device for obj in objects
              for md in obj.evaluated_get(depsgraph).modifiers
              if getattr(md, "active_physics_device", 'NONE') != 'NONE']
     if hasattr(bpy.context.scene, "physics_device") and scene_name != "rigid_stack":
         assert hosts and (device == 'AUTO' or set(hosts) == {device}), hosts
-    print(json.dumps(dict(scene=scene_name, requested=device, hosts=hosts,
+    edit = {}
+    if measure_edit:
+        # Measure the rebuild and replay after editing only A's material.
+        bpy.context.scene.frame_set(1)
+        start = perf_counter()
+        objects[0].modifiers["Simulation"].density *= 1.25
+        evaluate(1)
+        edit["edit_update_s"] = perf_counter() - start
+        edit["edit_playback_s"] = sum(evaluate(frame) for frame in range(2, 41))
+    print(json.dumps(dict(scene=scene_name, requested=device, hosts=hosts, **edit,
                           vertices=sum(len(o.data.vertices) for o in objects),
                           first_s=timings[0], median_s=median(timings[1:]), total_s=sum(timings))),
           flush=True)
@@ -66,6 +78,21 @@ def rigid():
     return objects
 
 
-benchmark("hug", lambda: hug(0.015, 7))
-benchmark("dense_hug", lambda: hug(0.0075, 17))
-benchmark("rigid_stack", rigid)
+def unrelated(joint):
+    dressed = runpy.run_path(str(Path(__file__).with_name("physics_body_hug.py")))["dressed"]
+    objects = []
+    for name, x in (("A", -1.0), ("B", 1.0)):
+        flesh, _, vest = dressed(name, x, 1, 0.026)
+        flesh.modifiers["Simulation"].use_collision = joint
+        vest.modifiers["Cloth"].collision_settings.use_collision = joint
+        objects.extend((flesh, vest))
+    return objects
+
+
+if "--world-groups" in sys.argv:
+    benchmark("unrelated_independent", lambda: unrelated(False), measure_edit=True)
+    benchmark("unrelated_joint", lambda: unrelated(True), measure_edit=True)
+else:
+    benchmark("hug", lambda: hug(0.015, 7))
+    benchmark("dense_hug", lambda: hug(0.0075, 17))
+    benchmark("rigid_stack", rigid)
