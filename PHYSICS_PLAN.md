@@ -812,6 +812,9 @@ Tagged `physics-p9`.
     is solved again from where it started, up to four times. With rigid bodies, each search
     checks right away. Waiting for the device inside a frame costs more than the search
     itself, because the GPU idles while the next launches are submitted.
+  - [x] **10.4a** Rebuild the overlapping tile-pair list when an immediate contact retry grows
+    its buffer. The CUDA hug test compares every frame with ample and cramped buffers in a
+    world containing a rigid body, which selects the immediate retry path.
   - **Launches.** A substep's material, embedding and velocity passes are recorded into one
     cached CUDA graph. Bodies that share no constraints run on parallel branches, and
     embeddings are grouped by the bodies they join, so one character's don't wait for the

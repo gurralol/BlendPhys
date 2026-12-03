@@ -421,7 +421,8 @@ class Contacts final : public CudaContacts {
       if (found[0] >= UINT_MAX / 2) {
         return CUDA_ERROR_OUT_OF_MEMORY;
       }
-      if (listed > pair_room) {
+      const bool rebuild_pairs = listed > pair_room;
+      if (rebuild_pairs) {
         pair_capacity = grown(listed);
         pair_room = std::min(unsigned(pairs_num), pair_capacity);
         pairs = reserve(Pairs, size_t(pair_room) * sizeof(CudaTilePair));
@@ -430,7 +431,7 @@ class Contacts final : public CudaContacts {
         capacity = grown(found[0]);
         hits = reserve(Hits, size_t(capacity) * sizeof(CudaContact));
       }
-      search(listed > pair_room);
+      search(rebuild_pairs);
     }
     /* A batch is either all against colliders, each with its own pinches, or has none. */
     const size_t slots = size_t(batch.groups.first().external ? groups_num : 1) * vertices;

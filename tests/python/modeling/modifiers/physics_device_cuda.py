@@ -43,7 +43,7 @@ def drop(device):
     return history
 
 
-def hug():
+def hug(with_rigid=False):
     """Two dressed characters pressed together, with many contacts between their bodies found
     on the device. However the hits arrive, they are projected in one order, so a fresh run
     repeats every frame exactly."""
@@ -54,6 +54,11 @@ def hug():
     for name, x, direction in (("A", -0.05, 1.0), ("B", 0.05, -1.0)):
         flesh, _, vest = dressed(name, x, direction, 0.026)
         objects.extend((flesh, vest))
+    if with_rigid:
+        # A collidable rigid body selects immediate contact retry. Keep it clear of the hug.
+        bpy.ops.mesh.primitive_cube_add(size=0.02, location=(1, 0, 0))
+        bpy.ops.rigidbody.object_add(type='PASSIVE')
+        bpy.context.object.rigid_body.use_collision = True
     history = []
     for frame in range(1, 26):
         scene.frame_set(frame)
@@ -72,13 +77,11 @@ def hug():
     return np.array(history)
 
 
-def cramped_hug():
-    """The hug, with the device starting out with room for only a few hits and tile pairs. A
-    frame whose contacts run out of room is solved again from where it started, with more room,
-    so every frame still comes out exactly as with room to spare."""
+def cramped_hug(with_rigid=False):
+    """Force buffer growth during the hug, then compare against the same world with room."""
     os.environ["XPBD_CUDA_CONTACT_ROOM"] = "16"
     try:
-        return hug()
+        return hug(with_rigid)
     finally:
         del os.environ["XPBD_CUDA_CONTACT_ROOM"]
 
@@ -90,4 +93,6 @@ np.testing.assert_array_equal(drop('CUDA'), cuda)
 hugged = hug()
 np.testing.assert_array_equal(hug(), hugged)
 np.testing.assert_array_equal(cramped_hug(), hugged)
+mixed = hug(with_rigid=True)
+np.testing.assert_array_equal(cramped_hug(with_rigid=True), mixed)
 print("CUDA drop, subframe, replay, repeated contact and contact retry checks passed")
