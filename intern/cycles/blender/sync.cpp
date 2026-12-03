@@ -1061,6 +1061,7 @@ SessionParams BlenderSync::get_session_params(blender::RenderEngine &b_engine,
   /* Headless and background rendering. */
   params.headless = BlenderSession::headless;
   params.background = background;
+  params.viewport_capture = (b_engine.flag & blender::RE_ENGINE_VIEWPORT_CAPTURE) != 0;
 
   /* Device */
   params.threads = blender_device_threads(b_scene);
@@ -1104,7 +1105,7 @@ SessionParams BlenderSync::get_session_params(blender::RenderEngine &b_engine,
     params.pixel_size = b_scene.r.preview_pixel_size;
   }
 
-  if (background) {
+  if (background || params.viewport_capture) {
     params.pixel_size = 1;
   }
 

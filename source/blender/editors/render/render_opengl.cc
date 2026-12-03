@@ -6,6 +6,7 @@
  * \ingroup render
  */
 
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstring>
@@ -21,6 +22,7 @@
 #include "BLI_string_utf8.h"
 #include "BLI_task.h"
 #include "BLI_task.hh"
+#include "BLI_time.h"
 #include "BLI_utildefines.h"
 #include "BLI_vector.hh"
 
@@ -62,7 +64,9 @@
 
 #include "MOV_write.hh"
 
+#include "RE_engine.h"
 #include "RE_pipeline.h"
+#include "RE_viewport_capture.hh"
 
 #include "BLT_translation.hh"
 
@@ -94,6 +98,16 @@ static CLG_LogRef LOG = {"render"};
 #define MAX_SCHEDULED_FRAMES 8
 
 struct OGLRender : public RenderJobBase {
+  struct CaptureView {
+    std::unique_ptr<RenderEngine, decltype(&RE_engine_free)> engine{nullptr, RE_engine_free};
+    std::unique_ptr<ViewportCapture> capture;
+  };
+  Vector<CaptureView> capture_views;
+  bool capture_pending = false;
+  bool capture_failed = false;
+  std::atomic<bool> capture_finished = false;
+  bool capture_cancelled = false;
+  std::atomic<float> capture_progress = 0.0f;
   Main *bmain = nullptr;
   Render *re = nullptr;
   WorkSpace *workspace = nullptr;
@@ -143,7 +157,7 @@ struct OGLRender : public RenderJobBase {
   Vector<MovieWriter *> movie_writers;
 
   TaskPool *task_pool = nullptr;
-  bool pool_ok = true;
+  std::atomic<bool> pool_ok = true;
   bool is_animation = false;
 
   eImageFormatDepth color_depth = R_IMF_CHAN_DEPTH_32;
@@ -344,21 +358,25 @@ static void screen_opengl_render_doit(OGLRender *oglrender, RenderResult *rr)
 
     if (v3d != nullptr) {
       ARegion *region = oglrender->region;
-      ibuf_view = ED_view3d_draw_offscreen_imbuf(depsgraph,
-                                                 scene,
-                                                 v3d->shading.type,
-                                                 v3d,
-                                                 region,
-                                                 sizex,
-                                                 sizey,
-                                                 ImBufFlags::FloatData,
-                                                 alpha_mode,
-                                                 viewname,
-                                                 true,
-                                                 oglrender->ofs,
-                                                 oglrender->viewport,
-                                                 true,
-                                                 err_out);
+      ibuf_view = ED_view3d_draw_offscreen_imbuf(
+          depsgraph,
+          scene,
+          v3d->shading.type,
+          v3d,
+          region,
+          sizex,
+          sizey,
+          ImBufFlags::FloatData,
+          alpha_mode,
+          viewname,
+          true,
+          oglrender->ofs,
+          oglrender->viewport,
+          true,
+          err_out,
+          oglrender->capture_views.is_empty() ?
+              nullptr :
+              oglrender->capture_views[oglrender->view_id].capture.get());
 
       /* for stamp only */
       if (oglrender->rv3d->persp == RV3D_CAMOB && v3d->camera) {
@@ -389,6 +407,11 @@ static void screen_opengl_render_doit(OGLRender *oglrender, RenderResult *rr)
     }
     else {
       CLOG_ERROR(&LOG, "%s: failed to get buffer, %s", __func__, err_out);
+      if (!oglrender->capture_views.is_empty()) {
+        std::unique_lock lock(oglrender->reports_mutex);
+        BKE_report(oglrender->reports, RPT_ERROR, err_out);
+        oglrender->capture_failed = true;
+      }
     }
   }
 
@@ -920,6 +943,11 @@ static void screen_opengl_render_end(OGLRender *oglrender)
     oglrender->movie_writers.clear_and_shrink();
   }
 
+  const bool had_capture = !oglrender->capture_views.is_empty();
+  if (had_capture && !oglrender->pool_ok) {
+    oglrender->capture_failed = true;
+  }
+  oglrender->capture_views.clear();
   if (oglrender->ofs || oglrender->viewport) {
     DRW_gpu_context_enable();
     GPU_offscreen_free(oglrender->ofs);
@@ -934,12 +962,16 @@ static void screen_opengl_render_end(OGLRender *oglrender)
 
   oglrender->scene->customdata_mask_modal = CustomData_MeshMasks{};
 
-  if (oglrender->wm_job) { /* exec will not have a job */
+  if (oglrender->wm_job || had_capture) {
     Depsgraph *depsgraph = oglrender->depsgraph;
     oglrender->scene->r.cfra = oglrender->cfrao;
+    if (had_capture && oglrender->v3d->scenelock && oglrender->rv3d->persp == RV3D_CAMOB) {
+      BKE_scene_camera_switch_update(oglrender->scene);
+      oglrender->v3d->camera = oglrender->scene->camera;
+    }
     BKE_scene_graph_update_for_newframe(depsgraph);
   }
-  else if (oglrender->win) {
+  if (!oglrender->wm_job && oglrender->win) {
     WM_cursor_modal_restore(oglrender->win);
   }
 
@@ -962,7 +994,7 @@ static void screen_opengl_render_cancel(bContext *C, wmOperator *op)
 }
 
 /* share between invoke and exec */
-static bool screen_opengl_render_anim_init(wmOperator *op)
+static bool screen_opengl_render_anim_init(bContext *C, wmOperator *op)
 {
   /* initialize animation */
   OGLRender *oglrender = static_cast<OGLRender *>(op->customdata);
@@ -970,7 +1002,38 @@ static bool screen_opengl_render_anim_init(wmOperator *op)
 
   if (!(scene->r.mode & R_SAVE_OUTPUT)) {
     BKE_report(op->reports, RPT_ERROR, "Render output disabled in Output properties");
+    screen_opengl_render_end(oglrender);
+    MEM_delete(oglrender);
     return false;
+  }
+
+  if (oglrender->v3d && oglrender->v3d->shading.type == OB_RENDER) {
+    RenderEngineType *type = ED_view3d_engine_type(scene, OB_RENDER);
+    if (type->create_viewport_capture) {
+      RenderResult *rr = RE_AcquireResultRead(oglrender->re);
+      const int num_views = BLI_listbase_count(&rr->views);
+      RE_ReleaseResult(oglrender->re);
+      for (int i = 0; i < num_views; i++) {
+        OGLRender::CaptureView view;
+        view.engine.reset(RE_engine_create(type));
+        view.engine->re = oglrender->re;
+        std::string error;
+        view.capture = type->create_viewport_capture(*view.engine,
+                                                     *C,
+                                                     *oglrender->v3d,
+                                                     *oglrender->rv3d,
+                                                     oglrender->sizex,
+                                                     oglrender->sizey,
+                                                     error);
+        if (!view.capture) {
+          BKE_report(op->reports, RPT_ERROR, error.c_str());
+          screen_opengl_render_end(oglrender);
+          MEM_delete(oglrender);
+          return false;
+        }
+        oglrender->capture_views.append(std::move(view));
+      }
+    }
   }
 
   ImageFormatData image_format;
@@ -1151,15 +1214,71 @@ static bool schedule_write_result(OGLRender *oglrender, RenderResult *rr)
   return true;
 }
 
+static bool screen_opengl_write_animation_frame(OGLRender *oglrender)
+{
+  RenderResult *rr = RE_AcquireResultRead(oglrender->re);
+  RenderResult *copy = RE_DuplicateRenderResult(rr);
+  RE_ReleaseResult(oglrender->re);
+  return schedule_write_result(oglrender, copy);
+}
+
+static bool screen_opengl_advance_frame(OGLRender *oglrender)
+{
+  oglrender->nfra += oglrender->scene->r.frame_step;
+  return oglrender->nfra <= oglrender->scene->playback_end();
+}
+
+static void screen_opengl_begin_capture(OGLRender *oglrender)
+{
+  RenderResult *rr = RE_AcquireResultRead(oglrender->re);
+  int index = 0;
+  for (RenderView *rv = static_cast<RenderView *>(rr->views.first); rv; rv = rv->next) {
+    OGLRender::CaptureView &view = oglrender->capture_views[index++];
+    Object *camera = nullptr;
+    if (oglrender->rv3d->persp == RV3D_CAMOB && oglrender->v3d->camera) {
+      camera = BKE_camera_multiview_render(
+          *oglrender->bmain, oglrender->scene, oglrender->v3d->camera, rv->name);
+    }
+    RE_SetActiveRenderView(oglrender->re, rv->name);
+    view.capture->begin_frame(*oglrender->depsgraph, camera, rv->name);
+  }
+  RE_ReleaseResult(oglrender->re);
+  oglrender->capture_pending = true;
+}
+
+static bool screen_opengl_poll_capture(OGLRender *oglrender)
+{
+  for (const OGLRender::CaptureView &view : oglrender->capture_views) {
+    std::string error;
+    switch (view.capture->status(error)) {
+      case ViewportCapture::Status::Pending:
+        return true;
+      case ViewportCapture::Status::Failed: {
+        std::unique_lock lock(oglrender->reports_mutex);
+        BKE_report(oglrender->reports, RPT_ERROR, error.c_str());
+        oglrender->capture_failed = true;
+        return false;
+      }
+      case ViewportCapture::Status::Ready:
+        break;
+    }
+  }
+  oglrender->capture_pending = false;
+  screen_opengl_render_apply(oglrender);
+  return !oglrender->capture_failed && screen_opengl_write_animation_frame(oglrender) &&
+         screen_opengl_advance_frame(oglrender);
+}
+
 static bool screen_opengl_render_anim_step(OGLRender *oglrender)
 {
+  if (oglrender->capture_pending) {
+    return screen_opengl_poll_capture(oglrender);
+  }
   Scene *scene = oglrender->scene;
   Depsgraph *depsgraph = oglrender->depsgraph;
   char filepath[FILE_MAX];
-  bool ok = false;
   const bool view_context = (oglrender->v3d != nullptr);
   bool is_movie;
-  RenderResult *rr;
 
   /* go to next frame */
   if (scene->r.cfra < oglrender->nfra) {
@@ -1192,15 +1311,18 @@ static bool screen_opengl_render_anim_step(OGLRender *oglrender)
     if (!errors.is_empty()) {
       std::unique_lock lock(oglrender->reports_mutex);
       BKE_report_path_template_errors(oglrender->reports, RPT_ERROR, scene->r.pic, errors);
-      ok = false;
+      oglrender->capture_failed = !oglrender->capture_views.is_empty();
+      return false;
     }
     else if ((scene->r.mode & R_NO_OVERWRITE) && BLI_exists(filepath)) {
       {
         std::unique_lock lock(oglrender->reports_mutex);
         BKE_reportf(oglrender->reports, RPT_INFO, "Skipping existing frame \"%s\"", filepath);
       }
-      ok = true;
-      goto finally;
+      if (!oglrender->capture_views.is_empty()) {
+        BKE_scene_graph_update_for_newframe(depsgraph);
+      }
+      return screen_opengl_advance_frame(oglrender);
     }
   }
 
@@ -1210,7 +1332,11 @@ static bool screen_opengl_render_anim_step(OGLRender *oglrender)
     WM_cursor_time(oglrender->win, scene->r.cfra);
   }
 
-  BKE_scene_graph_update_for_newframe(depsgraph);
+  const bool draw_frame = oglrender->render_frames == nullptr ||
+                          BLI_BITMAP_TEST_BOOL(oglrender->render_frames,
+                                               scene->r.cfra - scene->playback_start());
+  const bool capture_frame = draw_frame && !oglrender->capture_views.is_empty();
+  BKE_scene_graph_update_for_newframe_ex(depsgraph, !capture_frame);
 
   if (view_context) {
     if (oglrender->rv3d->persp == RV3D_CAMOB && oglrender->v3d->camera &&
@@ -1227,33 +1353,17 @@ static bool screen_opengl_render_anim_step(OGLRender *oglrender)
     BKE_scene_camera_switch_update(scene);
   }
 
-  if (oglrender->render_frames == nullptr ||
-      BLI_BITMAP_TEST_BOOL(oglrender->render_frames, scene->r.cfra - scene->playback_start()))
-  {
+  if (capture_frame) {
+    screen_opengl_begin_capture(oglrender);
+    DEG_ids_clear_recalc(depsgraph, false);
+    return true;
+  }
+  if (draw_frame) {
     /* render into offscreen buffer */
     screen_opengl_render_apply(oglrender);
   }
 
-  /* save to disk */
-  rr = RE_AcquireResultRead(oglrender->re);
-  {
-    RenderResult *new_rr = RE_DuplicateRenderResult(rr);
-    RE_ReleaseResult(oglrender->re);
-
-    ok = schedule_write_result(oglrender, new_rr);
-  }
-
-finally: /* Step the frame and bail early if needed */
-
-  /* go to next frame */
-  oglrender->nfra += scene->r.frame_step;
-
-  /* stop at the end or on error */
-  if (scene->r.cfra >= scene->playback_end() || !ok) {
-    return false;
-  }
-
-  return true;
+  return screen_opengl_write_animation_frame(oglrender) && screen_opengl_advance_frame(oglrender);
 }
 
 static wmOperatorStatus screen_opengl_render_modal(bContext *C,
@@ -1274,10 +1384,14 @@ static wmOperatorStatus screen_opengl_render_modal(bContext *C,
   /* no running blender, remove handler and pass through */
   if (0 == WM_jobs_test(CTX_wm_manager(C), oglrender->scene, WM_JOB_TYPE_RENDER)) {
     screen_opengl_render_end(oglrender);
+    const bool failed = oglrender->capture_failed || oglrender->capture_cancelled;
     MEM_delete(oglrender);
-    return OPERATOR_FINISHED | OPERATOR_PASS_THROUGH;
+    return (failed ? OPERATOR_CANCELLED : OPERATOR_FINISHED) | OPERATOR_PASS_THROUGH;
   }
 
+  if (!oglrender->capture_views.is_empty() && event->type == EVT_ESCKEY) {
+    WM_jobs_stop_type(oglrender->wm, oglrender->scene, WM_JOB_TYPE_RENDER);
+  }
   /* catch escape key. */
   return (event->type == EVT_ESCKEY) ? OPERATOR_RUNNING_MODAL : OPERATOR_PASS_THROUGH;
 }
@@ -1286,6 +1400,20 @@ static void opengl_render_startjob(void *customdata, wmJobWorkerStatus *worker_s
 {
   OGLRender *oglrender = static_cast<OGLRender *>(customdata);
   Scene *scene = oglrender->scene;
+
+  if (!oglrender->capture_views.is_empty()) {
+    /* Cycles renders asynchronously. Run scene synchronization and GPU readback in the
+     * job's main-thread update callback, where viewport and GPU contexts are available. */
+    while (!oglrender->capture_finished && !worker_status->stop && !G.is_break) {
+      worker_status->progress = oglrender->capture_progress.load();
+      worker_status->do_update = true;
+      BLI_time_sleep_ms(10);
+    }
+    if (!oglrender->capture_finished.exchange(true)) {
+      oglrender->capture_cancelled = true;
+    }
+    return;
+  }
 
   bool canceled = false;
   bool finished = false;
@@ -1325,6 +1453,22 @@ static void opengl_render_freejob(void *customdata)
   screen_opengl_render_end(oglrender);
 }
 
+static void opengl_capture_update(void *customdata)
+{
+  OGLRender *oglrender = static_cast<OGLRender *>(customdata);
+  if (oglrender->capture_finished || G.is_break ||
+      WM_jobs_is_stopped(oglrender->wm, oglrender->scene))
+  {
+    return;
+  }
+  if (!screen_opengl_render_anim_step(oglrender)) {
+    oglrender->capture_finished = true;
+  }
+  const ScenePlaybackRange range = BKE_scene_get_playback_range(oglrender->scene);
+  oglrender->capture_progress = float(oglrender->nfra - range.start_frame) /
+                                float(range.end_frame - range.start_frame + 1);
+}
+
 static wmOperatorStatus screen_opengl_render_invoke(bContext *C,
                                                     wmOperator *op,
                                                     const wmEvent *event)
@@ -1336,7 +1480,7 @@ static wmOperatorStatus screen_opengl_render_invoke(bContext *C,
   }
 
   if (anim) {
-    if (!screen_opengl_render_anim_init(op)) {
+    if (!screen_opengl_render_anim_init(C, op)) {
       return OPERATOR_CANCELLED;
     }
   }
@@ -1362,7 +1506,11 @@ static wmOperatorStatus screen_opengl_render_invoke(bContext *C,
 
     WM_jobs_customdata_set(wm_job, oglrender, opengl_render_freejob);
     WM_jobs_timer(wm_job, 0.01f, NC_SCENE | ND_RENDER_RESULT, 0);
-    WM_jobs_callbacks(wm_job, opengl_render_startjob, nullptr, nullptr, nullptr);
+    WM_jobs_callbacks(wm_job,
+                      opengl_render_startjob,
+                      nullptr,
+                      oglrender->capture_views.is_empty() ? nullptr : opengl_capture_update,
+                      nullptr);
     WM_jobs_start(CTX_wm_manager(C), wm_job);
   }
 
@@ -1390,18 +1538,22 @@ static wmOperatorStatus screen_opengl_render_exec(bContext *C, wmOperator *op)
 
   bool ret = true;
 
-  if (!screen_opengl_render_anim_init(op)) {
+  if (!screen_opengl_render_anim_init(C, op)) {
     return OPERATOR_CANCELLED;
   }
 
   while (ret) {
     ret = screen_opengl_render_anim_step(oglrender);
+    if (ret && oglrender->capture_pending) {
+      BLI_time_sleep_ms(10);
+    }
   }
 
   screen_opengl_render_end(oglrender);
+  const bool failed = oglrender->capture_failed;
   MEM_delete(oglrender);
 
-  return OPERATOR_FINISHED;
+  return failed ? OPERATOR_CANCELLED : OPERATOR_FINISHED;
 }
 
 static std::string screen_opengl_render_get_description(bContext * /*C*/,

@@ -218,6 +218,12 @@ static PyObject *free_func(PyObject * /*self*/, PyObject *value)
   Py_RETURN_NONE;
 }
 
+static PyObject *register_viewport_capture_func(PyObject *, PyObject *)
+{
+  BlenderSession::register_viewport_capture();
+  Py_RETURN_NONE;
+}
+
 static PyObject *render_func(PyObject * /*self*/, PyObject *args)
 {
   PyObject *pysession;
@@ -811,6 +817,7 @@ static PyMethodDef methods[] = {
     {"draw", draw_func, METH_VARARGS, ""},
     {"bake", bake_func, METH_VARARGS, ""},
     {"view_draw", view_draw_func, METH_VARARGS, ""},
+    {"register_viewport_capture", register_viewport_capture_func, METH_NOARGS, ""},
     {"sync", sync_func, METH_VARARGS, ""},
     {"reset", reset_func, METH_VARARGS, ""},
 #ifdef WITH_OSL

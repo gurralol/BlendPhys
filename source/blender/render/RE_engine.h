@@ -8,6 +8,9 @@
 
 #pragma once
 
+#include <memory>
+#include <string>
+
 #include "DNA_listBase.h"
 #include "DNA_node_types.h"
 #include "DNA_scene_types.h"
@@ -34,9 +37,12 @@ struct RenderLayer;
 struct RenderPass;
 struct RenderResult;
 struct ReportList;
+struct RegionView3D;
+struct View3D;
 struct Scene;
 struct ViewLayer;
 struct ViewRender;
+class ViewportCapture;
 
 /* External Engine */
 
@@ -64,6 +70,7 @@ enum RenderEngineFlag {
   RE_ENGINE_RENDERING = (1 << 4),
   RE_ENGINE_HIGHLIGHT_TILES = (1 << 5),
   RE_ENGINE_CAN_DRAW = (1 << 6),
+  RE_ENGINE_VIEWPORT_CAPTURE = (1 << 7),
 };
 
 extern ListBaseT<RenderEngineType> R_engines;
@@ -118,6 +125,15 @@ struct RenderEngineType {
 
   /* RNA integration */
   ExtensionRNA rna_ext;
+
+  /** Optional capture for the Viewport Render Animation operator. */
+  std::unique_ptr<ViewportCapture> (*create_viewport_capture)(RenderEngine &engine,
+                                                              const bContext &context,
+                                                              View3D &view,
+                                                              RegionView3D &region_view,
+                                                              int width,
+                                                              int height,
+                                                              std::string &error);
 };
 
 using update_render_passes_cb_t = void (*)(void *userdata,

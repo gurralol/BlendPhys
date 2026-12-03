@@ -158,6 +158,9 @@ def register():
     for cls in classes:
         register_class(cls)
 
+    import _cycles
+    _cycles.register_viewport_capture()
+
     bpy.app.handlers.version_update.append(version_update.do_versions)
 
     cli_commands.append(bpy.utils.register_cli_command("maketx", maketx_command))

@@ -24,6 +24,7 @@ struct GPUViewport;
 struct Scene;
 struct View3D;
 struct View3DShading;
+class ViewportCapture;
 
 void ED_view3d_draw_offscreen(Depsgraph *depsgraph,
                               const Scene *scene,
@@ -41,7 +42,8 @@ void ED_view3d_draw_offscreen(Depsgraph *depsgraph,
                               bool do_color_management,
                               bool restore_rv3d_mats,
                               GPUOffScreen *ofs,
-                              GPUViewport *viewport);
+                              GPUViewport *viewport,
+                              ViewportCapture *capture = nullptr);
 /**
  * Creates separate fake 3d views (wrapping #ED_view3d_draw_offscreen). Similar too
  * #ED_view_draw_offscreen_imbuf_simple, but takes view/projection matrices as arguments.
@@ -97,7 +99,8 @@ ImBuf *ED_view3d_draw_offscreen_imbuf(Depsgraph *depsgraph,
                                       GPUOffScreen *ofs,
                                       GPUViewport *viewport,
                                       bool use_camera_view_bounds,
-                                      char err_out[256]);
+                                      char err_out[256],
+                                      ViewportCapture *capture = nullptr);
 /**
  * Creates separate fake 3d views (wrapping #ED_view3d_draw_offscreen_imbuf)
  *

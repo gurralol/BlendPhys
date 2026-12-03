@@ -207,3 +207,68 @@ def animation_rendering_and_player():
     import tempfile
     with tempfile.TemporaryDirectory(prefix="blender_test_render_") as temp_dir:
         yield from _animation_rendering_and_player(temp_dir)
+
+
+def cycles_viewport_animation():
+    """The exported pixels must belong to the requested frame and use camera framing."""
+    import bpy
+    import tempfile
+    from mathutils import Vector
+    from pathlib import Path
+
+    e, t, window = ui.test_window()
+    scene = window.scene
+    scene.render.engine = 'CYCLES'
+    scene.cycles.device = 'CPU'
+    scene.cycles.preview_samples = 2
+    scene.cycles.use_preview_denoising = False
+    scene.render.resolution_x = 256
+    scene.render.resolution_y = 128
+    scene.render.resolution_percentage = 50
+    scene.render.film_transparent = True
+    scene.render.image_settings.file_format = 'PNG'
+    scene.render.image_settings.color_mode = 'RGBA'
+    scene.frame_start = 1
+    scene.frame_end = 2
+
+    camera = scene.camera
+    camera.location = (0, -8, 0)
+    camera.rotation_euler = Vector((0, 1, 0)).to_track_quat('-Z', 'Y').to_euler()
+    camera.data.type = 'ORTHO'
+    camera.data.ortho_scale = 8
+    cube = scene.objects["Cube"]
+    cube.scale = (0.25, 0.25, 0.25)
+    for frame, x in ((1, -2), (2, 2)):
+        cube.location.x = x
+        cube.keyframe_insert(data_path="location", frame=frame)
+    scene.frame_set(1)
+
+    area = ui.get_window_area_by_type(window, 'VIEW_3D')
+    region = next(r for r in area.regions if r.type == 'WINDOW')
+    area.spaces.active.region_3d.view_perspective = 'CAMERA'
+    area.spaces.active.overlay.show_overlays = False
+    area.spaces.active.shading.type = 'RENDERED'
+    yield
+    with tempfile.TemporaryDirectory(prefix="cycles_viewport_animation_") as folder:
+        scene.render.filepath = str(Path(folder) / "frame_")
+        with bpy.context.temp_override(window=window, area=area, region=region):
+            t.assertEqual(bpy.ops.render.opengl(animation=True), {'FINISHED'})
+        t.assertEqual(scene.frame_current, 1)
+        t.assertTrue(Path(scene.render.frame_path(frame=2)).is_file())
+
+        scene.render.filepath = str(Path(folder) / "menu_")
+        end_path = Path(scene.render.frame_path(frame=2))
+        e.cursor_position_set(*ui.get_area_center(area), move=True)
+        yield from ui.call_menu(e, "Render Playblast")
+        yield from ui.idle_until(lambda: end_path.exists() and not bpy.app.is_job_running('RENDER'), timeout=20)
+        for frame, expected_x in ((1, 32), (2, 96)):
+            image = bpy.data.images.load(scene.render.frame_path(frame=frame))
+            try:
+                t.assertEqual(tuple(image.size), (128, 64))
+                alpha = image.pixels[:][3::4]
+                xs = [i % 128 for i, value in enumerate(alpha) if value > 0.5]
+                t.assertTrue(xs, f"Frame {frame} has no visible cube")
+                t.assertAlmostEqual(sum(xs) / len(xs), expected_x - 0.5, delta=1.5)
+            finally:
+                bpy.data.images.remove(image)
+        t.assertEqual(scene.frame_current, 1)

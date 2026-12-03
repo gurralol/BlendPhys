@@ -157,6 +157,7 @@ class PathTrace {
 
   /* Check whether denoiser was run and denoised passes are available. */
   bool has_denoised_result() const;
+  bool has_updated_display() const;
 
   /* Get size and offset (relative to the buffer's full x/y) of the currently rendering tile.
    * In the case of tiled rendering this will return full-frame after all tiles has been rendered.
@@ -330,6 +331,7 @@ class PathTrace {
 
     /* Denoiser was run and there are denoised versions of the passes in the render buffers. */
     bool has_denoised_result = false;
+    bool has_updated_display = false;
 
     /* Current tile has been written (to either disk or callback.
      * Indicates that no more work will be done on this tile. */

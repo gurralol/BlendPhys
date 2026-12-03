@@ -183,8 +183,8 @@ void Session::run_main_render_loop()
         }
       }
 
-      if (params.background) {
-        /* if no work left and in background mode, we can stop immediately. */
+      if (params.background || params.viewport_capture) {
+        /* Offline renders and viewport captures have a finite frame. */
         progress.set_status("Finished");
         break;
       }
@@ -494,6 +494,22 @@ bool Session::run_wait_for_work(const RenderWork &render_work)
 void Session::draw()
 {
   path_trace_->draw();
+}
+
+bool Session::viewport_capture_finished(const bool require_denoised, string &error)
+{
+  const thread_scoped_lock lock(session_thread_mutex_);
+  if (session_thread_state_ == SESSION_THREAD_RENDER) {
+    return false;
+  }
+  error = progress.get_error_message();
+  if (error.empty() && require_denoised && !path_trace_->has_denoised_result()) {
+    error = "Cycles did not produce the requested denoised frame";
+  }
+  if (error.empty() && !path_trace_->has_updated_display()) {
+    error = "Cycles could not update the viewport capture buffer";
+  }
+  return true;
 }
 
 int2 Session::get_effective_tile_size() const

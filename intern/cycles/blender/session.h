@@ -36,6 +36,7 @@ class Session;
 
 class BlenderSession {
  public:
+  static void register_viewport_capture();
   BlenderSession(blender::RenderEngine &b_engine,
                  blender::UserDef &b_userpref,
                  blender::Main &b_data,

@@ -42,6 +42,7 @@ set(SRC
   RE_pipeline.h
   RE_texture.h
   RE_texture_margin.h
+  RE_viewport_capture.hh
 
   intern/pipeline.hh
   intern/render_result.h

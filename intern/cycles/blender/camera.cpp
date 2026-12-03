@@ -781,6 +781,9 @@ void BlenderSync::sync_camera(const blender::RenderData &b_render,
 
   /* sync */
   Camera *cam = scene->camera;
+  if (b_engine->flag & blender::RE_ENGINE_VIEWPORT_CAPTURE) {
+    bcam.motion_steps = scene->need_motion() == Scene::MOTION_PASS_INTERACTIVE ? 2 : 0;
+  }
   blender_camera_sync(cam, scene, &bcam, width, height, viewname, &cscene);
 
   /* dicing camera */
@@ -802,6 +805,9 @@ void BlenderSync::sync_camera(const blender::RenderData &b_render,
 /* See #rna_RenderEngine_camera_override_get. */
 static blender::Object *camera_override_get(blender::RenderEngine *engine)
 {
+  if (engine->flag & blender::RE_ENGINE_VIEWPORT_CAPTURE) {
+    return engine->camera_override;
+  }
   /* TODO(sergey): Shouldn't engine point to an evaluated datablocks already? */
   if (engine->re) {
     blender::Object *cam = RE_GetCamera(engine->re);

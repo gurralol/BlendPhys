@@ -1664,7 +1664,8 @@ void DRW_draw_render_loop_offscreen(Depsgraph *depsgraph,
                                     const bool draw_background,
                                     const bool do_color_management,
                                     GPUOffScreen *ofs,
-                                    GPUViewport *viewport)
+                                    GPUViewport *viewport,
+                                    ViewportCapture *capture)
 {
   const bool is_xr_surface = ((v3d->flag & V3D_XR_SESSION_SURFACE) != 0);
 
@@ -1686,6 +1687,7 @@ void DRW_draw_render_loop_offscreen(Depsgraph *depsgraph,
   DRWContext::Mode mode = is_xr_surface ? DRWContext::VIEWPORT_XR : DRWContext::VIEWPORT_RENDER;
 
   DRWContext draw_ctx(mode, depsgraph, render_viewport, context, region, v3d);
+  draw_ctx.viewport_capture = capture;
   draw_ctx.acquire_data();
   draw_ctx.options.draw_background = draw_background;
 

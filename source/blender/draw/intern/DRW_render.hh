@@ -53,6 +53,7 @@ struct DRWContext;
 struct World;
 struct DRWData;
 struct DRWViewData;
+class ViewportCapture;
 struct GPUViewport;
 struct DRWTextStore;
 struct GPUViewport;
@@ -244,6 +245,7 @@ struct DRWContext {
 
   /** Optional associated viewport. Can be nullptr. */
   GPUViewport *viewport = nullptr;
+  ViewportCapture *viewport_capture = nullptr;
   /** Size of the viewport or the final render frame. */
   float2 size = {0, 0};
   float2 inv_size = {0, 0};

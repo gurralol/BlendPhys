@@ -8,7 +8,7 @@ Deliver one commit per step, with its checkbox and verification results in the s
   `WITH_DLSS=ON` and point `DLSS_SDK_ROOT` at the SDK headers. The NVIDIA driver supplies
   the runtime. Check DLSS in the interactive viewport on RTX, including camera and object
   motion. Verify a DLSS-disabled build and its existing viewport denoisers.
-- [ ] **2. Capture completed Cycles viewport animation frames.** Use a persistent capture
+- [x] **2. Capture completed Cycles viewport animation frames.** Use a persistent capture
   session for Rendered shading in an active 3D view. The ordinary offscreen path passes
   a null draw context and skips the external engine. Use the existing output resolution,
   projection, overlays, color management and file writer. Synchronize each evaluated frame,
@@ -18,6 +18,15 @@ Deliver one commit per step, with its checkbox and verification results in the s
   between consecutive frames and reset history for the first frame, camera switches and
   gaps. Support the View menu and `bpy.ops.render.opengl(animation=True)`.
 
+## Exporting a playblast
+
+Select Cycles and GPU Compute. Enable the RTX device in Preferences → System.
+In Render Properties → Sampling → Viewport, set a positive sample limit, enable
+Denoise and select DLSS. Set the frame range, resolution, file format and output path
+in Output Properties. Switch the 3D Viewport to Rendered shading and choose
+**View → Render Playblast**. Camera view exports the camera frame. A free view exports
+its current perspective. Escape cancels the running playblast.
+
 ## Verification
 
 Step 1 passed on Windows x64, RTX 4070, driver 621.47, CUDA 13.5, OptiX 9.1 and
@@ -26,11 +35,19 @@ Cycles loaded the driver-provided Ray Reconstruction implementation and finished
 viewport samples. Area screenshots showed the emissive marker before and after camera
 and object motion. The same pixel checks passed for OIDN and OptiX with DLSS disabled.
 
-- Capture PNGs with a moving marker in camera view and free perspective. Use an aspect
-  ratio different from the viewport and an output percentage below 100%. Check dimensions,
-  framing and the marker position in each image.
-- Compare denoising off, OIDN and DLSS with 16 viewport samples. Include a deforming soft
-  body and a camera cut. Verify frame identity, completion and history reuse/reset with a
-  diagnostic trace, and inspect pixels for stale frames or ghosting.
-- Check zero samples, cancellation during a slow frame and a subsequent clean export.
-  Smoke-test the existing Solid, Material Preview and EEVEE animation paths.
+Step 2 passed on the same RTX 4070 in the DLSS-enabled Release build.
+
+- Exported 210 × 90 PNGs at 50% output scale and 16 viewport samples. With denoising
+  off, OIDN and DLSS, the moving marker stayed within two pixels of its projected camera
+  position across four frames and a camera cut. DLSS met the same two-pixel tolerance in
+  free perspective. A pinned soft body visibly stretched over the sequence.
+- The capture trace showed completion before readback, history reuse on consecutive
+  frames and a reset on camera cuts and skipped files. The existing file retained its
+  timestamp. Stereo produced distinct left and right images, and the overlay toggle
+  changed the exported pixels.
+- Verified zero-sample rejection, including an animated change to zero. Escape during a
+  100,000-sample frame restored the timeline with no partial output. A second menu-mode
+  export succeeded. The H.264 movie reopened with four frames at the requested size.
+- Solid, Material Preview and EEVEE Rendered animation smoke tests passed. The CPU UI
+  regression `test_render.cycles_viewport_animation` exercises both the Python operator
+  and the Render Playblast menu command and checks the exported camera frames.

@@ -31,6 +31,7 @@ struct RenderEngineType;
 struct Scene;
 struct View3D;
 struct ViewLayer;
+class ViewportCapture;
 struct bContext;
 struct rcti;
 
@@ -77,7 +78,8 @@ void DRW_draw_render_loop_offscreen(Depsgraph *depsgraph,
                                     bool draw_background,
                                     bool do_color_management,
                                     GPUOffScreen *ofs,
-                                    GPUViewport *viewport);
+                                    GPUViewport *viewport,
+                                    ViewportCapture *capture = nullptr);
 /**
  * Object mode select-loop.
  */

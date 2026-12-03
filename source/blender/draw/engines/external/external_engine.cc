@@ -32,6 +32,7 @@
 
 #include "RE_engine.h"
 #include "RE_pipeline.h"
+#include "RE_viewport_capture.hh"
 
 #include "draw_cache.hh"
 #include "draw_cache_impl.hh"
@@ -405,14 +406,27 @@ class Instance : public DrawEngine {
     /* Will be nullptr during OpenGL render.
      * OpenGL render is used for quick preview (thumbnails or sequencer preview)
      * where using the rendering engine to preview doesn't make so much sense. */
-    if (draw_ctx->evil_C) {
+    if (draw_ctx->evil_C || draw_ctx->viewport_capture) {
       /* This is to keep compatibility with external engine. */
       /* TODO(fclem): remove it eventually. */
       GPU_framebuffer_bind(dfbl->default_fb);
       GPU_framebuffer_clear_color(dfbl->default_fb, {0.0, 0.0, 0.0, 0.0});
 
       DRW_submission_start();
-      draw_scene_do(manager, view);
+      if (draw_ctx->viewport_capture) {
+        draw::command::StateSet::set(DRW_STATE_WRITE_COLOR);
+        GPU_apply_state();
+        GPU_matrix_push_projection();
+        GPU_matrix_push();
+        ED_region_pixelspace(draw_ctx->region);
+        draw_ctx->viewport_capture->draw();
+        GPU_matrix_pop();
+        GPU_matrix_pop_projection();
+        draw::command::StateSet::set();
+      }
+      else {
+        draw_scene_do(manager, view);
+      }
       DRW_submission_end();
     }
   }

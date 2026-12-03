@@ -1728,7 +1728,8 @@ void ED_view3d_draw_offscreen(Depsgraph *depsgraph,
                               const bool do_color_management,
                               const bool restore_rv3d_mats,
                               GPUOffScreen *ofs,
-                              GPUViewport *viewport)
+                              GPUViewport *viewport,
+                              ViewportCapture *capture)
 {
   using namespace blender::draw;
   RegionView3D *rv3d = static_cast<RegionView3D *>(region->regiondata);
@@ -1812,7 +1813,8 @@ void ED_view3d_draw_offscreen(Depsgraph *depsgraph,
                                  draw_background,
                                  do_color_management,
                                  ofs,
-                                 viewport);
+                                 viewport,
+                                 capture);
   DRW_cache_free_old_subdiv();
   GPU_matrix_pop_projection();
   GPU_matrix_pop();
@@ -1977,7 +1979,8 @@ ImBuf *ED_view3d_draw_offscreen_imbuf(Depsgraph *depsgraph,
                                       GPUViewport *viewport,
                                       const bool use_camera_view_bounds,
                                       /* output vars */
-                                      char err_out[256])
+                                      char err_out[256],
+                                      ViewportCapture *capture)
 {
   RegionView3D *rv3d = static_cast<RegionView3D *>(region->regiondata);
   const bool draw_sky = (alpha_mode == R_ADDSKY);
@@ -2099,7 +2102,8 @@ ImBuf *ED_view3d_draw_offscreen_imbuf(Depsgraph *depsgraph,
                            do_color_management,
                            restore_rv3d_mats,
                            ofs,
-                           viewport);
+                           viewport,
+                           capture);
 
   if (ibuf->float_data()) {
     GPU_offscreen_read_color(ofs, GPU_DATA_FLOAT, ibuf->float_data_for_write());

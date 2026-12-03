@@ -137,6 +137,7 @@ void PathTrace::reset(const BufferParams &full_params,
   }
 
   render_state_.has_denoised_result = false;
+  render_state_.has_updated_display = false;
   render_state_.tile_written = false;
 
   did_draw_after_reset_ = false;
@@ -660,15 +661,13 @@ void PathTrace::denoise(const RenderWork &render_work)
     buffer_to_denoise = path_trace_works_.front()->get_render_buffers();
   }
 
-  if (denoiser_->denoise_buffer(render_state_.effective_big_tile_params,
-                                render_state_.effective_denoised_big_tile_params,
-                                buffer_to_denoise,
-                                get_num_samples_in_buffer(),
-                                allow_inplace_modification,
-                                device_scene_->data.integrator.pixel_jitter))
-  {
-    render_state_.has_denoised_result = true;
-  }
+  render_state_.has_denoised_result = denoiser_->denoise_buffer(
+      render_state_.effective_big_tile_params,
+      render_state_.effective_denoised_big_tile_params,
+      buffer_to_denoise,
+      get_num_samples_in_buffer(),
+      allow_inplace_modification,
+      device_scene_->data.integrator.pixel_jitter);
 
   render_scheduler_.report_denoise_time(render_work, time_dt() - start_time);
 }
@@ -743,6 +742,7 @@ void PathTrace::update_display(const RenderWork &render_work)
   if (!render_work.display.update) {
     return;
   }
+  render_state_.has_updated_display = false;
 
   if (!display_ && !output_driver_) {
     LOG_DEBUG << "Ignore display update.";
@@ -798,6 +798,7 @@ void PathTrace::update_display(const RenderWork &render_work)
     }
 
     display_->update_end();
+    render_state_.has_updated_display = true;
   }
 
   render_scheduler_.report_display_update_time(render_work, time_dt() - start_time);
@@ -1248,6 +1249,11 @@ const BufferParams &PathTrace::get_render_tile_params() const
 bool PathTrace::has_denoised_result() const
 {
   return render_state_.has_denoised_result;
+}
+
+bool PathTrace::has_updated_display() const
+{
+  return render_state_.has_updated_display;
 }
 
 void PathTrace::destroy_gpu_resources()

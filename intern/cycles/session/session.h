@@ -44,6 +44,8 @@ class SessionParams {
 
   bool headless;
   bool background;
+  /* Finish each viewport capture after its last display update. */
+  bool viewport_capture = false;
 
   int samples;
   bool use_sample_subset;
@@ -135,6 +137,7 @@ class Session {
   void cancel(bool quick = false);
 
   void draw();
+  bool viewport_capture_finished(bool require_denoised, string &error);
   void wait();
 
   bool ready_to_reset();

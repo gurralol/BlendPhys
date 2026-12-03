@@ -1321,8 +1321,9 @@ void RE_engine_tile_highlight_clear_all(RenderEngine *engine)
 
 bool RE_engine_gpu_context_create(RenderEngine *engine)
 {
-  /* If there already is a draw manager render context available, reuse it. */
-  engine->use_drw_render_context = (engine->re && RE_system_gpu_context_get(engine->re));
+  /* Each eye of a viewport capture renders asynchronously in its own context. */
+  engine->use_drw_render_context = !(engine->flag & RE_ENGINE_VIEWPORT_CAPTURE) && engine->re &&
+                                   RE_system_gpu_context_get(engine->re);
   if (engine->use_drw_render_context) {
     return true;
   }
