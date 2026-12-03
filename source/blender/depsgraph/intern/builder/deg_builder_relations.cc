@@ -976,6 +976,14 @@ void DepsgraphRelationBuilder::build_object_modifiers(Object *object)
                                     OperationCode::PHYSICS_GROUP_SIM, "Physics Group",
                                     group->identifier);
           add_relation(previous_key, update_key, "Physics Group Input");
+            if (group->source_identifier) {
+              const OperationKey source_key(&scene_->id, NodeType::POINT_CACHE,
+                                            OperationCode::PHYSICS_GROUP_SIM, "Physics Group",
+                                            group->source_identifier);
+              if (find_operation_node(source_key)) {
+                add_relation(source_key, update_key, "Baked Physics Input");
+              }
+            }
           add_relation(update_key, modifier_key, "Physics Group Result");
           add_relation(TimeSourceKey(), update_key, "Physics Group Time");
           add_relation(ComponentKey(&object->id, NodeType::PARAMETERS), update_key,

@@ -1813,6 +1813,54 @@ static PhysicsGroup *rna_PhysicsGroups_new(Scene *scene, Main *bmain, const char
   return group;
 }
 
+static PointerRNA rna_PhysicsGroup_source_get(PointerRNA *ptr)
+{
+  PhysicsGroup &group = *static_cast<PhysicsGroup *>(ptr->data);
+  PhysicsGroup *source = BKE_scene_physics_group_find(*id_cast<Scene *>(ptr->owner_id),
+                                                     group.source_identifier);
+  return RNA_pointer_create_with_parent(*ptr, RNA_PhysicsGroup, source);
+}
+
+static void rna_PhysicsGroup_source_set(PointerRNA *ptr, PointerRNA value, ReportList *reports)
+{
+  PhysicsGroup &group = *static_cast<PhysicsGroup *>(ptr->data);
+  Scene &scene = *id_cast<Scene *>(ptr->owner_id);
+  PhysicsGroup *source = static_cast<PhysicsGroup *>(value.data);
+  if (source && value.owner_id != &scene.id) {
+    BKE_report(reports, RPT_ERROR, "Choose a physics group in this scene");
+    return;
+  }
+  if (group.source_identifier == (source ? source->identifier : 0)) {
+    return;
+  }
+  for (const PhysicsGroup *ancestor = source; ancestor;
+       ancestor = BKE_scene_physics_group_find(scene, ancestor->source_identifier)) {
+    if (ancestor == &group) {
+      BKE_report(reports, RPT_ERROR, "Circular physics group dependency");
+      return;
+    }
+  }
+  group.source_identifier = source ? source->identifier : 0;
+  for (PointCache &slot : group.cache->slots) {
+    slot.flag |= PTCACHE_OUTDATED;
+    if (slot.flag & PTCACHE_BAKED) {
+      slot.flag |= PTCACHE_SOURCE_CHANGED;
+    }
+  }
+  BKE_scene_physics_source_changed(scene, group);
+}
+
+static void rna_PhysicsGroup_dependency_update(Main *bmain, Scene *, PointerRNA *ptr)
+{
+  DEG_relations_tag_update(bmain);
+  DEG_id_tag_update(ptr->owner_id, ID_RECALC_SYNC_TO_EVAL);
+}
+
+static bool rna_PhysicsGroup_needs_rebake_get(PointerRNA *ptr)
+{
+  return static_cast<PhysicsGroup *>(ptr->data)->cache->active->flag & PTCACHE_SOURCE_CHANGED;
+}
+
 static void rna_PhysicsGroup_assign(
     ID *id, PhysicsGroup *group, Main *bmain, ReportList *reports, Object *object)
 {
@@ -1872,6 +1920,11 @@ static void rna_PhysicsGroups_remove(Scene *scene, Main *bmain, ReportList *repo
     }
   }
   BLI_remlink(&scene->physics_groups, group);
+  for (PhysicsGroup &receiver : scene->physics_groups) {
+    if (receiver.source_identifier == group->identifier) {
+      receiver.source_identifier = 0;
+    }
+  }
   id_us_min(reinterpret_cast<ID *>(group->colliders));
   BKE_ptcache_free_list(&group->cache->slots);
   MEM_delete(group->cache);
@@ -8913,6 +8966,15 @@ static void rna_def_physics_group(BlenderRNA *brna)
 
   srna = RNA_def_struct(brna, "PhysicsGroup", nullptr);
   RNA_def_struct_ui_text(srna, "Physics Group", "Bodies that simulate and bake together");
+  prop = RNA_def_property(srna, "baked_source", PROP_POINTER, PROP_NONE);
+  RNA_def_property_struct_type(prop, "PhysicsGroup");
+  RNA_def_property_flag(prop, PROP_EDITABLE);
+  RNA_def_property_pointer_funcs(prop, "rna_PhysicsGroup_source_get", "rna_PhysicsGroup_source_set", nullptr, nullptr);
+  RNA_def_property_ui_text(prop, "Baked Input", "Baked motion used for collisions and attachment targets");
+  RNA_def_property_update(prop, NC_SCENE | ND_FRAME, "rna_PhysicsGroup_dependency_update");
+  prop = RNA_def_property(srna, "needs_rebake", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_funcs(prop, "rna_PhysicsGroup_needs_rebake_get", nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
   prop = RNA_def_property(srna, "name", PROP_STRING, PROP_NONE);
   RNA_def_struct_name_property(srna, prop);
   prop = RNA_def_property(srna, "identifier", PROP_INT, PROP_NONE);

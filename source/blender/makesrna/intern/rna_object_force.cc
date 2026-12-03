@@ -125,6 +125,7 @@ static const EnumPropertyItem empty_vortex_shape_items[] = {
 #  include "BKE_context.hh"
 #  include "BKE_modifier.hh"
 #  include "BKE_pointcache.h"
+#  include "BKE_scene.hh"
 
 #  include "DEG_depsgraph.hh"
 #  include "DEG_depsgraph_build.hh"
@@ -449,7 +450,19 @@ static void rna_Cache_active_point_cache_index_set(PointerRNA *ptr, int value)
   PTCacheID pid = BKE_ptcache_id_find(ob, scene, cache);
 
   if (pid.cache) {
-    *(pid.cache_ptr) = static_cast<PointCache *>(BLI_findlink(pid.ptcaches, value));
+    PointCache *selected = static_cast<PointCache *>(BLI_findlink(pid.ptcaches, value));
+    if (!selected || selected == *pid.cache_ptr) {
+      return;
+    }
+    if (scene) {
+      for (PhysicsGroup &group : scene->physics_groups) {
+        if (&group.cache->active == pid.cache_ptr) {
+          BKE_scene_physics_source_changed(*scene, group);
+          break;
+        }
+      }
+    }
+    *pid.cache_ptr = selected;
   }
 }
 

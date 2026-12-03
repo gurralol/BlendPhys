@@ -397,6 +397,9 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
             return
         group = scene.physics_groups[index]
         layout.operator("scene.physics_group_assign")
+        layout.prop_search(group, "baked_source", scene, "physics_groups", text="Baked Input")
+        if group.needs_rebake:
+            layout.label(text="Input bake changed. Free and rebake this group.", icon='ERROR')
         layout.prop(group, "override_substeps", text="Override Substeps")
         if group.override_substeps:
             layout.prop(group, "substeps")

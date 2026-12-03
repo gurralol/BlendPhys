@@ -10,6 +10,7 @@
 #include <cstring>
 
 #include "MEM_guardedalloc.h"
+#include "DNA_scene_types.h"
 
 #include "BLI_listbase.h"
 #include "BLI_utildefines.h"
@@ -20,6 +21,8 @@
 #include "BKE_layer.hh"
 #include "BKE_library.hh"
 #include "BKE_pointcache.h"
+#include "BKE_report.hh"
+#include "BKE_scene.hh"
 
 #include "DEG_depsgraph.hh"
 
@@ -161,8 +164,22 @@ static void ptcache_job_endjob(void *customdata)
   WM_main_add_notifier(NC_OBJECT | ND_POINTCACHE, job->baker->pid.owner_id);
 }
 
-static void ptcache_free_bake(PointCache *cache)
+static void ptcache_source_changed(Scene &scene, PointCache *cache)
 {
+  for (PhysicsGroup &group : scene.physics_groups) {
+    if (group.cache->active == cache) {
+      BKE_scene_physics_source_changed(scene, group);
+      break;
+    }
+  }
+}
+
+static void ptcache_free_bake(Scene &scene, PointCache *cache)
+{
+  if (cache->flag & PTCACHE_BAKED) {
+    ptcache_source_changed(scene, cache);
+  }
+  cache->flag &= ~PTCACHE_SOURCE_CHANGED;
   if (cache->edit) {
     if (!cache->edit->edited || true) {  // XXX okee("Lose changes done in particle mode?")) {
       PE_free_ptcache_edit(cache->edit);
@@ -200,11 +217,55 @@ static PTCacheBaker *ptcache_baker_create(bContext *C, wmOperator *op, bool all)
   return baker;
 }
 
+static bool ptcache_validate_group_inputs(PTCacheBaker &baker, ReportList *reports)
+{
+  Scene &scene = *baker.scene;
+  for (PhysicsGroup &receiver : scene.physics_groups) {
+    if (!receiver.source_identifier ||
+        (baker.pid.owner_id && baker.pid.cache != receiver.cache->active) ||
+        (receiver.cache->active->flag & PTCACHE_BAKED))
+    {
+      continue;
+    }
+    PhysicsGroup *source = BKE_scene_physics_group_find(scene, receiver.source_identifier);
+    if (!source || !(source->cache->active->flag & PTCACHE_BAKED) ||
+        (source->cache->active->flag & PTCACHE_SOURCE_CHANGED))
+    {
+      BKE_reportf(reports, RPT_ERROR, "Bake the input for '%s' first", receiver.name);
+      return false;
+    }
+    PhysicsGroup *ancestor = source;
+    for (int i = 0, count = scene.physics_groups.count(); ancestor; i++) {
+      if (ancestor == &receiver || i >= count) {
+        BKE_reportf(reports, RPT_ERROR, "Circular physics group dependency for '%s'", receiver.name);
+        return false;
+      }
+      ancestor = BKE_scene_physics_group_find(scene, ancestor->source_identifier);
+    }
+    PTCacheID input, output;
+    BKE_ptcache_id_from_physics_group(&input, scene, *source);
+    BKE_ptcache_id_from_physics_group(&output, scene, receiver);
+    for (int frame = output.cache->startframe; frame <= output.cache->endframe; frame++) {
+      if (frame < input.cache->startframe || frame > input.cache->endframe ||
+          !BKE_ptcache_id_exist(&input, frame)) {
+        BKE_reportf(reports, RPT_ERROR, "Input '%s' is missing frame %d for '%s'",
+                    source->name, frame, receiver.name);
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 static wmOperatorStatus ptcache_bake_exec(bContext *C, wmOperator *op)
 {
   bool all = STREQ(op->type->idname, "PTCACHE_OT_bake_all");
 
   PTCacheBaker *baker = ptcache_baker_create(C, op, all);
+  if (!ptcache_validate_group_inputs(*baker, op->reports)) {
+    MEM_delete(baker);
+    return OPERATOR_CANCELLED;
+  }
   BKE_ptcache_bake(baker);
   MEM_delete(baker);
 
@@ -215,9 +276,14 @@ static wmOperatorStatus ptcache_bake_invoke(bContext *C, wmOperator *op, const w
 {
   bool all = STREQ(op->type->idname, "PTCACHE_OT_bake_all");
 
+  PTCacheBaker *baker = ptcache_baker_create(C, op, all);
+  if (!ptcache_validate_group_inputs(*baker, op->reports)) {
+    MEM_delete(baker);
+    return OPERATOR_CANCELLED;
+  }
   PointCacheJob *job = MEM_new_uninitialized<PointCacheJob>("PointCacheJob");
   job->wm = CTX_wm_manager(C);
-  job->baker = ptcache_baker_create(C, op, all);
+  job->baker = baker;
   job->baker->bake_job = job;
   job->baker->update_progress = ptcache_job_update;
 
@@ -274,7 +340,7 @@ static wmOperatorStatus ptcache_free_bake_all_exec(bContext *C, wmOperator * /*o
     BKE_ptcache_ids_from_object(&pidlist, ob, scene, MAX_DUPLI_RECUR);
 
     for (PTCacheID &pid : pidlist) {
-      ptcache_free_bake(pid.cache);
+      ptcache_free_bake(*scene, pid.cache);
     }
 
     pidlist.free_no_destruct();
@@ -328,18 +394,25 @@ static wmOperatorStatus ptcache_free_bake_exec(bContext *C, wmOperator * /*op*/)
   PointCache *cache = static_cast<PointCache *>(ptr.data);
   Object *ob = GS(ptr.owner_id->name) == ID_OB ? id_cast<Object *>(ptr.owner_id) : nullptr;
 
-  ptcache_free_bake(cache);
+  ptcache_free_bake(*CTX_data_scene(C), cache);
+  DEG_id_tag_update(&CTX_data_scene(C)->id, ID_RECALC_SYNC_TO_EVAL);
 
   WM_event_add_notifier(C, NC_OBJECT | ND_POINTCACHE, ob);
 
   return OPERATOR_FINISHED;
 }
-static wmOperatorStatus ptcache_bake_from_cache_exec(bContext *C, wmOperator * /*op*/)
+static wmOperatorStatus ptcache_bake_from_cache_exec(bContext *C, wmOperator *op)
 {
   PointerRNA ptr = CTX_data_pointer_get_type(C, "point_cache", RNA_PointCache);
   PointCache *cache = static_cast<PointCache *>(ptr.data);
   Object *ob = GS(ptr.owner_id->name) == ID_OB ? id_cast<Object *>(ptr.owner_id) : nullptr;
 
+  PTCacheBaker baker{};
+  baker.scene = CTX_data_scene(C);
+  baker.pid = BKE_ptcache_id_find(ob, baker.scene, cache);
+  if (!ptcache_validate_group_inputs(baker, op->reports)) {
+    return OPERATOR_CANCELLED;
+  }
   cache->flag |= PTCACHE_BAKED;
 
   WM_event_add_notifier(C, NC_OBJECT | ND_POINTCACHE, ob);
@@ -403,6 +476,7 @@ static wmOperatorStatus ptcache_add_new_exec(bContext *C, wmOperator * /*op*/)
   PTCacheID pid = BKE_ptcache_id_find(ob, scene, cache);
 
   if (pid.cache) {
+    ptcache_source_changed(*scene, pid.cache);
     PointCache *cache_new = BKE_ptcache_add(pid.ptcaches);
     cache_new->step = pid.default_step;
     *(pid.cache_ptr) = cache_new;
@@ -424,6 +498,7 @@ static wmOperatorStatus ptcache_remove_exec(bContext *C, wmOperator * /*op*/)
 
   /* don't delete last cache */
   if (pid.cache && pid.ptcaches->first != pid.ptcaches->last) {
+    ptcache_source_changed(*scene, pid.cache);
     BLI_remlink(pid.ptcaches, pid.cache);
     BKE_ptcache_free(pid.cache);
     *(pid.cache_ptr) = static_cast<PointCache *>(pid.ptcaches->first);

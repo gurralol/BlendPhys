@@ -193,6 +193,41 @@ PhysicsGroup *BKE_scene_physics_group_for_object(const Scene &scene, const Objec
   return static_cast<PhysicsGroup *>(scene.physics_groups.first);
 }
 
+PhysicsGroup *BKE_scene_physics_group_find(const Scene &scene, int identifier)
+{
+  for (PhysicsGroup &group : scene.physics_groups) {
+    if (group.identifier == identifier) {
+      return &group;
+    }
+  }
+  return nullptr;
+}
+
+void BKE_scene_physics_source_changed(Scene &scene, const PhysicsGroup &source)
+{
+  for (PhysicsGroup &receiver : scene.physics_groups) {
+    if (&receiver == &source) {
+      continue;
+    }
+    const PhysicsGroup *input = &receiver;
+    for (int i = 0, count = scene.physics_groups.count(); i < count; i++) {
+      input = BKE_scene_physics_group_find(scene, input->source_identifier);
+      if (!input) {
+        break;
+      }
+      if (input == &source) {
+        for (PointCache &slot : receiver.cache->slots) {
+          slot.flag |= PTCACHE_OUTDATED;
+          if (slot.flag & PTCACHE_BAKED) {
+            slot.flag |= PTCACHE_SOURCE_CHANGED;
+          }
+        }
+        break;
+      }
+    }
+  }
+}
+
 static void scene_init_data(ID *id)
 {
   Scene *scene = id_cast<Scene *>(id);

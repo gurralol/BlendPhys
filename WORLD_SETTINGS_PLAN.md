@@ -51,7 +51,7 @@ ctest --test-dir build -C Release -R "^(modifier_(tetrahedral|physics)|physics_c
   Verify joint two-way contact, upstream deformation, cache replay and the
   cramped-contact retry. Bake two equal-sized bodies with different poses,
   reverse their name order and reopen to verify both poses.
-- [ ] **1.4 Use baked groups as one-way inputs.** Allow a receiver to sample
+- [x] **1.4 Use baked groups as one-way inputs.** Allow a receiver to sample
   source collisions and attachment targets at its simulation time. Check for
   missing source frames and circular dependencies before baking. Preserve the
   source when editing or freeing a receiver. Flag dependent bakes for rebake
