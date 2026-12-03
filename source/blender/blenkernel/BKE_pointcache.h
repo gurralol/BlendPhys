@@ -288,6 +288,10 @@ void BKE_ptcache_id_from_physics_body(PTCacheID *pid,
                                       Object *ob,
                                       ModifierData *md,
                                       PhysicsBodyCacheFrame *frame = nullptr);
+void BKE_ptcache_id_from_physics_group(PTCacheID *pid,
+                                       Scene &scene,
+                                       struct PhysicsGroup &group,
+                                       PhysicsBodyCacheFrame *frame = nullptr);
 /**
  * The fluid modifier does not actually use this anymore, but some parts of Blender expect that it
  * still has a point cache currently. For example, the fluid modifier uses

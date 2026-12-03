@@ -163,7 +163,7 @@ scene.collection.objects.link(reference)
 body = cube.modifiers.new('Simulation "Pins"', 'TETRAHEDRAL_SOFT_BODY')
 body.use_floor = False
 body.use_collision = False
-body.point_cache.frame_end = 26
+bpy.context.scene.physics_frame_end = 26
 assert len(body.pin_groups) == 1
 first = body.pin_groups[0]
 assert first.strength == 1.0 and first.vertex_group == ""
@@ -213,13 +213,13 @@ np.testing.assert_array_equal(points(cube), points(reference))
 scene.frame_set(26)
 np.testing.assert_allclose(points(cube), states[26], atol=1e-8)
 
-with bpy.context.temp_override(point_cache=body.point_cache):
+with bpy.context.temp_override(point_cache=bpy.context.scene.physics_groups[0].point_cache):
     assert bpy.ops.ptcache.bake(bake=True) == {'FINISHED'}
-assert body.point_cache.is_baked
+assert bpy.context.scene.physics_groups[0].point_cache.is_baked
 for frame in (26, 5, 14, 19):
     scene.frame_set(frame)
     np.testing.assert_allclose(points(cube), states[frame], atol=1e-8)
-with bpy.context.temp_override(point_cache=body.point_cache):
+with bpy.context.temp_override(point_cache=bpy.context.scene.physics_groups[0].point_cache):
     assert bpy.ops.ptcache.free_bake() == {'FINISHED'}
 
 # Removing an earlier entry must leave the other entry's name-based animation intact.

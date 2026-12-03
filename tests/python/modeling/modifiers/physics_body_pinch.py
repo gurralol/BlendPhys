@@ -47,6 +47,8 @@ def check_cloth_clamp():
     and lifts off again. No point of the sheet gets lost inside a box, and the sheet ends up
     lying on the lower box again."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    # Keep the five substeps used by this cloth contact regression.
+    bpy.context.scene.physics_substeps = 5
     collider_box("Lower", 0.1, [(1, 0.0)])
     collider_box("Upper", 0.1, [(1, 0.14), (20, 0.1), (30, 0.1), (40, 0.14)])
     bpy.ops.mesh.primitive_grid_add(x_subdivisions=13, y_subdivisions=13, size=0.16,

@@ -734,6 +734,7 @@ static const EnumPropertyItem eevee_resolution_scale_items[] = {
 #  include "DNA_node_types.h"
 #  include "DNA_object_types.h"
 #  include "DNA_particle_types.h"
+#  include "DNA_pointcache_types.h"
 #  include "DNA_text_types.h"
 #  include "DNA_workspace_types.h"
 #  include "DNA_world_types.h"
@@ -1800,6 +1801,87 @@ static void rna_RenderSettings_active_view_set(PointerRNA *ptr,
   if (index != -1) {
     rd->actview = index;
   }
+}
+
+static PhysicsGroup *rna_PhysicsGroups_new(Scene *scene, Main *bmain, const char *name)
+{
+  PhysicsGroup *group = BKE_scene_physics_group_add(*scene, name);
+  scene->active_physics_group_index = scene->physics_groups.count() - 1;
+  DEG_relations_tag_update(bmain);
+  DEG_id_tag_update(&scene->id, ID_RECALC_SYNC_TO_EVAL);
+  WM_main_add_notifier(NC_SCENE | ND_FRAME, scene);
+  return group;
+}
+
+static void rna_PhysicsGroup_assign(
+    ID *id, PhysicsGroup *group, Main *bmain, ReportList *reports, Object *object)
+{
+  Scene &scene = *id_cast<Scene *>(id);
+  PhysicsGroup *previous = static_cast<PhysicsGroup *>(scene.physics_groups.first);
+  PhysicsGroupMember *assignment = nullptr;
+  for (PhysicsGroup &candidate : scene.physics_groups) {
+    for (PhysicsGroupMember &member : candidate.members) {
+      if (member.object == object) {
+        previous = &candidate;
+        assignment = &member;
+        break;
+      }
+    }
+  }
+  if (previous == group) {
+    return;
+  }
+  for (const PhysicsGroup *affected : {previous, group}) {
+    for (const PointCache &slot : affected->cache->slots) {
+      if (slot.flag & (PTCACHE_BAKED | PTCACHE_BAKING)) {
+        BKE_report(reports, RPT_ERROR, "Free the affected group's bakes before moving members");
+        return;
+      }
+    }
+  }
+  if (assignment) {
+    BLI_remlink(&previous->members, assignment);
+  }
+  else {
+    assignment = MEM_new<PhysicsGroupMember>(__func__);
+    assignment->object = object;
+  }
+  BLI_addtail(&group->members, assignment);
+  DEG_relations_tag_update(bmain);
+  DEG_id_tag_update(&scene.id, ID_RECALC_SYNC_TO_EVAL);
+  DEG_id_tag_update(&object->id, ID_RECALC_GEOMETRY);
+  WM_main_add_notifier(NC_SCENE | ND_FRAME, &scene);
+}
+
+static void rna_PhysicsGroups_remove(Scene *scene, Main *bmain, ReportList *reports,
+                                     PointerRNA *group_ptr)
+{
+  PhysicsGroup *group = static_cast<PhysicsGroup *>(group_ptr->data);
+  if (group_ptr->owner_id != &scene->id || BLI_findindex(&scene->physics_groups, group) <= 0) {
+    BKE_report(reports, RPT_ERROR, "Choose a non-default group from this scene");
+    return;
+  }
+  if (group->members.first) {
+    BKE_report(reports, RPT_ERROR, "Move this group's members before removing it");
+    return;
+  }
+  for (const PointCache &slot : group->cache->slots) {
+    if (slot.flag & (PTCACHE_BAKED | PTCACHE_BAKING)) {
+      BKE_report(reports, RPT_ERROR, "Free this group's bakes before removing it");
+      return;
+    }
+  }
+  BLI_remlink(&scene->physics_groups, group);
+  id_us_min(reinterpret_cast<ID *>(group->colliders));
+  BKE_ptcache_free_list(&group->cache->slots);
+  MEM_delete(group->cache);
+  MEM_delete(group);
+  group_ptr->invalidate();
+  scene->active_physics_group_index = std::min(scene->active_physics_group_index,
+                                                int(scene->physics_groups.count()) - 1);
+  DEG_relations_tag_update(bmain);
+  DEG_id_tag_update(&scene->id, ID_RECALC_SYNC_TO_EVAL);
+  WM_main_add_notifier(NC_SCENE | ND_FRAME, scene);
 }
 
 static SceneRenderView *rna_RenderView_new(ID *id, RenderData * /*rd*/, const char *name)
@@ -8823,6 +8905,59 @@ static void rna_def_scene_hydra(BlenderRNA *brna)
   RNA_def_property_update(prop, NC_SCENE | ND_RENDER_OPTIONS, nullptr);
 }
 
+static void rna_def_physics_group(BlenderRNA *brna)
+{
+  StructRNA *srna = RNA_def_struct(brna, "PhysicsGroupMember", nullptr);
+  PropertyRNA *prop = RNA_def_property(srna, "object", PROP_POINTER, PROP_NONE);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+
+  srna = RNA_def_struct(brna, "PhysicsGroup", nullptr);
+  RNA_def_struct_ui_text(srna, "Physics Group", "Bodies that simulate and bake together");
+  prop = RNA_def_property(srna, "name", PROP_STRING, PROP_NONE);
+  RNA_def_struct_name_property(srna, prop);
+  prop = RNA_def_property(srna, "identifier", PROP_INT, PROP_NONE);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+  prop = RNA_def_property(srna, "members", PROP_COLLECTION, PROP_NONE);
+  RNA_def_property_struct_type(prop, "PhysicsGroupMember");
+  prop = RNA_def_property(srna, "point_cache", PROP_POINTER, PROP_NONE);
+  RNA_def_property_pointer_sdna(prop, nullptr, "cache->active");
+  RNA_def_property_struct_type(prop, "PointCache");
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+  prop = RNA_def_property(srna, "substeps", PROP_INT, PROP_NONE);
+  RNA_def_property_range(prop, 1, 32);
+  RNA_def_property_update(prop, 0, "rna_Physics_update");
+  prop = RNA_def_property(srna, "override_substeps", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "overrides", PHYS_GROUP_SUBSTEPS);
+  RNA_def_property_update(prop, 0, "rna_Physics_update");
+  prop = RNA_def_property(srna, "override_frame_range", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "overrides", PHYS_GROUP_RANGE);
+  RNA_def_property_update(prop, 0, "rna_Physics_update");
+  prop = RNA_def_property(srna, "override_colliders", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "overrides", PHYS_GROUP_COLLIDERS);
+  RNA_def_property_update(prop, 0, "rna_Physics_update");
+  prop = RNA_def_property(srna, "colliders", PROP_POINTER, PROP_NONE);
+  RNA_def_property_flag(prop, PROP_EDITABLE);
+  RNA_def_property_update(prop, 0, "rna_Physics_update");
+  FunctionRNA *func = RNA_def_function(srna, "assign", "rna_PhysicsGroup_assign");
+  RNA_def_function_flag(func, FUNC_USE_SELF_ID | FUNC_USE_MAIN | FUNC_USE_REPORTS);
+  prop = RNA_def_pointer(func, "object", "Object", "", "Body to move into this group");
+  RNA_def_parameter_flags(prop, PROP_NEVER_NULL, PARM_REQUIRED);
+
+  srna = RNA_def_struct(brna, "PhysicsGroups", nullptr);
+  RNA_def_struct_sdna(srna, "Scene");
+  func = RNA_def_function(srna, "new", "rna_PhysicsGroups_new");
+  RNA_def_function_flag(func, FUNC_USE_MAIN);
+  prop = RNA_def_string(func, "name", "Group", 0, "", "Name of the simulation group");
+  RNA_def_parameter_flags(prop, PropertyFlag(0), PARM_REQUIRED);
+  prop = RNA_def_pointer(func, "result", "PhysicsGroup", "", "New simulation group");
+  RNA_def_function_return(func, prop);
+  func = RNA_def_function(srna, "remove", "rna_PhysicsGroups_remove");
+  RNA_def_function_flag(func, FUNC_USE_MAIN | FUNC_USE_REPORTS);
+  prop = RNA_def_pointer(func, "group", "PhysicsGroup", "", "Empty group to remove");
+  RNA_def_parameter_flags(prop, PROP_NEVER_NULL, PARM_REQUIRED | PARM_RNAPTR);
+  RNA_def_parameter_clear_flags(prop, PROP_THICK_WRAP, ParameterFlag(0));
+}
+
 void RNA_def_scene(BlenderRNA *brna)
 {
   StructRNA *srna;
@@ -9216,6 +9351,28 @@ void RNA_def_scene(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Unit Settings", "Unit editing settings");
 
   /* Physics Settings */
+  prop = RNA_def_property(srna, "physics_substeps", PROP_INT, PROP_NONE);
+  RNA_def_property_int_sdna(prop, nullptr, "physics_settings.substeps");
+  RNA_def_property_range(prop, 1, 32);
+  RNA_def_property_update(prop, 0, "rna_Physics_update");
+  prop = RNA_def_property(srna, "physics_frame_start", PROP_INT, PROP_TIME);
+  RNA_def_property_int_sdna(prop, nullptr, "physics_settings.frame_start");
+  RNA_def_property_range(prop, MINAFRAME, MAXFRAME);
+  RNA_def_property_update(prop, 0, "rna_Physics_update");
+  prop = RNA_def_property(srna, "physics_frame_end", PROP_INT, PROP_TIME);
+  RNA_def_property_int_sdna(prop, nullptr, "physics_settings.frame_end");
+  RNA_def_property_range(prop, MINAFRAME, MAXFRAME);
+  RNA_def_property_update(prop, 0, "rna_Physics_update");
+  prop = RNA_def_property(srna, "physics_colliders", PROP_POINTER, PROP_NONE);
+  RNA_def_property_pointer_sdna(prop, nullptr, "physics_settings.colliders");
+  RNA_def_property_flag(prop, PROP_EDITABLE);
+  RNA_def_property_struct_type(prop, "Collection");
+  RNA_def_property_update(prop, 0, "rna_Physics_update");
+  prop = RNA_def_property(srna, "physics_groups", PROP_COLLECTION, PROP_NONE);
+  RNA_def_property_struct_type(prop, "PhysicsGroup");
+  RNA_def_property_srna(prop, "PhysicsGroups");
+  prop = RNA_def_property(srna, "active_physics_group_index", PROP_INT, PROP_NONE);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   static const EnumPropertyItem physics_devices[] = {
       {PHYS_DEVICE_AUTO, "AUTO", 0, "Automatic", "Use the default physics backend"},
       {PHYS_DEVICE_CPU, "CPU", 0, "CPU", "Use the CPU solver"},
@@ -9456,6 +9613,7 @@ void RNA_def_scene(BlenderRNA *brna)
   /* *** Animated *** */
   rna_def_scene_render_data(brna);
   rna_def_scene_render_view(brna);
+  rna_def_physics_group(brna);
 
   /* Scene API */
   RNA_api_scene(srna);

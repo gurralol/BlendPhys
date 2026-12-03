@@ -23,6 +23,7 @@ struct ImageFormatData;
 struct GHash;
 struct Main;
 struct Object;
+struct PhysicsGroup;
 struct RenderData;
 struct Scene;
 struct SceneRenderView;
@@ -66,6 +67,8 @@ enum eSceneCopyMethod {
 Base *_setlooper_base_step(const Main &bmain, Scene **sce_iter, ViewLayer *view_layer, Base *base);
 
 Scene *BKE_scene_add(Main *bmain, const char *name);
+PhysicsGroup *BKE_scene_physics_group_add(Scene &scene, const char *name);
+PhysicsGroup *BKE_scene_physics_group_for_object(const Scene &scene, const Object &object);
 
 void BKE_scene_remove_rigidbody_object(Main *bmain, Scene *scene, Object *ob, bool free_us);
 

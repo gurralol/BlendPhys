@@ -168,7 +168,7 @@ class PHYSICS_PT_add(PhysicButtonsPanel, Panel):
 
 # cache-type can be 'PSYS' 'HAIR' etc. ('FLUID' uses its own cache)
 
-def point_cache_ui(self, cache, enabled, cachetype):
+def point_cache_ui(self, cache, enabled, cachetype, *, show_frame_range=True):
     layout = self.layout
     layout.use_property_split = True
 
@@ -215,12 +215,12 @@ def point_cache_ui(self, cache, enabled, cachetype):
     if not cache.use_external:
         col = layout.column(align=True)
 
-        if cachetype not in {'PSYS', 'DYNAMIC_PAINT'}:
+        if show_frame_range and cachetype not in {'PSYS', 'DYNAMIC_PAINT'}:
             col.enabled = enabled
             col.prop(cache, "frame_start", text="Simulation Start")
             col.prop(cache, "frame_end")
 
-        if cachetype not in {'CLOTH', 'TETRAHEDRAL_SOFT_BODY', 'DYNAMIC_PAINT', 'RIGID_BODY'}:
+        if cachetype not in {'CLOTH', 'TETRAHEDRAL_SOFT_BODY', 'DYNAMIC_PAINT', 'RIGID_BODY', 'PHYSICS_GROUP'}:
             col.prop(cache, "frame_step")
 
         cache_info = cache.info

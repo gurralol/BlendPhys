@@ -113,7 +113,7 @@ def check_gun_in_holster():
     holster.name = "Holster"
     cloth = holster.modifiers.new("Cloth", 'CLOTH')
     # A light holster carrying a body a hundred times heavier needs more substeps to hold it.
-    cloth.settings.quality = 10
+    bpy.context.scene.physics_substeps = 10
     rim = [v.index for v in holster.data.vertices if max(abs(v.co.x), abs(v.co.y)) > 0.049]
     group(holster, "Rim", rim)
     cloth.settings.vertex_group_mass = "Rim"

@@ -164,7 +164,16 @@ static std::optional<std::string> rna_PointCache_path(const PointerRNA *ptr)
   }
 
   /* Scene rigid body. */
-  if (scene != nullptr && scene->rigidbody_world->shared != nullptr) {
+  if (scene != nullptr) {
+    int index = 0;
+    for (const PhysicsGroup &group : scene->physics_groups) {
+      if (group.cache->active == cache) {
+        return fmt::format("physics_groups[{}].point_cache", index);
+      }
+      index++;
+    }
+  }
+  if (scene && scene->rigidbody_world && scene->rigidbody_world->shared) {
     if (scene->rigidbody_world->shared->pointcache == cache) {
       return "rigidbody_world.point_cache";
     }
@@ -256,7 +265,7 @@ static void rna_Cache_change(Main * /*bmain*/, Scene * /*scene*/, PointerRNA *pt
 
   PTCacheID pid = BKE_ptcache_id_find(ob, scene, cache);
 
-  DEG_id_tag_update(&ob->id, ID_RECALC_GEOMETRY);
+  DEG_id_tag_update(ptr->owner_id, ob ? ID_RECALC_GEOMETRY : ID_RECALC_SYNC_TO_EVAL);
 
   if (pid.cache) {
     /* Just make sure this wasn't changed. */
@@ -331,7 +340,7 @@ static void rna_Cache_idname_change(Main * /*bmain*/, Scene * /*scene*/, Pointer
       BKE_ptcache_load_external(&pid);
     }
 
-    DEG_id_tag_update(&ob->id, ID_RECALC_GEOMETRY);
+    DEG_id_tag_update(ptr->owner_id, ob ? ID_RECALC_GEOMETRY : ID_RECALC_SYNC_TO_EVAL);
     WM_main_add_notifier(NC_OBJECT | ND_POINTCACHE, ob);
   }
   else {

@@ -18,11 +18,14 @@ def new_body():
     volume.target_size = 0.005
     body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
     body.use_floor = False
-    # Each body keeps its own world and cache, instead of colliding with the others.
+    # Create an independent simulation group for each body.
     body.use_collision = False
-    body.point_cache.frame_start = 3
-    body.point_cache.frame_end = 10
-    return obj, body
+    group = bpy.context.scene.physics_groups.new(obj.name)
+    group.assign(obj)
+    group.override_frame_range = True
+    group.point_cache.frame_start = 3
+    group.point_cache.frame_end = 10
+    return obj, group
 
 
 def points(obj, frame, subframe=0.0):
@@ -41,7 +44,7 @@ def check_bake(directory, disk):
     obj, body = new_body()
     name = obj.name
     cache = body.point_cache
-    assert obj.path_resolve(cache.path_from_id()) == cache
+    assert bpy.context.scene.path_resolve(cache.path_from_id()) == cache
     expected = {f: points(obj, f) for f in range(2, 11)}
     np.testing.assert_allclose(expected[2], expected[3], atol=1e-12)
     assert expected[10][:, 2].mean() < expected[3][:, 2].mean() - 0.1
@@ -62,7 +65,7 @@ def check_bake(directory, disk):
     bpy.ops.wm.save_as_mainfile(filepath=str(path))
     bpy.ops.wm.open_mainfile(filepath=str(path))
     obj = bpy.data.objects[name]
-    body = obj.modifiers["Simulation"]
+    body = bpy.context.scene.physics_groups[name]
     assert body.point_cache.is_baked and body.point_cache.use_disk_cache == disk
     for f in (8, 3, 10, 5, 2, 14):
         np.testing.assert_array_equal(points(obj, f), expected[min(f, 10)])
@@ -84,7 +87,7 @@ def check_bake(directory, disk):
     bpy.ops.wm.save_as_mainfile(filepath=str(path))
     bpy.ops.wm.open_mainfile(filepath=str(path))
     obj = bpy.data.objects[name]
-    body = obj.modifiers["Simulation"]
+    body = bpy.context.scene.physics_groups[name]
     assert body.point_cache.point_caches.active_index == 1
     np.testing.assert_allclose(points(obj, 8), rising, atol=1e-8)
     body.point_cache.point_caches.active_index = 0
@@ -115,6 +118,26 @@ def check_scene_bake():
     assert not body.point_cache.is_baked and not second.point_cache.is_baked
 
 
+def check_group_isolation(directory):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    source, source_group = new_body()
+    receiver, receiver_group = new_body()
+    name = source.name
+    expected = {frame: points(source, frame) for frame in range(3, 11)}
+    run_cache_op(source_group, bpy.ops.ptcache.bake, bake=True)
+    receiver.modifiers["Simulation"].density *= 2
+    run_cache_op(receiver_group, bpy.ops.ptcache.bake, bake=True)
+    run_cache_op(receiver_group, bpy.ops.ptcache.free_bake)
+    assert source_group.point_cache.is_baked and not receiver_group.point_cache.is_baked
+    path = directory / "independent.blend"
+    bpy.ops.wm.save_as_mainfile(filepath=str(path))
+    bpy.ops.wm.open_mainfile(filepath=str(path))
+    source = bpy.data.objects[name]
+    assert bpy.context.scene.physics_groups[name].point_cache.is_baked
+    for frame in (10, 4, 8, 3):
+        np.testing.assert_array_equal(points(source, frame), expected[frame])
+
+
 def check_preroll(directory, disk):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     obj, body = new_body()
@@ -136,6 +159,7 @@ def check_preroll(directory, disk):
 
 assert hasattr(bpy.types, "PHYSICS_PT_tetrahedral_soft_body_cache")
 with TemporaryDirectory() as temp:
+    check_group_isolation(Path(temp))
     for disk in (False, True):
         check_bake(Path(temp), disk)
         check_preroll(Path(temp), disk)

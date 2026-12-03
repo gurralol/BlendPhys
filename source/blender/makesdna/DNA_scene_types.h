@@ -2515,11 +2515,45 @@ enum ePhysics_Device : int {
   PHYS_DEVICE_CUDA = 2,
 };
 
+struct PhysicsGroupMember {
+  struct PhysicsGroupMember *next = nullptr, *prev = nullptr;
+  struct Object *object = nullptr;
+};
+
+/** Evaluated scene copies share the original group's cache slots. */
+struct PhysicsGroupCache {
+  ListBaseT<struct PointCache> slots = {nullptr, nullptr};
+  struct PointCache *active = nullptr;
+};
+
+enum ePhysicsGroupOverride : int {
+  PHYS_GROUP_SUBSTEPS = 1 << 0,
+  PHYS_GROUP_RANGE = 1 << 1,
+  PHYS_GROUP_COLLIDERS = 1 << 2,
+};
+
+struct PhysicsGroup {
+  struct PhysicsGroup *next = nullptr, *prev = nullptr;
+  char name[64] = "";
+  int identifier = 0;
+  int substeps = 8;
+  int overrides = 0;
+  int source_identifier = 0;
+  struct Collection *colliders = nullptr;
+  ListBaseT<PhysicsGroupMember> members = {nullptr, nullptr};
+  struct PhysicsGroupCache *cache = nullptr;
+};
+
 struct PhysicsSettings {
   float gravity[3] = {0.0f, 0.0f, -9.81f};
   ePhysics_Flag flag = PHYS_GLOBAL_GRAVITY;
   int quick_cache_step = 0;
   ePhysics_Device device = PHYS_DEVICE_AUTO;
+  int substeps = 8;
+  int frame_start = 1, frame_end = 250;
+  int _pad_group = 0;
+  struct Collection *colliders = nullptr;
+  void *_pad_group_ptr = nullptr;
 };
 
 /**
@@ -2886,6 +2920,9 @@ struct Scene {
 
   /** Physics simulation settings. */
   struct PhysicsSettings physics_settings;
+  ListBaseT<PhysicsGroup> physics_groups = {nullptr, nullptr};
+  int next_physics_group_id = 1;
+  int active_physics_group_index = 0;
 
   /**
    * XXX: runtime flag for drawing, actually belongs in the window,

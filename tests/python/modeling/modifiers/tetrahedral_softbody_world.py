@@ -44,7 +44,8 @@ def two_bodies(shared):
     host, host_body = add_body("Host", (0, 0, 0.1))
     member, member_body = add_body("Member", (0.3, 0, 0.15))
     member_body.floor_height = 0.02
-    # With collisions on, bodies share a world. "Host" comes first by name, so it hosts it.
+    if not shared:
+        bpy.context.scene.physics_groups.new("Member").assign(member)
     member_body.use_collision = shared
     return host, member, host_body, member_body
 
@@ -89,6 +90,7 @@ def check_leaving():
     host, member, _, member_body = two_bodies(True)
     play([host, member], 20)
     member_body.use_collision = False
+    bpy.context.scene.physics_groups.new("Member").assign(member)
     np.testing.assert_array_equal(play([member], 20)[0], alone)
 
 
@@ -158,10 +160,10 @@ def check_cache():
     cached = world_coords(member, 10)
     np.testing.assert_allclose(cached, live[10][1], rtol=0, atol=1e-6)
 
-    host_body.point_cache.frame_end = 30
+    bpy.context.scene.physics_frame_end = 30
     with bpy.context.temp_override(scene=bpy.context.scene):
         bpy.ops.ptcache.bake_all(bake=True)
-    assert host_body.point_cache.is_baked
+    assert bpy.context.scene.physics_groups[0].point_cache.is_baked
     for frame in (20, 30, 10):
         np.testing.assert_allclose(world_coords(host, frame), live[frame][0], rtol=0, atol=1e-6)
         np.testing.assert_allclose(world_coords(member, frame), live[frame][1], rtol=0, atol=1e-6)
@@ -180,12 +182,12 @@ def check_turned_off():
     np.testing.assert_array_equal(play([member], 20)[0], alone)
 
     host_body.show_viewport = True
-    host_body.point_cache.frame_end = 20
+    bpy.context.scene.physics_frame_end = 20
     with bpy.context.temp_override(scene=bpy.context.scene):
         bpy.ops.ptcache.bake_all(bake=True)
     baked = [world_coords(host, 20), world_coords(member, 20)]
     # The bake marks the member's cache too, though only the host's cache holds frames.
-    assert member_body.point_cache.is_baked
+    assert bpy.context.scene.physics_groups[0].point_cache.is_baked
     host_body.show_viewport = False
     np.testing.assert_array_equal(play([member], 20)[0], alone)
 
@@ -211,7 +213,7 @@ def check_world_fields():
     rest = [world_coords(host, 1), world_coords(member, 1)]
     final = play([host, member], 25)
     t = 24 / bpy.context.scene.render.fps
-    dt = 1 / (60 * host_body.substeps)
+    dt = 1 / (60 * bpy.context.scene.physics_substeps)
     for start, end in zip(rest, final):
         np.testing.assert_allclose(end[:, 0] - start[:, 0], 0.5 * 2.0 * t * (t + dt), atol=1e-6)
 

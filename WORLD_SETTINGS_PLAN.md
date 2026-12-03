@@ -36,7 +36,7 @@ ctest --test-dir build -C Release -R "^(modifier_(tetrahedral|physics)|physics_c
   Reuse a legacy bake only when the mapping of its stored samples to members
   is verifiable. Matching total point counts alone is insufficient. Report
   incompatible bakes as requiring a rebake.
-- [ ] **1.2 Add scene groups and transfer cache ownership.** Give groups stable
+- [x] **1.2 Add scene groups and transfer cache ownership.** Give groups stable
   identities and scene-local member assignments, shared defaults and per-group
   overrides for substeps, frame range and collider collection. Implement the
   migration above. Have the current evaluator use the group cache before

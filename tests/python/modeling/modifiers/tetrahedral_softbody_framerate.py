@@ -30,9 +30,9 @@ def drop(fps, fps_base, substeps):
     obj.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = 0.02
     bpy.ops.object.modifier_apply(modifier="Volume")
     body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
-    body.substeps = substeps
+    bpy.context.scene.physics_substeps = substeps
     start = 3
-    body.point_cache.frame_start = start
+    bpy.context.scene.physics_frame_start = start
     rest = sample(obj, start)
     # Include samples between solver ticks as well as whole frames, during flight and contact.
     frames = [start + i * rate / 120 for i in range(61)]
@@ -55,8 +55,8 @@ def check_rate_edit():
     body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
     body.use_floor = False
     body.damping = 0
-    cache = body.point_cache
-    cache.frame_end = 31
+    cache = bpy.context.scene.physics_groups[0].point_cache
+    scene.physics_frame_end = 31
     rest = sample(obj, cache.frame_start)
     sample(obj, cache.frame_end)
     for fps, frame in ((60, 34), (30, 16), (24, 16)):
@@ -64,7 +64,7 @@ def check_rate_edit():
         displacement = sample(obj, frame) - rest
         elapsed = (min(frame, cache.frame_end) - cache.frame_start) / fps
         # Closed-form sum of the fixed semi-implicit Euler steps under constant gravity.
-        dt = 1 / (60 * body.substeps)
+        dt = 1 / (60 * bpy.context.scene.physics_substeps)
         expected_z = 0.5 * scene.gravity.z * elapsed * (elapsed + dt)
         np.testing.assert_allclose(displacement[:, 2], expected_z, rtol=0, atol=5e-7)
 
@@ -90,7 +90,7 @@ def moving_contacts(fps):
     body.pin_vertex_group = pins.name
     body.use_floor = False
     body.distance_min = 0.001
-    body.substeps = 3  # A solver tick straddles every other frame at 24 fps.
+    bpy.context.scene.physics_substeps = 3  # A solver tick straddles every other frame at 24 fps.
 
     states = []
     for i in range(fps // 2 + 1):

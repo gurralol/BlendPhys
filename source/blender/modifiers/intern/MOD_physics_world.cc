@@ -44,6 +44,7 @@
 #include "BKE_object_types.hh"
 #include "BKE_pointcache.h"
 #include "BKE_rigidbody.h"
+#include "BKE_scene.hh"
 #include "BKE_unit.hh"
 #include "DEG_depsgraph_build.hh"
 #include "DEG_depsgraph_physics.hh"
@@ -1025,7 +1026,7 @@ static bool collides(const Object &body)
  * World simulates it. A body whose modifier is turned off for \a mode takes no part, so it can't
  * host a world that it never simulates.
  */
-static Vector<Object *> world_of(const Span<Object *> bodies,
+static Vector<Object *> legacy_world_of(const Span<Object *> bodies,
                                  const Scene *scene,
                                  Object &object,
                                  const int mode)
@@ -1142,6 +1143,35 @@ static Vector<Object *> world_of(const Span<Object *> bodies,
   return result;
 }
 
+static Vector<Object *> world_of(const Span<Object *> bodies,
+                                 const Scene *scene,
+                                 Object &object,
+                                 const int mode)
+{
+  if (!scene || !scene->physics_groups.first) {
+    return legacy_world_of(bodies, scene, object, mode);
+  }
+  const PhysicsGroup *group = BKE_scene_physics_group_for_object(*scene, object);
+  Vector<Object *> result;
+  for (Object *other : bodies) {
+    if (other != &object && BKE_scene_physics_group_for_object(*scene, *other) == group &&
+        (body_is_enabled(*other, scene, mode) || is_rigid_candidate(*other, scene) ||
+         is_jiggle_candidate(*other))) {
+      result.append(other);
+    }
+  }
+  result.append(&object);
+  std::sort(result.begin(), result.end(), [](Object *a, Object *b) {
+    const bool a_body = find_body_modifier(*a) != nullptr;
+    const bool b_body = find_body_modifier(*b) != nullptr;
+    return a_body != b_body ? a_body : by_name(a, b);
+  });
+  if (!find_body_modifier(*result.first())) {
+    return {};
+  }
+  return result;
+}
+
 /** The bodies of the world that the evaluated object simulates in, its host first. */
 static Vector<Object *> world_bodies(const ModifierEvalContext &ctx)
 {
@@ -1157,7 +1187,8 @@ static Vector<Object *> world_bodies(const ModifierEvalContext &ctx)
 }
 
 /** The world collides with the Collision objects that its first colliding body is set to. */
-static collision::CollisionSettings world_collision(const Span<Object *> world)
+static collision::CollisionSettings world_collision(const Span<Object *> world,
+                                                    const Scene *scene = nullptr)
 {
   for (const Object *body : world) {
     const ModifierData *md = find_body_modifier(*body);
@@ -1166,7 +1197,14 @@ static collision::CollisionSettings world_collision(const Span<Object *> world)
     }
     const ModifierSettings settings = modifier_settings(*md);
     if (settings.collision.use_collision) {
-      return settings.collision;
+      collision::CollisionSettings collision = settings.collision;
+      if (scene) {
+        if (const PhysicsGroup *group = BKE_scene_physics_group_for_object(*scene, *body)) {
+          collision.collection = group->overrides & PHYS_GROUP_COLLIDERS ?
+                                     group->colliders : scene->physics_settings.colliders;
+        }
+      }
+      return collision;
     }
   }
   return {};
@@ -1479,9 +1517,16 @@ static void simulate(ModifierData *md,
     member_geometries.append(member_geometry(*ctx, *member));
   }
   /* The world steps as finely as its finest body asks for. */
+  PhysicsGroup *group = BKE_scene_physics_group_for_object(scene, *ctx->object);
   int substeps = settings.substeps;
-  for (const Object *member : members) {
-    substeps = std::max(substeps, modifier_settings(*find_body_modifier(*member)).substeps);
+  if (group) {
+    substeps = group->overrides & PHYS_GROUP_SUBSTEPS ? group->substeps :
+                                                       scene.physics_settings.substeps;
+  }
+  else {
+    for (const Object *member : members) {
+      substeps = std::max(substeps, modifier_settings(*find_body_modifier(*member)).substeps);
+    }
   }
   /* The world's bodies and their points: this object first, then the members. */
   Vector<unsigned int> layout_objects = {original_uid(*ctx->object)};
@@ -1518,13 +1563,18 @@ static void simulate(ModifierData *md,
     cache->output_time = frame_time;
   };
 
-  PointCache &point_cache = *settings.point_cache;
+  PointCache &point_cache = group ? *group->cache->active : *settings.point_cache;
   const float scene_time = DEG_get_ctime(ctx->depsgraph);
   /* A shared world caches every body's points, this object's first. */
   Array<float3> world_frame(shared ? frame_size : 0);
   PhysicsBodyCacheFrame frame{shared ? MutableSpan<float3>(world_frame) : positions};
   PTCacheID pid;
-  BKE_ptcache_id_from_physics_body(&pid, ctx->object, md, &frame);
+  if (group) {
+    BKE_ptcache_id_from_physics_group(&pid, scene, *group, &frame);
+  }
+  else {
+    BKE_ptcache_id_from_physics_body(&pid, ctx->object, md, &frame);
+  }
   int start, end;
   BKE_ptcache_id_time(&pid, &scene, scene_time, &start, &end, nullptr);
   if (scene_time < start || end < start) {
@@ -1546,7 +1596,7 @@ static void simulate(ModifierData *md,
   const bool empty_bake = (point_cache.flag & PTCACHE_BAKED) &&
                           !BKE_ptcache_id_exist(&pid, start);
   const bool baked = (point_cache.flag & PTCACHE_BAKED) && !empty_bake;
-  if (baked || (scene_time > end && !timing_changed && !device_changed && !skin_changed &&
+  if (baked || (!group && scene_time > end && !timing_changed && !device_changed && !skin_changed &&
                 !(point_cache.flag & PTCACHE_OUTDATED) && BKE_ptcache_id_exist(&pid, end)))
   {
     /* Replay the final evaluated local positions, including animated pins. No solver state,
@@ -1555,40 +1605,32 @@ static void simulate(ModifierData *md,
     frame.positions = cached;
     const bool any_read = BKE_ptcache_read(&pid, time, false) && frame.has_positions;
     const bool read = any_read && !frame.error;
-    /* When a body has joined or left a baked world, its frames have a different size. This
-     * body's own points still come first, so it keeps replaying them, but the members' points may
-     * have moved: only a frame of the world's own size is passed on to them. */
-    const bool own_read = read || (baked && any_read &&
-                                   (positions.is_empty() ||
-                                    !std::isnan(cached[positions.size() - 1].x)));
-    if (own_read) {
+    if (read) {
       positions.copy_from(cached.as_span().take_front(positions.size()));
-      if (!read && shared) {
-        BKE_modifier_set_warning(
-            ctx->object, md, "Bodies joined or left this world after it was baked: bake it again");
+      if (baked) {
+        clear_runtime(md);
+        cache = nullptr;
+        if (shared) {
+          cache = MEM_new<TetSoftbodyCache>(__func__);
+          cache->slot = &point_cache;
+          cache->steps_per_frame = steps_per_frame;
+          md->runtime = cache;
+        }
       }
-    }
-    else {
-      BKE_modifier_set_error(
-          ctx->object, md, "%s", frame.error ? frame.error : "Cannot read the cached tetrahedral mesh");
-    }
-    if (baked) {
-      /* A baked world needs no solver, only what its members read. */
-      clear_runtime(md);
-      cache = nullptr;
-      if (shared) {
-        cache = MEM_new<TetSoftbodyCache>(__func__);
-        cache->slot = &point_cache;
-        cache->steps_per_frame = steps_per_frame;
-        md->runtime = cache;
+      if (shared && cache) {
+        publish(cached, time);
       }
+      return;
     }
-    if (shared && read && cache) {
-      publish(cached, time);
+    if (!baked || !any_read || !frame.error) {
+      BKE_modifier_set_error(ctx->object, md, "%s",
+                             frame.error ? frame.error : "Cannot read the cached physics group");
+      return;
     }
-    return;
+    /* A disabled member can change which body is first. Simulate the visible subset
+     * from its own inputs and preserve the stored take for the original membership. */
+    frame = PhysicsBodyCacheFrame{shared ? MutableSpan<float3>(world_frame) : positions};
   }
-
   if (cache && (cache->slot != &point_cache ||
                 ((point_cache.flag & PTCACHE_BAKING) && time == start))) {
     clear_runtime(md);
@@ -1707,7 +1749,7 @@ static void simulate(ModifierData *md,
   bool unsupported_fields = false;
   xpbd::FrameInputs inputs{{},
                            collision::sample_colliders(
-                               *ctx, world_collision(world), meters_per_unit, known.colliders),
+                               *ctx, world_collision(world, &scene), meters_per_unit, known.colliders),
                            force_fields::sample(*ctx, known.fields, unsupported_fields)};
   for (const BodySource &source : sources) {
     inputs.bodies.append(source.inputs);
@@ -1750,7 +1792,7 @@ static void simulate(ModifierData *md,
     }
     return true;
   };
-  const bool can_write = DEG_is_active(ctx->depsgraph) && !empty_bake;
+  const bool can_write = DEG_is_active(ctx->depsgraph) && !(point_cache.flag & PTCACHE_BAKED);
   if (!world_matches()) {
     if (can_write && (cache || time == start || (point_cache.flag & PTCACHE_OUTDATED))) {
       BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
@@ -2027,7 +2069,7 @@ static void simulate(ModifierData *md,
   else if (time == whole_frame && whole_frame <= cache->history_end) {
     const xpbd::FrameInputs &saved = cache->inputs_at(whole_frame);
     if (saved == inputs) {
-      if (!(point_cache.flag & PTCACHE_REDO_NEEDED) && BKE_ptcache_id_exist(&pid, whole_frame) &&
+      if (!baked && !(point_cache.flag & PTCACHE_REDO_NEEDED) && BKE_ptcache_id_exist(&pid, whole_frame) &&
           BKE_ptcache_read(&pid, time, false) == PTCACHE_READ_EXACT && frame.has_positions &&
           !frame.error)
       {
@@ -2334,7 +2376,7 @@ void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ct
     DEG_add_object_relation(ctx->node, world.first(), DEG_OB_COMP_GEOMETRY, "Physics Body World");
     return;
   }
-  const collision::CollisionSettings collision = world_collision(world);
+  const collision::CollisionSettings collision = world_collision(world, ctx->scene);
   if (collision.use_collision) {
     DEG_add_collision_relations(ctx->node,
                                 ctx->object,
@@ -2384,3 +2426,76 @@ void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ct
 }
 
 }  // namespace blender::physics_world
+
+namespace blender {
+
+int BKE_modifier_version_physics_groups(Scene &scene)
+{
+  using namespace physics_world;
+  if (scene.physics_groups.first) {
+    return 0;
+  }
+  const PhysicsSettings defaults;
+  scene.physics_settings.substeps = defaults.substeps;
+  scene.physics_settings.frame_start = defaults.frame_start;
+  scene.physics_settings.frame_end = defaults.frame_end;
+  scene.next_physics_group_id = 1;
+  BKE_scene_physics_group_add(scene, "Default");
+  if (!scene.master_collection) {
+    return 0;
+  }
+  Vector<Object *> objects;
+  FOREACH_COLLECTION_OBJECT_RECURSIVE_BEGIN (scene.master_collection, ob) {
+    if (find_body_modifier(*ob) || is_rigid_candidate(*ob, &scene) || is_jiggle_candidate(*ob)) {
+      objects.append(ob);
+    }
+  }
+  FOREACH_COLLECTION_OBJECT_RECURSIVE_END;
+  std::sort(objects.begin(), objects.end(), by_name);
+  Set<Object *> assigned;
+  int invalid = 0;
+  for (Object *object : objects) {
+    if (!find_body_modifier(*object) || assigned.contains(object)) {
+      continue;
+    }
+    Vector<Object *> world = legacy_world_of(objects, &scene, *object, eModifierMode_Realtime);
+    if (world.is_empty()) {
+      continue;
+    }
+    PhysicsGroup &group = *BKE_scene_physics_group_add(scene, world.first()->id.name + 2);
+    const ModifierSettings host = modifier_settings(*find_body_modifier(*world.first()));
+    group.overrides = PHYS_GROUP_SUBSTEPS | PHYS_GROUP_RANGE | PHYS_GROUP_COLLIDERS;
+    group.substeps = host.substeps;
+    group.colliders = world_collision(world).collection;
+    id_us_plus(reinterpret_cast<ID *>(group.colliders));
+    for (Object *member : world) {
+      assigned.add(member);
+      auto *entry = MEM_new<PhysicsGroupMember>(__func__);
+      entry->object = member;
+      BLI_addtail(&group.members, entry);
+      if (const ModifierData *md = find_body_modifier(*member)) {
+        group.substeps = std::max(group.substeps, modifier_settings(*md).substeps);
+      }
+    }
+    PTCacheID old;
+    BKE_ptcache_id_from_physics_body(&old, world.first(),
+                                     const_cast<ModifierData *>(find_body_modifier(*world.first())));
+    bool readable = world.size() == 1;
+    bool baked = false;
+    for (const PointCache &slot : *old.ptcaches) {
+      baked |= (slot.flag & PTCACHE_BAKED) != 0;
+      readable &= !(slot.flag & (PTCACHE_DISK_CACHE | PTCACHE_EXTERNAL));
+    }
+    BKE_ptcache_free_list(&group.cache->slots);
+    BKE_ptcache_copy_list(&group.cache->slots, old.ptcaches, readable ? LIB_ID_COPY_CACHES : 0);
+    group.cache->active = static_cast<PointCache *>(BLI_findlink(
+        &group.cache->slots, BLI_findindex(old.ptcaches, host.point_cache)));
+    if (baked && !readable) {
+      invalid++;
+      group.cache->active->flag |= PTCACHE_OUTDATED;
+    }
+  }
+  return invalid;
+}
+
+}  // namespace blender

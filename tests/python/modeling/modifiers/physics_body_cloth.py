@@ -201,7 +201,7 @@ def cantilever_droop(bending_stiffness):
     cloth.settings.vertex_group_mass = "Held"
     cloth.settings.bending_stiffness = bending_stiffness
     # Hinge bending converges in passes; compare at the soft body's 8 substeps.
-    cloth.settings.quality = 8
+    bpy.context.scene.physics_substeps = 8
     final = play([obj], 36)[0]
     return 0.5 - final[:, 2].min()
 
@@ -229,7 +229,7 @@ def wind_drift(flip):
     rest = coords(obj, 1)
     for frame in range(1, 13):
         bpy.context.scene.frame_set(frame)
-    return (coords(obj, 13) - rest)[:, 1], cloth.settings.quality
+    return (coords(obj, 13) - rest)[:, 1], bpy.context.scene.physics_substeps
 
 
 def check_wind():

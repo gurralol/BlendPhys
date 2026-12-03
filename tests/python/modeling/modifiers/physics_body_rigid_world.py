@@ -203,7 +203,8 @@ def check_separate_world_unchanged():
         rigid_box((0, 0, -0.5), size=1.0, kind='PASSIVE', name="Ground")
         box = rigid_box((0, 0, 0.5), size=0.1, mass=1.0)
         if with_cloth:
-            _, cloth = sheet((3, 0, 1))
+            sheet_object, cloth = sheet((3, 0, 1))
+            bpy.context.scene.physics_groups.new("Cloth").assign(sheet_object)
             cloth.collision_settings.use_collision = False
         play(30)
         results.append(transform(box, 30))

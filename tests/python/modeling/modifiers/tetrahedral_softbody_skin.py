@@ -162,23 +162,23 @@ def check_pad():
     body.skin_stretch_compliance = 0
     with tempfile.TemporaryDirectory() as temp:
         path = os.path.join(temp, "skin.blend")
-        body.point_cache.frame_end = 7
+        bpy.context.scene.physics_frame_end = 7
         expected = points(pad)
-        with bpy.context.temp_override(point_cache=body.point_cache):
+        with bpy.context.temp_override(point_cache=bpy.context.scene.physics_groups[0].point_cache):
             assert bpy.ops.ptcache.bake(bake=True) == {'FINISHED'}
         bpy.ops.wm.save_as_mainfile(filepath=path)
         bpy.ops.wm.open_mainfile(filepath=path)
         pad = bpy.data.objects["Soft Pad"]
         saved = pad.modifiers["Simulation"]
         assert saved.use_skin and saved.skin_stretch_compliance == 0 and saved.skin_bending_compliance == 300
-        assert saved.point_cache.is_baked
+        assert bpy.context.scene.physics_groups[0].point_cache.is_baked
         np.testing.assert_allclose(points(pad), expected, atol=1e-7)
 
 
 def check_deep_press():
     pad, body = make_pad(press_height=0.026)
     body.use_skin = True
-    body.substeps = 4
+    bpy.context.scene.physics_substeps = 4
     rest = points(pad)
     cells = volume_cells(pad)
     final = indent(pad, cells, signed_volumes(rest, cells))

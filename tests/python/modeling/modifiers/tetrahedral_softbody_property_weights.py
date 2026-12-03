@@ -86,7 +86,7 @@ for channel in channels:
     check_channel(obj, body, paint, *channel)
 
 # Repainting past the end of an editable cache also updates the held final pose.
-body.point_cache.frame_end = 6
+bpy.context.scene.physics_frame_end = 6
 body.vertex_group_density = paint.name
 bpy.context.scene.frame_set(6)
 before = positions(obj)

@@ -61,7 +61,7 @@ def check_object_contacts():
     body.vertex_group_object_collisions = ""
     collection = bpy.data.collections.new("Collider Filter")
     scene.collection.children.link(collection)
-    body.collision_collection = collection
+    bpy.context.scene.physics_colliders = collection
     assert points(cube)[:, 2].max() < 0
     collection.objects.link(platform)
     np.testing.assert_allclose(points(cube), landed, atol=1e-7)
@@ -102,7 +102,7 @@ def check_object_contacts():
         bpy.ops.wm.save_as_mainfile(filepath=path)
         bpy.ops.wm.open_mainfile(filepath=path)
         body = bpy.data.objects["Cube"].modifiers["Simulation"]
-        assert body.collision_collection == bpy.data.collections["Collider Filter"]
+        assert bpy.context.scene.physics_colliders == bpy.data.collections["Collider Filter"]
         assert body.vertex_group_self_collisions == "Exclude" and body.collision_quality == 4
         assert body.use_collision and not body.use_self_collision and not body.use_floor
 
@@ -211,7 +211,7 @@ def check_swept_wall():
     body = cube.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
     body.use_floor = False
     body.distance_min = 0.0005
-    body.substeps = 1
+    bpy.context.scene.physics_substeps = 1
     scene.frame_set(1)
     rest = points(cube)
     scene.frame_set(2)

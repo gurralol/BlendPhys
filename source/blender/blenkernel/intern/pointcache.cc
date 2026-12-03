@@ -43,6 +43,7 @@
 #include "BLI_math_rotation.h"
 #include "BLI_math_vector.h"
 #include "BLI_path_utils.hh"
+#include "BLI_set.hh"
 #include "BLI_string.h"
 #include "BLI_string_utf8.h"
 #include "BLI_time.h"
@@ -1040,6 +1041,8 @@ void BKE_ptcache_id_from_cloth(PTCacheID *pid, Object *ob, ClothModifierData *cl
   pid->file_type = PTCACHE_FILE_PTCACHE;
 }
 
+static void ptcache_physics_frame_init(PTCacheID *pid, PhysicsBodyCacheFrame *frame);
+
 void BKE_ptcache_id_from_physics_body(PTCacheID *pid,
                                       Object *ob,
                                       ModifierData *md,
@@ -1063,6 +1066,28 @@ void BKE_ptcache_id_from_physics_body(PTCacheID *pid,
     pid->cache_ptr = &body->point_cache;
     pid->ptcaches = &body->ptcaches;
   }
+  ptcache_physics_frame_init(pid, frame);
+}
+
+void BKE_ptcache_id_from_physics_group(PTCacheID *pid,
+                                       Scene &scene,
+                                       PhysicsGroup &group,
+                                       PhysicsBodyCacheFrame *frame)
+{
+  *pid = {};
+  pid->owner_id = &scene.id;
+  pid->type = PTCACHE_TYPE_TETRAHEDRAL_SOFTBODY;
+  pid->cache_ptr = &group.cache->active;
+  pid->ptcaches = &group.cache->slots;
+  if (!(group.overrides & PHYS_GROUP_RANGE) && !(group.cache->active->flag & PTCACHE_BAKED)) {
+    group.cache->active->startframe = scene.physics_settings.frame_start;
+    group.cache->active->endframe = scene.physics_settings.frame_end;
+  }
+  ptcache_physics_frame_init(pid, frame);
+}
+
+static void ptcache_physics_frame_init(PTCacheID *pid, PhysicsBodyCacheFrame *frame)
+{
   pid->cache = *pid->cache_ptr;
   pid->stack_index = pid->cache->index;
   pid->default_step = pid->max_step = 1;
@@ -1201,6 +1226,14 @@ void BKE_ptcache_id_from_rigidbody(PTCacheID *pid, Object *ob, RigidBodyWorld *r
 PTCacheID BKE_ptcache_id_find(Object *ob, Scene *scene, PointCache *cache)
 {
   PTCacheID result = {nullptr};
+  if (scene && cache) {
+    for (PhysicsGroup &group : scene->physics_groups) {
+      if (group.cache->active == cache) {
+        BKE_ptcache_id_from_physics_group(&result, *scene, group);
+        return result;
+      }
+    }
+  }
 
   ListBaseT<PTCacheID> pidlist;
   BKE_ptcache_ids_from_object(&pidlist, ob, scene, MAX_DUPLI_RECUR);
@@ -1260,7 +1293,7 @@ static bool foreach_object_particle_ptcache(Object *object, PointCacheIdFn callb
   return true;
 }
 
-static bool foreach_object_modifier_ptcache(Object *object, PointCacheIdFn callback)
+static bool foreach_object_modifier_ptcache(Scene *scene, Object *object, PointCacheIdFn callback)
 {
   PTCacheID pid;
   for (ModifierData *md = static_cast<ModifierData *>(object->modifiers.first); md != nullptr;
@@ -1271,7 +1304,13 @@ static bool foreach_object_modifier_ptcache(Object *object, PointCacheIdFn callb
              eModifierType_TetrahedralSoftbody,
              eModifierType_Strand))
     {
-      BKE_ptcache_id_from_physics_body(&pid, object, md);
+      PhysicsGroup *group = scene ? BKE_scene_physics_group_for_object(*scene, *object) : nullptr;
+      if (group) {
+        BKE_ptcache_id_from_physics_group(&pid, *scene, *group);
+      }
+      else {
+        BKE_ptcache_id_from_physics_body(&pid, object, md);
+      }
       if (!callback(pid, md)) {
         return false;
       }
@@ -1323,7 +1362,7 @@ static bool foreach_object_ptcache(Scene *scene,
       return false;
     }
     /* Modifiers. */
-    if (!foreach_object_modifier_ptcache(object, callback)) {
+    if (!foreach_object_modifier_ptcache(scene, object, callback)) {
       return false;
     }
     /* Consider all object in dupli-groups to be part of the same object,
@@ -1470,9 +1509,19 @@ static size_t ptcache_filepath_ext_append(PTCacheID *pid,
 
   /* PointCaches are inserted in object's list on demand, we need a valid index now. */
   if (pid->cache->index < 0) {
-    BLI_assert(GS(pid->owner_id->name) == ID_OB);
-    pid->cache->index = pid->stack_index = BKE_object_insert_ptcache(
-        id_cast<Object *>(pid->owner_id));
+    if (GS(pid->owner_id->name) == ID_SCE) {
+      int next_index = 0;
+      for (const PhysicsGroup &group : id_cast<Scene *>(pid->owner_id)->physics_groups) {
+        for (const PointCache &slot : group.cache->slots) {
+          next_index = std::max(next_index, slot.index + 1);
+        }
+      }
+      pid->cache->index = pid->stack_index = next_index;
+    }
+    else {
+      pid->cache->index = pid->stack_index = BKE_object_insert_ptcache(
+          id_cast<Object *>(pid->owner_id));
+    }
   }
 
   const char *ext = ptcache_file_extension(pid);
@@ -3051,8 +3100,12 @@ int BKE_ptcache_object_reset(Scene *scene, Object *ob, int mode)
              eModifierType_TetrahedralSoftbody,
              eModifierType_Strand))
     {
-      BKE_ptcache_id_from_physics_body(&pid, ob, &md);
-      reset |= BKE_ptcache_id_reset(scene, &pid, mode);
+      /* Per-object reset operations run in parallel. The group evaluator owns invalidation
+       * of its shared frames after comparing its members' evaluated inputs. */
+      if (!scene->physics_groups.first) {
+        BKE_ptcache_id_from_physics_body(&pid, ob, &md);
+        reset |= BKE_ptcache_id_reset(scene, &pid, mode);
+      }
     }
     if (md.type == eModifierType_DynamicPaint) {
       DynamicPaintModifierData *pmd = reinterpret_cast<DynamicPaintModifierData *>(&md);
@@ -3314,12 +3367,16 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
     }
   }
   else {
+    Set<PointCache *> prepared;
     for (SETLOOPER_VIEW_LAYER(*bmain, scene, view_layer, sce_iter, base)) {
       /* cache/bake everything in the scene */
       BKE_ptcache_ids_from_object(&pidlist, base->object, scene, MAX_DUPLI_RECUR);
 
       for (pid = static_cast<PTCacheID *>(pidlist.first); pid; pid = pid->next) {
         cache = pid->cache;
+        if (!prepared.add(cache)) {
+          continue;
+        }
         if ((cache->flag & PTCACHE_BAKED) == 0) {
           if (pid->type == PTCACHE_TYPE_PARTICLES) {
             ParticleSystem *psys = static_cast<ParticleSystem *>(pid->calldata);
@@ -3455,6 +3512,7 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
     }
   }
   else {
+    Set<PointCache *> finished;
     for (SETLOOPER_VIEW_LAYER(*bmain, scene, view_layer, sce_iter, base)) {
       BKE_ptcache_ids_from_object(&pidlist, base->object, scene, MAX_DUPLI_RECUR);
 
@@ -3467,6 +3525,9 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
         }
 
         cache = pid.cache;
+        if (!finished.add(cache)) {
+          continue;
+        }
 
         if (baker->quick_step > 1) {
           cache->flag &= ~(PTCACHE_BAKING | PTCACHE_OUTDATED);
@@ -3603,7 +3664,7 @@ void BKE_ptcache_toggle_disk_cache(PTCacheID *pid)
   cache->flag |= PTCACHE_FLAG_INFO_DIRTY;
 
   if ((cache->flag & PTCACHE_DISK_CACHE) == 0) {
-    if (cache->index) {
+    if (GS(pid->owner_id->name) == ID_OB && cache->index) {
       BKE_object_delete_ptcache(id_cast<Object *>(pid->owner_id), cache->index);
       cache->index = -1;
     }

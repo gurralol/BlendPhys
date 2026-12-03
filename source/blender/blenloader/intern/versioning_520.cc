@@ -42,6 +42,7 @@
 #include "BKE_lib_override.hh"
 #include "BKE_main.hh"
 #include "BKE_mesh_legacy_convert.hh"
+#include "BKE_modifier.hh"
 #include "BKE_node.hh"
 #include "BKE_node_legacy_types.hh"
 #include "BKE_node_runtime.hh"
@@ -468,6 +469,16 @@ static void versioning_replace_legacy_compositor_switch_node(bNodeTree *node_tre
 
 void do_versions_after_linking_520(FileData *fd, Main *bmain)
 {
+  if (!DNA_struct_member_exists_with_alias(fd->filesdna, "Scene", "ListBase", "physics_groups")) {
+    for (Scene &scene : bmain->scenes) {
+      const int invalid = BKE_modifier_version_physics_groups(scene);
+      if (invalid) {
+        BLO_reportf_wrap(fd->reports, RPT_WARNING,
+                         "Scene '%s': %d physics group(s) need rebaking because their legacy "
+                         "cache layout could not be verified", BKE_id_name(scene.id), invalid);
+      }
+    }
+  }
   if (!MAIN_VERSION_FILE_ATLEAST(bmain, 502, 2)) {
     for (Scene &scene : bmain->scenes) {
       bNodeTree *node_tree = version_get_scene_compositor_node_tree(bmain, &scene);

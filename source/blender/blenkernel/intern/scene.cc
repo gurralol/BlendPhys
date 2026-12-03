@@ -28,6 +28,7 @@
 #include "DNA_mesh_types.h"
 #include "DNA_node_types.h"
 #include "DNA_object_types.h"
+#include "DNA_pointcache_types.h"
 #include "DNA_rigidbody_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_screen_types.h"
@@ -162,6 +163,36 @@ CurveMapping *BKE_paint_default_curve()
   return cumap;
 }
 
+PhysicsGroup *BKE_scene_physics_group_add(Scene &scene, const char *name)
+{
+  PhysicsGroup *group = MEM_new<PhysicsGroup>(__func__);
+  group->identifier = scene.next_physics_group_id++;
+  STRNCPY_UTF8(group->name, name);
+  BLI_uniquename(&scene.physics_groups, group, DATA_("Group"), '.',
+                 offsetof(PhysicsGroup, name), sizeof(group->name));
+  group->cache = MEM_new<PhysicsGroupCache>(__func__);
+  group->cache->active = BKE_ptcache_add(&group->cache->slots);
+  group->cache->active->step = 1;
+  group->cache->active->startframe = scene.physics_settings.frame_start;
+  group->cache->active->endframe = scene.physics_settings.frame_end;
+  group->substeps = scene.physics_settings.substeps;
+  BLI_addtail(&scene.physics_groups, group);
+  return group;
+}
+
+PhysicsGroup *BKE_scene_physics_group_for_object(const Scene &scene, const Object &object)
+{
+  const Object *original = DEG_get_original(&object);
+  for (const PhysicsGroup &group : scene.physics_groups) {
+    for (const PhysicsGroupMember &member : group.members) {
+      if (member.object && DEG_get_original(member.object) == original) {
+        return const_cast<PhysicsGroup *>(&group);
+      }
+    }
+  }
+  return static_cast<PhysicsGroup *>(scene.physics_groups.first);
+}
+
 static void scene_init_data(ID *id)
 {
   Scene *scene = id_cast<Scene *>(id);
@@ -170,6 +201,7 @@ static void scene_init_data(ID *id)
   CurveMapping *mblur_shutter_curve;
 
   INIT_DEFAULT_STRUCT_AFTER(scene, id);
+  BKE_scene_physics_group_add(*scene, DATA_("Default"));
 
   STRNCPY(scene->r.bake.filepath, U.renderdir);
 
@@ -310,6 +342,18 @@ static void scene_copy_data(Main *bmain,
   }
 
   BKE_copy_time_markers(scene_dst->markers, scene_src->markers, flag);
+  BLI_duplicatelist(&scene_dst->physics_groups, &scene_src->physics_groups);
+  for (PhysicsGroup &group : scene_dst->physics_groups) {
+    const ListBaseT<PhysicsGroupMember> members = group.members;
+    BLI_duplicatelist(&group.members, &members);
+    if (!(flag & LIB_ID_COPY_SET_COPIED_ON_WRITE)) {
+      const PhysicsGroupCache &source = *group.cache;
+      group.cache = MEM_new<PhysicsGroupCache>(__func__);
+      BKE_ptcache_copy_list(&group.cache->slots, &source.slots, flag);
+      group.cache->active = static_cast<PointCache *>(
+          BLI_findlink(&group.cache->slots, BLI_findindex(&source.slots, source.active)));
+    }
+  }
 
   BLI_duplicatelist(&(scene_dst->transform_spaces), &(scene_src->transform_spaces));
   BLI_duplicatelist(&(scene_dst->r.views), &(scene_src->r.views));
@@ -386,6 +430,14 @@ static void scene_free_data(ID *id)
   const bool do_id_user = false;
 
   seq::editing_free(scene, do_id_user);
+  for (PhysicsGroup &group : scene->physics_groups) {
+    group.members.free_no_destruct();
+    if (!(scene->id.tag & ID_TAG_COPIED_ON_EVAL)) {
+      BKE_ptcache_free_list(&group.cache->slots);
+      MEM_delete(group.cache);
+    }
+  }
+  scene->physics_groups.free_no_destruct();
 
   BKE_keyingsets_free(&scene->keyingsets);
 
@@ -944,6 +996,14 @@ static void scene_foreach_id(ID *id, LibraryForeachIDData *data)
         }));
   }
 
+  BKE_LIB_FOREACHID_PROCESS_IDSUPER(data, scene->physics_settings.colliders, IDWALK_CB_USER);
+  for (PhysicsGroup &group : scene->physics_groups) {
+    BKE_LIB_FOREACHID_PROCESS_IDSUPER(data, group.colliders, IDWALK_CB_USER);
+    for (PhysicsGroupMember &member : group.members) {
+      BKE_LIB_FOREACHID_PROCESS_IDSUPER(data, member.object, IDWALK_CB_NOP);
+    }
+  }
+
   ToolSettings *toolsett = scene->toolsettings;
   if (toolsett) {
     BKE_LIB_FOREACHID_PROCESS_FUNCTION_CALL(
@@ -1271,6 +1331,14 @@ static void scene_blend_write(BlendWriter *writer, ID *id, const void *id_addres
   BKE_image_format_blend_write(writer, &sce->r.bake.im_format);
 
   /* writing RigidBodyWorld data to the blend file */
+  for (PhysicsGroup &group : sce->physics_groups) {
+    writer->write_struct(&group);
+    for (PhysicsGroupMember &member : group.members) {
+      writer->write_struct(&member);
+    }
+    writer->write_struct(group.cache);
+    BKE_ptcache_blend_write(writer, &group.cache->slots);
+  }
   if (sce->rigidbody_world) {
     /* Set deprecated pointers to prevent crashes of older Blenders */
     sce->rigidbody_world->pointcache = sce->rigidbody_world->shared->pointcache;
@@ -1487,6 +1555,12 @@ static void scene_blend_read_data(BlendDataReader *reader, ID *id)
   BKE_image_format_blend_read_data(reader, &sce->r.im_format);
   BKE_image_format_blend_read_data(reader, &sce->r.bake.im_format);
 
+  BLO_read_struct_list(reader, PhysicsGroup, &sce->physics_groups);
+  for (PhysicsGroup &group : sce->physics_groups) {
+    BLO_read_struct_list(reader, PhysicsGroupMember, &group.members);
+    BLO_read_struct(reader, PhysicsGroupCache, &group.cache);
+    BKE_ptcache_blend_read_data(reader, &group.cache->slots, &group.cache->active, false);
+  }
   BLO_read_struct(reader, RigidBodyWorld, &sce->rigidbody_world);
   RigidBodyWorld *rbw = sce->rigidbody_world;
   if (rbw) {
@@ -1893,6 +1967,7 @@ Scene *BKE_scene_duplicate(Main *bmain,
     sce_copy->r.views = rv;
     sce_copy->unit = sce->unit;
     sce_copy->physics_settings = sce->physics_settings;
+    id_us_plus(reinterpret_cast<ID *>(sce_copy->physics_settings.colliders));
     sce_copy->audio = sce->audio;
     BKE_scene_copy_data_eevee(sce_copy, sce);
 

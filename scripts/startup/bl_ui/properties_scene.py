@@ -4,6 +4,7 @@
 
 import bpy
 from bpy.types import (
+    Operator,
     Panel,
     UIList,
 )
@@ -336,6 +337,77 @@ class SCENE_PT_simulation(SceneButtonsPanel, Panel):
         subcol.prop(scene, "simulation_frame_end", text="End")
 
 
+class SCENE_OT_physics_group_add(Operator):
+    bl_idname = "scene.physics_group_add"
+    bl_label = "Add Physics Group"
+    bl_options = {'UNDO'}
+
+    def execute(self, context):
+        context.scene.physics_groups.new("Group")
+        return {'FINISHED'}
+
+
+class SCENE_OT_physics_group_remove(Operator):
+    bl_idname = "scene.physics_group_remove"
+    bl_label = "Remove Physics Group"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return 0 < context.scene.active_physics_group_index < len(context.scene.physics_groups)
+
+    def execute(self, context):
+        scene = context.scene
+        scene.physics_groups.remove(scene.physics_groups[scene.active_physics_group_index])
+        return {'FINISHED'}
+
+
+class SCENE_OT_physics_group_assign(Operator):
+    bl_idname = "scene.physics_group_assign"
+    bl_label = "Assign Selected Objects"
+    bl_options = {'UNDO'}
+
+    def execute(self, context):
+        scene = context.scene
+        group = scene.physics_groups[scene.active_physics_group_index]
+        for obj in context.selected_objects:
+            group.assign(obj)
+        return {'FINISHED'}
+
+
+class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
+    bl_label = "Physics Groups"
+    bl_parent_id = "SCENE_PT_simulation"
+
+    def draw(self, context):
+        layout = self.layout
+        scene = context.scene
+        layout.prop(scene, "physics_substeps", text="Substeps")
+        layout.prop(scene, "physics_frame_start", text="Start")
+        layout.prop(scene, "physics_frame_end", text="End")
+        layout.prop(scene, "physics_colliders", text="Collider Collection")
+        row = layout.row()
+        row.template_list("UI_UL_list", "physics_groups", scene, "physics_groups",
+                          scene, "active_physics_group_index", rows=2)
+        buttons = row.column(align=True)
+        buttons.operator("scene.physics_group_add", text="", icon='ADD')
+        buttons.operator("scene.physics_group_remove", text="", icon='REMOVE')
+        index = scene.active_physics_group_index
+        if not 0 <= index < len(scene.physics_groups):
+            return
+        group = scene.physics_groups[index]
+        layout.operator("scene.physics_group_assign")
+        layout.prop(group, "override_substeps", text="Override Substeps")
+        if group.override_substeps:
+            layout.prop(group, "substeps")
+        layout.prop(group, "override_colliders", text="Override Colliders")
+        if group.override_colliders:
+            layout.prop(group, "colliders")
+        layout.prop(group, "override_frame_range", text="Override Frame Range")
+        point_cache_ui(self, group.point_cache, not group.point_cache.is_baked, 'PHYSICS_GROUP',
+                       show_frame_range=group.override_frame_range)
+
+
 class SCENE_PT_rigid_body_world(SceneButtonsPanel, Panel):
     bl_label = "Rigid Body World"
     bl_options = {'DEFAULT_CLOSED'}
@@ -477,6 +549,10 @@ classes = (
     SCENE_PT_unit,
     SCENE_PT_physics,
     SCENE_PT_simulation,
+    SCENE_OT_physics_group_add,
+    SCENE_OT_physics_group_remove,
+    SCENE_OT_physics_group_assign,
+    SCENE_PT_physics_groups,
     SCENE_PT_keying_sets,
     SCENE_PT_keying_set_paths,
     SCENE_PT_keyframing_settings,

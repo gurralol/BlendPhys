@@ -115,7 +115,7 @@ def pad_lift(strength, substeps=8):
     strip.modifiers.new("Rig", 'ARMATURE').object = rig
     body = pad.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
     body.edge_compliance = 0.002
-    body.substeps = substeps
+    bpy.context.scene.physics_substeps = substeps
     cloth = strip.modifiers.new("Cloth", 'CLOTH')
     cloth.settings.vertex_group_mass = "Ends"
     # The strip lies on the pad, held by the attachment rather than by contact. The attachment
