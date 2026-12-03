@@ -318,6 +318,13 @@ class SCENE_PT_physics(SceneButtonsPanel, Panel):
         layout.prop(scene, "gravity")
 
 
+def physics_frame_range_ui(layout, owner, start, end):
+    flow = layout.grid_flow(row_major=True, columns=0, even_columns=True, align=True)
+    flow.use_property_split = False
+    flow.prop(owner, start, text="Start")
+    flow.prop(owner, end, text="End")
+
+
 class SCENE_PT_simulation(SceneButtonsPanel, Panel):
     bl_label = "Simulation"
     bl_options = {'DEFAULT_CLOSED'}
@@ -328,13 +335,21 @@ class SCENE_PT_simulation(SceneButtonsPanel, Panel):
 
         scene = context.scene
         layout.prop(scene, "physics_device")
+        layout.prop(scene, "physics_substeps", text="Substeps")
+        physics_frame_range_ui(layout, scene, "physics_frame_start", "physics_frame_end")
 
-        col = layout.column()
-        col.prop(scene, "use_custom_simulation_range", text="Simulation Range")
-        subcol = col.column(align=True)
-        subcol.active = scene.use_custom_simulation_range
-        subcol.prop(scene, "simulation_frame_start", text="Start")
-        subcol.prop(scene, "simulation_frame_end", text="End")
+        header, body = layout.panel("physics_scene_defaults", default_closed=True)
+        header.label(text="Scene Defaults")
+        if body:
+            body.prop(scene, "physics_colliders", text="Collider Collection")
+
+        header, body = layout.panel("geometry_nodes_simulation", default_closed=True)
+        header.label(text="Geometry Nodes")
+        if body:
+            body.prop(scene, "use_custom_simulation_range", text="Custom Simulation Range")
+            col = body.column()
+            col.active = scene.use_custom_simulation_range
+            physics_frame_range_ui(col, scene, "simulation_frame_start", "simulation_frame_end")
 
 
 class SCENE_OT_physics_group_add(Operator):
@@ -379,14 +394,61 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
     bl_label = "Physics Groups"
     bl_parent_id = "SCENE_PT_simulation"
 
+    @classmethod
+    def register(cls):
+        # Layout panel headers span the whole region. A disclosure button can share
+        # a row with the group list without intercepting clicks in that list.
+        bpy.types.WindowManager.show_physics_group_settings = bpy.props.BoolProperty(
+            name="Group Settings", options={'SKIP_SAVE'},
+        )
+
+    @classmethod
+    def unregister(cls):
+        del bpy.types.WindowManager.show_physics_group_settings
+
+    @staticmethod
+    def draw_group_settings(layout, context, group, index):
+        wm = context.window_manager
+        expanded = wm.show_physics_group_settings
+        row = layout.row()
+        row.alignment = 'LEFT'
+        row.prop(wm, "show_physics_group_settings", emboss=False,
+                 icon='TRIA_DOWN' if expanded else 'TRIA_RIGHT')
+        if not expanded:
+            return
+
+        def setting_row(parent, override):
+            row = parent.grid_flow(row_major=True, columns=0, even_columns=False)
+            field = row.column()
+            if getattr(group, override):
+                row.context_pointer_set("physics_group", group)
+                op = row.operator("wm.context_set_boolean", text="Use Scene Default", icon='LOOP_BACK')
+                op.data_path = "physics_group." + override
+                op.value = False
+            return field
+
+        setting_row(layout, "override_substeps").prop(group, "effective_substeps")
+        col = layout.column()
+        col.enabled = not (group.point_cache.is_baked or group.point_cache.is_baking)
+        physics_frame_range_ui(setting_row(col, "override_frame_range"), group,
+                               "effective_frame_start", "effective_frame_end")
+        layout.label(text="Collider Collection")
+        setting_row(layout, "override_colliders").prop(group, "effective_colliders", text="")
+        layout.label(text="Use Baked Motion From")
+        layout.prop_search(group, "baked_source", context.scene, "physics_groups", text="")
+        evaluated = context.scene.evaluated_get(context.evaluated_depsgraph_get()).physics_groups[index]
+        if evaluated.active_device != 'NONE':
+            layout.prop(evaluated, "active_device")
+
     def draw(self, context):
         layout = self.layout
         scene = context.scene
-        layout.prop(scene, "physics_substeps", text="Substeps")
-        layout.prop(scene, "physics_frame_start", text="Start")
-        layout.prop(scene, "physics_frame_end", text="End")
-        layout.prop(scene, "physics_colliders", text="Collider Collection")
-        row = layout.row()
+        region = context.region
+        width = region.view2d.region_to_view(region.width, 0)[0] - region.view2d.region_to_view(0, 0)[0]
+        wide = width / context.preferences.system.ui_scale >= 520
+        sections = layout.split(factor=0.40) if wide else layout.column()
+        selection = sections.column()
+        row = selection.row()
         row.template_list("UI_UL_list", "physics_groups", scene, "physics_groups",
                           scene, "active_physics_group_index", rows=2)
         buttons = row.column(align=True)
@@ -396,22 +458,17 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
         if not 0 <= index < len(scene.physics_groups):
             return
         group = scene.physics_groups[index]
-        evaluated = scene.evaluated_get(context.evaluated_depsgraph_get()).physics_groups[index]
-        if evaluated.active_device != 'NONE':
-            layout.prop(evaluated, "active_device")
-        layout.operator("scene.physics_group_assign")
-        layout.prop_search(group, "baked_source", scene, "physics_groups", text="Baked Input")
+        selection.operator("scene.physics_group_assign")
+        self.draw_group_settings(sections.column(), context, group, index)
+
+        layout.separator()
+        layout.label(text=iface_("Bakes for %s") % group.name, translate=False)
         if group.needs_rebake:
             layout.label(text="This group needs a new bake.", icon='ERROR')
-        layout.prop(group, "override_substeps", text="Override Substeps")
-        if group.override_substeps:
-            layout.prop(group, "substeps")
-        layout.prop(group, "override_colliders", text="Override Colliders")
-        if group.override_colliders:
-            layout.prop(group, "colliders")
-        layout.prop(group, "override_frame_range", text="Override Frame Range")
-        point_cache_ui(self, group.point_cache, not group.point_cache.is_baked, 'PHYSICS_GROUP',
-                       show_frame_range=group.override_frame_range)
+        cache = group.point_cache
+        if cache.is_baked:
+            layout.label(text=iface_("Baked Frames: %d – %d") % (cache.frame_start, cache.frame_end), translate=False)
+        point_cache_ui(self, cache, not (cache.is_baked or cache.is_baking), 'PHYSICS_GROUP', show_frame_range=False)
 
 
 class SCENE_PT_rigid_body_world(SceneButtonsPanel, Panel):

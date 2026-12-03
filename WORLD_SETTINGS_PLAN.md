@@ -64,6 +64,12 @@ ctest --test-dir build -C Release -R "^(modifier_(tetrahedral|physics)|physics_c
   Report the actual device per evaluated group and repeat the CPU/CUDA timing
   comparison using explicit groups. Verify rigid and jiggle members, particle
   hair, viewport/render evaluation and both cache storage modes.
+- [x] **1.6 Simplify the Simulation panel.** Show the device and shared physics
+  range and substeps first. Put inherited settings and baked-motion inputs in
+  the selected group's settings. Keep its saved slots and bake button together,
+  with storage and all-physics actions under Bake Tools. Verify narrow and wide
+  layouts, edit and reset inheritance, preserve recorded ranges, and reopen
+  files with custom colliders and a baked source.
 
 ## Pre-change measurements
 

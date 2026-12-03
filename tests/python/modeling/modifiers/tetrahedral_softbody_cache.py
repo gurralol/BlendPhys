@@ -138,6 +138,67 @@ def check_group_isolation(directory):
         np.testing.assert_array_equal(points(source, frame), expected[frame])
 
 
+def check_group_settings(directory):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    default = scene.physics_groups[0]
+    obj, group = new_body()
+    default.assign(obj)
+    group.override_frame_range = False
+    scene.physics_substeps = 6
+    scene.physics_frame_start = 2
+    scene.physics_frame_end = 8
+    scene.physics_colliders = bpy.data.collections.new("Scene Colliders")
+    assert group.effective_substeps == default.effective_substeps == 6
+    assert group.effective_colliders == default.effective_colliders == scene.physics_colliders
+
+    def reset(setting):
+        with bpy.context.temp_override(physics_group=group):
+            assert bpy.ops.wm.context_set_boolean(
+                data_path="physics_group.override_" + setting, value=False) == {'FINISHED'}
+
+    group.effective_substeps = 4
+    assert group.override_substeps and default.effective_substeps == 6
+    reset("substeps")
+    assert group.effective_substeps == 6
+    group.effective_frame_end = 5
+    assert group.override_frame_range and group.effective_frame_start == 2
+    assert default.effective_frame_end == 8
+    reset("frame_range")
+    group.effective_frame_start = 3
+    assert group.effective_frame_end == 8 and default.effective_frame_start == 2
+    reset("frame_range")
+    assert group.effective_frame_start == 2
+    group.effective_colliders = None
+    assert group.override_colliders and group.effective_colliders is None
+    reset("colliders")
+    assert group.effective_colliders == scene.physics_colliders
+    group.effective_colliders = bpy.data.collections.new("Group Colliders")
+    assert default.effective_colliders == scene.physics_colliders
+    group.baked_source = default
+
+    scene.active_physics_group_index = 0
+    run_cache_op(default, bpy.ops.ptcache.bake, bake=True)
+    assert default.point_cache.is_baked
+    scene.physics_frame_end = 12
+    assert default.effective_frame_end == 8
+    assert group.effective_frame_end == 12
+    run_cache_op(default, bpy.ops.ptcache.add)
+    assert not default.point_cache.is_baked and default.effective_frame_end == 12
+    default.point_cache.point_caches.active_index = 0
+    assert default.point_cache.is_baked and default.effective_frame_end == 8
+    assert len(group.point_cache.point_caches) == 1
+
+    path = directory / "group_settings.blend"
+    bpy.ops.wm.save_as_mainfile(filepath=str(path))
+    bpy.ops.wm.open_mainfile(filepath=str(path))
+    default, group = bpy.context.scene.physics_groups
+    assert default.effective_colliders.name == "Scene Colliders"
+    assert group.effective_colliders.name == "Group Colliders"
+    assert group.baked_source == default
+    assert default.point_cache.is_baked and default.effective_frame_end == 8
+
+
 def check_preroll(directory, disk):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     obj, body = new_body()
@@ -160,6 +221,7 @@ def check_preroll(directory, disk):
 assert hasattr(bpy.types, "SCENE_PT_physics_groups")
 assert not hasattr(bpy.types, "PHYSICS_PT_tetrahedral_soft_body_cache")
 with TemporaryDirectory() as temp:
+    check_group_settings(Path(temp))
     check_group_isolation(Path(temp))
     for disk in (False, True):
         check_bake(Path(temp), disk)

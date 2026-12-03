@@ -1868,6 +1868,86 @@ static bool rna_PhysicsGroup_needs_rebake_get(PointerRNA *ptr)
   return static_cast<PhysicsGroup *>(ptr->data)->cache->active->flag & PTCACHE_SOURCE_CHANGED;
 }
 
+static int rna_PhysicsGroup_effective_substeps_get(PointerRNA *ptr)
+{
+  const PhysicsGroup &group = *static_cast<PhysicsGroup *>(ptr->data);
+  return group.overrides & PHYS_GROUP_SUBSTEPS ?
+             group.substeps :
+             id_cast<Scene *>(ptr->owner_id)->physics_settings.substeps;
+}
+
+static void rna_PhysicsGroup_effective_substeps_set(PointerRNA *ptr, int value)
+{
+  PhysicsGroup &group = *static_cast<PhysicsGroup *>(ptr->data);
+  group.substeps = value;
+  group.overrides |= PHYS_GROUP_SUBSTEPS;
+}
+
+static bool rna_PhysicsGroup_uses_cache_range(const PhysicsGroup &group)
+{
+  return (group.overrides & PHYS_GROUP_RANGE) ||
+         (group.cache->active->flag & (PTCACHE_BAKED | PTCACHE_BAKING));
+}
+
+static int rna_PhysicsGroup_effective_frame_start_get(PointerRNA *ptr)
+{
+  const PhysicsGroup &group = *static_cast<PhysicsGroup *>(ptr->data);
+  const Scene &scene = *id_cast<Scene *>(ptr->owner_id);
+  return rna_PhysicsGroup_uses_cache_range(group) ? group.cache->active->startframe :
+                                                    scene.physics_settings.frame_start;
+}
+
+static int rna_PhysicsGroup_effective_frame_end_get(PointerRNA *ptr)
+{
+  const PhysicsGroup &group = *static_cast<PhysicsGroup *>(ptr->data);
+  const Scene &scene = *id_cast<Scene *>(ptr->owner_id);
+  return rna_PhysicsGroup_uses_cache_range(group) ? group.cache->active->endframe :
+                                                    scene.physics_settings.frame_end;
+}
+
+static void rna_PhysicsGroup_effective_frame_start_set(PointerRNA *ptr, int value)
+{
+  PhysicsGroup &group = *static_cast<PhysicsGroup *>(ptr->data);
+  PointCache &cache = *group.cache->active;
+  if (!(cache.flag & (PTCACHE_BAKED | PTCACHE_BAKING))) {
+    cache.endframe = rna_PhysicsGroup_effective_frame_end_get(ptr);
+    cache.startframe = value;
+    group.overrides |= PHYS_GROUP_RANGE;
+  }
+}
+
+static void rna_PhysicsGroup_effective_frame_end_set(PointerRNA *ptr, int value)
+{
+  PhysicsGroup &group = *static_cast<PhysicsGroup *>(ptr->data);
+  PointCache &cache = *group.cache->active;
+  if (!(cache.flag & (PTCACHE_BAKED | PTCACHE_BAKING))) {
+    cache.startframe = rna_PhysicsGroup_effective_frame_start_get(ptr);
+    cache.endframe = value;
+    group.overrides |= PHYS_GROUP_RANGE;
+  }
+}
+
+static PointerRNA rna_PhysicsGroup_effective_colliders_get(PointerRNA *ptr)
+{
+  const PhysicsGroup &group = *static_cast<PhysicsGroup *>(ptr->data);
+  const Scene &scene = *id_cast<Scene *>(ptr->owner_id);
+  Collection *colliders = group.overrides & PHYS_GROUP_COLLIDERS ?
+                              group.colliders :
+                              scene.physics_settings.colliders;
+  return RNA_id_pointer_create(reinterpret_cast<ID *>(colliders));
+}
+
+static void rna_PhysicsGroup_effective_colliders_set(PointerRNA *ptr,
+                                                     PointerRNA value,
+                                                     ReportList *reports)
+{
+  PhysicsGroup &group = *static_cast<PhysicsGroup *>(ptr->data);
+  RNA_property_pointer_set(ptr, RNA_struct_find_property(ptr, "colliders"), value, reports);
+  if (group.colliders == value.data) {
+    group.overrides |= PHYS_GROUP_COLLIDERS;
+  }
+}
+
 static void rna_PhysicsGroup_assign(
     ID *id, PhysicsGroup *group, Main *bmain, ReportList *reports, Object *object)
 {
@@ -9026,8 +9106,46 @@ static void rna_def_physics_group(BlenderRNA *brna)
   RNA_def_property_boolean_sdna(prop, nullptr, "overrides", PHYS_GROUP_COLLIDERS);
   RNA_def_property_update(prop, 0, "rna_Physics_update");
   prop = RNA_def_property(srna, "colliders", PROP_POINTER, PROP_NONE);
-  RNA_def_property_flag(prop, PROP_EDITABLE);
+  RNA_def_property_flag(prop, PROP_EDITABLE | PROP_ID_REFCOUNT);
   RNA_def_property_update(prop, 0, "rna_Physics_update");
+  prop = RNA_def_property(srna, "effective_substeps", PROP_INT, PROP_NONE);
+  RNA_def_property_int_funcs(prop,
+                             "rna_PhysicsGroup_effective_substeps_get",
+                             "rna_PhysicsGroup_effective_substeps_set",
+                             nullptr);
+  RNA_def_property_range(prop, 1, 32);
+  RNA_def_property_ui_text(prop, "Substeps", "Simulation steps per 1/60 second for this group");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, NC_SCENE, "rna_Physics_update");
+  prop = RNA_def_property(srna, "effective_frame_start", PROP_INT, PROP_TIME);
+  RNA_def_property_int_funcs(prop,
+                             "rna_PhysicsGroup_effective_frame_start_get",
+                             "rna_PhysicsGroup_effective_frame_start_set",
+                             nullptr);
+  RNA_def_property_range(prop, MINAFRAME, MAXFRAME);
+  RNA_def_property_ui_text(prop, "Start", "First frame of the selected group's cache");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, NC_SCENE, "rna_Physics_update");
+  prop = RNA_def_property(srna, "effective_frame_end", PROP_INT, PROP_TIME);
+  RNA_def_property_int_funcs(prop,
+                             "rna_PhysicsGroup_effective_frame_end_get",
+                             "rna_PhysicsGroup_effective_frame_end_set",
+                             nullptr);
+  RNA_def_property_range(prop, MINAFRAME, MAXFRAME);
+  RNA_def_property_ui_text(prop, "End", "Last frame of the selected group's cache");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, NC_SCENE, "rna_Physics_update");
+  prop = RNA_def_property(srna, "effective_colliders", PROP_POINTER, PROP_NONE);
+  RNA_def_property_struct_type(prop, "Collection");
+  RNA_def_property_flag(prop, PROP_EDITABLE);
+  RNA_def_property_pointer_funcs(prop,
+                                 "rna_PhysicsGroup_effective_colliders_get",
+                                 "rna_PhysicsGroup_effective_colliders_set",
+                                 nullptr,
+                                 nullptr);
+  RNA_def_property_ui_text(
+      prop, "Collider Collection", "Collection of collision objects for this group");
+  RNA_def_property_update(prop, NC_SCENE, "rna_Physics_update");
   FunctionRNA *func = RNA_def_function(srna, "assign", "rna_PhysicsGroup_assign");
   RNA_def_function_flag(func, FUNC_USE_SELF_ID | FUNC_USE_MAIN | FUNC_USE_REPORTS);
   prop = RNA_def_pointer(func, "object", "Object", "", "Body to move into this group");
@@ -9455,7 +9573,7 @@ void RNA_def_scene(BlenderRNA *brna)
   RNA_def_property_update(prop, 0, "rna_Physics_update");
   prop = RNA_def_property(srna, "physics_colliders", PROP_POINTER, PROP_NONE);
   RNA_def_property_pointer_sdna(prop, nullptr, "physics_settings.colliders");
-  RNA_def_property_flag(prop, PROP_EDITABLE);
+  RNA_def_property_flag(prop, PROP_EDITABLE | PROP_ID_REFCOUNT);
   RNA_def_property_struct_type(prop, "Collection");
   RNA_def_property_update(prop, 0, "rna_Physics_update");
   prop = RNA_def_property(srna, "physics_groups", PROP_COLLECTION, PROP_NONE);

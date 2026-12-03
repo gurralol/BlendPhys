@@ -6,9 +6,11 @@ import bpy
 from bl_ui.utils import PresetPanel
 from bpy.types import (
     Panel,
+    UIList,
 )
 from bpy.app.translations import (
     contexts as i18n_contexts,
+    pgettext_iface as iface_,
 )
 
 
@@ -170,7 +172,19 @@ class PHYSICS_PT_add(PhysicButtonsPanel, Panel):
             'RIGID_BODY_CONSTRAINT',
         )
 
-# cache-type can be 'PSYS' 'HAIR' etc. ('FLUID' uses its own cache)
+class PHYSICS_UL_group_cache_slots(UIList):
+    def draw_item(self, _context, layout, _data, item, icon, _active_data, _active_propname, index):
+        layout.prop(item, "name", text="", icon_value=icon, emboss=False,
+                    placeholder=iface_("Bake Slot %d") % (index + 1), translate=False)
+
+def point_cache_bake_button(layout, cache):
+    if cache.id_data.override_library and not cache.use_disk_cache:
+        layout.operator("ptcache.bake", icon='ERROR', text="Bake (Disk Cache mandatory)")
+    elif cache.is_baked:
+        layout.operator("ptcache.free_bake", text="Delete Bake")
+    else:
+        layout.operator("ptcache.bake", text="Bake").bake = True
+
 
 def point_cache_ui(self, cache, enabled, cachetype, *, show_frame_range=True):
     layout = self.layout
@@ -179,7 +193,7 @@ def point_cache_ui(self, cache, enabled, cachetype, *, show_frame_range=True):
     layout.context_pointer_set("point_cache", cache)
 
     is_saved = bpy.data.is_saved
-    is_liboverride = cache.id_data.override_library is not None
+    is_group = cachetype == 'PHYSICS_GROUP'
 
     # NOTE: TODO temporarily used until the animate properties are properly skipped.
     layout.use_property_decorate = False  # No animation (remove this later on).
@@ -187,7 +201,7 @@ def point_cache_ui(self, cache, enabled, cachetype, *, show_frame_range=True):
     if not cachetype == 'RIGID_BODY':
         row = layout.row()
         row.template_list(
-            "UI_UL_list", "point_caches", cache, "point_caches",
+            "PHYSICS_UL_group_cache_slots" if is_group else "UI_UL_list", "point_caches", cache, "point_caches",
             cache.point_caches, "active_index", rows=1,
         )
         col = row.column(align=True)
@@ -233,9 +247,20 @@ def point_cache_ui(self, cache, enabled, cachetype, *, show_frame_range=True):
             col.alignment = 'RIGHT'
             col.label(text=cache_info)
 
-        can_bake = True
+        has_disk_settings = cachetype not in {'DYNAMIC_PAINT', 'RIGID_BODY'}
+        can_bake = not has_disk_settings or not cache.id_data.library or cache.use_disk_cache
 
-        if cachetype not in {'DYNAMIC_PAINT', 'RIGID_BODY'}:
+        if is_group:
+            row = layout.row()
+            row.enabled = can_bake and not cache.is_baking
+            point_cache_bake_button(row, cache)
+            header, layout = layout.panel("physics_group_bake_tools", default_closed=True)
+            header.label(text="Bake Tools")
+            if layout is None:
+                return
+            layout.context_pointer_set("point_cache", cache)
+
+        if has_disk_settings:
             if not is_saved:
                 col = layout.column(align=True)
                 col.alignment = 'RIGHT'
@@ -251,9 +276,7 @@ def point_cache_ui(self, cache, enabled, cachetype, *, show_frame_range=True):
             subcol.active = cache.use_disk_cache
             subcol.prop(cache, "use_library_path", text="Use Library Path")
 
-            if cache.id_data.library and not cache.use_disk_cache:
-                can_bake = False
-
+            if not can_bake:
                 col = layout.column(align=True)
                 col.alignment = 'RIGHT'
 
@@ -267,12 +290,8 @@ def point_cache_ui(self, cache, enabled, cachetype, *, show_frame_range=True):
         col = flow.column()
         col.active = can_bake
 
-        if is_liboverride and not cache.use_disk_cache:
-            col.operator("ptcache.bake", icon='ERROR', text="Bake (Disk Cache mandatory)")
-        elif cache.is_baked is True:
-            col.operator("ptcache.free_bake", text="Delete Bake")
-        else:
-            col.operator("ptcache.bake", text="Bake").bake = True
+        if not is_group:
+            point_cache_bake_button(col, cache)
 
         sub = col.row()
         sub.enabled = enabled
@@ -284,8 +303,9 @@ def point_cache_ui(self, cache, enabled, cachetype, *, show_frame_range=True):
 
         col = flow.column()
         col.operator("ptcache.bake_all", text="Bake All Physics").bake = True
-        col.operator("ptcache.free_bake_all", text="Delete All Bakes")
-        col.operator("ptcache.bake_all", text="Update All to Frame").bake = False
+        col.operator("ptcache.free_bake_all", text="Delete All Physics Bakes" if is_group else "Delete All Bakes")
+        update_label = "Update All Physics to Frame" if is_group else "Update All to Frame"
+        col.operator("ptcache.bake_all", text=update_label).bake = False
 
 
 def effector_weights_ui(self, weights, weight_type):
@@ -737,6 +757,7 @@ class PHYSICS_PT_strand_self_collision(StrandPanel, Panel):
 
 
 classes = (
+    PHYSICS_UL_group_cache_slots,
     PHYSICS_PT_add,
     PHYSICS_PT_tetrahedral_soft_body_presets,
     PHYSICS_PT_tetrahedral_soft_body,

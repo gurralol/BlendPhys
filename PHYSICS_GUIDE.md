@@ -20,14 +20,23 @@ The skeleton follows its keyframes. Physics is the secondary motion on top.
 
 ## Worlds
 
-Open **Scene Properties > Simulation** to choose the substeps, frame range and collider
-collection. Each simulation group has its own point cache and can override these defaults.
+In **Scene Properties > Simulation**, choose the **Physics Device**, **Substeps**, and
+**Start** and **End** frames. For a single simulation, leave **Default** selected and press
+**Bake** under **Bakes for Default**. The list there holds that group's cache slots. Select
+a slot to bake, replay, or delete its bake. **Bake Tools** contains disk storage and the
+commands that act on all physics. Geometry Nodes has its own simulation range.
+
+Select a group in **Physics Groups** and expand **Group Settings** to customize it.
+Substeps, frame range, and collider collection follow the scene until you edit them here.
+**Use Scene Default** restores inheritance for that setting. The two frame endpoints reset
+together. A baked slot keeps its recorded range. Set the shared collider collection under
+**Scene Defaults**.
 
 | Workflow | Setup |
 | --- | --- |
 | Joint simulation | Leave both parts in the default group. Enable collisions on both for two-way contact, or add an attachment on a body. |
 | Independent passes | Create a second group. Select the objects for that pass and assign them to the group. Bake or free either group from its cache panel. |
-| Simulate against a recorded result | Bake the source group. In the receiving group, choose it under **Baked Input**. A coat can collide with the recorded body or attach to it. The source must have a frame for every frame of the receiving bake. |
+| Simulate against a recorded result | Bake the source group. Select the receiving group and choose the source under **Group Settings > Use Baked Motion From**. A coat can collide with the recorded body or attach to it. The source must have a frame for every frame of the receiving bake. |
 
 Freeing or replacing a source bake marks dependent bakes for an update. Free and bake
 each affected group again. Rigid-only simulations use the scene's **Rigid Body World**.
