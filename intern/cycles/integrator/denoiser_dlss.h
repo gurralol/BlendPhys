@@ -21,6 +21,10 @@ class DLSSDenoiser : public DenoiserGPU {
   ~DLSSDenoiser();
 
   static bool is_device_supported(const DeviceInfo &device);
+  void reset_history() override
+  {
+    reset_history_ = true;
+  }
 
  private:
   bool denoise_create_if_needed(DenoiseContext &context) override;
@@ -57,6 +61,7 @@ class DLSSDenoiser : public DenoiserGPU {
   CUDATexture tex_output_;
 
   int last_width_ = 0;
+  bool reset_history_ = true;
   int last_height_ = 0;
   float last_upscale_factor_ = 0.0f;
 };

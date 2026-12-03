@@ -180,6 +180,8 @@ struct Render *RE_GetSceneRender(const struct Scene *scene);
 
 struct RenderEngineType;
 struct ViewRender *RE_NewViewRender(struct RenderEngineType *engine_type);
+/** Keep the viewport engine alive while a playblast uses its scene. Main thread only. */
+void RE_RetainViewRender(struct ViewRender *view_render);
 
 /* Creates a new render for interactive compositing of the given scene. If an existing render
  * exists for the given scene, it is returned instead. See interactive_compositor_renders in

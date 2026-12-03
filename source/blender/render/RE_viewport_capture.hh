@@ -15,6 +15,8 @@ struct Object;
 class ViewportCapture {
  public:
   virtual ~ViewportCapture() = default;
+  /** Remember evaluated changes on a frame that will not be exported. */
+  virtual void skip_frame(Depsgraph &depsgraph) = 0;
   virtual void begin_frame(Depsgraph &depsgraph, Object *camera, const char *viewname) = 0;
   enum class Status { Pending, Ready, Failed };
   virtual Status status(std::string &error) = 0;

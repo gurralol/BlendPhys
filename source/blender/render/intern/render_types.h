@@ -91,6 +91,8 @@ struct BaseRender {
 };
 
 struct ViewRender : public BaseRender {
+  int users = 1;
+
   render::TilesHighlight *get_tile_highlight() override
   {
     return nullptr;

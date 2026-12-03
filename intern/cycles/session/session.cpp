@@ -126,6 +126,22 @@ void Session::start()
   session_thread_cond_.notify_all();
 }
 
+void Session::interrupt_viewport()
+{
+  if (is_session_thread_rendering()) {
+    progress.set_cancel("Switching viewport render");
+    set_pause(false);
+    pause_cond_.notify_all();
+    wait();
+  }
+  progress.reset();
+}
+
+void Session::reset_denoising_history()
+{
+  path_trace_->reset_denoising_history();
+}
+
 void Session::cancel(bool quick)
 {
   /* Cancel any long running device operations (e.g. shader compilations). */
@@ -552,6 +568,7 @@ bool Session::delayed_reset_buffer_params()
   delayed_reset_.do_reset = false;
 
   params = delayed_reset_.session_params;
+  render_scheduler_.set_viewport_parameters(params);
   buffer_params_ = delayed_reset_.buffer_params;
 
   /* Store parameters used for buffers access outside of scene graph. */

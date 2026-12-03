@@ -259,6 +259,10 @@ class Instance : public DrawEngine {
     }
 
     /* Rendered draw. */
+    if (render_engine->flag & RE_ENGINE_VIEWPORT_CAPTURE) {
+      /* The playblast owns this engine's camera and render buffers until it finishes. */
+      return;
+    }
     GPU_matrix_push_projection();
     GPU_matrix_push();
     ED_region_pixelspace(region);

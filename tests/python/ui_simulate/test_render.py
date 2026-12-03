@@ -221,6 +221,7 @@ def cycles_viewport_animation():
     scene.render.engine = 'CYCLES'
     scene.cycles.device = 'CPU'
     scene.cycles.preview_samples = 2
+    scene.render.preview_pixel_size = '2'
     scene.cycles.use_preview_denoising = False
     scene.render.resolution_x = 256
     scene.render.resolution_y = 128
@@ -256,12 +257,17 @@ def cycles_viewport_animation():
         t.assertEqual(scene.frame_current, 1)
         t.assertTrue(Path(scene.render.frame_path(frame=2)).is_file())
 
+        # A second playblast must pick up edits made after returning the engine to the viewport.
+        scene.frame_set(2)
+        cube.location.x = 1
+        cube.keyframe_insert(data_path="location", frame=2)
+        scene.frame_set(1)
         scene.render.filepath = str(Path(folder) / "menu_")
         end_path = Path(scene.render.frame_path(frame=2))
         e.cursor_position_set(*ui.get_area_center(area), move=True)
         yield from ui.call_menu(e, "Render Playblast")
         yield from ui.idle_until(lambda: end_path.exists() and not bpy.app.is_job_running('RENDER'), timeout=20)
-        for frame, expected_x in ((1, 32), (2, 96)):
+        for frame, expected_x in ((1, 32), (2, 80)):
             image = bpy.data.images.load(scene.render.frame_path(frame=frame))
             try:
                 t.assertEqual(tuple(image.size), (128, 64))

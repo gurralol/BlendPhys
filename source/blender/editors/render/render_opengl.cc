@@ -1269,6 +1269,18 @@ static bool screen_opengl_poll_capture(OGLRender *oglrender)
          screen_opengl_advance_frame(oglrender);
 }
 
+static void screen_opengl_evaluate_skipped_frame(OGLRender *oglrender)
+{
+  Depsgraph *depsgraph = oglrender->depsgraph;
+  BKE_scene_graph_update_for_newframe_ex(depsgraph, oglrender->capture_views.is_empty());
+  if (!oglrender->capture_views.is_empty()) {
+    for (const OGLRender::CaptureView &view : oglrender->capture_views) {
+      view.capture->skip_frame(*depsgraph);
+    }
+    DEG_ids_clear_recalc(depsgraph, false);
+  }
+}
+
 static bool screen_opengl_render_anim_step(OGLRender *oglrender)
 {
   if (oglrender->capture_pending) {
@@ -1285,7 +1297,7 @@ static bool screen_opengl_render_anim_step(OGLRender *oglrender)
     scene->r.cfra++;
   }
   while (scene->r.cfra < oglrender->nfra) {
-    BKE_scene_graph_update_for_newframe(depsgraph);
+    screen_opengl_evaluate_skipped_frame(oglrender);
     scene->r.cfra++;
   }
 
@@ -1320,7 +1332,7 @@ static bool screen_opengl_render_anim_step(OGLRender *oglrender)
         BKE_reportf(oglrender->reports, RPT_INFO, "Skipping existing frame \"%s\"", filepath);
       }
       if (!oglrender->capture_views.is_empty()) {
-        BKE_scene_graph_update_for_newframe(depsgraph);
+        screen_opengl_evaluate_skipped_frame(oglrender);
       }
       return screen_opengl_advance_frame(oglrender);
     }
@@ -1336,7 +1348,12 @@ static bool screen_opengl_render_anim_step(OGLRender *oglrender)
                           BLI_BITMAP_TEST_BOOL(oglrender->render_frames,
                                                scene->r.cfra - scene->playback_start());
   const bool capture_frame = draw_frame && !oglrender->capture_views.is_empty();
-  BKE_scene_graph_update_for_newframe_ex(depsgraph, !capture_frame);
+  if (draw_frame) {
+    BKE_scene_graph_update_for_newframe_ex(depsgraph, !capture_frame);
+  }
+  else {
+    screen_opengl_evaluate_skipped_frame(oglrender);
+  }
 
   if (view_context) {
     if (oglrender->rv3d->persp == RV3D_CAMOB && oglrender->v3d->camera &&
@@ -1402,11 +1419,14 @@ static void opengl_render_startjob(void *customdata, wmJobWorkerStatus *worker_s
   Scene *scene = oglrender->scene;
 
   if (!oglrender->capture_views.is_empty()) {
-    /* Cycles renders asynchronously. Run scene synchronization and GPU readback in the
-     * job's main-thread update callback, where viewport and GPU contexts are available. */
+    /* The main-thread timer drives scene synchronization and GPU readback. Notify the
+     * result window only after a frame completes. */
     while (!oglrender->capture_finished && !worker_status->stop && !G.is_break) {
-      worker_status->progress = oglrender->capture_progress.load();
-      worker_status->do_update = true;
+      const float progress = oglrender->capture_progress.load();
+      if (worker_status->progress != progress) {
+        worker_status->progress = progress;
+        worker_status->do_update = true;
+      }
       BLI_time_sleep_ms(10);
     }
     if (!oglrender->capture_finished.exchange(true)) {
@@ -1461,7 +1481,13 @@ static void opengl_capture_update(void *customdata)
   {
     return;
   }
-  if (!screen_opengl_render_anim_step(oglrender)) {
+  const bool was_pending = oglrender->capture_pending;
+  bool more = screen_opengl_render_anim_step(oglrender);
+  if (more && was_pending && !oglrender->capture_pending) {
+    /* Start the next render while the previous frame is being displayed and written. */
+    more = screen_opengl_render_anim_step(oglrender);
+  }
+  if (!more) {
     oglrender->capture_finished = true;
   }
   const ScenePlaybackRange range = BKE_scene_get_playback_range(oglrender->scene);
@@ -1505,12 +1531,12 @@ static wmOperatorStatus screen_opengl_render_invoke(bContext *C,
     oglrender->wm_job = wm_job;
 
     WM_jobs_customdata_set(wm_job, oglrender, opengl_render_freejob);
-    WM_jobs_timer(wm_job, 0.01f, NC_SCENE | ND_RENDER_RESULT, 0);
-    WM_jobs_callbacks(wm_job,
-                      opengl_render_startjob,
-                      nullptr,
-                      oglrender->capture_views.is_empty() ? nullptr : opengl_capture_update,
-                      nullptr);
+    WM_jobs_timer(wm_job,
+                  0.01f,
+                  NC_SCENE | ND_RENDER_RESULT,
+                  0,
+                  oglrender->capture_views.is_empty() ? nullptr : opengl_capture_update);
+    WM_jobs_callbacks(wm_job, opengl_render_startjob, nullptr, nullptr, nullptr);
     WM_jobs_start(CTX_wm_manager(C), wm_job);
   }
 

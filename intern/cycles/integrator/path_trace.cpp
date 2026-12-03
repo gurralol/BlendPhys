@@ -1251,6 +1251,13 @@ bool PathTrace::has_denoised_result() const
   return render_state_.has_denoised_result;
 }
 
+void PathTrace::reset_denoising_history()
+{
+  if (denoiser_) {
+    denoiser_->reset_history();
+  }
+}
+
 bool PathTrace::has_updated_display() const
 {
   return render_state_.has_updated_display;

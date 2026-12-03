@@ -103,6 +103,7 @@ class RenderScheduler {
   void set_need_schedule_rebalance(bool need_schedule_rebalance);
 
   bool is_background() const;
+  void set_viewport_parameters(const SessionParams &params);
 
   void set_denoiser_params(const DenoiseParams &params);
   bool is_denoiser_gpu_used() const;
@@ -474,6 +475,7 @@ class RenderScheduler {
 
   /* Background (offline) rendering. */
   bool background_;
+  bool viewport_capture_ = false;
 
   /* Pixel size is used to force lower resolution render for final pass. Useful for retina or other
    * types of hi-dpi displays. */

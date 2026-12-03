@@ -56,6 +56,7 @@ class Denoiser {
                                      const GraphicsInteropDevice &interop_device);
 
   virtual ~Denoiser() = default;
+  virtual void reset_history() {}
 
   void set_params(const DenoiseParams &params);
   const DenoiseParams &get_params() const;

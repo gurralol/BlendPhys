@@ -17,6 +17,11 @@ Deliver one commit per step, with its checkbox and verification results in the s
   viewport after success, error or cancellation. Carry motion and denoising history
   between consecutive frames and reset history for the first frame, camera switches and
   gaps. Support the View menu and `bpy.ops.render.opengl(animation=True)`.
+- [x] **3. Reuse the rendered viewport for playblasts.** Keep a compatible single-view
+  Cycles scene and its GPU resources resident during export. Pause interactive updates
+  while the capture drives the engine and restore the viewport on completion or Escape.
+  Preserve the output resolution and sample count. Reset DLSS history at discontinuities
+  and collect scene changes across skipped frames.
 
 ## Exporting a playblast
 
@@ -51,3 +56,15 @@ Step 2 passed on the same RTX 4070 in the DLSS-enabled Release build.
 - Solid, Material Preview and EEVEE Rendered animation smoke tests passed. The CPU UI
   regression `test_render.cycles_viewport_animation` exercises both the Python operator
   and the Render Playblast menu command and checks the exported camera frames.
+
+Step 3 was measured on a copy of a 944-object character scene using a warmed OptiX
+viewport, the RTX 4070, DLSS Balanced, four samples and 768 × 768 movie output.
+The same six-frame menu export took 26.0 seconds before the change and 1.76 seconds
+afterward. The first frame completed in approximately 20.5 seconds and 0.53 seconds,
+respectively. The exported movie reopened with six frames. With the viewport returned
+to timeline playback, 29 frame advances took 2.11 seconds. The playblast waits for
+four completed samples at each exported frame.
+
+The CPU menu regression passed at a viewport pixel size of 2× and picked up animation
+edits between exports. GPU checks passed for camera cuts, skipped frames, stereo,
+overlays, deformation, cancellation and another export from the same viewport.

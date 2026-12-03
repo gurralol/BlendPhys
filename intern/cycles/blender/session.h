@@ -58,6 +58,12 @@ class BlenderSession {
   void free_session();
 
   void reset_session(blender::Main &b_data, blender::Depsgraph &b_depsgraph);
+  void start_viewport_capture_frame(blender::Depsgraph &depsgraph,
+                                    blender::Object *camera,
+                                    const char *viewname,
+                                    bool reset_history,
+                                    bool &require_denoised,
+                                    string &error);
 
   /* offline render */
   void render(blender::Depsgraph &b_depsgraph);

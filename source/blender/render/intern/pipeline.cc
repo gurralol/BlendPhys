@@ -550,9 +550,16 @@ void RE_FreeRender(Render *re)
   MEM_delete(re);
 }
 
+void RE_RetainViewRender(ViewRender *view_render)
+{
+  view_render->users++;
+}
+
 void RE_FreeViewRender(ViewRender *view_render)
 {
-  MEM_delete(view_render);
+  if (--view_render->users == 0) {
+    MEM_delete(view_render);
+  }
 }
 
 void RE_FreeAllRender()

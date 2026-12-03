@@ -79,6 +79,10 @@ void ED_render_view3d_update(Depsgraph *depsgraph,
 
     RegionView3D *rv3d = static_cast<RegionView3D *>(region.regiondata);
     RenderEngine *engine = rv3d->view_render ? RE_view_engine_get(rv3d->view_render) : nullptr;
+    if (engine && (engine->flag & RE_ENGINE_VIEWPORT_CAPTURE)) {
+      /* The playblast synchronizes this viewport engine once per exported frame. */
+      continue;
+    }
 
     /* call update if the scene changed, or if the render engine
      * tagged itself for update (e.g. because it was busy at the

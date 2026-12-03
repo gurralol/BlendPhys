@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "BKE_context.hh"
+#include "RE_pipeline.h"
 #include "RE_viewport_capture.hh"
 
 #include "DEG_depsgraph_query.hh"
@@ -57,64 +58,134 @@ static bool viewport_capture_samples_valid(blender::PointerRNA &settings, string
   return true;
 }
 
-/** Drive viewport sampling explicitly for each exported frame. The render thread is idle
- * between captures, so scene synchronization cannot race ahead of display readback. */
-class CyclesViewportCapture final : public blender::ViewportCapture, private BlenderSession {
+void BlenderSession::start_viewport_capture_frame(blender::Depsgraph &depsgraph,
+                                                  blender::Object *camera,
+                                                  const char *viewname,
+                                                  const bool reset_history,
+                                                  bool &require_denoised,
+                                                  string &error)
+{
+  blender::Scene *evaluated_scene = DEG_get_evaluated_scene(&depsgraph);
+  blender::PointerRNA scene_ptr = RNA_id_pointer_create(&evaluated_scene->id);
+  blender::PointerRNA settings = RNA_pointer_get(&scene_ptr, "cycles");
+  error.clear();
+  if (!viewport_capture_samples_valid(settings, error)) {
+    return;
+  }
+  const int frame = evaluated_scene->r.cfra;
+  b_engine.camera_override = camera ? DEG_get_evaluated(&depsgraph, camera) : nullptr;
+
+  reset_session(*b_data, depsgraph);
+  if (reset_history) {
+    session->reset_denoising_history();
+    sync->tag_update();
+  }
+  ensure_display_driver_if_needed();
+  sync->sync_recalc(depsgraph, b_screen, b_v3d, b_rv3d);
+  SessionParams params = BlenderSync::get_session_params(
+      b_engine, b_userpref, *b_scene, false, pixelsize);
+  sync->sync_data(
+      *b_render, depsgraph, b_screen, b_v3d, b_rv3d, width, height, params.denoise_device);
+  if (camera) {
+    sync->sync_camera(*b_render, width, height, viewname);
+  }
+  else {
+    sync->sync_view(b_v3d, b_rv3d, width, height);
+  }
+  const DenoiseParams denoising = scene->integrator->get_denoise_params();
+  require_denoised = denoising.use;
+  if (get_boolean(settings, "use_preview_denoising") &&
+      get_enum(settings, "preview_denoiser", DENOISER_NUM, DENOISER_NONE) == DENOISER_DLSS &&
+      !denoising.use)
+  {
+    error = "The selected Cycles device does not support DLSS viewport denoising";
+    return;
+  }
+  const BufferParams buffers = BlenderSync::get_buffer_params(
+      b_v3d, b_rv3d, scene->camera, width, height);
+  session->set_pause(false);
+  session->reset(params, buffers);
+  builtin_images_load();
+  LOG_INFO << "Viewport capture frame " << frame << ", samples " << params.samples << ", denoiser "
+           << (denoising.use ? denoising.type : DENOISER_NONE) << ", reset history "
+           << reset_history;
+  session->start();
+}
+
+/** Use the live engine for a compatible single-view export. A cold or stereo view owns a
+ * separate session. The editor drives synchronization and drawing until the capture ends. */
+class CyclesViewportCapture final : public blender::ViewportCapture {
  public:
-  using BlenderSession::BlenderSession;
+  explicit CyclesViewportCapture(unique_ptr<BlenderSession> session)
+      : owned_(std::move(session)), viewport_(*owned_)
+  {
+  }
+
+  CyclesViewportCapture(BlenderSession &viewport,
+                        blender::ViewRender *view_render,
+                        blender::Render *render,
+                        int width,
+                        int height)
+      : viewport_(viewport),
+        view_render_(view_render),
+        old_width_(viewport.width),
+        old_height_(viewport.height)
+  {
+    blender::RE_RetainViewRender(view_render_);
+    viewport_.session->interrupt_viewport();
+    old_pixel_size_ = viewport_.session->params.pixel_size;
+    viewport_.b_engine.flag |= blender::RE_ENGINE_VIEWPORT_CAPTURE;
+    viewport_.b_engine.re = render;
+    viewport_.width = width;
+    viewport_.height = height;
+    LOG_INFO << "Reusing rendered viewport scene for playblast";
+  }
+
+  ~CyclesViewportCapture() override
+  {
+    if (view_render_) {
+      if (viewport_.session) {
+        viewport_.session->interrupt_viewport();
+        viewport_.session->reset_denoising_history();
+        viewport_.session->params.viewport_capture = false;
+        viewport_.session->params.pixel_size = old_pixel_size_;
+      }
+      viewport_.b_engine.flag &= ~blender::RE_ENGINE_VIEWPORT_CAPTURE;
+      viewport_.b_engine.re = nullptr;
+      viewport_.b_engine.camera_override = nullptr;
+      viewport_.width = old_width_;
+      viewport_.height = old_height_;
+      if (viewport_.sync) {
+        viewport_.sync->tag_update();
+        /* Force a reset even if capture ended on the original camera and frame. */
+        viewport_.scene->camera->tag_modified();
+      }
+      viewport_.tag_update();
+      blender::RE_FreeViewRender(view_render_);
+    }
+  }
+
+  void skip_frame(blender::Depsgraph &depsgraph) override
+  {
+    if (viewport_.sync) {
+      viewport_.sync->reset(*viewport_.b_data, *DEG_get_evaluated_scene(&depsgraph));
+      viewport_.sync->sync_recalc(
+          depsgraph, viewport_.b_screen, viewport_.b_v3d, viewport_.b_rv3d);
+    }
+  }
 
   void begin_frame(blender::Depsgraph &depsgraph,
                    blender::Object *camera,
                    const char *viewname) override
   {
-    blender::Scene *evaluated_scene = DEG_get_evaluated_scene(&depsgraph);
-    blender::PointerRNA scene_ptr = RNA_id_pointer_create(&evaluated_scene->id);
-    blender::PointerRNA settings = RNA_pointer_get(&scene_ptr, "cycles");
-    error_.clear();
-    if (!viewport_capture_samples_valid(settings, error_)) {
-      return;
-    }
-    const int frame = evaluated_scene->r.cfra;
-    const bool reset_history = !session || frame != previous_frame_ + 1 ||
-                               camera != previous_camera_;
-    if (session && reset_history) {
-      free_session();
-    }
+    const int frame = DEG_get_evaluated_scene(&depsgraph)->r.cfra;
+    const bool gap = have_frame_ && frame != previous_frame_ + 1;
+    const bool reset_history = !have_frame_ || gap || camera != previous_camera_;
+    viewport_.start_viewport_capture_frame(
+        depsgraph, camera, viewname, reset_history, require_denoised_, error_);
     previous_frame_ = frame;
     previous_camera_ = camera;
-    b_engine.camera_override = camera ? DEG_get_evaluated(&depsgraph, camera) : nullptr;
-
-    reset_session(*b_data, depsgraph);
-    ensure_display_driver_if_needed();
-    sync->sync_recalc(depsgraph, b_screen, b_v3d, b_rv3d);
-    SessionParams params = BlenderSync::get_session_params(
-        b_engine, b_userpref, *b_scene, false, pixelsize);
-    sync->sync_data(
-        *b_render, depsgraph, b_screen, b_v3d, b_rv3d, width, height, params.denoise_device);
-    if (camera) {
-      sync->sync_camera(*b_render, width, height, viewname);
-    }
-    else {
-      sync->sync_view(b_v3d, b_rv3d, width, height);
-    }
-    const DenoiseParams denoising = scene->integrator->get_denoise_params();
-    require_denoised_ = denoising.use;
-    if (get_boolean(settings, "use_preview_denoising") &&
-        get_enum(settings, "preview_denoiser", DENOISER_NUM, DENOISER_NONE) == DENOISER_DLSS &&
-        !denoising.use)
-    {
-      error_ = "The selected Cycles device does not support DLSS viewport denoising";
-      return;
-    }
-    const BufferParams buffers = BlenderSync::get_buffer_params(
-        b_v3d, b_rv3d, scene->camera, width, height);
-    session->set_pause(false);
-    session->reset(params, buffers);
-    builtin_images_load();
-    LOG_INFO << "Viewport capture frame " << frame << ", samples " << params.samples
-             << ", denoiser " << (denoising.use ? denoising.type : DENOISER_NONE)
-             << ", reset history " << reset_history;
-    session->start();
+    have_frame_ = true;
   }
 
   Status status(string &error) override
@@ -123,7 +194,7 @@ class CyclesViewportCapture final : public blender::ViewportCapture, private Ble
       error = error_;
       return Status::Failed;
     }
-    if (!session->viewport_capture_finished(require_denoised_, error)) {
+    if (!viewport_.session->viewport_capture_finished(require_denoised_, error)) {
       return Status::Pending;
     }
     return error.empty() ? Status::Ready : Status::Failed;
@@ -132,15 +203,54 @@ class CyclesViewportCapture final : public blender::ViewportCapture, private Ble
   void draw() override
   {
     LOG_INFO << "Drawing completed viewport capture frame " << previous_frame_;
-    session->draw();
+    viewport_.session->draw();
   }
 
  private:
+  unique_ptr<BlenderSession> owned_;
+  BlenderSession &viewport_;
+  blender::ViewRender *view_render_ = nullptr;
+  int old_width_ = 0;
+  int old_height_ = 0;
+  int old_pixel_size_ = 1;
+  bool have_frame_ = false;
   int previous_frame_ = 0;
   blender::Object *previous_camera_ = nullptr;
   bool require_denoised_ = false;
   string error_;
 };
+
+static BlenderSession *find_reusable_viewport(const blender::bContext &context,
+                                              blender::RenderEngineType *type,
+                                              blender::View3D &view,
+                                              blender::RegionView3D &region)
+{
+  if ((CTX_data_scene(&context)->r.scemode & blender::R_MULTIVIEW) || !region.view_render) {
+    return nullptr;
+  }
+  blender::RenderEngine *engine = blender::RE_view_engine_get(region.view_render);
+  if (engine->type != type || engine->re || (engine->flag & blender::RE_ENGINE_VIEWPORT_CAPTURE)) {
+    return nullptr;
+  }
+  auto *live = static_cast<BlenderSession *>(engine->viewport_session);
+  blender::Depsgraph *graph = CTX_data_depsgraph_pointer(&context);
+  if (!graph || !live || !live->session || !live->sync || live->b_v3d != &view ||
+      live->b_depsgraph != graph || live->session->progress.get_error())
+  {
+    return nullptr;
+  }
+  /* The device or scene configuration may have changed since the last viewport update. */
+  blender::Scene &scene = *DEG_get_evaluated_scene(graph);
+  const SessionParams params = BlenderSync::get_session_params(
+      *engine, live->b_userpref, scene, false, live->pixelsize);
+  const SceneParams scene_params = BlenderSync::get_scene_params(
+      live->b_userpref, *live->b_data, scene, false, live->use_developer_ui);
+  const thread_scoped_lock lock(live->scene->mutex);
+  if (live->session->params.modified(params) || live->scene->params.modified(scene_params)) {
+    return nullptr;
+  }
+  return live;
+}
 
 void BlenderSession::register_viewport_capture()
 {
@@ -160,15 +270,19 @@ void BlenderSession::register_viewport_capture()
     if (!viewport_capture_samples_valid(settings, error)) {
       return nullptr;
     }
+    if (BlenderSession *live = find_reusable_viewport(context, engine.type, view, region_view)) {
+      return make_unique<CyclesViewportCapture>(
+          *live, region_view.view_render, engine.re, width, height);
+    }
     engine.flag |= blender::RE_ENGINE_VIEWPORT_CAPTURE;
-    return make_unique<CyclesViewportCapture>(engine,
-                                              blender::U,
-                                              *CTX_data_main(&context),
-                                              CTX_wm_screen(&context),
-                                              &view,
-                                              &region_view,
-                                              width,
-                                              height);
+    return make_unique<CyclesViewportCapture>(make_unique<BlenderSession>(engine,
+                                                                          blender::U,
+                                                                          *CTX_data_main(&context),
+                                                                          CTX_wm_screen(&context),
+                                                                          &view,
+                                                                          &region_view,
+                                                                          width,
+                                                                          height));
   };
 }
 
@@ -230,6 +344,7 @@ BlenderSession::BlenderSession(blender::RenderEngine &b_engine,
                        (b_userpref.flag & blender::USER_DEVELOPER_UI) != 0)
 {
   /* 3d view render */
+  b_engine.viewport_session = this;
   background = false;
   last_redraw_time = 0.0;
   start_resize_time = 0.0;
@@ -238,6 +353,9 @@ BlenderSession::BlenderSession(blender::RenderEngine &b_engine,
 
 BlenderSession::~BlenderSession()
 {
+  if (b_v3d) {
+    b_engine.viewport_session = nullptr;
+  }
   free_session();
 }
 

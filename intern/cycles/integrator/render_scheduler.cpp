@@ -43,6 +43,13 @@ bool RenderScheduler::is_background() const
   return background_;
 }
 
+void RenderScheduler::set_viewport_parameters(const SessionParams &params)
+{
+  viewport_capture_ = params.viewport_capture;
+  pixel_size_ = params.pixel_size;
+  default_start_resolution_divider_ = params.use_resolution_divider ? pixel_size_ * 8 : 0;
+}
+
 void RenderScheduler::set_denoiser_params(const DenoiseParams &params)
 {
   denoiser_params_ = params;
@@ -889,11 +896,17 @@ int RenderScheduler::get_num_samples_to_path_trace() const
   /* Always start full resolution render  with a single sample. Gives more instant feedback to
    * artists, and allows to gather information for a subsequent path tracing works. Do it in the
    * headless mode as well, to give some estimate of how long samples are taking. */
-  if (state_.num_rendered_samples == 0 && state_.last_display_update_sample == -1) {
+  if (!viewport_capture_ && state_.num_rendered_samples == 0 &&
+      state_.last_display_update_sample == -1)
+  {
     return 1;
   }
 
-  const int num_samples_per_update = calculate_num_samples_per_update();
+  /* The editor reads only the finished frame. Start a short batch directly, keeping longer
+   * playblasts interruptible and respecting the normal sample and adaptive-filter limits. */
+  const int num_samples_per_update = viewport_capture_ && get_total_rendered_samples() == 0 ?
+                                         4 :
+                                         calculate_num_samples_per_update();
   const int path_trace_start_sample = get_start_sample_to_path_trace();
 
   /* Round number of samples to a power of two, so that division of path states into tiles goes in
@@ -1096,6 +1109,9 @@ bool RenderScheduler::work_need_denoise(bool &delayed, bool &ready_to_display)
 
 bool RenderScheduler::work_need_update_display(const bool denoiser_delayed)
 {
+  if (viewport_capture_ && !done()) {
+    return false;
+  }
   if (headless_) {
     /* Force disable display update in headless mode. There will be nothing to display the
      * in-progress result. */
@@ -1173,7 +1189,7 @@ bool RenderScheduler::work_need_rebalance()
 
 void RenderScheduler::update_start_resolution_divider()
 {
-  if (is_denoiser_interactive()) {
+  if (viewport_capture_ || is_denoiser_interactive()) {
     start_resolution_divider_ = 1;
     return;
   }

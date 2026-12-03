@@ -147,6 +147,8 @@ using update_render_passes_cb_t = void (*)(void *userdata,
 struct RenderEngine {
   RenderEngineType *type;
   void *py_instance;
+  /** Native viewport session, owned by the render engine implementation. */
+  void *viewport_session;
 
   int flag;
   struct Object *camera_override;

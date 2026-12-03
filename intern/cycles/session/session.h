@@ -135,6 +135,9 @@ class Session {
   /* When quick cancel is requested path tracing is cancels as soon as possible, without waiting
    * for the buffer to be uniformly sampled. */
   void cancel(bool quick = false);
+  /** Stop the render thread at a frame boundary while keeping its device and scene reusable. */
+  void interrupt_viewport();
+  void reset_denoising_history();
 
   void draw();
   bool viewport_capture_finished(bool require_denoised, string &error);
