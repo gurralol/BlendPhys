@@ -101,6 +101,34 @@ def check_bake(directory, disk):
     np.testing.assert_allclose(points(obj, 10), expected[3], atol=1e-8)
 
 
+def check_delete_unsaved_cloth_bake():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.physics_frame_end = 6
+    bpy.ops.mesh.primitive_plane_add(size=4)
+    bpy.context.object.modifiers.new("Ground", 'COLLISION')
+    bpy.ops.mesh.primitive_cube_add(size=0.2, location=(0, 0, 1))
+    cloth = bpy.context.object
+    cloth.modifiers.new("Cloth", 'CLOTH')
+    group = scene.physics_groups[0]
+    assert not bpy.data.is_saved and not group.point_cache.use_disk_cache
+    rest = points(cloth, 1)
+    run_cache_op(group, bpy.ops.ptcache.bake, bake=True)
+    assert group.point_cache.is_baked
+    falling = points(cloth, 5)
+    assert falling[:, 2].mean() < rest[:, 2].mean() - 0.02
+
+    scene.gravity.z = 0
+    np.testing.assert_array_equal(points(cloth, 5), falling)
+    run_cache_op(group, bpy.ops.ptcache.free_bake)
+    assert not group.point_cache.is_baked
+    # Resume at the displayed frame, using the edited gravity and the live collider.
+    np.testing.assert_allclose(points(cloth, 5), rest, atol=1e-6)
+    run_cache_op(group, bpy.ops.ptcache.bake, bake=True)
+    assert group.point_cache.is_baked
+    np.testing.assert_allclose(points(cloth, 5), rest, atol=1e-6)
+
+
 def check_scene_bake():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     obj, body = new_body()
@@ -220,6 +248,7 @@ def check_preroll(directory, disk):
 
 assert hasattr(bpy.types, "SCENE_PT_physics_groups")
 assert not hasattr(bpy.types, "PHYSICS_PT_tetrahedral_soft_body_cache")
+check_delete_unsaved_cloth_bake()
 with TemporaryDirectory() as temp:
     check_group_settings(Path(temp))
     check_group_isolation(Path(temp))

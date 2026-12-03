@@ -70,6 +70,10 @@ ctest --test-dir build -C Release -R "^(modifier_(tetrahedral|physics)|physics_c
   with storage and all-physics actions under Bake Tools. Verify narrow and wide
   layouts, edit and reset inheritance, preserve recorded ranges, and reopen
   files with custom colliders and a baked source.
+- [x] **1.7 Resume simulation after deleting a bake.** Reuse recorded inputs
+  only when the group has live solver history. Verify that an unsaved cloth
+  scene with a collider can delete its memory bake at a playback frame,
+  respond to a gravity edit, and bake again.
 
 ## Pre-change measurements
 

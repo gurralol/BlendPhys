@@ -1993,8 +1993,10 @@ static void simulate(ModifierData *md,
   }
 
   const xpbd::FrameInputs empty{};
-  const xpbd::FrameInputs &known = cache && int(time) >= cache->settings.start_frame ?
-                                       cache->inputs_at(int(time)) :
+  /* Baked playback publishes positions without creating a live solver or recording inputs. */
+  const bool has_history = cache && !cache->history.empty();
+  const xpbd::FrameInputs &known = has_history && whole_frame >= cache->settings.start_frame ?
+                                       cache->inputs_at(whole_frame) :
                                        empty;
   bool unsupported_fields = false;
   xpbd::FrameInputs inputs{{},
@@ -2014,7 +2016,7 @@ static void simulate(ModifierData *md,
   /* With a target group the upstream pose is animated input. Capture the material reference
    * at the start of the run and allow editing that pose at the start frame. */
   const auto world_matches = [&]() {
-    if (!cache || !(cache->settings == world_settings) ||
+    if (!has_history || !(cache->settings == world_settings) ||
         cache->bodies.size() != sources.size() || cache->rigid_keys != rigid_keys ||
         cache->joint_keys != joint_keys || cache->jiggle_keys != jiggle_keys ||
         cache->recorded_rigid != recorded_rigid)
