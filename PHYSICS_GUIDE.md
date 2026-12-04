@@ -152,6 +152,16 @@ compliance 1/K, both in 1/Pa: smaller is stiffer. Damping is per second.
 and 0.5, match the solver's default cloth). Air Viscosity is damping per second. The presets
 (Cotton, Denim, Leather, Rubber, Silk) set those, 8 substeps and the body friction.
 
+**Fitting clothes.** Under **Cloth → Shape → Fit**, positive amounts shorten the fabric and
+negative amounts expand it. Uniform fits the whole sheet in all directions. For a dress,
+unwrap U around the body and V from waist to hem. Choose **UV Directions** and select that UV
+map (leave the field empty to use the active map). Keyframe U from 0% to 15% over the first
+20 frames and leave V at 0%. The dress tightens around the character while retaining its
+waist-to-hem rest length. Enable cloth collisions and give the character a colliding surface.
+To tighten just the waist, choose a **Strength Group** and paint the waist at full weight,
+fading toward the skirt. A weight of 0.5 applies half the requested change. Keyframing the
+amount back to zero lets the cloth relax toward its original dimensions.
+
 **Friction.** Friction values are hundredths of the friction coefficient: 50 is 0.5.
 Blender's default of 5 (0.05) is ice; bodies stacked or draped on each other slide off. Use
 the presets, or about 50 for skin and fabric.

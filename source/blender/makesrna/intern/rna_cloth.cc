@@ -743,6 +743,33 @@ static void rna_def_cloth_sim_settings(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Shrink Vertex Group", "Vertex Group for shrinking cloth");
   RNA_def_property_update(prop, 0, "rna_cloth_update");
 
+  static const EnumPropertyItem fit_modes[] = {
+      {CLOTH_FIT_UNIFORM, "UNIFORM", 0, "Uniform", "Fit equally in every fabric direction"},
+      {CLOTH_FIT_UV, "UV", 0, "UV Directions", "Fit independently along the fabric's UV axes"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "fit_mode", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, fit_modes);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Fit Mode", "Directions in which to change cloth rest lengths");
+  RNA_def_property_update(prop, 0, "rna_cloth_update");
+
+  prop = RNA_def_property(srna, "fit_uv_map", PROP_STRING, PROP_NONE);
+  RNA_def_property_ui_text(prop, "UV Map", "Fabric directions (empty uses the active UV map)");
+  RNA_def_property_update(prop, 0, "rna_cloth_update");
+
+  const auto fit_amount = [&](const char *id, const char *name) {
+    PropertyRNA *amount = RNA_def_property(srna, id, PROP_FLOAT, PROP_PERCENTAGE);
+    RNA_def_property_range(amount, -FLT_MAX, 99.0f);
+    RNA_def_property_ui_range(amount, -100.0f, 99.0f, 1, 2);
+    RNA_def_property_ui_text(
+        amount, name, "Percentage of the original length to shrink (negative expands)");
+    RNA_def_property_update(amount, 0, "rna_cloth_update");
+  };
+  fit_amount("fit_amount", "Fit Amount");
+  fit_amount("fit_u", "Fit U");
+  fit_amount("fit_v", "Fit V");
+
   prop = RNA_def_property(srna, "shrink_min", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_float_sdna(prop, nullptr, "shrink_min");
   RNA_def_property_range(prop, -FLT_MAX, 1.0f);

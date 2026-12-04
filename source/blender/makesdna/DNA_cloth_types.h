@@ -45,6 +45,11 @@ enum CLOTH_SIMSETTINGS_FLAGS : int {
 };
 ENUM_OPERATORS(CLOTH_SIMSETTINGS_FLAGS)
 
+enum ClothFitMode : int {
+  CLOTH_FIT_UNIFORM = 0,
+  CLOTH_FIT_UV = 1,
+};
+
 /* ClothSimSettings.bending_model. */
 enum CLOTH_BENDING_MODEL : short {
   CLOTH_BENDING_LINEAR = 0,
@@ -212,6 +217,13 @@ struct ClothSimSettings {
   float max_internal_compression = 15.0f;
   /** Mass per area in kg/m^2, for the unified solver. Zero in older files. */
   float surface_density = 0.2f;
+  ClothFitMode fit_mode = CLOTH_FIT_UNIFORM;
+  /** Percentage reduction in rest length. Negative values expand. */
+  float fit_amount = 0.0f;
+  float fit_u = 0.0f;
+  float fit_v = 0.0f;
+  char fit_uv_map[/*MAX_CUSTOMDATA_LAYER_NAME*/ 68] = "";
+  char _pad_fit[4] = {};
 };
 
 struct ClothCollSettings {

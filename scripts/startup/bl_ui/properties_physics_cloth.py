@@ -132,6 +132,25 @@ class PHYSICS_PT_cloth_shape(PhysicButtonsPanel, Panel):
         col.prop_search(cloth, "vertex_group_mass", ob, "vertex_groups", text="Pin Group")
 
 
+class PHYSICS_PT_cloth_fit(PhysicButtonsPanel, Panel):
+    bl_label = "Fit"
+    bl_parent_id = "PHYSICS_PT_cloth_shape"
+    COMPAT_ENGINES = PHYSICS_PT_cloth_shape.COMPAT_ENGINES
+
+    def draw(self, context):
+        layout = self.layout
+        layout.use_property_split = True
+        layout.active = cloth_panel_enabled(context)
+        cloth = context.cloth.settings
+        ob = context.object
+        layout.prop(cloth, "fit_mode", text="Mode")
+        if cloth.fit_mode == 'UV':
+            layout.prop_search(cloth, "fit_uv_map", ob.data, "uv_layers", text="UV Map")
+            layout.prop(cloth, "fit_u", text="U")
+            layout.prop(cloth, "fit_v", text="V")
+        else:
+            layout.prop(cloth, "fit_amount", text="Amount")
+        layout.prop_search(cloth, "vertex_group_shrink", ob, "vertex_groups", text="Strength Group")
 
 
 class PHYSICS_PT_cloth_collision(PhysicButtonsPanel, Panel):
@@ -262,6 +281,7 @@ classes = (
     PHYSICS_PT_cloth_physical_properties,
     PHYSICS_PT_cloth_stiffness,
     PHYSICS_PT_cloth_shape,
+    PHYSICS_PT_cloth_fit,
     PHYSICS_PT_cloth_collision,
     PHYSICS_PT_cloth_object_collision,
     PHYSICS_PT_cloth_self_collision,

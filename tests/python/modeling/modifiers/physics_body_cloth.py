@@ -126,6 +126,7 @@ def check_attachment():
 def check_classic_settings_hidden():
     """The Cloth tab shows the unified solver's settings: no pressure or internal springs."""
     assert hasattr(bpy.types, "PHYSICS_PT_cloth_attachments")
+    assert hasattr(bpy.types, "PHYSICS_PT_cloth_fit")
     assert not hasattr(bpy.types, "PHYSICS_PT_cloth_pressure")
     assert not hasattr(bpy.types, "PHYSICS_PT_cloth_internal_springs")
 
@@ -241,6 +242,144 @@ def check_wind():
     np.testing.assert_allclose(drift, 0.5 * 10.0 * t * (t + dt), rtol=1e-6)
 
 
+def fit_mesh(name, vertices, faces):
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(vertices, [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(obj)
+    return obj
+
+
+def check_fit_panels():
+    """Measure original 3D edge lengths on four independent square fabric swatches."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.context.scene.use_gravity = False
+    corners = ((0, 0), (1, 0), (1, 1), (0, 1))
+    vertices = [(0.1 * (x + 2 * panel), 0.1 * y, 0)
+                for panel in range(4) for x, y in corners]
+    obj = fit_mesh("Swatches", vertices, [tuple(range(i, i + 4)) for i in range(0, 16, 4)])
+    group = obj.vertex_groups.new(name="Waist")
+    group.add(range(4, 8), 0.5, 'REPLACE')
+    group.add(range(8, 16), 1.0, 'REPLACE')
+    mesh = obj.data
+    mesh.uv_layers.new(name="Texture")
+    fabric = mesh.uv_layers.new(name="Fabric")
+    for face in mesh.polygons:
+        for loop, (x, y) in zip(face.loop_indices, corners):
+            # Rotated, mirrored, and collapsed UV islands. Map scale is arbitrary.
+            uv = ((x, y), (y, -x), (-x, y), (0, 0))[face.index]
+            fabric.uv[loop].vector = (0.25 * uv[0] + face.index, 3 * uv[1])
+    mesh.uv_layers.active_index = 0
+    cloth = add_cloth(obj)
+    cloth.collision_settings.use_collision = False
+    settings = cloth.settings
+    assert (settings.fit_mode, settings.fit_amount, settings.fit_u, settings.fit_v) == (
+        'UNIFORM', 0.0, 0.0, 0.0)
+
+    def sizes():
+        p = play([obj], 20)[0].reshape(4, 4, 3)
+        return np.linalg.norm(p[:, [1, 3]] - p[:, [0, 0]], axis=2) / 0.1
+
+    settings.fit_amount = -20
+    np.testing.assert_allclose(sizes(), 1.2, atol=0.005)
+    bpy.context.scene.frame_set(1)
+    settings.vertex_group_shrink = group.name
+    settings.fit_amount = 20
+    np.testing.assert_allclose(sizes(), [[1, 1], [.9, .9], [.8, .8], [.8, .8]], atol=0.005)
+    bpy.context.scene.frame_set(1)
+    settings.fit_mode = 'UV'
+    settings.fit_uv_map = fabric.name
+    settings.fit_u = 20
+    settings.fit_v = -10
+    np.testing.assert_allclose(sizes(), [[1, 1], [1.05, .9], [.8, 1.1], [1, 1]], atol=0.005)
+    bpy.context.scene.frame_set(1)
+    settings.fit_uv_map = "Missing"
+    np.testing.assert_allclose(sizes(), 1.0, atol=1e-5)
+
+
+def check_fit_painted_triangle():
+    """Fit a biased cut with a partially painted face, including its diagonal rest length."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.context.scene.use_gravity = False
+    rest = np.array(((0, 0, 0), (0.12, 0, 0), (0.04, 0.1, 0)))
+    obj = fit_mesh("Bias Cut", rest.tolist(), [(0, 1, 2)])
+    layer = obj.data.uv_layers.new(name="Pattern")
+    for corner, uv in zip(layer.uv, ((0, 0), (1, 0), (0, 1))):
+        corner.vector = uv
+    paint = obj.vertex_groups.new(name="Fit")
+    paint.add([0], 1.0, 'REPLACE')
+    paint.add([2], 0.5, 'REPLACE')
+    cloth = add_cloth(obj)
+    cloth.collision_settings.use_collision = False
+    cloth.settings.vertex_group_shrink = paint.name
+    cloth.settings.fit_mode = 'UV'
+    cloth.settings.fit_u, cloth.settings.fit_v = 30, -10
+    fitted = play([obj], 20)[0]
+    target = rest.copy()
+    target[1] *= 0.85
+    target[2] *= 1.05
+    np.testing.assert_allclose(edges(fitted, obj), edges(target, obj), rtol=0.005)
+
+
+def check_fitted_dress():
+    """Shrink the circumference onto a collider, hold, and release at the original hem length."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.use_gravity = False
+    bpy.ops.mesh.primitive_cylinder_add(vertices=48, radius=0.1, depth=0.3)
+    form = bpy.context.object
+    form.modifiers.new("Dress Form", 'COLLISION')
+    form.collision.thickness_outer = 0.001
+
+    sides, rings = 24, 5
+    radius, height = 0.12, 0.12
+    circle = [(math.cos(i * math.tau / sides), math.sin(i * math.tau / sides)) for i in range(sides)]
+    vertices = [(radius * x, radius * y, height * (j / (rings - 1) - 0.5))
+                for j in range(rings) for x, y in circle]
+    faces = [(j * sides + i, j * sides + (i + 1) % sides,
+              (j + 1) * sides + (i + 1) % sides, (j + 1) * sides + i)
+             for j in range(rings - 1) for i in range(sides)]
+    dress = fit_mesh("Dress", vertices, faces)
+    fabric = dress.data.uv_layers.new(name="Cut")
+    for face in dress.data.polygons:
+        j, i = divmod(face.index, sides)
+        for loop, (u, v) in zip(face.loop_indices, ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))):
+            fabric.uv[loop].vector = (u / sides, v / (rings - 1))
+    cloth = add_cloth(dress)
+    cloth.collision_settings.distance_min = 0.002
+    cloth.settings.fit_mode = 'UV'
+    for frame, amount in ((1, 0), (8, 0), (24, 25), (36, 25), (52, 0)):
+        cloth.settings.fit_u = amount
+        cloth.settings.keyframe_insert(data_path="fit_u", frame=frame)
+
+    samples = {}
+    for frame in range(1, 69):
+        samples[frame] = coords(dress, frame).reshape(rings, sides, 3)
+
+    def girth(p):
+        return np.linalg.norm(np.roll(p, 1, axis=1) - p, axis=2).sum(axis=1)
+
+    tight = samples[36]
+    np.testing.assert_allclose(samples[8], samples[1], atol=1e-6)
+    np.testing.assert_allclose(girth(tight) / girth(samples[1]), 0.103 / radius, atol=0.025)
+    clearance = np.linalg.norm(tight[:, :, :2], axis=2) - 0.1
+    assert clearance.min() > -0.0005, clearance.min()
+    lengths = np.linalg.norm(np.diff(tight, axis=0), axis=2).sum(axis=0)
+    np.testing.assert_allclose(lengths, height, rtol=0.02)
+    np.testing.assert_allclose(girth(samples[68]) / girth(samples[1]), 1.0, atol=0.025)
+    # Changing the frame rate invalidates the point cache and forces a solve from the recorded
+    # inputs. Sample the tightening ramp as well as the hold and release after restoring it.
+    fps = scene.render.fps
+    scene.render.fps = fps + 1
+    coords(dress, 36)
+    scene.render.fps = fps
+    for frame in (18, 36, 68):
+        np.testing.assert_allclose(coords(dress, frame).reshape(rings, sides, 3), samples[frame], atol=1e-6)
+    print(f"Dress fit: circumference {girth(tight).mean() / girth(samples[1]).mean():.1%} of start, "
+          f"waist-to-hem length {lengths.mean() / height:.1%}, minimum clearance {1000 * clearance.min():.2f} mm")
+
+
 check_hanging()
 check_floor_plane()
 check_drape()
@@ -250,4 +389,7 @@ check_bending()
 check_wind()
 check_attachment()
 check_classic_settings_hidden()
+check_fit_panels()
+check_fit_painted_triangle()
+check_fitted_dress()
 print("Cloth on the unified solver checks passed")

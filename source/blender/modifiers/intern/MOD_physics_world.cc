@@ -306,6 +306,8 @@ struct BodyKey {
   Vector<tetrahedralize::Cell> cells;
   /** The mesh triangles. Those that belong to no cell are cloth. */
   Array<int3> triangles;
+  Array<xpbd::ClothFitTriangle> cloth_fit;
+  const char *fit_warning = nullptr;
   /** Edges of no face or cell. */
   Vector<int2> strands;
   Vector<int> pins;
@@ -707,10 +709,63 @@ static const char *read_flesh(const Mesh &mesh,
 }
 
 
-/**
- * Blender's Cloth settings as a cloth body. Its stiffness values scale the solver's compliances
- * so that the defaults match the cloth of a Tetrahedral Soft Body.
- */
+static void read_cloth_fit(const Mesh &mesh, const ClothSimSettings &settings, BodySource &body)
+{
+  const bool directional = settings.fit_mode == CLOTH_FIT_UV;
+  body.inputs.cloth_fit = 0.01 * (directional ? double2(settings.fit_u, settings.fit_v) :
+                                                double2(settings.fit_amount));
+  if (!directional && !settings.vgroup_shrink) {
+    return;
+  }
+  const Span<MDeformVert> weights = mesh.deform_verts();
+  const StringRef uv_name = settings.fit_uv_map[0] ? StringRef(settings.fit_uv_map) :
+                                                     StringRef(mesh.active_uv_map_name());
+  const bke::AttributeReader<float2> uv = directional && !uv_name.is_empty() ?
+                                              mesh.attributes().lookup<float2>(uv_name) :
+                                              bke::AttributeReader<float2>{};
+  const bool has_uv = uv && uv.domain == bke::AttrDomain::Corner;
+  if (directional && !has_uv) {
+    body.key.fit_warning = "Select a fabric UV map in Cloth > Shape > Fit";
+  }
+  const Span<int3> corners = mesh.corner_tris();
+  body.key.cloth_fit.reinitialize(corners.size());
+  for (const int i : corners.index_range()) {
+    xpbd::ClothFitTriangle &fit = body.key.cloth_fit[i];
+    if (settings.vgroup_shrink) {
+      fit.weight = 0.0;
+      if (!weights.is_empty()) {
+        for (const int corner : IndexRange(3)) {
+          const int vertex = body.key.triangles[i][corner];
+          fit.weight += BKE_defvert_find_weight(&weights[vertex], settings.vgroup_shrink - 1);
+        }
+        fit.weight = std::clamp(fit.weight / 3.0, 0.0, 1.0);
+      }
+    }
+    if (!directional) {
+      continue;
+    }
+    if (!has_uv) {
+      fit.weight = 0.0;
+      continue;
+    }
+    const int3 &tri = corners[i];
+    const double2 a(uv.varray[tri.x]);
+    const double2 ab = double2(uv.varray[tri.y]) - a, ac = double2(uv.varray[tri.z]) - a;
+    const double diagonal = ab.x * ac.y, off_diagonal = ac.x * ab.y;
+    const double det = diagonal - off_diagonal;
+    /* A separate scale or reflection on either UV axis does not change fabric directions. */
+    if (!(std::abs(det) > 1e-8 * (std::abs(diagonal) + std::abs(off_diagonal)))) {
+      fit.weight = 0.0;
+      body.key.fit_warning = "Cloth Fit skipped triangles with degenerate UVs";
+      continue;
+    }
+    /* D^-1 diag(1, 0) D maps each rest edge to its U component in the edge basis.
+     * Corner UVs keep both sides of a seam independent. */
+    fit.u_projection = double4(diagonal, -ab.y * ab.x, ac.y * ac.x, -off_diagonal) / det;
+  }
+}
+
+/** Map Blender's cloth stiffness scale to the unified solver's shell compliances. */
 static const char *read_cloth(const Mesh &mesh, const ClothModifierData &cloth, BodySource &r_body)
 {
   const ClothSimSettings &sim = *cloth.sim_parms;
@@ -827,6 +882,9 @@ static const char *read_body(const Depsgraph &depsgraph,
   else if (md.type == eModifierType_Cloth) {
     const auto &cloth = reinterpret_cast<const ClothModifierData &>(md);
     error = read_cloth(*geometry.mesh, cloth, r_body);
+    if (!error && !baked_transform) {
+      read_cloth_fit(*geometry.mesh, *cloth.sim_parms, r_body);
+    }
     settings.collision.object_collision_group = vertex_group_name(
         *geometry.mesh, cloth.coll_parms->vgroup_objcol);
     settings.collision.self_collision_group = vertex_group_name(
@@ -1044,14 +1102,14 @@ static const char *read_body(const Depsgraph &depsgraph,
       geometry.mesh, settings.collision, r_body.key.strands);
   /* Strands keep their radius on top of the body's contact distances. */
   const double radius = r_body.key.strands.is_empty() ? 0.0 : r_body.settings.strand.radius;
-  r_body.inputs = xpbd::BodyInputs{std::move(targets),
-                                   std::move(pin_strengths),
-                                   {std::clamp(settings.collision_quality, 1, 32),
-                                    settings.distance_min * meters_per_unit + radius,
-                                    settings.impulse_clamp,
-                                    settings.self_distance_min * meters_per_unit + radius,
-                                    settings.self_friction * 0.01,
-                                    settings.self_impulse_clamp}};
+  r_body.inputs.pins = std::move(targets);
+  r_body.inputs.pin_strengths = std::move(pin_strengths);
+  r_body.inputs.collision = {std::clamp(settings.collision_quality, 1, 32),
+                             settings.distance_min * meters_per_unit + radius,
+                             settings.impulse_clamp,
+                             settings.self_distance_min * meters_per_unit + radius,
+                             settings.self_friction * 0.01,
+                             settings.self_impulse_clamp};
   return nullptr;
 }
 
@@ -1399,6 +1457,9 @@ static void deform_member(ModifierData *md,
     BKE_modifier_set_error(
         ctx->object, md, "The physics group evaluated a different number of points for this object");
     return;
+  }
+  if (body < world->keys.size() && world->keys[body].fit_warning) {
+    BKE_modifier_set_warning(ctx->object, md, "%s", world->keys[body].fit_warning);
   }
   positions.copy_from(world->output.as_span().slice(points));
 }
@@ -2165,6 +2226,7 @@ static void simulate(const ModifierEvalContext *ctx,
           body.points.size() != source.input.size() || !(key.surface == source.key.surface) ||
           key.pins.as_span() != source.key.pins.as_span() ||
           key.triangles.as_span() != source.key.triangles.as_span() ||
+          key.cloth_fit != source.key.cloth_fit || key.fit_warning != source.key.fit_warning ||
           key.cells.as_span() != source.key.cells.as_span() ||
           key.attachments.as_span() != source.key.attachments.as_span() ||
           key.strands.as_span() != source.key.strands.as_span())
@@ -2209,7 +2271,8 @@ static void simulate(const ModifierEvalContext *ctx,
                                                                  source.key.strands,
                                                                  source.key.pins,
                                                                  source.key.surface,
-                                                                 source.kinematic_surface);
+                                                                 source.kinematic_surface,
+                                                                 source.key.cloth_fit);
       if (!added) {
         const char *error = source.key.cells.is_empty() && source.key.triangles.is_empty() ?
                                 "Expected tetrahedra from Tetrahedralize, or faces for cloth" :
@@ -2591,7 +2654,8 @@ static void simulate(const ModifierEvalContext *ctx,
           inputs.bodies.begin(),
           inputs.bodies.end(),
           [](const xpbd::BodyInputs &a, const xpbd::BodyInputs &b) {
-            return a.collision == b.collision && a.pin_strengths == b.pin_strengths;
+            return a.collision == b.collision && a.pin_strengths == b.pin_strengths &&
+                   a.cloth_fit == b.cloth_fit;
           });
       if (body_edit || saved.colliders != inputs.colliders || saved.fields != inputs.fields) {
         BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);

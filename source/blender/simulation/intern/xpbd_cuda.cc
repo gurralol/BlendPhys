@@ -154,6 +154,7 @@ class CudaSolver final : public DeviceSolver {
     const Coloring *colors = nullptr;
     /** The bodies of the points its constraints move, such as an attachment's target. */
     BodyMask bodies = all_bodies;
+    double2 cloth_fit = double2(0);
   };
   std::map<const ConstraintSet *, MaterialBuffer> materials;
   std::map<const TetrahedronSet *, MaterialBuffer> orientations;
@@ -878,6 +879,13 @@ class CudaSolver final : public DeviceSolver {
                      t.compliance,
                      {}};
       }
+      buffer.cloth_fit = stretch.fit;
+      if (buffer.elements) {
+        /* The preceding substep has already been queued by predict(). Update the rest
+         * matrices in place, keeping graph pointers and coloring valid. The first material
+         * pass of each tick starts with zero multipliers. */
+        return stage({{buffer.elements, packed.data(), size_t(packed.size()) * sizeof(packed[0])}});
+      }
       return upload(packed.as_span(), stretch.coloring, buffer);
     }
     if (set.kind() == ConstraintSet::Kind::Bending) {
@@ -954,7 +962,9 @@ class CudaSolver final : public DeviceSolver {
       }
       auto [it, inserted] = materials.try_emplace(set.get());
       MaterialBuffer &buffer = it->second;
-      if (inserted) {
+      if (inserted || (set.get() == body.cloth_stretch &&
+                       buffer.cloth_fit != body.cloth_stretch->fit))
+      {
         status = upload_set(*set, buffer);
       }
       if (status != CUDA_SUCCESS) {

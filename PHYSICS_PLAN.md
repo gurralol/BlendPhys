@@ -779,6 +779,12 @@ Tagged `physics-p9`.
     from the surface, the way an attachment at full strength with a rest distance could turn
     about the point it holds to.
 
+- [x] **9.5** Fit cloth to a character with keyframeable uniform or independent UV shrink and
+  expansion, scaled by a painted vertex group. Done 2026-12-04. The CPU and CUDA dress tests
+  tightened a tube to 85.5% of its starting circumference against a collider, retained 100.1%
+  of its waist-to-hem length, and measured a minimum vertex clearance of 1.69 mm. Both tests
+  also checked release and replay. All 32 cloth and tetrahedral regression tests passed.
+
 ## Phase 10 — CUDA physics
 
 - [x] **10.1** Fix CPU benchmarks before changing the solver. Run

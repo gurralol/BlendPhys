@@ -191,12 +191,23 @@ struct SkinHinge {
   double lambda = 0.0;
 };
 
+struct ClothFitTriangle {
+  double weight = 1.0;
+  /** U components of the two rest edges, expressed as combinations of those edges. */
+  double4 u_projection = double4(0);
+  bool operator==(const ClothFitTriangle &) const = default;
+};
+
 /** In-plane stretch and shear of a membrane, one constraint per triangle. */
 class TriangleStretchSet final : public ConstraintSet {
  public:
   Kind kind() const override { return Kind::Stretch; }
   Vector<SkinTriangle> triangles;
   Coloring coloring;
+  Vector<ClothFitTriangle> fit_triangles;
+  double2 fit = double2(0);
+
+  void set_fit(Span<double3> rest, double2 shrink);
 
   /** Call after changing #triangles. */
   void update_coloring();
@@ -422,6 +433,7 @@ struct Body {
   /** The skin's sets in #constraints, if there is a skin. */
   ConstraintSet *skin_stretch = nullptr;
   ConstraintSet *skin_bending = nullptr;
+  TriangleStretchSet *cloth_stretch = nullptr;
   /** The body's attachments in #constraints, if it has any. */
   AttachmentSet *attachments = nullptr;
 };
@@ -461,6 +473,8 @@ struct BodyInputs {
   Array<double3> pins;
   Array<double> pin_strengths;
   contact::Settings collision;
+  /** Fractional reductions in the original U and V rest lengths. */
+  double2 cloth_fit = double2(0);
   bool operator==(const BodyInputs &) const = default;
 };
 
@@ -751,7 +765,8 @@ std::optional<int> add_deformable_body(World &world,
                                        Span<int2> strands,
                                        Span<int> pins,
                                        contact::Surface surface,
-                                       bool kinematic_surface = false);
+                                       bool kinematic_surface = false,
+                                       Span<ClothFitTriangle> fit_triangles = {});
 
 /** Bind rigid anchors to the nearest points of an animated or simulated surface at rest. */
 void add_rigid_surface_attachments(World &world, int member, Span<double3> anchors,

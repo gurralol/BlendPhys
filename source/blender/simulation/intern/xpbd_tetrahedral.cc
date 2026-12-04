@@ -225,6 +225,44 @@ void TriangleStretchSet::update_coloring()
   this->coloring = color_by_vertices(this->triangles.as_span(), &SkinTriangle::vertices);
 }
 
+/* The inverse edge matrix in an orthonormal frame aligned with the first edge. */
+static void set_stretch_rest(SkinTriangle &triangle,
+                             const double3 &ab,
+                             const double3 &ac,
+                             const double twice_area)
+{
+  const double length = math::length(ab);
+  triangle.inv_x = 1.0 / length;
+  triangle.inv_xy = -math::dot(ab, ac) / (length * twice_area);
+  triangle.inv_y = length / twice_area;
+}
+
+void TriangleStretchSet::set_fit(const Span<double3> rest, const double2 shrink)
+{
+  if (this->fit == shrink) {
+    return;
+  }
+  this->fit = shrink;
+  threading::parallel_for(this->triangles.index_range(), 512, [&](const IndexRange range) {
+    for (const int i : range) {
+      SkinTriangle &triangle = this->triangles[i];
+      const auto [a, b, c] = triangle.vertices;
+      const double3 ab = rest[b] - rest[a], ac = rest[c] - rest[a];
+      const double area2 = math::length(math::cross(ab, ac));
+      const ClothFitTriangle fit_data = this->fit_triangles.is_empty() ? ClothFitTriangle{} :
+                                                                         this->fit_triangles[i];
+      const double su = std::max(0.01, 1.0 - fit_data.weight * shrink.x);
+      const double sv = std::max(0.01, 1.0 - fit_data.weight * shrink.y);
+      /* Scale both components by V, then correct only the U component. This preserves
+       * the original angle between the two fabric directions even on a skewed UV island. */
+      const double4 &p = fit_data.u_projection;
+      const double3 fitted_ab = ab * sv + (ab * p.x + ac * p.y) * (su - sv);
+      const double3 fitted_ac = ac * sv + (ab * p.z + ac * p.w) * (su - sv);
+      set_stretch_rest(triangle, fitted_ab, fitted_ac, area2 * su * sv);
+    }
+  });
+}
+
 void TriangleStretchSet::begin_substep()
 {
   for (SkinTriangle &triangle : this->triangles) {
@@ -386,13 +424,12 @@ static void build_membrane(const Particles &sim,
     const auto [a, b, c] = face;
     const double3 ab = sim.rest[b] - sim.rest[a];
     const double3 ac = sim.rest[c] - sim.rest[a];
-    const double length = math::length(ab);
     const double twice_area = math::length(math::cross(ab, ac));
-    stretch.triangles.append({face,
-                              1.0 / length,
-                              -math::dot(ab, ac) / (length * twice_area),
-                              length / twice_area,
-                              2.0 * stretch_compliance / twice_area});
+    SkinTriangle triangle{};
+    triangle.vertices = face;
+    triangle.compliance = 2.0 * stretch_compliance / twice_area;
+    set_stretch_rest(triangle, ab, ac, twice_area);
+    stretch.triangles.append(triangle);
     for (const int i : IndexRange(3)) {
       const OrderedEdge edge(face[i], face[(i + 1) % 3]);
       int2 &pair = opposite_vertices.lookup_or_add(edge, int2(-1));
@@ -427,7 +464,7 @@ static void build_membrane(const Particles &sim,
 }
 
 /** The triangles that are not a face of any cell. */
-static Vector<int3> shell_faces(const TetrahedronSet &volume, const Span<int3> triangles)
+static Vector<int> shell_face_indices(const TetrahedronSet &volume, const Span<int3> triangles)
 {
   Vector<std::array<int, 3>> cell_faces;
   cell_faces.reserve(4 * volume.cells.size());
@@ -440,12 +477,13 @@ static Vector<int3> shell_faces(const TetrahedronSet &volume, const Span<int3> t
     }
   }
   std::sort(cell_faces.begin(), cell_faces.end());
-  Vector<int3> result;
-  for (const int3 &triangle : triangles) {
+  Vector<int> result;
+  for (const int i : triangles.index_range()) {
+    const int3 &triangle = triangles[i];
     std::array<int, 3> key = {triangle.x, triangle.y, triangle.z};
     std::sort(key.begin(), key.end());
     if (!std::binary_search(cell_faces.begin(), cell_faces.end(), key)) {
-      result.append(triangle);
+      result.append(i);
     }
   }
   return result;
@@ -584,7 +622,8 @@ std::optional<int> add_deformable_body(World &world,
                                        const Span<int2> strands,
                                        const Span<int> pins,
                                        contact::Surface surface,
-                                       const bool kinematic_surface)
+                                       const bool kinematic_surface,
+                                       const Span<ClothFitTriangle> fit_triangles)
 {
   Particles &particles = world.particles;
   const IndexRange points(particles.rest.size(), rest.size());
@@ -631,13 +670,20 @@ std::optional<int> add_deformable_body(World &world,
   for (const int i : triangles.index_range()) {
     world_triangles[i] = triangles[i] + int3(offset);
   }
-  body.shell_faces = shell_faces(*volume, world_triangles);
-  /* A triangle without area has no stretch frame. Its edges may still belong to others. */
-  body.shell_faces.remove_if([&](const int3 &face) {
+  Vector<ClothFitTriangle> shell_fit;
+  BLI_assert(fit_triangles.is_empty() || fit_triangles.size() == triangles.size());
+  for (const int i : shell_face_indices(*volume, world_triangles)) {
+    const int3 &face = world_triangles[i];
     const double3 &a = particles.rest[face.x];
-    return !(math::length_squared(
-                 math::cross(particles.rest[face.y] - a, particles.rest[face.z] - a)) > 0.0);
-  });
+    if (math::length_squared(math::cross(particles.rest[face.y] - a, particles.rest[face.z] - a)) >
+        0.0)
+    {
+      body.shell_faces.append(face);
+      if (!fit_triangles.is_empty()) {
+        shell_fit.append(fit_triangles[i]);
+      }
+    }
+  }
   if (!lump_volume(particles, body, *volume)) {
     shrink(particles, offset);
     return std::nullopt;
@@ -667,6 +713,8 @@ std::optional<int> add_deformable_body(World &world,
                    body.settings.shell.bending_compliance,
                    *stretch,
                    *bending);
+    stretch->fit_triangles = std::move(shell_fit);
+    body.cloth_stretch = stretch.get();
     body.constraints.append(std::move(stretch));
     body.constraints.append(std::move(bending));
   }

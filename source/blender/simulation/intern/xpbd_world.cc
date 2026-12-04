@@ -209,6 +209,12 @@ static void damp_pins(const Body &body, const PinTick &pins, const double dt, Pa
   }
 }
 
+static double2 interpolate_cloth_fit(const double2 from, const double2 to, const double factor)
+{
+  /* Constant amounts must compare exactly equal to reuse the fitted material on each tick. */
+  return {std::lerp(from.x, to.x, factor), std::lerp(from.y, to.y, factor)};
+}
+
 static void advance_substep(World &world,
                             const double dt,
                             const FrameInputs &from,
@@ -226,6 +232,11 @@ static void advance_substep(World &world,
     const Body &body = world.bodies[b];
     const BodyInputs &from_body = from.bodies[b];
     const BodyInputs &body_inputs = inputs.bodies[b];
+    if (body.cloth_stretch) {
+      body.cloth_stretch->set_fit(sim.rest, interpolate_cloth_fit(from_body.cloth_fit,
+                                                                  body_inputs.cloth_fit,
+                                                                  target_fraction));
+    }
     PinTick &pins = pin_ticks[b];
     pins.strengths.reinitialize(body.pins.size());
     pins.targets.reinitialize(body.pins.size());
@@ -770,6 +781,22 @@ static void update_static_body_inputs(World &world,
 {
   const contact::Settings previous = world.inputs_at(whole_frame).bodies[b].collision;
   const Array<double> previous_strengths = world.inputs_at(whole_frame).bodies[b].pin_strengths;
+  const double2 previous_fit = world.inputs_at(whole_frame).bodies[b].cloth_fit;
+  if (previous_fit != edited.cloth_fit) {
+    const auto end = world.history.upper_bound(whole_frame);
+    for (const int axis : IndexRange(2)) {
+      if (previous_fit[axis] != edited.cloth_fit[axis] &&
+          std::all_of(world.history.begin(), end, [&](const auto &entry) {
+            return entry.second.bodies[b].cloth_fit[axis] == previous_fit[axis];
+          }))
+      {
+        for (auto it = world.history.begin(); it != end; ++it) {
+          it->second.bodies[b].cloth_fit[axis] = edited.cloth_fit[axis];
+        }
+      }
+    }
+    world.reset();
+  }
   if (previous_strengths != edited.pin_strengths) {
     /* Treat an edited constant strength as a new setup, while preserving recorded fades
      * on other vertices. Normal animated playback simply appends a new frame below. */
@@ -866,6 +893,7 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
         BodyInputs &body = next.bodies[b];
         const BodyInputs &from_body = from.bodies[b];
         const BodyInputs &to = inputs.bodies[b];
+        body.cloth_fit = interpolate_cloth_fit(from_body.cloth_fit, to.cloth_fit, factor);
         for (const int i : body.pins.index_range()) {
           body.pins[i] = math::interpolate(from_body.pins[i], to.pins[i], factor);
           body.pin_strengths[i] = std::lerp(from_body.pin_strengths[i], to.pin_strengths[i], factor);
