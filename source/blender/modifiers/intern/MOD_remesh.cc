@@ -50,6 +50,13 @@ static void init_data(ModifierData *md)
   INIT_DEFAULT_STRUCT_AFTER(rmd, modifier);
 }
 
+static void required_data_mask(ModifierData *md, CustomData_MeshMasks *masks)
+{
+  if (reinterpret_cast<RemeshModifierData *>(md)->mode == MOD_REMESH_UNIFORM_TRIANGLES) {
+    masks->vmask |= CD_MASK_MDEFORMVERT;
+  }
+}
+
 #ifdef WITH_MOD_REMESH
 
 static void init_dualcon_mesh(DualConInput *input, Mesh *mesh)
@@ -297,7 +304,7 @@ ModifierTypeInfo modifierType_Remesh = {
     /*modify_geometry_set*/ nullptr,
 
     /*init_data*/ init_data,
-    /*required_data_mask*/ nullptr,
+    /*required_data_mask*/ required_data_mask,
     /*free_data*/ nullptr,
     /*is_disabled*/ nullptr,
     /*update_depsgraph*/ nullptr,
