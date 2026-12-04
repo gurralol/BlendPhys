@@ -614,6 +614,10 @@ if(WITH_MOD_REMESH)
     modifier_remesh_uniform
     --python ${TEST_PYTHON_DIR}/modeling/modifiers/remesh_uniform.py
   )
+  add_blender_test(
+    modifier_remesh_solidify
+    --python ${TEST_PYTHON_DIR}/modeling/modifiers/remesh_solidify.py
+  )
 endif()
 
 add_blender_test(

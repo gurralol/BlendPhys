@@ -2,11 +2,12 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-"""Conform builds the material between nested walls."""
+"""Conform builds the material between nested walls, including after Solidify and Remesh."""
 
 from collections import Counter
 from itertools import combinations
 
+import bmesh
 import bpy
 import numpy as np
 
@@ -190,6 +191,29 @@ for offset in [(0.5, 0, 0), (1.5, 1.5, 0), (1.5, 1.5, 1.5), (0.75, 0, 0)]:
     apply(obj, mod)
     assert not obj.vertex_groups
 
+# Solidify on a closed sphere produces two walls. On an open box its rim joins them into one.
+for cup in (False, True):
+    if cup:
+        bpy.ops.mesh.primitive_cube_add()
+        obj = bpy.context.object
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        bm.faces.remove(max(bm.faces, key=lambda face: face.calc_center_median().z))
+        bm.to_mesh(obj.data)
+        bm.free()
+    else:
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2)
+        obj = bpy.context.object
+    solid = obj.modifiers.new("Wall thickness", 'SOLIDIFY')
+    solid.thickness = 0.3
+    apply(obj, solid)
+    apply(obj, volume(obj, 0.4))
+    assert ".blendphys_tet_ab" in obj.data.attributes
+    if cup:
+        check_groups(obj)
+    else:
+        check_groups(obj, (f.index for f in obj.data.polygons if f.center.length < 0.85))
+
 for method in ('CONFORM', 'RADIAL'):
     bpy.ops.mesh.primitive_cube_add()
     obj = bpy.context.object
@@ -208,4 +232,30 @@ apply(obj, mod)
 assert {wall.value for wall in obj.data.attributes["wall"].data} == {0, 1}
 check_groups(obj)
 
+# Read the actual faceted wall volumes at the Remesh output before adding Tetrahedralize.
+if bpy.app.build_options.mod_remesh:
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2)
+    obj = bpy.context.object
+    solid = obj.modifiers.new("Wall thickness", 'SOLIDIFY')
+    solid.thickness = 0.3
+    remesh = obj.modifiers.new("Uniform surface", 'REMESH')
+    remesh.mode = 'UNIFORM_TRIANGLES'
+    remesh.target_edge_length = 0.3
+    outer, inner = map(abs, wall_volumes(evaluated(obj)))
+    mod = volume(obj, 0.4)
+    stack_probes = [(origin, False), ((0.82, 0.05, 0), True)]
+    check_shell(obj, [outer, -inner], stack_probes)
+    mod.use_symmetry_axis = (True, False, False)
+    mesh = evaluated(obj)
+    walls = wall_volumes(mesh)
+    assert len(walls) == 2 and walls[0] > 0 > walls[1]
+    # Symmetry mirrors the positive side of the remeshed input.
+    np.testing.assert_allclose(walls, [outer, -inner], rtol=0.03)
+    check_shell(obj, walls, stack_probes + [((-0.82, 0.05, 0), True)])
+    points = {tuple(v.co) for v in mesh.vertices}
+    assert all((-x, y, z) in points for x, y, z in points)
+    apply(obj, solid)
+    apply(obj, remesh)
+    apply(obj, mod)
+    check_groups(obj, (f.index for f in obj.data.polygons if f.center.length < 0.85))
 print("Verified closed shell volumes and applied shell vertex groups")
