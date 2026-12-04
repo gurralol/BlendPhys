@@ -108,6 +108,7 @@ set(SRC
   intern/MOD_tetrahedral_collision.hh
   intern/MOD_tetrahedralize.cc
   intern/MOD_tetrahedralize_conform.cc
+  intern/MOD_tetrahedralize_shells.cc
   intern/MOD_tetrahedralize_symmetry.cc
   intern/MOD_tetrahedralize.hh
   intern/MOD_triangulate.cc

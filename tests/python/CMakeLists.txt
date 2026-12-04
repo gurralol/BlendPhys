@@ -627,6 +627,11 @@ add_blender_test(
 )
 
 add_blender_test(
+  modifier_tetrahedralize_shells
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedralize_shells.py
+)
+
+add_blender_test(
   modifier_tetrahedralize_mirror
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedralize_mirror.py
 )

@@ -513,6 +513,7 @@ static double3x3 meshing_frame(const Object &object)
 Mesh *conform_mesh(const Mesh &surface,
                    const Object &object,
                    const float target_size,
+                   const Span<double3> holes,
                    const char *&error)
 {
   const double3x3 linear = meshing_frame(object);
@@ -616,6 +617,18 @@ Mesh *conform_mesh(const Mesh &surface,
   for (double &coordinate : MutableSpan<double>(input.pointlist, 3 * input.numberofpoints)) {
     coordinate /= construction_extent;
   }
+  /* The first PLC is normalized; float-coordinate recovery rebuilds it at its original scale. */
+  auto set_holes = [&](tetgenio &plc, const double scale) {
+    if (!holes.is_empty()) {
+      plc.numberofholes = int(holes.size());
+      plc.holelist = new double[3 * holes.size()];
+      for (const int i : holes.index_range()) {
+        const double3 p = (construction * (holes[i] - origin)) / scale;
+        std::copy_n(&p.x, 3, plc.holelist + 3 * i);
+      }
+    }
+  };
+  set_holes(input, construction_extent);
   const double relative_volume = max_volume / std::pow(construction_extent, 3);
   auto recover_volume = [&](const double initial_volume) {
     result = std::make_unique<tetgenio>();
@@ -719,6 +732,7 @@ Mesh *conform_mesh(const Mesh &surface,
         subfaces[i] = int3(result->trifacelist + 3 * i);
       }
       set_facets(rounded, subfaces, Span<int>(result->trifacemarkerlist, subfaces.size()));
+      set_holes(rounded, 1.0);
       result = std::make_unique<tetgenio>();
       error = generate(rounded, *result, 0.0);
       if (error) {

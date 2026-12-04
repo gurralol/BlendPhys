@@ -155,7 +155,11 @@ static bool cap_cut(BMesh *bm, const Span<BMEdge *> boundary, const int axis, co
   return true;
 }
 
-Mesh *cut_half(const Mesh &mesh, const int axis, const float tolerance, std::string &r_error)
+Mesh *cut_half(const Mesh &mesh,
+               const int axis,
+               const float tolerance,
+               const bool conform,
+               std::string &r_error)
 {
   BMeshCreateParams create{};
   BMeshFromMeshParams convert{};
@@ -213,7 +217,24 @@ Mesh *cut_half(const Mesh &mesh, const int axis, const float tolerance, std::str
     }
   }
   if (bm->totvert == 0) {
-    return fail("Nothing on the +" + axis_name(axis) + " side of the symmetry plane to build from");
+    return fail("Nothing on the +" + axis_name(axis) +
+                " side of the symmetry plane to build from");
+  }
+
+  if (conform && mesh.corners_num == 3LL * mesh.faces_num) {
+    /* Clipping a triangle can leave a quad. Rounding its two cut points to float can lift
+     * them slightly out of the triangle's plane. Choose the diagonal that places the tiny
+     * tetrahedron between the two possible triangulations outside the material. */
+    BM_ITER_MESH_MUTABLE (f, f_next, &iter, bm, BM_FACES_OF_MESH) {
+      if (f->len == 4) {
+        BMLoop *l = BM_FACE_FIRST_LOOP(f);
+        const double3 a(l->v->co), b(l->next->v->co), c(l->next->next->v->co), d(l->prev->v->co);
+        if (math::dot(math::cross(b - a, c - a), d - a) < 0.0) {
+          l = l->next;
+        }
+        BM_face_split(bm, f, l, l->next->next, nullptr, nullptr, true);
+      }
+    }
   }
 
   Vector<BMEdge *> boundary;

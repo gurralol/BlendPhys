@@ -5,6 +5,7 @@
 
 #include <string>
 
+#include "BLI_math_vector_types.hh"
 #include "GEO_mesh_tetrahedra.hh"
 
 namespace blender {
@@ -14,9 +15,25 @@ struct Object;
 
 namespace blender::tetrahedralize {
 
+bool find_closed_surfaces(const Mesh &mesh, Array<int> &face_islands, int &islands_num);
+
+/** Orient independently outward-wound walls as the boundary of the enclosed material. */
+void orient_repaired_walls(Mesh &mesh);
+
+/** Orient a mesh's closed walls, replace island IDs with material-domain IDs,
+ * and return one local-space seed for each enclosed cavity in its owning domain. */
+const char *group_shells(Mesh &mesh,
+                         MutableSpan<int> face_groups,
+                         int islands_num,
+                         Vector<Vector<double3>> &holes);
+
+/** Add full-weight vertex groups for the finished volume's exterior and enclosed cavity walls. */
+void add_shell_vertex_groups(Mesh &mesh, bool detect_cavities);
+
 Mesh *conform_mesh(const Mesh &surface,
                    const Object &object,
                    float target_size,
+                   Span<double3> holes,
                    const char *&error);
 
 /**
@@ -35,7 +52,7 @@ bool is_symmetric(const Mesh &mesh, int axis, float tolerance);
  * flat cap that faces the negative side. Points within \a tolerance of the plane are put on it.
  * Returns null with an error message when no closed surface is left.
  */
-Mesh *cut_half(const Mesh &mesh, int axis, float tolerance, std::string &r_error);
+Mesh *cut_half(const Mesh &mesh, int axis, float tolerance, bool conform, std::string &r_error);
 
 /**
  * Put the vertices of surface faces lying within \a tolerance of a plane where one of \a axes

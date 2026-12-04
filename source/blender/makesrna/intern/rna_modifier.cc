@@ -8117,7 +8117,7 @@ static void rna_def_modifier_tetrahedralize(BlenderRNA *brna)
 
   static const EnumPropertyItem methods[] = {
       {MOD_TETRAHEDRALIZE_CONFORM, "CONFORM", 0, "Conform to Surface",
-       "Generate a constrained Delaunay tetrahedralization of the input surface"},
+       "Generate a constrained Delaunay volume, treating nested closed surfaces as cavities"},
       {MOD_TETRAHEDRALIZE_RADIAL, "RADIAL", 0, "Radial (Legacy)",
        "Generate the original center-based cage for a convex mesh"},
       {0, nullptr, 0, nullptr, nullptr},

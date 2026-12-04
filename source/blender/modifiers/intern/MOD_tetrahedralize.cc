@@ -50,7 +50,7 @@ namespace blender {
 
 using tetrahedralize::max_cells;
 
-static bool find_closed_surfaces(const Mesh &mesh, Array<int> &face_islands, int &islands_num)
+bool tetrahedralize::find_closed_surfaces(const Mesh &mesh, Array<int> &face_islands, int &islands_num)
 {
   if (mesh.verts_num < 4 || mesh.faces_num < 4) {
     return false;
@@ -114,6 +114,8 @@ static bool find_closed_surfaces(const Mesh &mesh, Array<int> &face_islands, int
   }
   return !vertex_islands.as_span().contains(-1);
 }
+
+using tetrahedralize::find_closed_surfaces;
 
 static bool is_closed_surface(const Mesh &mesh)
 {
@@ -258,10 +260,20 @@ static bool add_interior_edges(Mesh &mesh)
   return true;
 }
 
+static std::optional<Mesh *> triangulate_boundary(const Mesh &mesh)
+{
+  return geometry::mesh_triangulate(mesh,
+                                    IndexMask(IndexRange(mesh.faces_num)),
+                                    geometry::TriangulateNGonMode::EarClip,
+                                    geometry::TriangulateQuadMode::Fixed,
+                                    bke::AttributeFilter::default_filter());
+}
+
 /* Returns an owned mesh on success. */
-static Mesh *tetrahedralize_island(ModifierData *md,
+static Mesh *tetrahedralize_domain(ModifierData *md,
                                    const ModifierEvalContext *ctx,
-                                   const Mesh *mesh)
+                                   const Mesh *mesh,
+                                   const Span<double3> holes = {})
 {
   const auto *data = reinterpret_cast<const TetrahedralizeModifierData *>(md);
   const int64_t triangles = int64_t(mesh->corners_num) - 2LL * mesh->faces_num;
@@ -276,16 +288,12 @@ static Mesh *tetrahedralize_island(ModifierData *md,
   /* Validate the position that will actually be stored in the mesh. */
   const float3 center_position(center / double(mesh->verts_num));
 
-  const std::optional<Mesh *> triangulated = geometry::mesh_triangulate(
-      *mesh,
-      IndexMask(IndexRange(mesh->faces_num)),
-      geometry::TriangulateNGonMode::EarClip,
-      geometry::TriangulateQuadMode::Fixed,
-      bke::AttributeFilter::default_filter());
+  const std::optional<Mesh *> triangulated = triangulate_boundary(*mesh);
   const Mesh &boundary = triangulated ? **triangulated : *mesh;
   if (data->method == MOD_TETRAHEDRALIZE_CONFORM) {
     const char *error = nullptr;
-    Mesh *conform = tetrahedralize::conform_mesh(boundary, *ctx->object, data->target_size, error);
+    Mesh *conform = tetrahedralize::conform_mesh(
+        boundary, *ctx->object, data->target_size, holes, error);
     if (triangulated) {
       BKE_id_free(nullptr, *triangulated);
     }
@@ -565,40 +573,141 @@ static Mesh *remesh_surface(ModifierData *md,
   return remeshed;
 }
 
-/* Fill every closed surface of the mesh. Returns an owned mesh, or null after setting an
- * error. */
+/* On rounded planar quads (e.g. the bands of a UV sphere) a fixed diagonal may trap a nearly
+ * flat tetrahedron just inside the wall. Choose the material-side diagonal on such quads.
+ * The ordinary triangulation handles concave and intentionally non-planar faces. */
+static std::optional<Mesh *> triangulate_shell_boundary(const Mesh &mesh)
+{
+  const OffsetIndices faces = mesh.faces();
+  const Span<int> corners = mesh.corner_verts();
+  const Span<float3> positions = mesh.vert_positions();
+  IndexMaskMemory memory;
+  const IndexMask alternate = IndexMask::from_predicate(
+      faces.index_range(), memory, [&](const int i) {
+        const IndexRange face = faces[i];
+        if (face.size() != 4) {
+          return false;
+        }
+        const double3 a(positions[corners[face[0]]]), b(positions[corners[face[1]]]);
+        const double3 c(positions[corners[face[2]]]), d(positions[corners[face[3]]]);
+        const double3 n = math::cross(b - a, c - a);
+        const double det = math::dot(n, d - a);
+        const double span = std::max(math::length(c - a), math::length(d - b));
+        return det < 0 && -det <= 1e-6 * span * math::length(n) &&
+               math::dot(n, math::cross(c - a, d - a)) > 0 &&
+               math::dot(n, math::cross(c - b, d - b)) > 0 &&
+               math::dot(n, math::cross(d - b, a - b)) > 0;
+      });
+  if (alternate.is_empty()) {
+    return triangulate_boundary(mesh);
+  }
+  Mesh *split = *geometry::mesh_triangulate(mesh,
+                                            alternate,
+                                            geometry::TriangulateNGonMode::EarClip,
+                                            geometry::TriangulateQuadMode::Alternate,
+                                            bke::AttributeFilter::default_filter());
+  if (const std::optional<Mesh *> triangles = triangulate_boundary(*split)) {
+    BKE_id_free(nullptr, split);
+    return triangles;
+  }
+  return split;
+}
+
+static Mesh *prepare_shells(ModifierData *md,
+                            const ModifierEvalContext *ctx,
+                            const Mesh &mesh,
+                            Array<int> &face_groups,
+                            int islands_num,
+                            Vector<Vector<double3>> &holes)
+{
+  Mesh *surface = BKE_mesh_copy_for_eval(mesh);
+  auto group = [&]() {
+    if (const char *error = tetrahedralize::group_shells(
+            *surface, face_groups, islands_num, holes))
+    {
+      BKE_modifier_set_error(ctx->object, md, "%s", error);
+      return false;
+    }
+    return true;
+  };
+  if (!group()) {
+    BKE_id_free(nullptr, surface);
+    return nullptr;
+  }
+  if (mesh.corners_num != 3LL * mesh.faces_num) {
+    /* Winding determines the face split. Certify containment, contact and hole seeds on
+     * the final constraints, whose faces now have different indices. */
+    const std::optional<Mesh *> triangles = triangulate_shell_boundary(*surface);
+    if (triangles) {
+      BKE_id_free(nullptr, surface);
+      surface = *triangles;
+      holes.clear();
+      if (!find_closed_surfaces(*surface, face_groups, islands_num)) {
+        BKE_modifier_set_error(ctx->object, md, input_error);
+        BKE_id_free(nullptr, surface);
+        return nullptr;
+      }
+      if (!group()) {
+        BKE_id_free(nullptr, surface);
+        return nullptr;
+      }
+    }
+  }
+  return surface;
+}
+
+/* Fill each material domain, preserving enclosed cavities in Conform mode. */
 static Mesh *tetrahedralize_surfaces(ModifierData *md,
                                      const ModifierEvalContext *ctx,
-                                     const Mesh &mesh)
+                                     const Mesh &input)
 {
-  Array<int> face_islands;
-  int islands_num;
-  if (!is_tetrahedral_input(mesh, face_islands, islands_num)) {
+  Array<int> face_groups;
+  int groups_num;
+  if (!is_tetrahedral_input(input, face_groups, groups_num)) {
     BKE_modifier_set_error(ctx->object, md, input_error);
     return nullptr;
   }
-  if (islands_num == 1) {
-    return tetrahedralize_island(md, ctx, &mesh);
+  if (groups_num == 1) {
+    return tetrahedralize_domain(md, ctx, &input);
   }
+  const auto *data = reinterpret_cast<const TetrahedralizeModifierData *>(md);
+  Vector<Vector<double3>> holes;
+  bke::GeometrySet prepared;
+  if (data->method == MOD_TETRAHEDRALIZE_CONFORM) {
+    Mesh *surface = prepare_shells(md, ctx, input, face_groups, groups_num, holes);
+    if (!surface) {
+      return nullptr;
+    }
+    prepared.replace_mesh(surface);
+    groups_num = int(holes.size());
+    if (groups_num == 1) {
+      return tetrahedralize_domain(md, ctx, surface, holes.first());
+    }
+  }
+  else {
+    holes.resize(groups_num);
+  }
+  const Mesh &mesh = prepared.has_mesh() ? *prepared.get_mesh() : input;
 
   IndexMaskMemory memory;
-  Array<IndexMask> face_masks(islands_num);
+  Array<IndexMask> face_masks(groups_num);
   IndexMask::from_groups<int>(
       IndexMask(mesh.faces_num),
       memory,
-      [&](const int face) { return face_islands[face]; },
+      [&](const int face) { return face_groups[face]; },
       face_masks);
   Array<bool> selected(mesh.faces_num, false);
   Vector<bke::GeometrySet> pieces;
   Vector<tetrahedralize::Cell> cells;
   int vertex_offset = 0;
   const auto &filter = bke::AttributeFilter::default_filter();
-  for (const IndexMask &faces : face_masks) {
+  for (const int group : face_masks.index_range()) {
+    const IndexMask &faces = face_masks[group];
     index_mask::masked_fill(selected.as_mutable_span(), true, faces);
     Mesh *island = *geometry::mesh_copy_selection(
         mesh, VArray<bool>::from_span(selected), bke::AttrDomain::Face, filter);
     index_mask::masked_fill(selected.as_mutable_span(), false, faces);
-    Mesh *volume = tetrahedralize_island(md, ctx, island);
+    Mesh *volume = tetrahedralize_domain(md, ctx, island, holes[group]);
     BKE_id_free(nullptr, island);
     if (!volume) {
       return nullptr;
@@ -636,21 +745,10 @@ static Mesh *tetrahedralize_surfaces(ModifierData *md,
 static Mesh *symmetric_volume(ModifierData *md,
                               const ModifierEvalContext *ctx,
                               const Mesh &input,
-                              const bool closed)
+                              const Mesh &mesh)
 {
   const auto *data = reinterpret_cast<const TetrahedralizeModifierData *>(md);
   const bool remesh = data->flag & MOD_TETRAHEDRALIZE_REMESH;
-  /* A surface with holes or loose parts can only be cut once the remesher has closed it. */
-  Mesh *repaired = closed ? nullptr : remesh_surface(md, ctx, input, {});
-  if (!closed && !repaired) {
-    return nullptr;
-  }
-  const Mesh &mesh = repaired ? *repaired : input;
-  BLI_SCOPED_DEFER([&]() {
-    if (repaired) {
-      BKE_id_free(nullptr, repaired);
-    }
-  });
   const std::optional<Bounds<float3>> bounds = mesh.bounds_min_max();
   const float extent = math::reduce_max(bounds->max - bounds->min);
   /* Shape differences smaller than this are taken as symmetric, and points this close to a
@@ -672,7 +770,11 @@ static Mesh *symmetric_volume(ModifierData *md,
   Mesh *half = nullptr;
   for (const int axis : axes) {
     std::string error;
-    Mesh *cut = tetrahedralize::cut_half(half ? *half : mesh, axis, tolerance, error);
+    Mesh *cut = tetrahedralize::cut_half(half ? *half : mesh,
+                                         axis,
+                                         tolerance,
+                                         data->method == MOD_TETRAHEDRALIZE_CONFORM && !remesh,
+                                         error);
     if (half) {
       BKE_id_free(nullptr, half);
     }
@@ -741,21 +843,55 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
     BKE_modifier_set_error(ctx->object, md, input_error);
     return mesh;
   }
-  const bool symmetric = data->symmetry_axes & (MOD_TETRAHEDRALIZE_SYMMETRY_X |
-                                                MOD_TETRAHEDRALIZE_SYMMETRY_Y |
-                                                MOD_TETRAHEDRALIZE_SYMMETRY_Z);
+  const bool symmetric = data->symmetry_axes &
+                         (MOD_TETRAHEDRALIZE_SYMMETRY_X | MOD_TETRAHEDRALIZE_SYMMETRY_Y |
+                          MOD_TETRAHEDRALIZE_SYMMETRY_Z);
+  bke::GeometrySet prepared;
+  if (symmetric && !closed) {
+    /* Close open inputs before cutting them along a symmetry plane. */
+    Mesh *repaired = remesh_surface(md, ctx, *mesh, {});
+    if (!repaired) {
+      return mesh;
+    }
+    prepared.replace_mesh(repaired);
+    if (!is_tetrahedral_input(*repaired, face_islands, islands_num)) {
+      BKE_modifier_set_error(ctx->object, md, input_error);
+      return mesh;
+    }
+  }
+  if ((symmetric || remesh) && (closed || prepared.has_mesh()) && islands_num > 1 &&
+      data->method == MOD_TETRAHEDRALIZE_CONFORM)
+  {
+    /* Check for touching walls before remesh can fuse them, and wind cavity walls toward the
+     * void before the symmetry cap connects them to the outside surface. */
+    Vector<Vector<double3>> holes;
+    Mesh *oriented = prepare_shells(md,
+                                    ctx,
+                                    prepared.has_mesh() ? *prepared.get_mesh() : *mesh,
+                                    face_islands,
+                                    islands_num,
+                                    holes);
+    if (!oriented) {
+      return mesh;
+    }
+    prepared.replace_mesh(oriented);
+  }
+  const Mesh &surface = prepared.has_mesh() ? *prepared.get_mesh() : *mesh;
   Mesh *result = nullptr;
   if (symmetric) {
-    result = symmetric_volume(md, ctx, *mesh, closed);
+    result = symmetric_volume(md, ctx, *mesh, surface);
   }
   else if (remesh) {
-    if (Mesh *remeshed = remesh_surface(md, ctx, *mesh, {})) {
+    if (Mesh *remeshed = remesh_surface(md, ctx, surface, {})) {
       result = tetrahedralize_surfaces(md, ctx, *remeshed);
       BKE_id_free(nullptr, remeshed);
     }
   }
   else {
     result = tetrahedralize_surfaces(md, ctx, *mesh);
+  }
+  if (result && (ctx->flag & MOD_APPLY_TO_ORIGINAL)) {
+    tetrahedralize::add_shell_vertex_groups(*result, data->method == MOD_TETRAHEDRALIZE_CONFORM);
   }
   return result ? result : mesh;
 }
