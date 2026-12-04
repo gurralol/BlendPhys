@@ -251,13 +251,17 @@ struct SlideSurface {
   Vector<int3> faces;
   /** Across the edge opposite each corner, or -1 at an open or ambiguous edge. */
   Array<int3> neighbors;
+  /** One normal per connected fan, split at open and ambiguous edges. Only used for smoothing. */
+  Array<int3> corner_fans;
+  Array<double3> normals, previous_normals;
   void build_neighbors();
+  void build_corner_fans();
 };
 
 struct SurfaceSlider {
   int point, surface, target_body;
   SurfaceAnchor bind;
-  double gap, frequency, settle;
+  double gap, frequency, settle, smoothing;
 };
 
 struct SlideState {
@@ -271,6 +275,7 @@ struct SlideState {
 
 struct SlideSettings {
   double frequency;
+  double smoothing;
   /** Slide and settle weights in source selection order. */
   Span<float2> weights;
 };
@@ -703,7 +708,7 @@ struct World {
   Vector<SlideState> slide_states;
 
   void reset_sliders();
-  void solve_sliders(double dt);
+  void solve_sliders(double dt, bool first_pass);
   void settle_sliders();
 
   /* Only retain inputs when they change. Static colliders share one immutable surface. */

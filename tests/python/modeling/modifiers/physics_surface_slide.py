@@ -47,6 +47,8 @@ def setup(substeps=4, columns=None):
     attachment = body.attachments.new()
     assert attachment.mode == 'FIXED'
     attachment.mode = 'SURFACE_SLIDE'
+    assert attachment.use_smooth_crossings and attachment.surface_smoothing > 0
+    attachment.use_smooth_crossings = False
     attachment.vertex_group = group.name
     attachment.target = target
     attachment.max_distance = GAP * 2
@@ -98,6 +100,9 @@ def gravity_pull(strength, repaint=False):
 def release(substeps, iterations, hold, subframes=False, bake=False):
     scene, obj, body, attachment, target = setup(substeps)
     body.iterations = iterations
+    attachment.use_smooth_crossings = bake
+    attachment.surface_smoothing = 0.034
+    attachment.return_time = 0.41
     attachment.settle_group = paint(obj, "Settle", (0, 0.5, 1)).name
     target.keyframe_insert(data_path="location", frame=1)
     target.location.x = -0.10
@@ -130,14 +135,18 @@ def release(substeps, iterations, hold, subframes=False, bake=False):
         loaded = bpy.data.objects["Sliders"]
         loaded_attachment = loaded.modifiers[0].attachments[0]
         assert loaded_attachment.mode == 'SURFACE_SLIDE' and loaded_attachment.settle_group == "Settle"
+        assert loaded_attachment.use_smooth_crossings
+        np.testing.assert_allclose((loaded_attachment.surface_smoothing, loaded_attachment.return_time),
+                                   (0.034, 0.41), atol=1e-6)
         np.testing.assert_allclose(sample(loaded), result, atol=2e-6)
     return result
 
 
-def folded_edge():
+def folded_edge(smooth):
     # A second flap, only 8 mm above the first, extends past its open edge.
     scene, obj, body, attachment, target = setup(columns=[
         (-0.04, 0), (0.04, 0), (0.06, 0.004), (0.04, 0.008), (-0.08, 0.008)])
+    attachment.use_smooth_crossings = smooth
     attachment.settle_group = "Attached"
     scene.use_gravity = True
     scene.gravity = (-5, 0, 9.81)
@@ -195,10 +204,57 @@ def around_opening():
     np.testing.assert_allclose(final[2], (0.007, 0, GAP), atol=0.0005)
 
 
+def cross_crease(smooth, width):
+    # A 15 mm gap on a convex crease used to jump as soon as the anchor changed triangles.
+    scene, obj, body, attachment, _ = setup(columns=[(-0.15, 0), (0.04, 0), (0.24, -0.20)])
+    for v in obj.data.vertices:
+        v.co.z = 0.015
+    obj.data.update()
+    attachment.max_distance = 0.03
+    attachment.use_smooth_crossings = smooth
+    attachment.surface_smoothing = width
+    attachment.return_time = 10.0
+    attachment.settle_group = "Attached"
+    scene.render.fps = 120
+    scene.use_gravity = True
+    scene.gravity = (1.0, 0, 0)
+    points = []
+    for frame in range(1, 66):
+        scene.frame_set(frame)
+        points.append(sample(obj)[2])
+    points = np.array(points)
+    assert points[-1, 0] > 0.07 and points[-1, 2] < 0, points[-1]
+    return points
+
+
+def timed_return(seconds):
+    scene, obj, body, attachment, target = setup(substeps=8)
+    scene.render.fps = 60
+    attachment.return_time = seconds
+    np.testing.assert_allclose(attachment.spring_strength * seconds, 0.755, atol=0.0001)
+    pin = body.pin_groups[0]
+    pin.vertex_group = attachment.vertex_group
+    target.keyframe_insert(data_path="location", frame=1)
+    target.location.x = -0.10
+    target.keyframe_insert(data_path="location", frame=10)
+    pin.keyframe_insert(data_path="strength", frame=19)
+    pin.strength = 0.0
+    pin.keyframe_insert(data_path="strength", frame=20)
+    # An unforced 10 cm excursion has about 5 mm left after one Return Time.
+    end = 20 + round(seconds * 60)
+    result = play(obj, 1, end)
+    assert 0.002 < result[2, 0] - (0.007 - 0.10) < 0.008, result[2]
+
+
+def peak_step_change(points):
+    return np.linalg.norm(np.diff(points, n=2, axis=0), axis=1).max()
+
+
 def lift_cloth():
     scene, obj, body, attachment, target = setup()
     target.modifiers.remove(target.modifiers[0])
     target.modifiers.new("Sheet", 'CLOTH').collision_settings.use_collision = False
+    attachment.use_smooth_crossings = True
     body.pin_groups[0].vertex_group = attachment.vertex_group
     obj.keyframe_insert(data_path="location", frame=1)
     obj.location.z = 0.02
@@ -249,9 +305,18 @@ assert soft[2] > 3 * firm[2], (soft, firm)
 brief = release(4, 1, 15, bake=True)
 long = release(8, 8, 30, subframes=True)
 np.testing.assert_allclose(brief, long, atol=0.0005)
-folded_edge()
+folded_edge(False)
+folded_edge(True)
 around_corner()
 around_opening()
+sharp = cross_crease(False, 0.02)
+np.testing.assert_allclose(cross_crease(True, 0.0), sharp, atol=1e-6)
+rounded = cross_crease(True, 0.02)
+wide = cross_crease(True, 0.04)
+assert peak_step_change(rounded) < 0.5 * peak_step_change(sharp)
+assert np.linalg.norm(wide - rounded, axis=1).max() > 0.0001
+timed_return(0.25)
+timed_return(0.75)
 lift_cloth()
 hair_attributes()
 print("Painted surface slide checks passed on", DEVICE)

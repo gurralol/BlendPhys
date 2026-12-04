@@ -6,6 +6,7 @@
  * \ingroup RNA
  */
 
+#include <algorithm>
 #include <cfloat>
 #include <climits>
 #include <cstdlib>
@@ -40,6 +41,10 @@
 #include "NOD_eval_log.hh"
 
 namespace blender {
+
+/* At 95% recovery a critically damped spring released from rest has
+ * (1 + t) exp(-t) = 0.05, or t = 4.743865 in units of inverse angular frequency. */
+static constexpr float slide_return_time_at_one_hz = 0.7550095f;
 
 const EnumPropertyItem rna_enum_object_modifier_type_items[] = {
     RNA_ENUM_ITEM_HEADING(N_("Modify"), nullptr),
@@ -1319,6 +1324,18 @@ static void rna_PhysicsAttachment_update(Main *bmain, Scene *scene, PointerRNA *
 {
   rna_Modifier_update(bmain, scene, ptr);
   DEG_id_tag_update(ptr->owner_id, ID_RECALC_PARAMETERS);
+}
+
+static float rna_PhysicsAttachment_return_time_get(PointerRNA *ptr)
+{
+  const auto *attachment = static_cast<const PhysicsAttachment *>(ptr->data);
+  return slide_return_time_at_one_hz / std::clamp(attachment->spring_strength, 0.01f, 1000.0f);
+}
+
+static void rna_PhysicsAttachment_return_time_set(PointerRNA *ptr, float value)
+{
+  auto *attachment = static_cast<PhysicsAttachment *>(ptr->data);
+  attachment->spring_strength = std::clamp(slide_return_time_at_one_hz / value, 0.01f, 1000.0f);
 }
 
 static bool rna_PhysicsAttachment_target_poll(PointerRNA * /*ptr*/, PointerRNA value)
@@ -7527,10 +7544,40 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
   prop = RNA_def_property(srna, "spring_strength", PROP_FLOAT, PROP_NONE);
   RNA_def_property_range(prop, 0.01f, 1000.0f);
   RNA_def_property_ui_range(prop, 0.1f, 20.0f, 0.1f, 2);
-  RNA_def_property_float_default(prop, 2.0f);
   RNA_def_property_ui_text(prop, "Spring Strength",
                            "Spring frequency in Hz at full slide weight. Higher values resist "
                            "sideways loads and return more firmly");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "return_time", PROP_FLOAT, PROP_TIME_ABSOLUTE);
+  RNA_def_property_float_funcs(prop,
+                               "rna_PhysicsAttachment_return_time_get",
+                               "rna_PhysicsAttachment_return_time_set",
+                               nullptr);
+  RNA_def_property_range(
+      prop, slide_return_time_at_one_hz / 1000, slide_return_time_at_one_hz / 0.01f);
+  RNA_def_property_ui_range(prop, 0.01f, 5.0f, 0.1f, 3);
+  RNA_def_property_float_default(prop,
+                                 slide_return_time_at_one_hz / PhysicsAttachment{}.spring_strength);
+  RNA_def_property_ui_text(prop, "Return Time",
+                           "Approximate seconds for a fully weighted slider released from rest "
+                           "to recover 95% of its recoverable displacement");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "use_smooth_crossings", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_ui_text(prop, "Smooth Edge Crossings",
+                           "Blend the direction of the surface gap around connected edges");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "surface_smoothing", PROP_FLOAT, PROP_DISTANCE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_range(prop, 0.0f, 0.2f, 0.01f, 4);
+  RNA_def_property_ui_text(prop, "Surface Smoothing",
+                           "Distance from a connected edge over which the surface gap changes "
+                           "direction. Zero uses the triangle normals");
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
 

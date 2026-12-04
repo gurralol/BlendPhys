@@ -118,7 +118,10 @@ def attachments_ui(layout, context, modifier, *, jiggle=False):
         if not jiggle and attachment.mode == 'SURFACE_SLIDE':
             owner, collection = (obj.data, "attributes") if obj.type == 'CURVES' else (obj, "vertex_groups")
             box.prop_search(attachment, "slide_group", owner, collection)
-            box.prop(attachment, "spring_strength")
+            box.prop(attachment, "return_time")
+            box.prop(attachment, "use_smooth_crossings")
+            if attachment.use_smooth_crossings:
+                box.prop(attachment, "surface_smoothing")
             box.prop_search(attachment, "settle_group", owner, collection)
         else:
             box.prop(attachment, "strength", slider=True)

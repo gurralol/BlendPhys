@@ -252,6 +252,11 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
   because the target vertices can change at every crossing.
   `physics_surface_slide.py` checks a 10 cm pull and release, painted anchors, repainting,
   return around folds and openings, two-way pull, Curves attributes, replay and baked reload.
+- [x] **5.7** Add optional smooth edge crossings for surface slides. Surface Smoothing sets
+  the distance over which the gap direction blends across connected faces. Return Time gives
+  the spring's approximate 95% recovery time in seconds. Existing files keep their original
+  crossing mode and spring frequency. The CPU and CUDA slide tests cover a convex crease,
+  smoothing width, timed release and saved settings.
 
 ## Phase 6: Strands
 

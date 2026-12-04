@@ -458,7 +458,11 @@ int add_attachments(World &world,
       topology.build_neighbors();
       surface = int(world.slide_surfaces.append_and_get_index(std::move(topology)));
     }
-    faces = world.slide_surfaces[surface].faces;
+    SlideSurface &topology = world.slide_surfaces[surface];
+    if (slide->smoothing > 0 && topology.corner_fans.is_empty()) {
+      topology.build_corner_fans();
+    }
+    faces = topology.faces;
   }
   else {
     fixed_faces = attachment_faces(target);
@@ -535,8 +539,9 @@ int add_attachments(World &world,
       const double3 normal = math::normalize(
           math::cross(sim.rest[face.y] - sim.rest[face.x], sim.rest[face.z] - sim.rest[face.x]));
       const double frequency = freedom > 0 ? slide->frequency / std::sqrt(freedom) : 0;
-      world.sliders.append({point, surface, target_body, {nearest.index, w},
-                            math::dot(sim.rest[point] - closest, normal), frequency, settle});
+      const double gap = math::dot(sim.rest[point] - closest, normal);
+      world.sliders.append({point, surface, target_body, {nearest.index, w}, gap,
+                            frequency, settle, freedom > 0 ? slide->smoothing : 0.0});
       continue;
     }
     if (strength >= 1.0 && embed(world, pinned, point, face, w)) {

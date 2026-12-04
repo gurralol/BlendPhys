@@ -577,33 +577,39 @@ void blo_do_versions_520(FileData *fd, Library * /*lib*/, Main *bmain)
 
   /* BlendPhys builds with and without this mode share the upstream subversion. */
   if (!DNA_struct_member_exists_with_alias(
-          fd->filesdna, "PhysicsAttachment", "float", "spring_strength"))
+          fd->filesdna, "PhysicsAttachment", "float", "surface_smoothing"))
   {
-    const auto set_spring = [](ListBaseT<PhysicsAttachment> &list) {
+    const bool has_frequency = DNA_struct_member_exists_with_alias(
+        fd->filesdna, "PhysicsAttachment", "float", "spring_strength");
+    const auto init_slide = [has_frequency](ListBaseT<PhysicsAttachment> &list) {
       for (PhysicsAttachment &attachment : list) {
-        attachment.spring_strength = PhysicsAttachment{}.spring_strength;
+        if (!has_frequency) {
+          attachment.spring_strength = PhysicsAttachment{}.spring_strength;
+        }
+        attachment.use_smooth_crossings = false;
+        attachment.surface_smoothing = PhysicsAttachment{}.surface_smoothing;
       }
     };
     for (Object &object : bmain->objects) {
       for (ModifierData &md : object.modifiers) {
         if (md.type == eModifierType_TetrahedralSoftbody) {
-          set_spring(reinterpret_cast<TetrahedralSoftbodyModifierData &>(md).attachments);
+          init_slide(reinterpret_cast<TetrahedralSoftbodyModifierData &>(md).attachments);
         }
         else if (md.type == eModifierType_Cloth) {
-          set_spring(reinterpret_cast<ClothModifierData &>(md).attachments);
+          init_slide(reinterpret_cast<ClothModifierData &>(md).attachments);
         }
         else if (md.type == eModifierType_Strand) {
-          set_spring(reinterpret_cast<StrandModifierData &>(md).attachments);
+          init_slide(reinterpret_cast<StrandModifierData &>(md).attachments);
         }
       }
       if (object.rigidbody_object) {
-        set_spring(object.rigidbody_object->attachments);
+        init_slide(object.rigidbody_object->attachments);
       }
       if (object.pose) {
         for (bPoseChannel &bone : object.pose->chanbase) {
           for (bConstraint &constraint : bone.constraints) {
             if (constraint.type == CONSTRAINT_TYPE_JIGGLE && constraint.data) {
-              set_spring(static_cast<bJiggleConstraint *>(constraint.data)->attachments);
+              init_slide(static_cast<bJiggleConstraint *>(constraint.data)->attachments);
             }
           }
         }

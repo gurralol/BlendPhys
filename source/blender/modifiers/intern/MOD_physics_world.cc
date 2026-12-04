@@ -295,6 +295,7 @@ struct AttachmentSpec {
   double bone_position = 1.0;
   bool surface_slide = false;
   double spring_strength = 2.0;
+  double surface_smoothing = 0.0;
   Vector<float2> slide_weights;
   bool operator==(const AttachmentSpec &) const = default;
 };
@@ -1069,6 +1070,9 @@ static const char *read_body(const Depsgraph &depsgraph,
       if (attachment.mode == PHYSICS_ATTACHMENT_SURFACE_SLIDE) {
         spec.surface_slide = true;
         spec.spring_strength = std::max(0.01f, attachment.spring_strength);
+        if (attachment.use_smooth_crossings) {
+          spec.surface_smoothing = attachment.surface_smoothing * meters_per_unit;
+        }
         const auto paint = [&](const char *name, const int channel) {
           if (!name[0]) {
             return;
@@ -2325,7 +2329,8 @@ static void simulate(const ModifierEvalContext *ctx,
                  sources[b].object->id.name + 2);
           continue;
         }
-        const xpbd::SlideSettings slide{spec.spring_strength, spec.slide_weights};
+        const xpbd::SlideSettings slide{
+            spec.spring_strength, spec.surface_smoothing, spec.slide_weights};
         xpbd::add_attachments(*cache,
                               cache->bodies[b],
                               points,

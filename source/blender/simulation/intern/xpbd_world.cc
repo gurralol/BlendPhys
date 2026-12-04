@@ -597,7 +597,7 @@ static void advance_substep(World &world,
       if (world.device_solver && !world.device_solver->host_positions(world)) {
         return;
       }
-      world.solve_sliders(dt);
+      world.solve_sliders(dt, i == 0);
     }
     if (!embed(true)) {
       return;

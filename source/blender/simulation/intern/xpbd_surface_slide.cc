@@ -11,6 +11,7 @@
 #include <map>
 #include <numbers>
 
+#include "BLI_disjoint_set.hh"
 #include "BLI_math_vector.hh"
 #include "SIM_xpbd_world.hh"
 
@@ -51,6 +52,35 @@ void SlideSurface::build_neighbors()
   }
 }
 
+void SlideSurface::build_corner_fans()
+{
+  DisjointSet<int> fans(faces.size() * 3);
+  for (const int f : faces.index_range()) {
+    for (const int side : IndexRange(3)) {
+      const int next = neighbors[f][side];
+      if (next <= f) {
+        continue;
+      }
+      for (const int k : IndexRange(3)) {
+        if (k == side) {
+          continue;
+        }
+        for (const int j : IndexRange(3)) {
+          if (faces[f][k] == faces[next][j]) {
+            fans.join(3 * f + k, 3 * next + j);
+          }
+        }
+      }
+    }
+  }
+  corner_fans.reinitialize(faces.size());
+  for (const int f : faces.index_range()) {
+    for (const int k : IndexRange(3)) {
+      corner_fans[f][k] = fans.find_root(3 * f + k);
+    }
+  }
+}
+
 void World::reset_sliders()
 {
   slide_states.clear();
@@ -70,6 +100,79 @@ static double3 position(const Span<double3> x, const int3 &face, const double3 &
 static double3 normal(const Span<double3> x, const int3 &f)
 {
   return math::normalize(math::cross(x[f.y] - x[f.x], x[f.z] - x[f.x]));
+}
+
+/* Angle weighting keeps a triangulated quad's diagonal from biasing its corner normals. */
+static void update_fan_normals(const SlideSurface &surface,
+                               const Span<double3> x,
+                               Array<double3> &normals)
+{
+  normals.reinitialize(surface.corner_fans.size() * 3);
+  normals.fill(double3(0));
+  for (const int i : surface.corner_fans.index_range()) {
+    const int3 &f = surface.faces[i];
+    const double3 n = normal(x, f);
+    for (const int k : IndexRange(3)) {
+      const double3 a = x[f[(k + 1) % 3]] - x[f[k]], b = x[f[(k + 2) % 3]] - x[f[k]];
+      const double angle = std::atan2(math::length(math::cross(a, b)), math::dot(a, b));
+      normals[surface.corner_fans[i][k]] += angle * n;
+    }
+  }
+  for (double3 &n : normals) {
+    n = math::normalize(n);
+  }
+}
+
+/** The two faces evaluate the same offset position anywhere on their shared edge. */
+static double3 offset_position(const SlideSurface &surface,
+                               const SurfaceSlider &s,
+                               const SurfaceAnchor &a,
+                               const Span<double3> x,
+                               const Span<double3> fans)
+{
+  const int3 &f = surface.faces[a.face];
+  const double3 base = position(x, f, a.weights);
+  if (s.smoothing == 0 || s.gap == 0) {
+    return base + s.gap * normal(x, f);
+  }
+  const double3 area = math::cross(x[f.y] - x[f.x], x[f.z] - x[f.x]);
+  const double area_length = math::length(area);
+  if (area_length == 0) {
+    return base;
+  }
+  const double3 n = area / area_length;
+  const auto fade = [&](double distance) {
+    const double t = std::clamp(distance / s.smoothing, 0.0, 1.0);
+    return t * t * (3 - 2 * t);
+  };
+  double3 direction = n;
+  for (const int k : IndexRange(3)) {
+    const int next = surface.neighbors[a.face][k];
+    if (next < 0) {
+      continue;
+    }
+    const int j = (k + 1) % 3, l = (k + 2) % 3;
+    const double3 edge = x[f[l]] - x[f[j]];
+    const double length = math::length(edge);
+    const double t = fade(a.weights[k] * area_length / length);
+    if (t == 1) {
+      continue;
+    }
+    /* A shared edge has its own direction, tending to the connected fan at either end.
+     * A coplanar triangulation edge therefore stays flat away from a crease or corner. */
+    const double u = std::clamp(math::dot(base - x[f[j]], edge) / (length * length), 0.0, 1.0);
+    const double wj = (1 - u) * (1 - fade(u * length));
+    const double wl = u * (1 - fade((1 - u) * length));
+    const int3 &corners = surface.corner_fans[a.face];
+    const double3 bisector = math::normalize(n + normal(x, surface.faces[next]));
+    const double3 edge_normal = wj * fans[corners[j]] + wl * fans[corners[l]] +
+                                (1 - wj - wl) * bisector;
+    if (t <= 1e-12) {
+      return base + s.gap * math::normalize(edge_normal);
+    }
+    direction += edge_normal * ((1 - t) / t);
+  }
+  return base + s.gap * math::normalize(direction);
 }
 
 /** Rotate a tangent vector across a shared edge by the dihedral angle. */
@@ -178,6 +281,67 @@ static void walk(const SlideSurface &surface,
   }
 }
 
+/** Project onto the offset surface itself. Projecting the source onto the base triangle would
+ * mistake the sideways component of a rounded offset for new slide travel on every pass. */
+static void project_slider(const SlideSurface &surface,
+                           const SurfaceSlider &s,
+                           const Span<double3> x,
+                           const Span<double3> fans,
+                           SlideState &state)
+{
+  const double3 point = x[s.point];
+  if (s.smoothing == 0 || s.gap == 0) {
+    walk(surface, s, x, point, state);
+    return;
+  }
+  for (int iteration = 0; iteration < 4; iteration++) {
+    const SurfaceAnchor anchor = state.current;
+    const int3 &f = surface.faces[anchor.face];
+    const auto at = [&](const double3 &w) {
+      return offset_position(surface, s, {anchor.face, w}, x, fans);
+    };
+    const double3 origin = at(anchor.weights);
+    const double3 residual = point - origin;
+    /* Local tangents of the curved offset in the triangle's two barycentric coordinates. */
+    constexpr double eps = 1e-5;
+    const double3 u = (at(anchor.weights + double3(-eps, eps, 0)) - origin) / eps;
+    const double3 v = (at(anchor.weights + double3(-eps, 0, eps)) - origin) / eps;
+    const double3 uv = math::cross(u, v);
+    const double det = math::length_squared(uv);
+    if (det < 1e-30) {
+      return;
+    }
+    const double b = math::dot(math::cross(residual, v), uv) / det;
+    const double c = math::dot(math::cross(u, residual), uv) / det;
+    const double3 base = position(x, f, anchor.weights);
+    double3 step = b * (x[f.y] - x[f.x]) + c * (x[f.z] - x[f.x]);
+    const double step_length = math::length(step);
+    if (step_length < 1e-10) {
+      return;
+    }
+    /* A nearly singular tangent can otherwise propose many laps around a closed target.
+     * The base points of two offset samples are at most two gaps farther apart. */
+    const double reach = 2 * (math::length(residual) + std::abs(s.gap));
+    step *= std::min(1.0, reach / step_length);
+    /* A large gap around a narrow crease can fold the offset. Accept only steps toward the
+     * predicted position on the connected surface, including when a step crosses several faces. */
+    bool advanced = false;
+    for (double scale = 1.0; scale >= 0.0625; scale *= 0.5) {
+      SlideState trial = state;
+      walk(surface, s, x, base + scale * step, trial);
+      const double3 target = offset_position(surface, s, trial.current, x, fans);
+      if (math::distance_squared(point, target) + 1e-22 < math::length_squared(residual)) {
+        state = std::move(trial);
+        advanced = true;
+        break;
+      }
+    }
+    if (!advanced) {
+      return;
+    }
+  }
+}
+
 static int side_facing(const int3 &neighbors, const int face)
 {
   BLI_assert(neighbors.x == face || neighbors.y == face || neighbors.z == face);
@@ -252,20 +416,33 @@ static void apply_slide_correction(
   }
 }
 
-void World::solve_sliders(const double dt)
+void World::solve_sliders(const double dt, const bool first_pass)
 {
   Particles &sim = particles;
+  for (SlideSurface &surface : slide_surfaces) {
+    if (surface.corner_fans.is_empty()) {
+      continue;
+    }
+    if (first_pass) {
+      update_fan_normals(surface, sim.previous, surface.previous_normals);
+    }
+    /* Animated collision targets have no material and stay at their pins throughout the tick. */
+    if (first_pass || bodies[surface.target_body].volume) {
+      update_fan_normals(surface, sim.positions, surface.normals);
+    }
+  }
   for (const int i : sliders.index_range()) {
     const SurfaceSlider &s = sliders[i];
     const SlideSurface &surface = slide_surfaces[s.surface];
     SlideState &state = slide_states[i];
     if (s.frequency > 0) {
-      walk(surface, s, sim.positions, sim.positions[s.point], state);
+      project_slider(surface, s, sim.positions, surface.normals, state);
     }
     const int3 &f = surface.faces[state.current.face];
     const double3 w = state.current.weights;
     const double3 n = normal(sim.positions, f);
-    const double3 target = position(sim.positions, f, w) + s.gap * n;
+    const double3 target = offset_position(
+        surface, s, state.current, sim.positions, surface.normals);
     const double mass = relative_inverse_mass(sim, s.point, f, w);
     if (mass == 0) {
       continue;
@@ -276,8 +453,8 @@ void World::solve_sliders(const double dt)
        * resting spot carried by an animated target does not acquire a world-space drag. */
       const double omega_dt = 2.0 * std::numbers::pi * s.frequency * dt;
       const double alpha = 1.0 / (omega_dt * omega_dt), damping = 2.0 / omega_dt;
-      const double3 previous_target = position(sim.previous, f, w) +
-                                      s.gap * normal(sim.previous, f);
+      const double3 previous_target = offset_position(
+          surface, s, state.current, sim.previous, surface.previous_normals);
       /* Velocity is the point's motion relative to this material spot. */
       double3 relative = (sim.positions[s.point] - sim.previous[s.point]) -
                          (target - previous_target);
@@ -293,16 +470,18 @@ void World::solve_sliders(const double dt)
     apply_slide_correction(sim, s.point, f, w, correction);
     if (s.frequency > 0) {
       const int before = state.current.face;
-      walk(surface, s, sim.positions, sim.positions[s.point], state);
+      project_slider(surface, s, sim.positions, surface.normals, state);
       const double3 &weights = state.current.weights;
-      if (before != state.current.face || math::reduce_min(weights) <= 1e-12) {
+      if ((s.smoothing > 0 && s.gap != 0) || before != state.current.face ||
+          math::reduce_min(weights) <= 1e-12)
+      {
         /* A stiff spring can reach the next face in the last pass of the tick. Apply its
          * new normal and boundary immediately, including when there is only one iteration. */
         const int3 &to = surface.faces[state.current.face];
         const double inv_mass = relative_inverse_mass(sim, s.point, to, weights);
         if (inv_mass > 0) {
-          const double3 goal = position(sim.positions, to, weights) +
-                               s.gap * normal(sim.positions, to);
+          const double3 goal = offset_position(
+              surface, s, state.current, sim.positions, surface.normals);
           apply_slide_correction(
               sim, s.point, to, weights, (goal - sim.positions[s.point]) / inv_mass);
         }

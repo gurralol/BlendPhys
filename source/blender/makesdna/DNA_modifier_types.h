@@ -951,12 +951,14 @@ struct PhysicsAttachment {
   /** A jiggle source's anchor along its rest bone, from head to tail. */
   float bone_position = 1.0f;
   ePhysicsAttachmentMode mode = PHYSICS_ATTACHMENT_FIXED;
-  char _pad[3] = {};
+  char use_smooth_crossings = 1;
+  char _pad[2] = {};
   /** Natural frequency in Hz at full sliding freedom. */
   float spring_strength = 2.0f;
   char slide_group[/*MAX_VGROUP_NAME*/ 64] = "";
   char settle_group[/*MAX_VGROUP_NAME*/ 64] = "";
-  char _pad1[4] = {};
+  /** Distance on the target over which the offset direction rounds a crease. */
+  float surface_smoothing = 0.02f;
 };
 
 struct ClothModifierData {
