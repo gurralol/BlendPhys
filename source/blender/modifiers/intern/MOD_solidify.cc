@@ -191,6 +191,7 @@ static void clamp_panel_draw(const bContext * /*C*/, Panel *panel)
 
   ui::Layout &col = layout.column(false);
   col.prop(ptr, "thickness_clamp", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  col.prop(ptr, "use_prevent_self_intersections", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   ui::Layout &row = col.row(false);
   row.active_set(RNA_float_get(ptr, "thickness_clamp") > 0.0f);
   row.prop(ptr, "use_thickness_angle_clamp", UI_ITEM_NONE, std::nullopt, ICON_NONE);

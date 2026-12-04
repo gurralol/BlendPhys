@@ -2048,6 +2048,10 @@ Mesh *MOD_solidify_nonmanifold_modifyMesh(ModifierData *md,
   bke::LegacyMeshInterpolator corner_interp(*mesh, *result, bke::AttrDomain::Corner);
 
   /* Make_new_verts. */
+  const bool protect = (smd->flag & MOD_SOLIDIFY_PREVENT_INTERSECTIONS) && do_shell &&
+                       smd->offset != 0 && new_verts_num > 0;
+  Array<int> source_verts(protect ? new_verts_num : 0, -1);
+  Array<int> source_faces(protect ? new_faces_num : 0, -1);
   {
     gs_ptr = orig_vert_groups_arr;
     for (uint i = 0; i < verts_num; i++, gs_ptr++) {
@@ -2057,6 +2061,9 @@ Mesh *MOD_solidify_nonmanifold_modifyMesh(ModifierData *md,
           if (g->new_vert != MOD_SOLIDIFY_EMPTY_TAG) {
             vert_interp.copy(int(i), int(g->new_vert), 1);
             copy_v3_v3(vert_positions[g->new_vert], g->co);
+            if (protect) {
+              source_verts[g->new_vert] = int(i);
+            }
           }
         }
       }
@@ -2590,6 +2597,9 @@ Mesh *MOD_solidify_nonmanifold_modifyMesh(ModifierData *md,
         }
         if (k > 2 && valid_edges > 2) {
           face_interp.copy(int(i / 2), int(face_index), 1);
+          if (protect) {
+            source_faces[face_index] = int(i / 2);
+          }
           face_offsets[face_index] = int(loop_index);
           dst_material_index.span[face_index] = (!src_material_index.is_empty() ?
                                                      src_material_index[fr.index] :
@@ -2686,6 +2696,9 @@ Mesh *MOD_solidify_nonmanifold_modifyMesh(ModifierData *md,
   result_edge_bweight.finish();
   result_edge_crease.finish();
 
+  if (protect) {
+    return solidify_limit_intersections(md, *ctx, *mesh, result, source_verts, source_faces);
+  }
   return result;
 }
 

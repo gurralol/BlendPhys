@@ -6146,6 +6146,13 @@ static void rna_def_modifier_solidify(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Angle Clamp", "Clamp thickness based on angles");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
+  prop = RNA_def_property(srna, "use_prevent_self_intersections", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "flag", MOD_SOLIDIFY_PREVENT_INTERSECTIONS);
+  RNA_def_property_ui_text(prop,
+                           "Prevent Self-Intersections",
+                           "Reduce thickness locally where closed walls would fold or cross");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
   prop = RNA_def_property(srna, "thickness_vertex_group", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_float_sdna(prop, nullptr, "offset_fac_vg");
   RNA_def_property_range(prop, 0.0, 1.0);

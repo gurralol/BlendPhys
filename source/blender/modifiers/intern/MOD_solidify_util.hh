@@ -8,11 +8,21 @@
 
 #pragma once
 
+#include "BLI_span.hh"
+
 namespace blender {
 
 struct Mesh;
 struct ModifierData;
 struct ModifierEvalContext;
+
+/** Limit the computed offset on closed inputs. Takes ownership of the evaluated result. */
+Mesh *solidify_limit_intersections(ModifierData *md,
+                                   const ModifierEvalContext &ctx,
+                                   Mesh &source,
+                                   Mesh *result,
+                                   Span<int> source_verts,
+                                   Span<int> source_faces);
 
 /* MOD_solidify_extrude.cc */
 

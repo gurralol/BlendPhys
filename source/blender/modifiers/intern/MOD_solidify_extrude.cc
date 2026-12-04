@@ -1147,6 +1147,19 @@ Mesh *MOD_solidify_extrude_modifyMesh(ModifierData *md, const ModifierEvalContex
   result_edge_bweight.finish();
   dst_material_index.finish();
 
+  if ((smd->flag & MOD_SOLIDIFY_PREVENT_INTERSECTIONS) && do_shell && newPolys == 0 &&
+      smd->offset != 0 && verts_num > 0)
+  {
+    Array<int> source_verts(result->verts_num);
+    for (const int i : source_verts.index_range()) {
+      source_verts[i] = i % verts_num;
+    }
+    Array<int> source_faces(result->faces_num);
+    for (const int i : source_faces.index_range()) {
+      source_faces[i] = i % faces_num;
+    }
+    return solidify_limit_intersections(md, *ctx, *mesh, result, source_verts, source_faces);
+  }
   return result;
 }
 

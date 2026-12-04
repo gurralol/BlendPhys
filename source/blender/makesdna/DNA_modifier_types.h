@@ -1393,6 +1393,7 @@ enum SolidifyModifierFlag : int {
   MOD_SOLIDIFY_NOSHELL = (1 << 6),
   MOD_SOLIDIFY_OFFSET_ANGLE_CLAMP = (1 << 7),
   MOD_SOLIDIFY_NONMANIFOLD_FLAT_FACES = (1 << 8),
+  MOD_SOLIDIFY_PREVENT_INTERSECTIONS = (1 << 9),
 };
 ENUM_OPERATORS(SolidifyModifierFlag);
 
@@ -1446,7 +1447,7 @@ struct SolidifyModifierData {
   float crease_inner = 0.0f;
   float crease_outer = 0.0f;
   float crease_rim = 0.0f;
-  SolidifyModifierFlag flag = MOD_SOLIDIFY_RIM;
+  SolidifyModifierFlag flag = SolidifyModifierFlag(MOD_SOLIDIFY_RIM | MOD_SOLIDIFY_PREVENT_INTERSECTIONS);
   short mat_ofs = 0;
   short mat_ofs_rim = 0;
 

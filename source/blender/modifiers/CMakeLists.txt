@@ -96,6 +96,7 @@ set(SRC
   intern/MOD_softbody.cc
   intern/MOD_solidify.cc
   intern/MOD_solidify_extrude.cc
+  intern/MOD_solidify_intersections.cc
   intern/MOD_solidify_nonmanifold.cc
   intern/MOD_subsurf.cc
   intern/MOD_surface.cc
