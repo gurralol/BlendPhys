@@ -1025,8 +1025,12 @@ def _physics_body_modifier(obj):
     return next((mod for mod in obj.modifiers if hasattr(mod, "attachments")), None)
 
 
-def _attachment_holder(obj, rigid_body):
-    """The physics body modifier or the rigid body whose attachments the operators edit."""
+def _attachment_holder(context, rigid_body):
+    """Use the owner of the panel that invoked the operator."""
+    constraint = getattr(context, "attachment_constraint", None)
+    if constraint is not None:
+        return constraint
+    obj = context.object
     if obj is None:
         return None
     if rigid_body:
@@ -1035,7 +1039,7 @@ def _attachment_holder(obj, rigid_body):
 
 
 class OBJECT_OT_physics_attachment_add(Operator):
-    """Hold a vertex group to the nearest surface of this or another physics body"""
+    """Hold selected points to the nearest attachment surface at rest"""
     bl_idname = "object.physics_attachment_add"
     bl_label = "Add Attachment"
     bl_options = {'UNDO', 'REGISTER'}
@@ -1050,13 +1054,13 @@ class OBJECT_OT_physics_attachment_add(Operator):
     def poll(cls, context):
         obj = context.object
         return (obj is not None and obj.is_editable and
-                (obj.rigid_body is not None or _physics_body_modifier(obj) is not None))
+                (obj.rigid_body is not None or _attachment_holder(context, False) is not None))
 
     def execute(self, context):
-        holder = _attachment_holder(context.object, self.rigid_body)
+        holder = _attachment_holder(context, self.rigid_body)
         if holder is None:
             return {'CANCELLED'}
-        if self.rigid_body:
+        if hasattr(holder, "new_attachment"):
             holder.new_attachment()
         else:
             if holder.point_cache.is_baked:
@@ -1084,11 +1088,11 @@ class OBJECT_OT_physics_attachment_remove(Operator):
         return OBJECT_OT_physics_attachment_add.poll(context)
 
     def execute(self, context):
-        holder = _attachment_holder(context.object, self.rigid_body)
+        holder = _attachment_holder(context, self.rigid_body)
         if holder is None or not 0 <= self.index < len(holder.attachments):
             return {'CANCELLED'}
         attachment = holder.attachments[self.index]
-        if self.rigid_body:
+        if hasattr(holder, "remove_attachment"):
             holder.remove_attachment(attachment)
         else:
             holder.attachments.remove(attachment)

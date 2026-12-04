@@ -19,6 +19,7 @@ namespace blender {
 struct Collection;
 struct Mesh;
 struct ModifierEvalContext;
+struct Object;
 }  // namespace blender
 
 namespace blender::tetrahedral_collision {
@@ -47,6 +48,7 @@ xpbd::contact::Surface surface_from_mesh(const Mesh *mesh,
 xpbd::contact::Colliders sample_colliders(const ModifierEvalContext &ctx,
                                           const CollisionSettings &settings,
                                           double meters_per_unit,
-                                          const xpbd::contact::Colliders &known);
+                                          const xpbd::contact::Colliders &known,
+                                          Span<Object *> world_members);
 
 }  // namespace blender::tetrahedral_collision

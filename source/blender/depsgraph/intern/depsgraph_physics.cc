@@ -121,7 +121,8 @@ void DEG_add_collision_relations(DepsNodeHandle *handle,
                                  uint modifier_type,
                                  DEG_CollobjFilterFunction filter_function,
                                  const char *name,
-                                 const bool use_point_cache)
+                                 const bool use_point_cache,
+                                 const Span<Object *> excluded_objects)
 {
   const auto add_relation = use_point_cache ? DEG_add_object_pointcache_relation :
                                               DEG_add_object_relation;
@@ -151,7 +152,7 @@ void DEG_add_collision_relations(DepsNodeHandle *handle,
 
   for (CollisionRelation &relation : *relations) {
     Object *ob1 = relation.ob;
-    if (ob1 == object) {
+    if (ob1 == object || excluded_objects.contains(ob1)) {
       continue;
     }
     if (filter_function &&

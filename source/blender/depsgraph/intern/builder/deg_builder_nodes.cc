@@ -801,6 +801,22 @@ void DepsgraphNodeBuilder::build_object(int base_index,
   if (object->parent != nullptr) {
     build_object(-1, object->parent, DEG_ID_LINKED_INDIRECTLY, is_visible);
   }
+  /* A rigid attachment can own a scene group even in a scene with no deformables. */
+  if (scene_ && BKE_modifier_owns_rigid_attachments(*object)) {
+    if (const PhysicsGroup *group = BKE_scene_physics_group_for_object(*scene_, *object)) {
+      Scene *scene_eval = get_cow_datablock(scene_);
+      const int group_id = group->identifier;
+      ensure_operation_node(
+          &scene_->id,
+          NodeType::POINT_CACHE,
+          OperationCode::PHYSICS_GROUP_SIM,
+          [scene_eval, group_id](blender::Depsgraph *graph) {
+            BKE_modifier_eval_physics_group(graph, scene_eval, group_id);
+          },
+          "Physics Group",
+          group_id);
+    }
+  }
   /* Modifiers. */
   build_object_modifiers(object);
   /* Grease Pencil Modifiers. */

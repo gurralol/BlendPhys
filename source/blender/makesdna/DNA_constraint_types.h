@@ -17,6 +17,7 @@
 namespace blender {
 
 struct Text;
+struct PhysicsAttachment;
 
 #define CON_SHRINKWRAP_PROJECT_CULL_MASK \
   (CON_SHRINKWRAP_PROJECT_CULL_FRONTFACE | CON_SHRINKWRAP_PROJECT_CULL_BACKFACE)
@@ -1010,6 +1011,7 @@ struct bJiggleConstraint {
   eJiggle_Joint joint = JIGGLE_JOINT_BALL;
   eJiggle_Flags flag = eJiggle_Flags(JIGGLE_USE_COLLISION | JIGGLE_USE_BONE_COLLISION);
   char _pad[2] = {};
+  struct ListBaseT<PhysicsAttachment> attachments = {nullptr, nullptr};
 };
 
 /* DEPRECATED: Rigid Body constraint */

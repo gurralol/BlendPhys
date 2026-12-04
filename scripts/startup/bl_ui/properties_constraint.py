@@ -4,7 +4,7 @@
 
 from bpy.types import Panel
 from bpy.app.translations import contexts as i18n_contexts
-from bl_ui.properties_physics_common import physics_group_ui
+from bl_ui.properties_physics_common import attachments_ui, physics_group_ui
 
 
 class ObjectConstraintPanel:
@@ -515,6 +515,10 @@ class ConstraintButtonsPanel:
         layout.prop(con, "use_world")
         if con.use_world:
             physics_group_ui(layout, context)
+            header, panel = layout.panel("jiggle_attachments", default_closed=True)
+            header.label(text="Attachments")
+            if panel:
+                attachments_ui(panel, context, con, jiggle=True)
         else:
             layout.prop(con, "substeps")
 

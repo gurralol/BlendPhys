@@ -465,6 +465,21 @@ void solve_rigid_attachments(World &world, const double inverse_dt_squared)
 {
   RigidContents &rigid = *world.rigid;
   Particles &sim = world.particles;
+  for (auto &attachment : rigid.body_attachments) {
+    rigid::Body &a = rigid.body(attachment.a).state;
+    rigid::Body &b = rigid.body(attachment.b).state;
+    const double3 arm_a = rigid::rotate(a.rotation, attachment.local_a);
+    const double3 arm_b = rigid::rotate(b.rotation, attachment.local_b);
+    const double3 delta = (b.position + arm_b) - (a.position + arm_a);
+    const double3 direction = math::normalize(delta);
+    const double weight = a.positional_weight(arm_a, direction) +
+                          b.positional_weight(arm_b, direction);
+    if (weight > 0.0 && attachment.strength > 0.0) {
+      const double alpha = rigid::strength_compliance(
+          attachment.strength, weight, inverse_dt_squared);
+      rigid::correct_position(a, arm_a, &b, arm_b, delta, alpha, attachment.lambda);
+    }
+  }
   for (RigidAttachment &attachment : rigid.attachments) {
     if (attachment.strength <= 0.0) {
       continue;

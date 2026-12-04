@@ -434,6 +434,9 @@ void BKE_modifier_init();
 int BKE_modifier_version_physics_groups(Scene &scene);
 /** Whether the object can supply an attachment surface, including a passive Collision mesh. */
 bool BKE_modifier_is_physics_attachment_target(const Object &object);
+/** Rigid or bone attachments can activate a scene group without any deformable modifier. */
+bool BKE_modifier_owns_rigid_attachments(const Object &object);
+void BKE_modifier_link_rigid_attachment_group(const ModifierUpdateDepsgraphContext &ctx);
 void BKE_modifier_eval_physics_group(Depsgraph *depsgraph, Scene *scene, int group_id);
 
 const ModifierTypeInfo *BKE_modifier_get_info(ModifierType type);

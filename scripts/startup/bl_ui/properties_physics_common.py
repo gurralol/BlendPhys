@@ -93,18 +93,22 @@ def pin_groups_ui(layout, obj, modifier):
     layout.operator("object.physics_pin_add", icon='ADD')
 
 
-def attachments_ui(layout, context, modifier):
-    """The attachments of a physics body modifier: Tetrahedral Soft Body, Cloth or Strand."""
+def attachments_ui(layout, context, modifier, *, jiggle=False):
+    """Draw attachments for the active body modifier or jiggle constraint."""
     layout.use_property_split = True
     layout.use_property_decorate = False
     layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
     obj = context.object
+    if jiggle:
+        layout.context_pointer_set("attachment_constraint", modifier)
     for index, attachment in enumerate(modifier.attachments):
         box = layout.box()
         row = box.row()
         row.label(text=attachment.name, icon='CONSTRAINT')
         row.operator("object.physics_attachment_remove", text="", icon='X').index = index
-        if obj.type == 'CURVES':
+        if jiggle:
+            box.prop(attachment, "bone_position", slider=True)
+        elif obj.type == 'CURVES':
             box.prop_search(attachment, "point_attribute", obj.data, "attributes")
         else:
             box.prop_search(attachment, "vertex_group", obj, "vertex_groups")

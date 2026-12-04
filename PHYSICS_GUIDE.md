@@ -39,7 +39,8 @@ together. A baked slot keeps its recorded range. Set the shared collider collect
 | Simulate against a recorded result | Bake the source group. Select the receiving group and choose the source under **Group Settings > Use Baked Motion From**. A coat can collide with the recorded body or attach to it. The source must have a frame for every frame of the receiving bake. |
 
 Freeing or replacing a source bake marks dependent bakes for an update. Free and bake
-each affected group again. Rigid-only simulations use the scene's **Rigid Body World**.
+each affected group again. Rigid bodies ordinarily use the scene's **Rigid Body World**. A
+group with body attachments can also simulate rigid bodies and jiggle bones on their own.
 
 - **Substeps** count per 1/60 s. The default of 8 is 20 ticks per frame at 24 fps.
 - **Iterations** are material passes per tick. Contacts between bodies run in Collision
@@ -76,11 +77,16 @@ each affected group again. Rigid-only simulations use the scene's **Rigid Body W
    cloth point becomes part of the flesh triangle under it.
 4. **Strands.** Necklaces and cords are meshes of edges with a Strand modifier. Attach their
    ends, or a clasp to the strand's other end. Hair is a Curves object with a Strand modifier
-   after Deform Curves on Surface: the roots follow the scalp.
-5. **Props.** A Rigid Body with collisions on joins the world. Its Attachments panel glues it
-   to flesh, cloth or a strand.
+   after Deform Curves on Surface. The roots follow the scalp. A hair attachment binds all
+   points within Max Distance. Choose a Boolean or numeric **Point Attribute** to limit the
+   selection to points with a positive value.
+5. **Props.** Use a Rigid Body's **Attachments** panel to hold its vertex group to another
+   body. To attach any body to an animated prop or floor, select its Collision mesh as the
+   target. It follows its animation and can anchor attachments outside the collider collection.
 6. **Jiggle bones.** Add a Jiggle constraint to the bones and turn on World, then attach flesh
-   to the rig: each point glues to its nearest bone. The rig whose jiggle bones simulate in the
+   to the rig. Each point binds to its nearest jiggle bone. To attach from the bone, open
+   **Attachments** on its Jiggle constraint. **Bone Position** places the anchor from head
+   (0) to tail (1), with the tail selected initially. The rig whose jiggle bones simulate in the
    world can't also deform that flesh above its body modifier, since that would be a loop.
    Animate and deform the flesh with a separate control rig, or hold it with pin groups.
    **Stiffness** is the strength of the spring that pulls a bone toward its animation, set so a

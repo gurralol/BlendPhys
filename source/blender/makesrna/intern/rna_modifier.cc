@@ -1315,6 +1315,12 @@ static void rna_PhysicsAttachment_vertex_group_set(PointerRNA *ptr,
       ptr, value, attachment->vertex_group, sizeof(attachment->vertex_group));
 }
 
+static void rna_PhysicsAttachment_update(Main *bmain, Scene *scene, PointerRNA *ptr)
+{
+  rna_Modifier_update(bmain, scene, ptr);
+  DEG_id_tag_update(ptr->owner_id, ID_RECALC_PARAMETERS);
+}
+
 static bool rna_PhysicsAttachment_target_poll(PointerRNA * /*ptr*/, PointerRNA value)
 {
   const Object *object = static_cast<const Object *>(value.data);
@@ -7499,7 +7505,7 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
   StructRNA *srna = RNA_def_struct(brna, "PhysicsAttachment", nullptr);
   RNA_def_struct_sdna(srna, "PhysicsAttachment");
   RNA_def_struct_ui_text(
-      srna, "Attachment", "Holds vertices to the nearest surface of a physics body, found at rest");
+      srna, "Attachment", "Holds selected points to a physics surface, found at rest");
 
   PropertyRNA *prop = RNA_def_property(srna, "name", PROP_STRING, PROP_NONE);
   RNA_def_property_clear_flag(prop, PROP_EDITABLE);
@@ -7511,14 +7517,14 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
       prop, nullptr, nullptr, "rna_PhysicsAttachment_vertex_group_set");
   RNA_def_property_ui_text(
       prop, "Vertex Group", "Vertices with positive weight are held to the target");
-  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
 
   prop = RNA_def_property(srna, "point_attribute", PROP_STRING, PROP_NONE);
   RNA_def_property_string_sdna(prop, nullptr, "vertex_group");
   RNA_def_property_ui_text(prop, "Point Attribute",
                            "Curves point selection. Positive values are included, or all points "
                            "when empty");
-  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
 
   prop = RNA_def_property(srna, "target", PROP_POINTER, PROP_NONE);
   RNA_def_property_ui_text(prop,
@@ -7535,10 +7541,10 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
   RNA_def_property_range(prop, 0.0, 1.0);
   RNA_def_property_ui_text(prop,
                            "Strength",
-                           "Zero lets the vertices go, one holds them rigidly. Both sides move "
-                           "by their masses");
+                           "Zero releases the attachment and one holds it firmly. Dynamic bodies "
+                           "share the load according to their masses");
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
-  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
 
   prop = RNA_def_property(srna, "max_distance", PROP_FLOAT, PROP_DISTANCE);
   RNA_def_property_range(prop, 0.0, FLT_MAX);
@@ -7548,7 +7554,13 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
                            "Vertices farther than this from the target's surface at rest stay "
                            "free");
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
-  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "bone_position", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(
+      prop, "Bone Position", "Anchor along the source jiggle bone, from head to tail");
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
 
   srna = RNA_def_struct(brna, "PhysicsAttachments", nullptr);
   RNA_def_struct_sdna(srna, "ModifierData");
@@ -7737,7 +7749,7 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
   RNA_def_property_struct_type(prop, "PhysicsAttachment");
   RNA_def_property_srna(prop, "PhysicsAttachments");
   RNA_def_property_ui_text(
-      prop, "Attachments", "Vertex groups held to the surface of this or another soft body");
+      prop, "Attachments", "Vertex groups held to an attachment surface");
 
   prop = RNA_def_property(srna, "collision_quality", PROP_INT, PROP_NONE);
   RNA_def_property_range(prop, 1, 32);
@@ -7898,7 +7910,7 @@ static void rna_def_modifier_strand(BlenderRNA *brna)
   RNA_def_property_struct_type(prop, "PhysicsAttachment");
   RNA_def_property_srna(prop, "PhysicsAttachments");
   RNA_def_property_ui_text(
-      prop, "Attachments", "Vertex groups held to the nearest surface of a physics body");
+      prop, "Attachments", "Strand points held to an attachment surface");
 
   prop = RNA_def_property(srna, "collision_quality", PROP_INT, PROP_NONE);
   RNA_def_property_range(prop, 1, 32);

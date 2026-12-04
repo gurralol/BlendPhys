@@ -5855,14 +5855,32 @@ static void jiggle_evaluate(bConstraint * /*con*/,
 {
 }
 
+static void jiggle_free(bConstraint *con)
+{
+  static_cast<bJiggleConstraint *>(con->data)->attachments.free_no_destruct();
+}
+
+static void jiggle_copy(bConstraint *con, bConstraint *source)
+{
+  BLI_duplicatelist(&static_cast<bJiggleConstraint *>(con->data)->attachments,
+                    &static_cast<bJiggleConstraint *>(source->data)->attachments);
+}
+
+static void jiggle_id_looper(bConstraint *con, ConstraintIDFunc func, void *userdata)
+{
+  for (PhysicsAttachment &attachment : static_cast<bJiggleConstraint *>(con->data)->attachments) {
+    func(con, reinterpret_cast<ID **>(&attachment.target), false, userdata);
+  }
+}
+
 static bConstraintTypeInfo CTI_JIGGLE = {
     /*type*/ CONSTRAINT_TYPE_JIGGLE,
     /*size*/ sizeof(bJiggleConstraint),
     /*name*/ N_("Jiggle"),
     /*struct_name*/ "bJiggleConstraint",
-    /*free_data*/ nullptr,
-    /*id_looper*/ nullptr,
-    /*copy_data*/ nullptr,
+    /*free_data*/ jiggle_free,
+    /*id_looper*/ jiggle_id_looper,
+    /*copy_data*/ jiggle_copy,
     /*new_data*/ jiggle_new_data,
     /*get_constraint_targets*/ nullptr,
     /*flush_constraint_targets*/ nullptr,
@@ -6876,6 +6894,9 @@ void BKE_constraint_blend_write(BlendWriter *writer, ListBaseT<bConstraint> *con
 
       /* do any constraint specific stuff */
       switch (con.type) {
+        case CONSTRAINT_TYPE_JIGGLE:
+          writer->write_struct_list(&static_cast<bJiggleConstraint *>(con.data)->attachments);
+          break;
         case CONSTRAINT_TYPE_ARMATURE: {
           bArmatureConstraint *data = static_cast<bArmatureConstraint *>(con.data);
 
@@ -6938,6 +6959,10 @@ void BKE_constraint_blend_read_data(BlendDataReader *reader,
     }
 
     switch (con.type) {
+      case CONSTRAINT_TYPE_JIGGLE:
+        BLO_read_struct_list(
+            reader, PhysicsAttachment, &static_cast<bJiggleConstraint *>(con.data)->attachments);
+        break;
       case CONSTRAINT_TYPE_ARMATURE: {
         bArmatureConstraint *data = static_cast<bArmatureConstraint *>(con.data);
 

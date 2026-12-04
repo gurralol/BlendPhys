@@ -1278,10 +1278,10 @@ static void rna_def_rigidbody_object(BlenderRNA *brna)
   prop = RNA_def_property(srna, "attachments", PROP_COLLECTION, PROP_NONE);
   RNA_def_property_collection_sdna(prop, nullptr, "attachments", nullptr);
   RNA_def_property_struct_type(prop, "PhysicsAttachment");
-  RNA_def_property_ui_text(prop,
-                           "Attachments",
-                           "Hold vertex groups of this body to the nearest points of flesh, cloth "
-                           "or strand bodies, which then simulate together with it");
+  RNA_def_property_ui_text(
+      prop,
+      "Attachments",
+      "Hold vertex groups to another physics body or animated Collision surface");
 
   {
     FunctionRNA *func = RNA_def_function(

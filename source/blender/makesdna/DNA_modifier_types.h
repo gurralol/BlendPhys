@@ -943,6 +943,9 @@ struct PhysicsAttachment {
   float strength = 1.0f;
   /** Vertices farther than this from the target's surface at rest stay free. */
   float max_distance = 0.02f;
+  /** A jiggle source's anchor along its rest bone, from head to tail. */
+  float bone_position = 1.0f;
+  char _pad[4] = {};
 };
 
 struct ClothModifierData {

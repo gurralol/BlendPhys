@@ -56,7 +56,8 @@ void DEG_add_collision_relations(DepsNodeHandle *handle,
                                  unsigned int modifier_type,
                                  DEG_CollobjFilterFunction filter_function,
                                  const char *name,
-                                 bool use_point_cache = true);
+                                 bool use_point_cache = true,
+                                 Span<Object *> excluded_objects = {});
 /**
  * The objects with a physics body modifier (Tetrahedral Soft Body, Cloth or Strand) in the view
  * layer, for finding which of them share a world.

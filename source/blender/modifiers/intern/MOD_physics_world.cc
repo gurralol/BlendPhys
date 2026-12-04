@@ -292,6 +292,7 @@ struct AttachmentSpec {
   unsigned int target;
   double strength;
   double max_distance;
+  double bone_position = 1.0;
   bool operator==(const AttachmentSpec &) const = default;
 };
 
@@ -353,14 +354,16 @@ struct JiggleKey {
   Vector<std::string> bones;
   Vector<int> parents;
   Vector<bJiggleConstraint> settings;
+  Vector<Vector<AttachmentSpec>> attachments;
   Vector<float> lengths;
   float scale;
 
   bool operator==(const JiggleKey &other) const
   {
     return this->object == other.object && this->bones == other.bones &&
-           this->parents == other.parents && this->lengths == other.lengths &&
-           this->scale == other.scale && this->settings.size() == other.settings.size() &&
+           this->attachments == other.attachments && this->parents == other.parents &&
+           this->lengths == other.lengths && this->scale == other.scale &&
+           this->settings.size() == other.settings.size() &&
            std::memcmp(this->settings.data(),
                        other.settings.data(),
                        sizeof(bJiggleConstraint) * this->settings.size()) == 0;
@@ -451,7 +454,7 @@ int active_device(const Scene &scene, const int group_id)
 {
   const auto *slot = scene.runtime->physics_groups.lookup_ptr(group_id);
   const TetSoftbodyCache *cache = slot ? slot->get() : nullptr;
-  if (!cache || cache->bodies.is_empty()) {
+  if (!cache || cache->history.empty()) {
     return PHYS_DEVICE_AUTO;
   }
   return cache->device_solver ? PHYS_DEVICE_CUDA : PHYS_DEVICE_CPU;
@@ -1234,7 +1237,12 @@ static Vector<Object *> world_of(const Span<Object *> bodies,
     const bool b_body = find_body_modifier(*b) != nullptr;
     return a_body != b_body ? a_body : original_uid(*a) < original_uid(*b);
   });
-  if (!find_body_modifier(*result.first())) {
+  if (!find_body_modifier(*result.first()) &&
+      std::none_of(
+          result.begin(),
+          result.end(),
+          [](const Object *member) { return BKE_modifier_owns_rigid_attachments(*member); }))
+  {
     return {};
   }
   return result;
@@ -1379,12 +1387,19 @@ static Vector<Object *> attachment_colliders(const Span<Object *> members)
       }
     }
   };
-  for (const Object *member : members) {
+  for (Object *member : members) {
     if (const ModifierData *body = find_body_modifier(*member)) {
       collect(*modifier_settings(*body).attachments);
     }
     else if (member->rigidbody_object) {
       collect(member->rigidbody_object->attachments);
+    }
+    else if (is_jiggle_candidate(*member)) {
+      for (const JiggleBone &bone : BKE_pose_jiggle_bones(*member)) {
+        if (bone.settings->flag & JIGGLE_USE_WORLD) {
+          collect(bone.settings->attachments);
+        }
+      }
     }
   }
   std::sort(targets.begin(), targets.end(), by_name);
@@ -1603,19 +1618,23 @@ static void restore_rigid(xpbd::World &world, const Span<RigidSnapshot> saved)
   }
 }
 
-static void simulate(ModifierData *md,
-                     const ModifierEvalContext *ctx,
-                     const BodyGeometry &own,
-                     MutableSpan<float3> positions,
+static void simulate(const ModifierEvalContext *ctx,
                      const Vector<Object *> &world,
                      std::shared_ptr<TetSoftbodyCache> &runtime)
 {
   Scene &scene = *DEG_get_evaluated_scene(ctx->depsgraph);
-  if (positions.size() != own.points_num()) {
-    BKE_modifier_set_error(ctx->object, md, "Expected the positions of the body's geometry");
-    runtime.reset();
-    return;
-  }
+  PhysicsGroup &group = *BKE_scene_physics_group_for_object(scene, *ctx->object);
+  ModifierData *md = const_cast<ModifierData *>(find_body_modifier(*ctx->object));
+  /* A group of only rigid bodies or bones reports through its point cache. */
+  const auto report = [&](bool warning, const char *format, auto... args) {
+    if (md) {
+      (warning ? BKE_modifier_set_warning :
+                 BKE_modifier_set_error)(ctx->object, md, format, args...);
+    }
+    else {
+      SNPRINTF(group.cache->active->info, format, args...);
+    }
+  };
   TetSoftbodyCache *cache = runtime.get();
   if (cache) {
     cache->output_time.reset();
@@ -1623,7 +1642,7 @@ static void simulate(ModifierData *md,
   /* Deformable members share the points, rigid members join as rigid bodies, and the jiggle
    * bones of rigs as capsules. */
   Vector<Object *> deformable_members, rigid_members, rigs;
-  for (Object *body : world.as_span().drop_front(1)) {
+  for (Object *body : world) {
     if (find_body_modifier(*body)) {
       deformable_members.append(body);
     }
@@ -1654,24 +1673,17 @@ static void simulate(ModifierData *md,
   for (Object *member : members) {
     member_geometries.append(member_geometry(*ctx, *member));
   }
-  PhysicsGroup &group = *BKE_scene_physics_group_for_object(scene, *ctx->object);
   const int substeps = group.overrides & PHYS_GROUP_SUBSTEPS ? group.substeps :
                                                               scene.physics_settings.substeps;
-  /* The world's bodies and their points: this object first, then the members. */
-  Vector<unsigned int> layout_objects = {original_uid(*ctx->object)};
-  Vector<IndexRange> layout_ranges = {positions.index_range()};
+  Vector<unsigned int> layout_objects;
+  Vector<IndexRange> layout_ranges;
+  int64_t rigid_start = 0;
   for (const int m : members.index_range()) {
     layout_objects.append(original_uid(*members[m]));
-    layout_ranges.append(
-        IndexRange(layout_ranges.last().one_after_last(),
-                   member_geometries[m].geometry().points_num()));
+    const int count = member_geometries[m].geometry().points_num();
+    layout_ranges.append(IndexRange(rigid_start, count));
+    rigid_start += count;
   }
-  const float4x4 &object_to_world = ctx->object->object_to_world();
-  /* Give the members their positions from a frame that holds every body in its own object's
-   * local space, as Blender's point cache does for a shared world. */
-  /* The deformable points, then three points per rigid member: its origin and the tips of its
-   * X and Y axes, all in world space. */
-  const int64_t rigid_start = layout_ranges.last().one_after_last();
   const int64_t transform_start = rigid_start + 3 * member_objects.size();
   PointCache &point_cache = *group.cache->active;
   /* The first group-cache format stored only local points. Its playback still uses the
@@ -1685,7 +1697,6 @@ static void simulate(ModifierData *md,
     }
   }
   const int64_t frame_size = transform_start + (record_transforms ? 4 * layout_objects.size() : 0);
-  const auto deformable = [&](int index) { return index == 0 ? ctx->object : members[index - 1]; };
   Vector<PhysicsCacheMember> frame_members;
   const auto add_frame_member = [&](Object &object, int point_count, const char *bone = "") {
     PhysicsCacheMember member;
@@ -1694,9 +1705,8 @@ static void simulate(ModifierData *md,
     STRNCPY(member.bone, bone);
     frame_members.append(member);
   };
-  add_frame_member(*ctx->object, positions.size());
   for (const int m : members.index_range()) {
-    add_frame_member(*members[m], layout_ranges[m + 1].size());
+    add_frame_member(*members[m], layout_ranges[m].size());
   }
   for (Object *object : rigid_members) {
     add_frame_member(*object, 3);
@@ -1708,14 +1718,14 @@ static void simulate(ModifierData *md,
   }
   if (record_transforms) {
     for (const int index : layout_objects.index_range()) {
-      add_frame_member(*deformable(index), 4, transform_key);
+      add_frame_member(*members[index], 4, transform_key);
     }
   }
   const auto publish = [&](const Span<float3> frame_positions, const double frame_time) {
     cache->output_objects = layout_objects;
     cache->output_transforms.clear();
     for (const int index : layout_objects.index_range()) {
-      float4x4 transform = deformable(index)->object_to_world();
+      float4x4 transform = members[index]->object_to_world();
       if (record_transforms) {
         const int64_t offset = transform_start + 4 * index;
         for (const int column : IndexRange(4)) {
@@ -1770,7 +1780,7 @@ static void simulate(ModifierData *md,
       Map<std::pair<Object *, std::string>, IndexRange> stored;
       for (const PhysicsCacheMember &member : point_cache.physics_members) {
         if (member.point_count < 0 || stored_size + member.point_count > INT_MAX) {
-          BKE_modifier_set_error(ctx->object, md, "Invalid physics cache layout");
+          report(false, "Invalid physics cache layout");
           return;
         }
         stored.add_overwrite({member.object, member.bone}, IndexRange(stored_size, member.point_count));
@@ -1779,7 +1789,7 @@ static void simulate(ModifierData *md,
       for (const PhysicsCacheMember &member : frame_members) {
         const IndexRange *range = stored.lookup_ptr({member.object, member.bone});
         if (!range || range->size() != member.point_count) {
-          BKE_modifier_set_error(ctx->object, md, "Physics group membership or topology changed; rebake the group");
+          report(false, "Physics group membership or topology changed; rebake the group");
           return;
         }
         ranges.append(*range);
@@ -1800,8 +1810,7 @@ static void simulate(ModifierData *md,
         }
         cached = std::move(reordered);
       }
-      positions.copy_from(cached.as_span().take_front(positions.size()));
-      if (!cache || !cache->bodies.is_empty()) {
+      if (!cache || !cache->history.empty()) {
         runtime = std::make_shared<TetSoftbodyCache>();
         cache = runtime.get();
       }
@@ -1811,8 +1820,7 @@ static void simulate(ModifierData *md,
       return;
     }
     if (!any_read || !frame.error) {
-      BKE_modifier_set_error(ctx->object, md, "%s",
-                             frame.error ? frame.error : "Cannot read the cached physics group");
+      report(false, "%s", frame.error ? frame.error : "Cannot read the cached physics group");
       return;
     }
     /* A disabled member can change which body is first. Simulate the visible subset
@@ -1824,13 +1832,6 @@ static void simulate(ModifierData *md,
     runtime.reset();
     cache = nullptr;
   }
-  float4x4 world_to_object;
-  if (!invert_m4_m4(world_to_object.ptr(), object_to_world.ptr())) {
-    BKE_modifier_set_error(ctx->object, md, "The object transform must be invertible");
-    runtime.reset();
-    return;
-  }
-
   const double meters_per_unit = BKE_unit_value_scale(scene.unit, B_UNIT_LENGTH, 1.0);
   const double3 gravity = (scene.physics_settings.flag & PHYS_GLOBAL_GRAVITY) ?
                               double3(scene.physics_settings.gravity) :
@@ -1839,20 +1840,7 @@ static void simulate(ModifierData *md,
       1.0 / steps_per_second, gravity * meters_per_unit, start,
       static_cast<xpbd::Device>(scene.physics_settings.device)};
 
-  /* This object is the first body, followed by the members. */
-  Vector<BodySource> sources(1 + members.size());
-  if (const char *error = read_body(*ctx->depsgraph,
-                                    *ctx->object,
-                                    own,
-                                    positions,
-                                    *md,
-                                    meters_per_unit,
-                                    sources[0]))
-  {
-    BKE_modifier_set_error(ctx->object, md, "%s", error);
-    runtime.reset();
-    return;
-  }
+  Vector<BodySource> sources(members.size());
   for (const int i : members.index_range()) {
     const Object &member = *members[i];
     const BodyGeometry member_input = member_geometries[i].geometry();
@@ -1862,9 +1850,9 @@ static void simulate(ModifierData *md,
                                       member_input.positions(),
                                       *find_body_modifier(member),
                                       meters_per_unit,
-                                      sources[1 + i]))
+                                      sources[i]))
     {
-      BKE_modifier_set_error(ctx->object, md, "%s: %s", member.id.name + 2, error);
+      report(false, "%s: %s", member.id.name + 2, error);
       runtime.reset();
       return;
     }
@@ -1881,7 +1869,7 @@ static void simulate(ModifierData *md,
     if (!source || !(source->cache->active->flag & PTCACHE_BAKED) ||
         (source->cache->active->flag & PTCACHE_SOURCE_CHANGED) || !sample || !sample->output_time)
     {
-      BKE_modifier_set_error(ctx->object, md, "The selected input needs a valid bake");
+      report(false, "The selected input needs a valid bake");
       runtime.reset();
       return;
     }
@@ -1889,7 +1877,7 @@ static void simulate(ModifierData *md,
     if (*sample->output_time != time) {
       retimed.emplace();
       if (!sample_baked_input(scene, *source, time, *sample, *retimed)) {
-        BKE_modifier_set_error(ctx->object, md, "Input bake does not cover the simulation time");
+        report(false, "Input bake does not cover the simulation time");
         runtime.reset();
         return;
       }
@@ -1913,7 +1901,7 @@ static void simulate(ModifierData *md,
       const int index = sample->output_objects.first_index_of(original_uid(*target));
       const Span<float3> recorded = sample->output.as_span().slice(sample->output_ranges[index]);
       if (recorded.size() != geometry.geometry().points_num()) {
-        BKE_modifier_set_error(ctx->object, md, "Baked input topology changed");
+        report(false, "Baked input topology changed");
         runtime.reset();
         return;
       }
@@ -1921,7 +1909,7 @@ static void simulate(ModifierData *md,
       if (const char *error = read_body(*ctx->depsgraph, *target, geometry.geometry(), recorded,
                                         *find_body_modifier(*target), meters_per_unit, input,
                                         &sample->output_transforms[index])) {
-        BKE_modifier_set_error(ctx->object, md, "%s", error);
+        report(false, "%s", error);
         runtime.reset();
         return;
       }
@@ -2006,9 +1994,9 @@ static void simulate(ModifierData *md,
       }
     }
     if (invalid_colliders.contains(input.key.object)) {
-      BKE_modifier_set_warning(ctx->object, md,
-                               "%s: Attachment surface topology changed. Restart to bind again",
-                               target->id.name + 2);
+      report(true,
+             "%s: Attachment surface topology changed. Restart to bind again",
+             target->id.name + 2);
       input.key.triangles = {};
     }
     input.has_target_group = true;
@@ -2049,6 +2037,19 @@ static void simulate(ModifierData *md,
       key.bones.append(bone.pchan->name);
       key.parents.append(bone.parent);
       key.settings.append(*bone.settings);
+      key.settings.last().attachments = {nullptr, nullptr};
+      Vector<AttachmentSpec> specs;
+      if (bone.settings->flag & JIGGLE_USE_WORLD) {
+        for (const PhysicsAttachment &attachment : bone.settings->attachments) {
+          AttachmentSpec spec;
+          spec.target = attachment.target ? original_uid(*attachment.target) : key.object;
+          spec.strength = attachment.strength;
+          spec.max_distance = attachment.max_distance;
+          spec.bone_position = attachment.bone_position;
+          specs.append(std::move(spec));
+        }
+      }
+      key.attachments.append(std::move(specs));
       const blender::Bone *rest = bone.pchan->bone_get(rig);
       key.lengths.append(rest ? rest->length : 0.0f);
       float loc[3], quat[4];
@@ -2100,19 +2101,19 @@ static void simulate(ModifierData *md,
                                        cache->inputs_at(whole_frame) :
                                        empty;
   bool unsupported_fields = false;
-  xpbd::FrameInputs inputs{{},
-                           collision::sample_colliders(
-                               *ctx, world_collision(world, &scene), meters_per_unit, known.colliders),
-                           force_fields::sample(*ctx, known.fields, unsupported_fields)};
+  xpbd::FrameInputs inputs{
+      {},
+      collision::sample_colliders(
+          *ctx, world_collision(world, &scene), meters_per_unit, known.colliders, world),
+      force_fields::sample(*ctx, known.fields, unsupported_fields)};
   for (const BodySource &source : sources) {
     inputs.bodies.append(source.inputs);
   }
   inputs.rigid = rigid_inputs;
   if (unsupported_fields) {
-    BKE_modifier_set_warning(ctx->object,
-                             md,
-                             "Surface, Every Point, Texture, Fluid Flow and particle force fields "
-                             "are ignored");
+    report(true,
+           "Surface, Every Point, Texture, Fluid Flow and particle force fields "
+           "are ignored");
   }
   /* With a target group the upstream pose is animated input. Capture the material reference
    * at the start of the run and allow editing that pose at the start frame. */
@@ -2157,10 +2158,11 @@ static void simulate(ModifierData *md,
     cache->slot = &point_cache;
     cache->settings = world_settings;
     cache->invalid_collider_targets = std::move(invalid_colliders);
-    if (world_settings.device == xpbd::Device::CUDA) {
+    /* Rigid-only groups use the rigid solver. CUDA accelerates the particle constraints. */
+    if (world_settings.device == xpbd::Device::CUDA && !sources.is_empty()) {
       cache->device_solver = xpbd::create_cuda_solver(cache->device_error);
       if (!cache->device_solver) {
-        BKE_modifier_set_error(ctx->object, md, "CUDA physics: %s", cache->device_error.c_str());
+        report(false, "CUDA physics: %s", cache->device_error.c_str());
         runtime.reset();
         return;
       }
@@ -2181,10 +2183,10 @@ static void simulate(ModifierData *md,
                                 "Expected tetrahedra from Tetrahedralize, or faces for cloth" :
                                 "Every vertex needs a tetrahedron, face or strand edge";
         if (source.object == ctx->object) {
-          BKE_modifier_set_error(ctx->object, md, "%s", error);
+          report(false, "%s", error);
         }
         else {
-          BKE_modifier_set_error(ctx->object, md, "%s: %s", source.object->id.name + 2, error);
+          report(false, "%s: %s", source.object->id.name + 2, error);
         }
         runtime.reset();
         return;
@@ -2205,10 +2207,9 @@ static void simulate(ModifierData *md,
           continue;
         }
         if (target == -1) {
-          BKE_modifier_set_warning(ctx->object,
-                                   md,
-                                   "%s: An attachment's target does not simulate in this world",
-                                   sources[b].object->id.name + 2);
+          report(true,
+                 "%s: An attachment's target does not simulate in this world",
+                 sources[b].object->id.name + 2);
           continue;
         }
         const int64_t offset = cache->bodies[b].points.start();
@@ -2227,6 +2228,9 @@ static void simulate(ModifierData *md,
     if (!rigid_targets.is_empty()) {
       cache->rigid = std::make_unique<xpbd::RigidContents>();
       xpbd::RigidContents &rigid = *cache->rigid;
+      if (members.is_empty()) {
+        rigid.attachment_iterations = rbw ? std::max(1, int(rbw->num_solver_iterations)) : 8;
+      }
       Vector<rbRigidBody *> handles;
       for (const int r : rigid_members.index_range()) {
         Object &member = *rigid_members[r];
@@ -2379,62 +2383,119 @@ static void simulate(ModifierData *md,
         cache->rigid->attachments.append({nearest, int3(index), local, spec->strength});
       }
     }
-    /* A rigid body's attached vertex holds the nearest point of the target at rest. */
-    for (const int r : rigid_members.index_range()) {
-      const Object &member = *rigid_members[r];
-      const Mesh *data = reinterpret_cast<const Mesh *>(member.runtime->data_orig);
-      if (!data) {
-        continue;
+    const auto bind_rigid = [&](const int r,
+                                const AttachmentSpec &spec,
+                                const Span<double3> anchors,
+                                const Object &owner,
+                                const bool from_bone) {
+      if (anchors.is_empty() || spec.strength <= 0.0) {
+        return;
       }
-      xpbd::rigid::RigidBody &body = cache->rigid->body(r);
-      const double4x4 to_world(member.object_to_world());
-      for (const AttachmentSpec &spec : rigid_keys[r].attachments) {
-        const int64_t target = attachment_targets.first_index_of_try(spec.target);
-        if (target == -1) {
-          BKE_modifier_set_warning(ctx->object,
-                                   md,
-                                   "%s: A rigid body attaches to flesh, cloth or strands in its "
-                                   "world. Join rigid bodies with a Rigid Body Constraint",
-                                   member.id.name + 2);
-          continue;
-        }
-        const IndexRange points = cache->bodies[target].points;
-        const double max_distance = spec.max_distance * meters_per_unit;
-        if (sources[target].kinematic_surface) {
-          Vector<double3> anchors;
-          for (const int vertex : spec.points) {
-            anchors.append(math::transform_point(to_world, double3(data->vert_positions()[vertex])) *
-                           meters_per_unit);
+      xpbd::RigidContents &rigid = *cache->rigid;
+      xpbd::rigid::RigidBody &body = rigid.body(r);
+      const double max_distance = spec.max_distance * meters_per_unit;
+      const int target = attachment_targets.first_index_of_try(spec.target);
+      if (target < 0) {
+        Vector<int> candidates;
+        for (const int m : rigid_targets.index_range()) {
+          if (m != r && rigid_targets[m] == spec.target) {
+            rigid.body(m).update_geometry();
+            candidates.append(m);
           }
-          xpbd::add_rigid_surface_attachments(
-              *cache, r, anchors, cache->bodies[target], max_distance, spec.strength);
-          continue;
         }
-        Set<int> held;
-        cache->rigid->no_contact.append_non_duplicates(int2(r, int(target)));
-        for (const int vertex : spec.points) {
-          const double3 position = math::transform_point(
-                                       to_world, double3(data->vert_positions()[vertex])) *
-                                   meters_per_unit;
+        if (candidates.is_empty()) {
+          report(
+              true, "%s: No other attachment target in this simulation group", owner.id.name + 2);
+          return;
+        }
+        for (const double3 &point : anchors) {
           int nearest = -1;
           double best = max_distance;
-          for (const int point : points) {
-            const double distance = math::distance(cache->particles.rest[point], position);
+          for (const int candidate : candidates) {
+            double side = 0.0;
+            double3 normal;
+            const double distance = std::abs(
+                xpbd::rigid::surface_distance(rigid.body(candidate), point, side, normal));
             if (distance <= best) {
+              nearest = candidate;
               best = distance;
-              nearest = point;
             }
           }
-          if (nearest == -1 || held.contains(nearest)) {
-            continue;
+          if (nearest >= 0) {
+            auto &other = rigid.body(nearest);
+            const auto local_point = [&](const xpbd::rigid::Body &state) {
+              return xpbd::rigid::rotate(xpbd::rigid::conjugate(state.rotation),
+                                         point - state.position);
+            };
+            rigid.body_attachments.append(
+                {r, nearest, local_point(body.state), local_point(other.state), spec.strength});
+            rigid.world.ignore_pair(body, other);
           }
-          /* The target's point is glued to the rigid body where it is at rest. */
-          held.add(nearest);
-          const double3 local = xpbd::rigid::rotate(
-              xpbd::rigid::conjugate(body.state.rotation),
-              cache->particles.rest[nearest] - body.state.position);
-          cache->rigid->attachments.append({r, int3(nearest), local, spec.strength});
         }
+        return;
+      }
+      if (from_bone || sources[target].kinematic_surface) {
+        xpbd::add_rigid_surface_attachments(
+            *cache, r, anchors, cache->bodies[target], max_distance, spec.strength);
+        rigid.no_contact.append_non_duplicates(int2(r, target));
+        return;
+      }
+      /* Preserve existing rigid vertex-group bindings to individual deformable points. */
+      const IndexRange points = cache->bodies[target].points;
+      Set<int> held;
+      rigid.no_contact.append_non_duplicates(int2(r, target));
+      for (const double3 &position : anchors) {
+        int nearest = -1;
+        double best = max_distance;
+        for (const int point : points) {
+          const double distance = math::distance(cache->particles.rest[point], position);
+          if (distance <= best) {
+            best = distance;
+            nearest = point;
+          }
+        }
+        if (nearest == -1 || held.contains(nearest)) {
+          continue;
+        }
+        /* The target's point is glued to the rigid body where it is at rest. */
+        held.add(nearest);
+        const double3 local = xpbd::rigid::rotate(xpbd::rigid::conjugate(body.state.rotation),
+                                                  cache->particles.rest[nearest] -
+                                                      body.state.position);
+        cache->rigid->attachments.append({r, int3(nearest), local, spec.strength});
+      }
+    };
+    for (const int r : rigid_members.index_range()) {
+      const Object &member = *rigid_members[r];
+      const Mesh *mesh = reinterpret_cast<const Mesh *>(member.runtime->data_orig);
+      if (!mesh) {
+        continue;
+      }
+      const double4x4 to_world(member.object_to_world());
+      for (const AttachmentSpec &spec : rigid_keys[r].attachments) {
+        Vector<double3> anchors;
+        for (const int vertex : spec.points) {
+          anchors.append(math::transform_point(to_world, double3(mesh->vert_positions()[vertex])) *
+                         meters_per_unit);
+        }
+        bind_rigid(r, spec, anchors, member, false);
+      }
+    }
+    int bone_index = rigid_members.size();
+    for (const int a : rigs.index_range()) {
+      const JiggleKey &key = jiggle_keys[a];
+      for (const int b : key.bones.index_range()) {
+        const xpbd::RigidInputs &pose = rigid_inputs[bone_index];
+        const xpbd::rigid::Rotation rotation{
+            pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w};
+        for (const AttachmentSpec &spec : key.attachments[b]) {
+          const double length = key.lengths[b] * key.scale * meters_per_unit;
+          const double3 anchor = pose.location +
+                                 xpbd::rigid::rotate(rotation,
+                                                     double3(0, length * spec.bone_position, 0));
+          bind_rigid(bone_index, spec, {&anchor, 1}, *rigs[a], true);
+        }
+        bone_index++;
       }
     }
     cache->rigid_keys = rigid_keys;
@@ -2468,7 +2529,6 @@ static void simulate(ModifierData *md,
           BKE_ptcache_read(&pid, time, false) == PTCACHE_READ_EXACT && frame.has_positions &&
           !frame.error)
       {
-        positions.copy_from(world_frame.as_span().take_front(positions.size()));
         publish(world_frame, time);
         return;
       }
@@ -2519,7 +2579,7 @@ static void simulate(ModifierData *md,
     rigid_output = rigid_transforms(*cache, meters_per_unit);
   }
   if (!cache->device_error.empty()) {
-    BKE_modifier_set_error(ctx->object, md, "CUDA physics: %s", cache->device_error.c_str());
+    report(false, "CUDA physics: %s", cache->device_error.c_str());
     runtime.reset();
     return;
   }
@@ -2528,7 +2588,7 @@ static void simulate(ModifierData *md,
           return std::isfinite(v);
         }))
     {
-      BKE_modifier_set_error(ctx->object, md, "The rigid body simulation diverged");
+      report(false, "The rigid body simulation diverged");
       runtime.reset();
       return;
     }
@@ -2538,32 +2598,19 @@ static void simulate(ModifierData *md,
                                                                 sampled_positions;
   for (const double3 &position : output) {
     if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) {
-      BKE_modifier_set_error(ctx->object, md, "The tetrahedral simulation diverged");
+      report(false, "The tetrahedral simulation diverged");
       runtime.reset();
       return;
     }
   }
-  /* This object is the world's first body, so its points come first. */
-  const Span<double> strengths = sources[0].strengths;
-  const double4x4 world_to_local(world_to_object);
-  for (const int i : positions.index_range()) {
-    if (strengths[i] < 1.0 || sources[0].has_driver) {
-      positions[i] = float3(math::transform_point(world_to_local, output[i] / meters_per_unit));
-    }
-  }
   {
-    /* Each member's points in its own local space, like a body on its own would output. */
-    world_frame.as_mutable_span().take_front(positions.size()).copy_from(positions);
     for (const int m : members.index_range()) {
-      const BodySource &source = sources[1 + m];
-      const IndexRange points = layout_ranges[1 + m];
+      const BodySource &source = sources[m];
+      const IndexRange points = layout_ranges[m];
       const Span<float3> rest = member_geometries[m].geometry().positions();
       float4x4 member_to_object;
       if (!invert_m4_m4(member_to_object.ptr(), members[m]->object_to_world().ptr())) {
-        BKE_modifier_set_error(ctx->object,
-                               md,
-                               "%s: The object transform must be invertible",
-                               members[m]->id.name + 2);
+        report(false, "%s: The object transform must be invertible", members[m]->id.name + 2);
         runtime.reset();
         return;
       }
@@ -2584,7 +2631,7 @@ static void simulate(ModifierData *md,
     }
     if (record_transforms) {
       for (const int index : layout_objects.index_range()) {
-        const float4x4 &transform = deformable(index)->object_to_world();
+        const float4x4 &transform = members[index]->object_to_world();
         for (const int column : IndexRange(4)) {
           world_frame[transform_start + 4 * index + column] = float3(transform[column]);
         }
@@ -2637,13 +2684,14 @@ static Vector<Object *> world_of_member(Depsgraph *depsgraph, Object &original)
   Object **objects = BKE_collision_objects_create(
       depsgraph, nullptr, nullptr, &count, eModifierType_TetrahedralSoftbody);
   Vector<Object *> bodies;
-  bool any_deformable = false;
+  bool has_group_solver = false;
   for (const uint i : IndexRange(count)) {
     bodies.append(DEG_get_original(objects[i]));
-    any_deformable |= body_is_enabled(*bodies.last(), scene, mode);
+    has_group_solver |= body_is_enabled(*bodies.last(), scene, mode) ||
+                        BKE_modifier_owns_rigid_attachments(*bodies.last());
   }
   BKE_collision_objects_free(objects);
-  if (!any_deformable) {
+  if (!has_group_solver) {
     /* The Rigid Body World asks for every body on every frame. */
     return {};
   }
@@ -2761,13 +2809,15 @@ static void add_driver_relations(DepsNodeHandle *node, const ModifierData &md)
 void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ctx)
 {
   const int mode = modifier_mode(DEG_get_graph_from_handle(ctx->node));
-  if (!BKE_modifier_is_enabled(ctx->scene, md, mode)) {
+  if (md && !BKE_modifier_is_enabled(ctx->scene, md, mode)) {
     /* A body that is turned off is in no world. Turning it on rebuilds the relations. */
     return;
   }
   const Vector<Object *> world = world_of(
       DEG_physics_bodies(ctx->node), ctx->scene, *ctx->object, mode);
-  if (world.is_empty() || world.first() != ctx->object) {
+  if (world.is_empty() ||
+      (md ? world.first() != ctx->object : find_body_modifier(*world.first()) != nullptr))
+  {
     return;
   }
   for (Object *target : attachment_colliders(world)) {
@@ -2782,7 +2832,8 @@ void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ct
                                 eModifierType_Collision,
                                 nullptr,
                                 "Physics Body Collision",
-                                false);
+                                false,
+                                world);
   }
   EffectorWeights weights = force_fields::full_weights();
   DEG_add_forcefield_relations(
@@ -2825,6 +2876,36 @@ void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ct
 
 namespace blender {
 
+bool BKE_modifier_owns_rigid_attachments(const Object &object)
+{
+  const auto has_target = [&](const ListBaseT<PhysicsAttachment> &attachments) {
+    for (const PhysicsAttachment &attachment : attachments) {
+      if (attachment.target && attachment.target != &object &&
+          BKE_modifier_is_physics_attachment_target(*attachment.target))
+      {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (object.rigidbody_object && !physics_world::find_body_modifier(object)) {
+    return has_target(object.rigidbody_object->attachments);
+  }
+  if (physics_world::is_jiggle_candidate(object)) {
+    for (const JiggleBone &bone : BKE_pose_jiggle_bones(const_cast<Object &>(object))) {
+      if ((bone.settings->flag & JIGGLE_USE_WORLD) && has_target(bone.settings->attachments)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void BKE_modifier_link_rigid_attachment_group(const ModifierUpdateDepsgraphContext &ctx)
+{
+  physics_world::update_depsgraph(nullptr, &ctx);
+}
+
 bool BKE_modifier_is_physics_attachment_target(const Object &object)
 {
   using namespace physics_world;
@@ -2847,7 +2928,9 @@ void BKE_modifier_eval_physics_group(Depsgraph *graph, Scene *scene, int group_i
   Vector<Object *> world;
   for (Object *object : Span(objects, count)) {
     const PhysicsGroup *group = BKE_scene_physics_group_for_object(*scene, *object);
-    if (group && group->identifier == group_id && body_is_enabled(*object, scene, mode)) {
+    if (group && group->identifier == group_id &&
+        (body_is_enabled(*object, scene, mode) || BKE_modifier_owns_rigid_attachments(*object)))
+    {
       world = world_of(Span(objects, count), scene, *object, mode);
       break;
     }
@@ -2860,10 +2943,7 @@ void BKE_modifier_eval_physics_group(Depsgraph *graph, Scene *scene, int group_i
   Object *first = world.first();
   ModifierEvalContext ctx{graph, first, mode == eModifierMode_Render ? MOD_APPLY_RENDER :
                                                                       MOD_APPLY_USECACHE};
-  MemberGeometry input = member_geometry(ctx, *first);
-  Array<float3> positions(input.geometry().positions());
-  simulate(const_cast<ModifierData *>(find_body_modifier(*first)), &ctx, input.geometry(),
-           positions, world, *runtime);
+  simulate(&ctx, world, *runtime);
 }
 int BKE_modifier_version_physics_groups(Scene &scene)
 {

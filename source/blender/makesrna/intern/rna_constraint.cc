@@ -286,6 +286,7 @@ static const EnumPropertyItem euler_order_items[] = {
 #  include "BLI_listbase.h"
 #  include "BLI_string.h"
 #  include "BLI_string_utf8.h"
+#  include "BLI_string_utils.hh"
 
 #  include "BKE_action.hh"
 #  include "BKE_animsys.h"
@@ -629,6 +630,39 @@ static const EnumPropertyItem *rna_Constraint_target_space_itemf(bContext * /*C*
   }
 
   return target_space_object_items;
+}
+
+static PhysicsAttachment *rna_JiggleConstraint_new_attachment(ID *id,
+                                                              bConstraint *con,
+                                                              Main *bmain,
+                                                              const char *name)
+{
+  auto &list = static_cast<bJiggleConstraint *>(con->data)->attachments;
+  auto *attachment = MEM_new<PhysicsAttachment>(__func__);
+  STRNCPY_UTF8(attachment->name, name[0] ? name : "Attachment");
+  BLI_addtail(&list, attachment);
+  BLI_uniquename(&list,
+                 attachment,
+                 "Attachment",
+                 '.',
+                 offsetof(PhysicsAttachment, name),
+                 sizeof(attachment->name));
+  ed::object::constraint_dependency_tag_update(bmain, id_cast<Object *>(id), con);
+  return attachment;
+}
+
+static void rna_JiggleConstraint_remove_attachment(
+    ID *id, bConstraint *con, Main *bmain, ReportList *reports, PointerRNA *ptr)
+{
+  auto &list = static_cast<bJiggleConstraint *>(con->data)->attachments;
+  auto *attachment = static_cast<PhysicsAttachment *>(ptr->data);
+  if (BLI_findindex(&list, attachment) < 0) {
+    BKE_report(reports, RPT_ERROR, "Attachment does not belong to this constraint");
+    return;
+  }
+  BLI_freelinkN(&list, attachment);
+  ptr->invalidate();
+  ed::object::constraint_dependency_tag_update(bmain, id_cast<Object *>(id), con);
 }
 
 static bConstraintTarget *rna_ArmatureConstraint_target_new(ID *id, bConstraint *con, Main *bmain)
@@ -1750,6 +1784,24 @@ static void rna_def_constraint_jiggle(BlenderRNA *brna)
       "collisions are on, touching and attached to them both ways. Those bodies must not be "
       "deformed by this rig: drive them with a separate control rig");
   RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_dependency_update");
+
+  prop = RNA_def_property(srna, "attachments", PROP_COLLECTION, PROP_NONE);
+  RNA_def_property_collection_sdna(prop, nullptr, "attachments", nullptr);
+  RNA_def_property_struct_type(prop, "PhysicsAttachment");
+  RNA_def_property_ui_text(prop, "Attachments", "Points along this bone held to physics bodies");
+
+  FunctionRNA *func = RNA_def_function(
+      srna, "new_attachment", "rna_JiggleConstraint_new_attachment");
+  RNA_def_function_flag(func, FUNC_USE_SELF_ID | FUNC_USE_MAIN);
+  RNA_def_string(func, "name", "Attachment", 64, "Name", "Name of the new attachment");
+  PropertyRNA *parm = RNA_def_pointer(
+      func, "attachment", "PhysicsAttachment", "", "New attachment");
+  RNA_def_function_return(func, parm);
+  func = RNA_def_function(srna, "remove_attachment", "rna_JiggleConstraint_remove_attachment");
+  RNA_def_function_flag(func, FUNC_USE_SELF_ID | FUNC_USE_MAIN | FUNC_USE_REPORTS);
+  parm = RNA_def_pointer(func, "attachment", "PhysicsAttachment", "", "Attachment to remove");
+  RNA_def_parameter_flags(parm, PROP_NEVER_NULL, PARM_REQUIRED | PARM_RNAPTR);
+  RNA_def_parameter_clear_flags(parm, PROP_THICK_WRAP, ParameterFlag(0));
 
   prop = RNA_def_property(srna, "use_bone_collision", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "flag", JIGGLE_USE_BONE_COLLISION);

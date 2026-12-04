@@ -85,7 +85,8 @@ Surface surface_from_mesh(const Mesh *mesh_or_null,
 Colliders sample_colliders(const ModifierEvalContext &ctx,
                            const CollisionSettings &data,
                            const double meters_per_unit,
-                           const Colliders &known)
+                           const Colliders &known,
+                           const Span<Object *> world_members)
 {
   Colliders result;
   if (!data.use_collision) {
@@ -95,6 +96,10 @@ Colliders sample_colliders(const ModifierEvalContext &ctx,
   Object **objects = BKE_collision_objects_create(
       ctx.depsgraph, ctx.object, data.collection, &count, eModifierType_Collision);
   for (Object *object : Span(objects, count)) {
+    /* The group already has these surfaces at their simulated positions. */
+    if (world_members.contains(object)) {
+      continue;
+    }
     auto *md = reinterpret_cast<CollisionModifierData *>(
         BKE_modifiers_findby_type(object, eModifierType_Collision));
     const int mode = (ctx.flag & MOD_APPLY_RENDER) ? eModifierMode_Render : eModifierMode_Realtime;

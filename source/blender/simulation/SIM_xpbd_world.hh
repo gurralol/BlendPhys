@@ -516,6 +516,14 @@ struct RigidContents {
   /** Owned joints between members. */
   Vector<rbConstraint *> joints;
   Vector<RigidAttachment> attachments;
+  struct BodyAttachment {
+    int a, b;
+    double3 local_a, local_b;
+    double strength;
+    double lambda = 0.0;
+  };
+  Vector<BodyAttachment> body_attachments;
+  int attachment_iterations = 1;
   /** In parent before child order. */
   Vector<JiggleLink> jiggle;
   /** Pairs of a member and a deformable body that don't touch, because one is attached to the

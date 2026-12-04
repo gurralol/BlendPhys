@@ -336,11 +336,15 @@ static void advance_substep(World &world,
     rigid->world.gravity = world.settings.gravity;
     rigid->world.begin_step(dt);
     soft_rigid = find_soft_rigid_contacts(world, inputs, dt);
+    for (auto &attachment : rigid->body_attachments) {
+      attachment.lambda = 0.0;
+    }
     for (RigidAttachment &attachment : rigid->attachments) {
       attachment.lambda = 0.0;
     }
   }
-  int passes = rigid ? 1 : 0;
+  /* A group with only rigid anchors uses the rigid world's solver iterations. */
+  int passes = rigid ? std::max(1, rigid->attachment_iterations) : 0;
   Array<int> quality(world.bodies.size());
   for (const int b : world.bodies.index_range()) {
     Body &body = world.bodies[b];

@@ -780,6 +780,30 @@ void DepsgraphRelationBuilder::build_object(Object *object)
                OperationKey{&object->id, NodeType::INSTANCING, OperationCode::INSTANCE_GEOMETRY},
                "Transform -> Instance Geometry");
 
+  if (scene_ && BKE_modifier_owns_rigid_attachments(*object)) {
+    if (const PhysicsGroup *group = BKE_scene_physics_group_for_object(*scene_, *object)) {
+      const OperationKey key(&scene_->id,
+                             NodeType::POINT_CACHE,
+                             OperationCode::PHYSICS_GROUP_SIM,
+                             "Physics Group",
+                             group->identifier);
+      add_relation(TimeSourceKey(), key, "Physics Group Time");
+      add_relation(ComponentKey(&object->id, NodeType::PARAMETERS), key, "Physics Group Settings");
+      if (group->source_identifier) {
+        const OperationKey source_key(&scene_->id,
+                                      NodeType::POINT_CACHE,
+                                      OperationCode::PHYSICS_GROUP_SIM,
+                                      "Physics Group",
+                                      group->source_identifier);
+        if (find_operation_node(source_key)) {
+          add_relation(source_key, key, "Baked Physics Input");
+        }
+      }
+      DepsNodeHandle handle = create_node_handle(key);
+      BKE_modifier_link_rigid_attachment_group(
+          {scene_, object, reinterpret_cast<blender::DepsNodeHandle *>(&handle)});
+    }
+  }
   /* Modifiers. */
   build_object_modifiers(object);
 

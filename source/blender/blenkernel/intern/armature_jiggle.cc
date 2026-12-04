@@ -628,6 +628,8 @@ static Setup make_setup(const Scene &scene,
     bone.moved_index = i;
     bone.parent = moved[i]->parent ? bone_index.lookup_default(moved[i]->parent, -1) : -1;
     bone.settings = *data;
+    /* Outgoing attachments belong to the scene group, not the standalone pose solver. */
+    bone.settings.attachments = {nullptr, nullptr};
     bone.length = std::max(double(rest ? rest->length : 1.0f) * scale, 1e-6);
     bone.radius = data->radius * scale;
     bone_index.add(moved[i], setup.bones.size());
