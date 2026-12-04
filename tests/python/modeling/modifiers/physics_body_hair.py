@@ -135,7 +135,38 @@ def check_rest_on_cloth():
         strands[:, 2].min(), cloth_points[near, 2].min())
 
 
+def check_tip_attachment(mask):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    obj, count = hair("Guides", [(0, -0.02, 0), (0, 0.02, 0)])
+    strand = obj.modifiers.new("Strand", 'STRAND')
+    strand.use_collision = False
+    strand.bending_compliance = 100000.0
+    bpy.ops.mesh.primitive_plane_add(size=0.1, location=(0.15, 0, 0),
+                                     rotation=(0, math.pi / 2, 0))
+    target = bpy.context.object
+    target.modifiers.new("Anchor", 'COLLISION')
+    target.keyframe_insert("location", frame=1)
+    target.location.z = 0.025
+    target.keyframe_insert("location", frame=12)
+    attachment = strand.attachments.new()
+    attachment.target = target
+    attachment.max_distance = 0.002
+    if mask:
+        attr = obj.data.attributes.new("Tips", mask, 'POINT')
+        attr.data[count - 1].value = True if mask == 'BOOLEAN' else 0.25
+        attachment.point_attribute = attr.name
+    play(12)
+    heights = curve_points(obj, 12)[[count - 1, 2 * count - 1], 2]
+    assert abs(heights[0] - 0.025) < 0.0001, heights
+    if mask:
+        assert heights[1] < -0.01, heights
+    else:
+        assert abs(heights[1] - 0.025) < 0.0001, heights
+
+
 check_supported()
+for point_mask in (None, 'BOOLEAN', 'FLOAT'):
+    check_tip_attachment(point_mask)
 check_settle()
 check_follow_head()
 check_rest_on_cloth()

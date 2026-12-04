@@ -104,7 +104,10 @@ def attachments_ui(layout, context, modifier):
         row = box.row()
         row.label(text=attachment.name, icon='CONSTRAINT')
         row.operator("object.physics_attachment_remove", text="", icon='X').index = index
-        box.prop_search(attachment, "vertex_group", obj, "vertex_groups")
+        if obj.type == 'CURVES':
+            box.prop_search(attachment, "point_attribute", obj.data, "attributes")
+        else:
+            box.prop_search(attachment, "vertex_group", obj, "vertex_groups")
         box.prop(attachment, "target")
         box.prop(attachment, "strength", slider=True)
         box.prop(attachment, "max_distance")
@@ -691,10 +694,6 @@ class PHYSICS_PT_strand_attachments(StrandPanel, Panel):
     bl_label = "Attachments"
     bl_parent_id = "PHYSICS_PT_strand"
     bl_options = {'DEFAULT_CLOSED'}
-
-    @classmethod
-    def poll(cls, context):
-        return super().poll(context) and context.object.type == 'MESH'
 
     def draw(self, context):
         attachments_ui(self.layout, context, strand_modifier(context.object))

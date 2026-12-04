@@ -7513,6 +7513,13 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
       prop, "Vertex Group", "Vertices with positive weight are held to the target");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
+  prop = RNA_def_property(srna, "point_attribute", PROP_STRING, PROP_NONE);
+  RNA_def_property_string_sdna(prop, nullptr, "vertex_group");
+  RNA_def_property_ui_text(prop, "Point Attribute",
+                           "Curves point selection. Positive values are included, or all points "
+                           "when empty");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
   prop = RNA_def_property(srna, "target", PROP_POINTER, PROP_NONE);
   RNA_def_property_ui_text(prop,
                            "Target",

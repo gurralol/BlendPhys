@@ -28,6 +28,7 @@
 #include "BLI_set.hh"
 
 #include "BKE_action.hh"
+#include "BKE_attribute.hh"
 #include "BKE_armature_jiggle.hh"
 #include "BKE_collection.hh"
 #include "BKE_collision.h"
@@ -970,14 +971,34 @@ static const char *read_body(const Depsgraph &depsgraph,
   }
   if (settings.attachments) {
     for (const PhysicsAttachment &attachment : *settings.attachments) {
-      const int group = group_index(geometry, attachment.vertex_group);
-      if (group < 0) {
-        continue;
-      }
       AttachmentSpec spec;
-      for (const int i : weights.index_range()) {
-        if (BKE_defvert_find_weight(&weights[i], group) > 0.0f) {
-          spec.points.append(i);
+      if (geometry.curves) {
+        const bke::AttributeAccessor attributes = geometry.curves->attributes();
+        if (attachment.vertex_group[0] == '\0') {
+          for (const int i : geometry.curves->points_range()) {
+            spec.points.append(i);
+          }
+        }
+        else {
+          const auto selection = attributes.lookup<float>(attachment.vertex_group);
+          if (selection && selection.domain == bke::AttrDomain::Point) {
+            for (const int i : geometry.curves->points_range()) {
+              if (selection.varray[i] > 0.0f) {
+                spec.points.append(i);
+              }
+            }
+          }
+        }
+      }
+      else {
+        const int group = group_index(geometry, attachment.vertex_group);
+        if (group < 0) {
+          continue;
+        }
+        for (const int i : weights.index_range()) {
+          if (BKE_defvert_find_weight(&weights[i], group) > 0.0f) {
+            spec.points.append(i);
+          }
         }
       }
       spec.target = attachment.target ? original_uid(*attachment.target) : r_body.key.object;

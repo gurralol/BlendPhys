@@ -240,7 +240,7 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
 
 - [x] **5.3** Allow explicitly selected Collision meshes to anchor body attachments, including
   animated and deforming surfaces outside the contact collection.
-- [ ] **5.4** Allow Curves hair strands to own attachments, optionally selected by point attribute.
+- [x] **5.4** Allow Curves hair strands to own attachments, optionally selected by point attribute.
 - [ ] **5.5** Complete rigid-body and world-enabled jiggle-bone attachments, including groups
   with no deformable member.
 
