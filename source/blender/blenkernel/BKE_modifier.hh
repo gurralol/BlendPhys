@@ -432,6 +432,8 @@ struct ModifierTypeInfo {
 void BKE_modifier_init();
 /** Convert the implicit worlds of files saved before scene simulation groups. */
 int BKE_modifier_version_physics_groups(Scene &scene);
+/** Whether the object can supply an attachment surface, including a passive Collision mesh. */
+bool BKE_modifier_is_physics_attachment_target(const Object &object);
 void BKE_modifier_eval_physics_group(Depsgraph *depsgraph, Scene *scene, int group_id);
 
 const ModifierTypeInfo *BKE_modifier_get_info(ModifierType type);

@@ -144,6 +144,46 @@ def check_two_way_pull():
     assert abs((attached - loose) - converged) < 0.05 * converged, (attached - loose, converged)
 
 
+def check_collision_target():
+    """Bind the flesh to the middle of a moving triangle, outside the contact collection."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    bpy.ops.mesh.primitive_cube_add(size=0.04)
+    obj = bpy.context.object
+    obj.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = 0.02
+    bpy.ops.object.modifier_apply(modifier="Volume")
+    top = [v.index for v in obj.data.vertices if v.co.z > 0.019]
+    group = obj.vertex_groups.new(name="Top")
+    group.add(top, 1.0, 'REPLACE')
+    body = obj.modifiers.new("Flesh", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_collision = False
+    body.use_floor = False
+    bpy.ops.mesh.primitive_plane_add(size=1, location=(0, 0, 0.02))
+    collider = bpy.context.object
+    collider.modifiers.new("Anchor", 'COLLISION')
+    collider.shape_key_add(name="Basis")
+    lift = collider.shape_key_add(name="Lift")
+    for point in lift.data:
+        point.co.z += 0.05
+    lift.value = 0.0
+    lift.keyframe_insert("value", frame=1)
+    lift.value = 1.0
+    lift.keyframe_insert("value", frame=13)
+    collider.keyframe_insert("location", frame=1)
+    collider.location.x = 0.08
+    collider.keyframe_insert("location", frame=13)
+    attachment = body.attachments.new()
+    attachment.vertex_group = group.name
+    attachment.target = collider
+    attachment.max_distance = 0.001
+    rest = coords(obj, 1)
+    final = play(obj, 13)
+    expected = rest[top] + [0.08, 0.0, 0.05]
+    np.testing.assert_allclose(final[top], expected, atol=2e-5)
+    np.testing.assert_allclose(play(obj, 13), final, atol=1e-7)
+    assert not hasattr(collider.modifiers["Anchor"], "attachments")
+
+
 def check_bone_pins():
     """Pinned vertices follow a bone exactly, without an Armature modifier on the body."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -168,5 +208,6 @@ def check_bone_pins():
 check_stitch()
 check_strength()
 check_two_way_pull()
+check_collision_target()
 check_bone_pins()
 print("Tetrahedral soft body attachment checks passed")

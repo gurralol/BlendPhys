@@ -583,7 +583,8 @@ std::optional<int> add_deformable_body(World &world,
                                        const Span<int3> triangles,
                                        const Span<int2> strands,
                                        const Span<int> pins,
-                                       contact::Surface surface)
+                                       contact::Surface surface,
+                                       const bool kinematic_surface)
 {
   Particles &particles = world.particles;
   const IndexRange points(particles.rest.size(), rest.size());
@@ -611,6 +612,14 @@ std::optional<int> add_deformable_body(World &world,
     }
   }
   body.surface = std::move(surface);
+  if (kinematic_surface) {
+    /* Animated attachment geometry has no material or mass. Loose points are valid. */
+    for (const int3 &face : triangles) {
+      body.boundary_faces.append(face + int3(offset));
+    }
+    world.bodies.append(std::move(body));
+    return int(world.bodies.size() - 1);
+  }
   auto volume = std::make_unique<TetrahedronSet>();
   volume->cells.reinitialize(cells.size());
   for (const int i : cells.index_range()) {

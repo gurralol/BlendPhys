@@ -471,14 +471,19 @@ void solve_rigid_attachments(World &world, const double inverse_dt_squared)
     }
     rigid::RigidBody &body = rigid.body(attachment.member);
     const double3 anchor = body.state.to_world(attachment.local);
-    const double3 offset = sim.positions[attachment.point] - anchor;
+    const int3 &points = attachment.points;
+    const double3 &w = attachment.weights;
+    const double3 offset = sim.positions[points.x] * w.x + sim.positions[points.y] * w.y +
+                           sim.positions[points.z] * w.z - anchor;
     const double distance = length(offset);
     if (distance < 1e-12) {
       continue;
     }
     const double3 direction = offset / distance;
     const double3 arm = anchor - body.state.position;
-    const double soft_weight = sim.inverse_masses[attachment.point];
+    const double soft_weight = w.x * w.x * sim.inverse_masses[points.x] +
+                               w.y * w.y * sim.inverse_masses[points.y] +
+                               w.z * w.z * sim.inverse_masses[points.z];
     const double weight = soft_weight + body.state.positional_weight(arm, direction);
     if (!(weight > 0.0)) {
       continue;
@@ -487,7 +492,9 @@ void solve_rigid_attachments(World &world, const double inverse_dt_squared)
         attachment.strength, weight, inverse_dt_squared);
     const double step = (distance - alpha * attachment.lambda) / (weight + alpha);
     attachment.lambda += step;
-    sim.positions[attachment.point] -= direction * (soft_weight * step);
+    for (const int i : IndexRange(3)) {
+      sim.positions[points[i]] -= direction * (sim.inverse_masses[points[i]] * w[i] * step);
+    }
     rigid::apply_position_impulse(body, direction * step, arm);
   }
 }

@@ -381,6 +381,8 @@ struct TetSoftbodyCache : xpbd::World {
   /* Runtime history belongs to one editable cache slot. */
   const PointCache *slot;
   Vector<BodyKey> keys;
+  /** Surfaces whose connectivity changed during this run. Rebind at the start frame. */
+  Set<unsigned int> invalid_collider_targets;
   Vector<RigidKey> rigid_keys;
   Vector<RecordedRigid> recorded_rigid;
   Vector<JointKey> joint_keys;
@@ -495,6 +497,7 @@ struct BodySource {
   /** Pin strength per vertex, or -1 for vertices that no pin group holds. */
   Array<double> strengths;
   bool has_target_group = false;
+  bool kinematic_surface = false;
   /** Fully pinned points follow a driver or a bone. Otherwise they keep their input. */
   bool has_driver = false;
   /** Points held to their input, like the roots of hair. */
@@ -1266,10 +1269,12 @@ struct MemberGeometry {
  * A member's geometry as its own modifier stack hands it to its body modifier: its object data
  * with the modifiers above the body modifier applied.
  */
-static MemberGeometry member_geometry(const ModifierEvalContext &ctx, Object &member)
+static MemberGeometry member_geometry(const ModifierEvalContext &ctx,
+                                      Object &member,
+                                      const ModifierData *stop = nullptr)
 {
   MemberGeometry result;
-  const ModifierData *body = find_body_modifier(member);
+  const ModifierData *body = stop ? stop : find_body_modifier(member);
   const Scene *scene = DEG_get_evaluated_scene(ctx.depsgraph);
   const int mode = (ctx.flag & MOD_APPLY_RENDER) ? eModifierMode_Render : eModifierMode_Realtime;
   const ModifierEvalContext member_ctx = {ctx.depsgraph, &member, ctx.flag};
@@ -1337,6 +1342,32 @@ static void deform_member(ModifierData *md,
     return;
   }
   positions.copy_from(world->output.as_span().slice(points));
+}
+
+/** Collect passive attachment targets separately from the contact collection. */
+static Vector<Object *> attachment_colliders(const Span<Object *> members)
+{
+  Vector<Object *> targets;
+  const auto collect = [&](const ListBaseT<PhysicsAttachment> &attachments) {
+    for (const PhysicsAttachment &attachment : attachments) {
+      Object *target = attachment.target;
+      if (target && target->type == OB_MESH && !find_body_modifier(*target) &&
+          !target->rigidbody_object && BKE_modifier_is_physics_attachment_target(*target))
+      {
+        targets.append_non_duplicates(target);
+      }
+    }
+  };
+  for (const Object *member : members) {
+    if (const ModifierData *body = find_body_modifier(*member)) {
+      collect(*modifier_settings(*body).attachments);
+    }
+    else if (member->rigidbody_object) {
+      collect(member->rigidbody_object->attachments);
+    }
+  }
+  std::sort(targets.begin(), targets.end(), by_name);
+  return targets;
 }
 
 /** The mesh that the Rigid Body World makes a member's shape from. */
@@ -1926,6 +1957,55 @@ static void simulate(ModifierData *md,
     }
   }
 
+  Set<unsigned int> invalid_colliders;
+  if (cache && time != start) {
+    invalid_colliders = cache->invalid_collider_targets;
+  }
+  for (Object *object : attachment_colliders(world)) {
+    Object *target = DEG_get_evaluated(ctx->depsgraph, object);
+    ModifierData *collision = BKE_modifiers_findby_type(target, eModifierType_Collision);
+    if (!collision || !BKE_modifier_is_enabled(&scene, collision, modifier_mode(ctx->depsgraph))) {
+      continue;
+    }
+    MemberGeometry geometry = member_geometry(*ctx, *target, collision);
+    const Mesh &mesh = *geometry.mesh;
+    BodySource input{};
+    input.object = target;
+    input.key.object = original_uid(*target);
+    input.key.triangles = mesh_triangles(mesh);
+    if (cache && time != start) {
+      for (const int b : cache->keys.index_range()) {
+        const BodyKey &previous = cache->keys[b];
+        if (previous.object == input.key.object &&
+            (cache->bodies[b].points.size() != mesh.verts_num ||
+             previous.triangles.as_span() != input.key.triangles.as_span()))
+        {
+          invalid_colliders.add(input.key.object);
+        }
+      }
+    }
+    if (invalid_colliders.contains(input.key.object)) {
+      BKE_modifier_set_warning(ctx->object, md,
+                               "%s: Attachment surface topology changed. Restart to bind again",
+                               target->id.name + 2);
+      input.key.triangles = {};
+    }
+    input.has_target_group = true;
+    input.kinematic_surface = true;
+    input.settings.iterations = 1;
+    const double4x4 to_world(target->object_to_world());
+    input.input.reinitialize(mesh.verts_num);
+    for (const int i : input.input.index_range()) {
+      input.input[i] = math::transform_point(to_world, double3(mesh.vert_positions()[i])) *
+                       meters_per_unit;
+      input.key.pins.append(i);
+    }
+    input.inputs.pins = input.input;
+    input.inputs.pin_strengths = Array<double>(mesh.verts_num, 1.0);
+    attachment_targets.append(input.key.object);
+    sources.append(std::move(input));
+  }
+
   /* Rigid members, made by the Rigid Body World's own rules, and the joints between them. */
   RigidBodyWorld *rbw = scene.rigidbody_world;
   Vector<RigidKey> rigid_keys;
@@ -2055,6 +2135,7 @@ static void simulate(ModifierData *md,
     cache = runtime.get();
     cache->slot = &point_cache;
     cache->settings = world_settings;
+    cache->invalid_collider_targets = std::move(invalid_colliders);
     if (world_settings.device == xpbd::Device::CUDA) {
       cache->device_solver = xpbd::create_cuda_solver(cache->device_error);
       if (!cache->device_solver) {
@@ -2072,7 +2153,8 @@ static void simulate(ModifierData *md,
                                                                  source.key.triangles,
                                                                  source.key.strands,
                                                                  source.key.pins,
-                                                                 source.key.surface);
+                                                                 source.key.surface,
+                                                                 source.kinematic_surface);
       if (!added) {
         const char *error = source.key.cells.is_empty() && source.key.triangles.is_empty() ?
                                 "Expected tetrahedra from Tetrahedralize, or faces for cloth" :
@@ -2086,7 +2168,9 @@ static void simulate(ModifierData *md,
         runtime.reset();
         return;
       }
-      xpbd::set_skin(*cache, cache->bodies[*added], source.skin);
+      if (!source.kinematic_surface) {
+        xpbd::set_skin(*cache, cache->bodies[*added], source.skin);
+      }
       cache->keys.append(source.key);
     }
     /* Bind attachments once every body of the world is in place. Those to rigid bodies wait for
@@ -2271,7 +2355,7 @@ static void simulate(ModifierData *md,
         const xpbd::rigid::Body &state = cache->rigid->body(nearest).state;
         const double3 local = xpbd::rigid::rotate(xpbd::rigid::conjugate(state.rotation),
                                                   position - state.position);
-        cache->rigid->attachments.append({nearest, index, local, spec->strength});
+        cache->rigid->attachments.append({nearest, int3(index), local, spec->strength});
       }
     }
     /* A rigid body's attached vertex holds the nearest point of the target at rest. */
@@ -2295,6 +2379,16 @@ static void simulate(ModifierData *md,
         }
         const IndexRange points = cache->bodies[target].points;
         const double max_distance = spec.max_distance * meters_per_unit;
+        if (sources[target].kinematic_surface) {
+          Vector<double3> anchors;
+          for (const int vertex : spec.points) {
+            anchors.append(math::transform_point(to_world, double3(data->vert_positions()[vertex])) *
+                           meters_per_unit);
+          }
+          xpbd::add_rigid_surface_attachments(
+              *cache, r, anchors, cache->bodies[target], max_distance, spec.strength);
+          continue;
+        }
         Set<int> held;
         cache->rigid->no_contact.append_non_duplicates(int2(r, int(target)));
         for (const int vertex : spec.points) {
@@ -2318,7 +2412,7 @@ static void simulate(ModifierData *md,
           const double3 local = xpbd::rigid::rotate(
               xpbd::rigid::conjugate(body.state.rotation),
               cache->particles.rest[nearest] - body.state.position);
-          cache->rigid->attachments.append({r, nearest, local, spec.strength});
+          cache->rigid->attachments.append({r, int3(nearest), local, spec.strength});
         }
       }
     }
@@ -2655,6 +2749,10 @@ void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ct
   if (world.is_empty() || world.first() != ctx->object) {
     return;
   }
+  for (Object *target : attachment_colliders(world)) {
+    DEG_add_object_relation(ctx->node, target, DEG_OB_COMP_GEOMETRY, "Physics Attachment Surface");
+    DEG_add_object_relation(ctx->node, target, DEG_OB_COMP_TRANSFORM, "Physics Attachment Transform");
+  }
   const collision::CollisionSettings collision = world_collision(world, ctx->scene);
   if (collision.use_collision) {
     DEG_add_collision_relations(ctx->node,
@@ -2705,6 +2803,14 @@ void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ct
 }  // namespace blender::physics_world
 
 namespace blender {
+
+bool BKE_modifier_is_physics_attachment_target(const Object &object)
+{
+  using namespace physics_world;
+  return find_body_modifier(object) || is_jiggle_candidate(object) ||
+         (object.type == OB_MESH &&
+          (object.rigidbody_object || BKE_modifiers_findby_type(&object, eModifierType_Collision)));
+}
 
 void BKE_modifier_eval_physics_group(Depsgraph *graph, Scene *scene, int group_id)
 {

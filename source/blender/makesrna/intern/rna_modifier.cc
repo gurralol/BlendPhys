@@ -1318,10 +1318,7 @@ static void rna_PhysicsAttachment_vertex_group_set(PointerRNA *ptr,
 static bool rna_PhysicsAttachment_target_poll(PointerRNA * /*ptr*/, PointerRNA value)
 {
   const Object *object = static_cast<const Object *>(value.data);
-  return object && object->type == OB_MESH &&
-         (BKE_modifiers_findby_type(object, eModifierType_TetrahedralSoftbody) ||
-          BKE_modifiers_findby_type(object, eModifierType_Cloth) ||
-          BKE_modifiers_findby_type(object, eModifierType_Strand) || object->rigidbody_object);
+  return object && BKE_modifier_is_physics_attachment_target(*object);
 }
 
 static bool rna_PhysicsPinGroup_object_poll(PointerRNA * /*ptr*/, PointerRNA value)
@@ -7519,9 +7516,8 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
   prop = RNA_def_property(srna, "target", PROP_POINTER, PROP_NONE);
   RNA_def_property_ui_text(prop,
                            "Target",
-                           "Physics body to attach to, which then simulates together with this "
-                           "one. This body itself when empty, for example to stitch two of its "
-                           "pieces");
+                           "Physics body or animated Collision surface to attach to at rest. "
+                           "Leave empty to stitch pieces of this body together");
   RNA_def_property_pointer_funcs(
       prop, nullptr, nullptr, nullptr, "rna_PhysicsAttachment_target_poll");
   RNA_def_property_flag(prop, PROP_EDITABLE);

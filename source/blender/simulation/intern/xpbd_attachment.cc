@@ -368,23 +368,19 @@ static bool embed(World &world,
   return true;
 }
 
-int add_attachments(World &world,
-                    Body &body,
-                    const Span<int> points,
-                    const Body &target,
-                    const double max_distance,
-                    const double strength)
+static Vector<int3> attachment_faces(const Body &target)
 {
-  const Particles &sim = world.particles;
   Vector<int3> faces;
   faces.extend(target.boundary_faces);
   faces.extend(target.shell_faces);
   for (const int2 &edge : target.strand_edges) {
     faces.append({edge.x, edge.y, edge.y});
   }
-  if (faces.is_empty() || points.is_empty()) {
-    return 0;
-  }
+  return faces;
+}
+
+static contact::Tree attachment_tree(const Particles &sim, const Span<int3> faces)
+{
   contact::Tree tree(BLI_bvhtree_new(faces.size(), 0.0f, 4, 6));
   for (const int i : faces.index_range()) {
     float3 corners[3] = {float3(sim.rest[faces[i].x]),
@@ -393,6 +389,56 @@ int add_attachments(World &world,
     BLI_bvhtree_insert(tree.get(), i, corners[0], 3);
   }
   BLI_bvhtree_balance(tree.get());
+  return tree;
+}
+
+void add_rigid_surface_attachments(World &world,
+                                   const int member,
+                                   const Span<double3> anchors,
+                                   const Body &target,
+                                   const double max_distance,
+                                   const double strength)
+{
+  const Vector<int3> faces = attachment_faces(target);
+  if (faces.is_empty() || anchors.is_empty() || strength <= 0.0) {
+    return;
+  }
+  const Particles &sim = world.particles;
+  const contact::Tree tree = attachment_tree(sim, faces);
+  NearestSearch search{sim.rest, faces, -1, {}, 0};
+  const rigid::Body &body = world.rigid->body(member).state;
+  for (const double3 &anchor : anchors) {
+    BVHTreeNearest nearest{};
+    nearest.index = -1;
+    nearest.dist_sq = float(max_distance * max_distance);
+    const float3 co(anchor);
+    BLI_bvhtree_find_nearest(tree.get(), co, &nearest, nearest_face, &search);
+    if (nearest.index < 0) {
+      continue;
+    }
+    const int3 face = faces[nearest.index];
+    const double3 weights = closest_weights(
+        anchor, sim.rest[face.x], sim.rest[face.y], sim.rest[face.z]);
+    const double3 closest = sim.rest[face.x] * weights.x + sim.rest[face.y] * weights.y +
+                            sim.rest[face.z] * weights.z;
+    const double3 local = rigid::rotate(rigid::conjugate(body.rotation), closest - body.position);
+    world.rigid->attachments.append({member, face, local, strength, 0.0, weights});
+  }
+}
+
+int add_attachments(World &world,
+                    Body &body,
+                    const Span<int> points,
+                    const Body &target,
+                    const double max_distance,
+                    const double strength)
+{
+  const Particles &sim = world.particles;
+  const Vector<int3> faces = attachment_faces(target);
+  if (faces.is_empty() || points.is_empty()) {
+    return 0;
+  }
+  contact::Tree tree = attachment_tree(sim, faces);
 
   AttachmentSet *set = body.attachments;
   if (!set) {

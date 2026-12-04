@@ -238,6 +238,12 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
   pulled up by its ends lifted a pad 0.13 mm at 8 substeps, 1.1 mm at 32, and 1.5 mm at 32
   with 32 iterations. 9.4 addresses it.
 
+- [x] **5.3** Allow explicitly selected Collision meshes to anchor body attachments, including
+  animated and deforming surfaces outside the contact collection.
+- [ ] **5.4** Allow Curves hair strands to own attachments, optionally selected by point attribute.
+- [ ] **5.5** Complete rigid-body and world-enabled jiggle-bone attachments, including groups
+  with no deformable member.
+
 ## Phase 6: Strands
 
 - [x] **6.1** A strand body type for necklaces and cords: stretch, bending and a thickness

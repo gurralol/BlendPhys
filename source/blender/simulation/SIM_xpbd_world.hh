@@ -466,13 +466,14 @@ struct RigidMember {
 /** A point of a deformable body held to a point fixed on a rigid body. Both move. */
 struct RigidAttachment {
   int member;
-  /** World index of the deformable body's point. */
-  int point;
+  /** World indices and barycentric weights of the held surface point. */
+  int3 points;
   /** The held point on the rigid body, in its frame. */
   double3 local;
   /** Zero lets go, one holds rigidly, as for the attachments between deformable bodies. */
   double strength;
   double lambda = 0.0;
+  double3 weights = {1, 0, 0};
 };
 
 /**
@@ -699,7 +700,12 @@ std::optional<int> add_deformable_body(World &world,
                                        Span<int3> triangles,
                                        Span<int2> strands,
                                        Span<int> pins,
-                                       contact::Surface surface);
+                                       contact::Surface surface,
+                                       bool kinematic_surface = false);
+
+/** Bind rigid anchors to the nearest points of an animated or simulated surface at rest. */
+void add_rigid_surface_attachments(World &world, int member, Span<double3> anchors,
+                                   const Body &target, double max_distance, double strength);
 
 /** Add or remove the membrane on the body's material boundary. */
 void set_skin(World &world, Body &body, const std::optional<SkinSettings> &settings);
