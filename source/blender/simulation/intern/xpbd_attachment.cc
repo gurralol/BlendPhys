@@ -431,10 +431,39 @@ int add_attachments(World &world,
                     const Span<int> points,
                     const Body &target,
                     const double max_distance,
-                    const double strength)
+                    const double strength,
+                    const SlideSettings *slide)
 {
   const Particles &sim = world.particles;
-  const Vector<int3> faces = attachment_faces(target);
+  Vector<int3> fixed_faces;
+  Span<int3> faces;
+  int surface = -1;
+  const int target_body = int(&target - world.bodies.data());
+  if (slide) {
+    for (const int index : world.slide_surfaces.index_range()) {
+      if (world.slide_surfaces[index].target_body == target_body) {
+        surface = index;
+        break;
+      }
+    }
+    if (surface < 0) {
+      SlideSurface topology;
+      topology.target_body = target_body;
+      topology.faces.extend(target.boundary_faces);
+      topology.faces.extend(target.shell_faces);
+      topology.faces.remove_if([&](const int3 &f) {
+        return math::is_zero(math::cross(sim.rest[f.y] - sim.rest[f.x],
+                                         sim.rest[f.z] - sim.rest[f.x]));
+      });
+      topology.build_neighbors();
+      surface = int(world.slide_surfaces.append_and_get_index(std::move(topology)));
+    }
+    faces = world.slide_surfaces[surface].faces;
+  }
+  else {
+    fixed_faces = attachment_faces(target);
+    faces = fixed_faces;
+  }
   if (faces.is_empty() || points.is_empty()) {
     return 0;
   }
@@ -466,7 +495,8 @@ int add_attachments(World &world,
   Set<int> pinned;
   pinned.add_multiple(body.pins);
   int attached = 0;
-  for (const int point : points) {
+  for (const int index : points.index_range()) {
+    const int point = points[index];
     search.point = point;
     if (self) {
       mark_near(sim.rest,
@@ -496,6 +526,19 @@ int add_attachments(World &world,
       rest_length = 0.0;
     }
     attached++;
+    if (slide) {
+      const float freedom = slide->weights[index].x;
+      const float settle = slide->weights[index].y;
+      if (freedom == 0.0 && embed(world, pinned, point, face, w)) {
+        continue;
+      }
+      const double3 normal = math::normalize(
+          math::cross(sim.rest[face.y] - sim.rest[face.x], sim.rest[face.z] - sim.rest[face.x]));
+      const double frequency = freedom > 0 ? slide->frequency / std::sqrt(freedom) : 0;
+      world.sliders.append({point, surface, target_body, {nearest.index, w},
+                            math::dot(sim.rest[point] - closest, normal), frequency, settle});
+      continue;
+    }
     if (strength >= 1.0 && embed(world, pinned, point, face, w)) {
       continue;
     }

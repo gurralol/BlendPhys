@@ -717,6 +717,11 @@ add_blender_test(
 )
 
 add_blender_test(
+  modifier_physics_surface_slide
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_surface_slide.py
+)
+
+add_blender_test(
   modifier_physics_body_character
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_body_character.py
 )
@@ -783,6 +788,8 @@ if(WITH_XPBD_CUDA)
     add_blender_test(physics_cuda_drop --python ${_physics_dir}/physics_device_cuda.py)
     add_blender_test(modifier_physics_body_attachment_pairs_cuda
       --python ${_physics_dir}/physics_body_attachment_pairs.py -- CUDA)
+    add_blender_test(modifier_physics_surface_slide_cuda
+      --python ${_physics_dir}/physics_surface_slide.py -- CUDA)
     get_property(_tests DIRECTORY PROPERTY TESTS)
     foreach(_test IN LISTS _tests)
       if(_test MATCHES "^modifier_(tetrahedral_softbody_.+|physics_body_(cloth|strands|hair|rigid_world|rigid_attachments|character|characters|pinch|hug))$")

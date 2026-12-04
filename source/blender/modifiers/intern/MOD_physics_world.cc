@@ -293,6 +293,9 @@ struct AttachmentSpec {
   double strength;
   double max_distance;
   double bone_position = 1.0;
+  bool surface_slide = false;
+  double spring_strength = 2.0;
+  Vector<float2> slide_weights;
   bool operator==(const AttachmentSpec &) const = default;
 };
 
@@ -1005,6 +1008,33 @@ static const char *read_body(const Depsgraph &depsgraph,
         }
       }
       spec.target = attachment.target ? original_uid(*attachment.target) : r_body.key.object;
+      if (attachment.mode == PHYSICS_ATTACHMENT_SURFACE_SLIDE) {
+        spec.surface_slide = true;
+        spec.spring_strength = std::max(0.01f, attachment.spring_strength);
+        const auto paint = [&](const char *name, const int channel) {
+          if (!name[0]) {
+            return;
+          }
+          if (geometry.curves) {
+            const auto attr = geometry.curves->attributes().lookup<float>(name);
+            for (const int i : spec.points.index_range()) {
+              const float value = attr && attr.domain == bke::AttrDomain::Point ?
+                                      attr.varray[spec.points[i]] : 0.0f;
+              spec.slide_weights[i][channel] = std::clamp(value, 0.0f, 1.0f);
+            }
+          }
+          else {
+            const int group = group_index(geometry, name);
+            for (const int i : spec.points.index_range()) {
+              spec.slide_weights[i][channel] = BKE_defvert_find_weight(&weights[spec.points[i]],
+                                                                      group);
+            }
+          }
+        };
+        spec.slide_weights.resize(spec.points.size(), float2(1, 0));
+        paint(attachment.slide_group, 0);
+        paint(attachment.settle_group, 1);
+      }
       spec.strength = std::clamp(attachment.strength, 0.0f, 1.0f);
       spec.max_distance = attachment.max_distance * meters_per_unit;
       r_body.key.attachments.append(std::move(spec));
@@ -1445,6 +1475,7 @@ static RigidKey rigid_key(const Object &object)
       }
     }
     spec.target = attachment.target ? original_uid(*attachment.target) : key.object;
+    spec.surface_slide = attachment.mode == PHYSICS_ATTACHMENT_SURFACE_SLIDE;
     spec.strength = std::clamp(attachment.strength, 0.0f, 1.0f);
     spec.max_distance = attachment.max_distance;
     key.attachments.append(std::move(spec));
@@ -2046,6 +2077,7 @@ static void simulate(const ModifierEvalContext *ctx,
           spec.strength = attachment.strength;
           spec.max_distance = attachment.max_distance;
           spec.bone_position = attachment.bone_position;
+          spec.surface_slide = attachment.mode == PHYSICS_ATTACHMENT_SURFACE_SLIDE;
           specs.append(std::move(spec));
         }
       }
@@ -2203,6 +2235,11 @@ static void simulate(const ModifierEvalContext *ctx,
       for (const AttachmentSpec &spec : sources[b].key.attachments) {
         const int64_t target = attachment_targets.first_index_of_try(spec.target);
         if (target == -1 && rigid_targets.contains(spec.target)) {
+          if (spec.surface_slide) {
+            report(true, "%s: Surface Slide requires a target with mesh faces",
+                   sources[b].object->id.name + 2);
+            continue;
+          }
           rigid_specs.append({b, &spec});
           continue;
         }
@@ -2217,12 +2254,22 @@ static void simulate(const ModifierEvalContext *ctx,
         for (const int i : points.index_range()) {
           points[i] = int(spec.points[i] + offset);
         }
+        const xpbd::Body &target_body = cache->bodies[target];
+        if (spec.surface_slide && target_body.boundary_faces.is_empty() &&
+            target_body.shell_faces.is_empty())
+        {
+          report(true, "%s: Surface Slide requires a target with mesh faces",
+                 sources[b].object->id.name + 2);
+          continue;
+        }
+        const xpbd::SlideSettings slide{spec.spring_strength, spec.slide_weights};
         xpbd::add_attachments(*cache,
                               cache->bodies[b],
                               points,
-                              cache->bodies[target],
+                              target_body,
                               spec.max_distance,
-                              spec.strength);
+                              spec.strength,
+                              spec.surface_slide ? &slide : nullptr);
       }
     }
     if (!rigid_targets.is_empty()) {
@@ -2388,6 +2435,10 @@ static void simulate(const ModifierEvalContext *ctx,
                                 const Span<double3> anchors,
                                 const Object &owner,
                                 const bool from_bone) {
+      if (spec.surface_slide) {
+        report(true, "%s: Surface Slide requires a deformable source", owner.id.name + 2);
+        return;
+      }
       if (anchors.is_empty() || spec.strength <= 0.0) {
         return;
       }
@@ -2569,11 +2620,13 @@ static void simulate(const ModifierEvalContext *ctx,
     sampled_positions = particles.positions;
     Array<double3> saved_velocities = particles.velocities;
     const Vector<RigidSnapshot> saved_rigid = save_rigid(*cache);
+    Vector<xpbd::SlideState> saved_sliders = cache->slide_states;
     xpbd::advance(*cache, time, inputs, true);
     std::swap(particles.positions, sampled_positions);
     particles.velocities = std::move(saved_velocities);
     rigid_output = rigid_transforms(*cache, meters_per_unit);
     restore_rigid(*cache, saved_rigid);
+    cache->slide_states = std::move(saved_sliders);
   }
   else {
     rigid_output = rigid_transforms(*cache, meters_per_unit);

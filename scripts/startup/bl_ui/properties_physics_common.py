@@ -113,7 +113,15 @@ def attachments_ui(layout, context, modifier, *, jiggle=False):
         else:
             box.prop_search(attachment, "vertex_group", obj, "vertex_groups")
         box.prop(attachment, "target")
-        box.prop(attachment, "strength", slider=True)
+        if not jiggle:
+            box.prop(attachment, "mode")
+        if not jiggle and attachment.mode == 'SURFACE_SLIDE':
+            owner, collection = (obj.data, "attributes") if obj.type == 'CURVES' else (obj, "vertex_groups")
+            box.prop_search(attachment, "slide_group", owner, collection)
+            box.prop(attachment, "spring_strength")
+            box.prop_search(attachment, "settle_group", owner, collection)
+        else:
+            box.prop(attachment, "strength", slider=True)
         box.prop(attachment, "max_distance")
     layout.operator("object.physics_attachment_add", icon='ADD')
 

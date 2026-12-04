@@ -18,6 +18,7 @@ set(SRC
   intern/implicit_blender.cc
   intern/implicit_eigen.cc
   intern/xpbd_attachment.cc
+  intern/xpbd_surface_slide.cc
   intern/xpbd_contact.cc
   intern/rb_xpbd_api.cc
   intern/xpbd_rigid.cc

@@ -13,12 +13,14 @@
 #include "DNA_ID.h"
 #include "DNA_brush_types.h"
 #include "DNA_camera_types.h"
+#include "DNA_constraint_types.h"
 #include "DNA_curve_types.h"
 #include "DNA_genfile.h"
 #include "DNA_mesh_types.h"
 #include "DNA_modifier_types.h"
 #include "DNA_node_tree_interface_types.h"
 #include "DNA_node_types.h"
+#include "DNA_rigidbody_types.h"
 #include "DNA_scene_types.h"
 #include "DNA_screen_types.h"
 #include "DNA_windowmanager_types.h"
@@ -574,6 +576,41 @@ void blo_do_versions_520(FileData *fd, Library * /*lib*/, Main *bmain)
   }
 
   /* BlendPhys builds with and without this mode share the upstream subversion. */
+  if (!DNA_struct_member_exists_with_alias(
+          fd->filesdna, "PhysicsAttachment", "float", "spring_strength"))
+  {
+    const auto set_spring = [](ListBaseT<PhysicsAttachment> &list) {
+      for (PhysicsAttachment &attachment : list) {
+        attachment.spring_strength = PhysicsAttachment{}.spring_strength;
+      }
+    };
+    for (Object &object : bmain->objects) {
+      for (ModifierData &md : object.modifiers) {
+        if (md.type == eModifierType_TetrahedralSoftbody) {
+          set_spring(reinterpret_cast<TetrahedralSoftbodyModifierData &>(md).attachments);
+        }
+        else if (md.type == eModifierType_Cloth) {
+          set_spring(reinterpret_cast<ClothModifierData &>(md).attachments);
+        }
+        else if (md.type == eModifierType_Strand) {
+          set_spring(reinterpret_cast<StrandModifierData &>(md).attachments);
+        }
+      }
+      if (object.rigidbody_object) {
+        set_spring(object.rigidbody_object->attachments);
+      }
+      if (object.pose) {
+        for (bPoseChannel &bone : object.pose->chanbase) {
+          for (bConstraint &constraint : bone.constraints) {
+            if (constraint.type == CONSTRAINT_TYPE_JIGGLE && constraint.data) {
+              set_spring(static_cast<bJiggleConstraint *>(constraint.data)->attachments);
+            }
+          }
+        }
+      }
+    }
+  }
+
   if (!DNA_struct_member_exists_with_alias(
           fd->filesdna, "RemeshModifierData", "float", "target_edge_length"))
   {

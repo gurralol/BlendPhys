@@ -929,6 +929,11 @@ struct PhysicsPinGroup {
   char bone[/*MAXBONENAME*/ 64] = "";
 };
 
+enum ePhysicsAttachmentMode : char {
+  PHYSICS_ATTACHMENT_FIXED = 0,
+  PHYSICS_ATTACHMENT_SURFACE_SLIDE = 1,
+};
+
 /**
  * Holds a vertex group of a physics body (flesh, cloth or strand) to the nearest surface of
  * another body in its world, or of the body itself, as found at the start of the simulation.
@@ -945,7 +950,13 @@ struct PhysicsAttachment {
   float max_distance = 0.02f;
   /** A jiggle source's anchor along its rest bone, from head to tail. */
   float bone_position = 1.0f;
-  char _pad[4] = {};
+  ePhysicsAttachmentMode mode = PHYSICS_ATTACHMENT_FIXED;
+  char _pad[3] = {};
+  /** Natural frequency in Hz at full sliding freedom. */
+  float spring_strength = 2.0f;
+  char slide_group[/*MAX_VGROUP_NAME*/ 64] = "";
+  char settle_group[/*MAX_VGROUP_NAME*/ 64] = "";
+  char _pad1[4] = {};
 };
 
 struct ClothModifierData {

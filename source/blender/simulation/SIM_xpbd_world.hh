@@ -230,6 +230,40 @@ struct Attachment {
   double3 lambda = double3(0);
 };
 
+struct SurfaceAnchor {
+  int face;
+  double3 weights;
+};
+
+struct SlideSurface {
+  int target_body;
+  Vector<int3> faces;
+  /** Across the edge opposite each corner, or -1 at an open or ambiguous edge. */
+  Array<int3> neighbors;
+  void build_neighbors();
+};
+
+struct SurfaceSlider {
+  int point, surface, target_body;
+  SurfaceAnchor bind;
+  double gap, frequency, settle;
+};
+
+struct SlideState {
+  SurfaceAnchor current;
+  /** Resting spot followed by the entry point of each face crossed since then. */
+  Vector<SurfaceAnchor> path;
+  /** Greatest recoverable material excursion since the last return to rest. */
+  double peak = 0;
+  double3 lambda = double3(0);
+};
+
+struct SlideSettings {
+  double frequency;
+  /** Slide and settle weights in source selection order. */
+  Span<float2> weights;
+};
+
 /**
  * A point held rigidly to a point on a triangle, as a part of the triangle: it follows the
  * triangle, and whatever moves it moves the triangle's points by their masses. A light cloth
@@ -650,6 +684,13 @@ struct World {
   std::unique_ptr<RigidContents> rigid;
   /** Points held rigidly to triangles, from the attachments at full strength. */
   Vector<Embedding> embeddings;
+  Vector<SlideSurface> slide_surfaces;
+  Vector<SurfaceSlider> sliders;
+  Vector<SlideState> slide_states;
+
+  void reset_sliders();
+  void solve_sliders(double dt);
+  void settle_sliders();
 
   /* Only retain inputs when they change. Static colliders share one immutable surface. */
   std::map<int, FrameInputs> history;
@@ -670,6 +711,7 @@ struct World {
     }
     particles.positions.as_mutable_span().copy_from(particles.rest);
     particles.velocities.fill(double3(0));
+    reset_sliders();
     if (rigid) {
       reset_rigid(*rigid);
     }
@@ -747,7 +789,8 @@ int add_attachments(World &world,
                     Span<int> points,
                     const Body &target,
                     double max_distance,
-                    double strength);
+                    double strength,
+                    const SlideSettings *slide = nullptr);
 
 /**
  * Advance from the world's current frame towards \a time. Only whole ticks are taken, unless

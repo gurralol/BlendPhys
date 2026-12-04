@@ -7502,6 +7502,12 @@ static void rna_def_tetrahedral_softbody_pin_groups(BlenderRNA *brna)
 
 static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
 {
+  static const EnumPropertyItem modes[] = {
+      {PHYSICS_ATTACHMENT_FIXED, "FIXED", 0, "Fixed", "Hold the original attachment"},
+      {PHYSICS_ATTACHMENT_SURFACE_SLIDE, "SURFACE_SLIDE", 0, "Surface Slide",
+       "Slide over connected mesh faces while keeping the original surface gap"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
   StructRNA *srna = RNA_def_struct(brna, "PhysicsAttachment", nullptr);
   RNA_def_struct_sdna(srna, "PhysicsAttachment");
   RNA_def_struct_ui_text(
@@ -7511,6 +7517,34 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
   RNA_def_property_clear_flag(prop, PROP_EDITABLE);
   RNA_def_struct_name_property(srna, prop);
   RNA_def_property_ui_text(prop, "Name", "Name of this attachment");
+
+  prop = RNA_def_property(srna, "mode", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, modes);
+  RNA_def_property_ui_text(prop, "Mode", "How the selected points attach to the target");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "spring_strength", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.01f, 1000.0f);
+  RNA_def_property_ui_range(prop, 0.1f, 20.0f, 0.1f, 2);
+  RNA_def_property_float_default(prop, 2.0f);
+  RNA_def_property_ui_text(prop, "Spring Strength",
+                           "Spring frequency in Hz at full slide weight. Higher values resist "
+                           "sideways loads and return more firmly");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "slide_group", PROP_STRING, PROP_NONE);
+  RNA_def_property_ui_text(prop, "Slide Group",
+                           "Source vertex group or Curves point attribute. Zero locks the bind "
+                           "spot, one slides most easily. Empty gives all attached points one");
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "settle_group", PROP_STRING, PROP_NONE);
+  RNA_def_property_ui_text(prop, "Settle Group",
+                           "Source vertex group or Curves point attribute. Fraction of sideways "
+                           "travel kept after release. Empty or zero gives full spring return");
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
 
   prop = RNA_def_property(srna, "vertex_group", PROP_STRING, PROP_NONE);
   RNA_def_property_string_funcs(

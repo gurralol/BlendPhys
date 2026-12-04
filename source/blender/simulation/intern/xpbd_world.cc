@@ -345,6 +345,9 @@ static void advance_substep(World &world,
   }
   /* A group with only rigid anchors uses the rigid world's solver iterations. */
   int passes = rigid ? std::max(1, rigid->attachment_iterations) : 0;
+  for (SlideState &state : world.slide_states) {
+    state.lambda = double3(0);
+  }
   Array<int> quality(world.bodies.size());
   for (const int b : world.bodies.index_range()) {
     Body &body = world.bodies[b];
@@ -398,6 +401,12 @@ static void advance_substep(World &world,
           }
         }
       }
+    }
+    for (const SurfaceSlider &slider : world.sliders) {
+      if (attached_to.is_empty()) {
+        attached_to = Array<int>(sim.positions.size(), -1);
+      }
+      attached_to[slider.point] = slider.target_body;
     }
     for (const Embedding &embedding : world.embeddings) {
       if (attached_to.is_empty()) {
@@ -571,11 +580,20 @@ static void advance_substep(World &world,
         });
       }
     }
+    /* A slider can cross onto any neighboring triangle during this pass. Its fixed bind
+     * coloring is therefore unusable. Solve in binding order on the shared particle state. */
+    if (!world.sliders.is_empty()) {
+      if (world.device_solver && !world.device_solver->host_positions(world)) {
+        return;
+      }
+      world.solve_sliders(dt);
+    }
     if (!embed(true)) {
       return;
     }
   }
 
+  world.settle_sliders();
   if (world.device_solver) {
     if (!world.device_solver->update_velocities(world, dt)) {
       return;
@@ -671,7 +689,9 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
   const bool retry = !world.rigid;
   Particles &sim = world.particles;
   Array<double3> start_positions, start_previous, start_velocities;
+  Vector<SlideState> start_sliders;
   if (retry) {
+    start_sliders = world.slide_states;
     start_positions = sim.positions;
     start_previous = sim.previous;
     start_velocities = sim.velocities;
@@ -691,6 +711,7 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
     }
     sim.positions.as_mutable_span().copy_from(start_positions);
     sim.previous.as_mutable_span().copy_from(start_previous);
+    world.slide_states = start_sliders;
     sim.velocities.as_mutable_span().copy_from(start_velocities);
   }
 }

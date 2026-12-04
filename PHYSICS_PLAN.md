@@ -244,6 +244,14 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
 - [x] **5.5** Complete rigid-body and world-enabled jiggle-bone attachments, including groups
   with no deformable member. The CPU and CUDA pairing tests move each of the seven target
   types and measure the bound point on each of the six source types.
+- [x] **5.6** Painted surface sliding for cloth, flesh, mesh strands and Curves hair on cloth,
+  tetrahedral boundaries and animated Collision meshes. Slide weights set tangential freedom.
+  One damped spring resists displacement and returns the point along connected faces. Settle
+  weights retain a fraction of each new excursion. The signed surface gap follows the target.
+  Fixed attachments remain the default. CUDA worlds synchronize the sliding pass with the CPU
+  because the target vertices can change at every crossing.
+  `physics_surface_slide.py` checks a 10 cm pull and release, painted anchors, repainting,
+  return around folds and openings, two-way pull, Curves attributes, replay and baked reload.
 
 ## Phase 6: Strands
 
