@@ -48,7 +48,7 @@ mechanisms) have to keep working, not only character accessories.
   `ctest -C Release -R "modifier_tetrahedral"` from the build directory, plus the step's new tests.
 - **Build only the touched projects**, never ALL_BUILD unless needed.
 
-## Rebuild costs (measured in this build)
+## Rebuild costs (measured on the old computer)
 
 | Change | Rebuild |
 | --- | --- |
@@ -59,12 +59,13 @@ mechanisms) have to keep working, not only character accessories.
 | Modifier settings (`DNA_modifier_types.h`, 270 files) | ~10 min with bf_rna |
 | Rigid body settings (`DNA_rigidbody_types.h`, ~25 files) | ~8 min with bf_rna (estimate) |
 | New RNA property (`RNA_prototypes.hh`, 378 files) | ~10 min; batch new properties |
-| Scene settings (`DNA_scene_types.h`, 1,495 files) | ~35 min; avoid |
-| Object or pose channel settings (1,800+ files) | ~45 min; avoid |
+| Scene settings (`DNA_scene_types.h`, 1,495 files) | ~35 min |
+| Object or pose channel settings (1,800+ files) | ~45 min |
 | Full build | ~2 h |
 
-Settings go in modifier, constraint and rigid body structs, never in scene, object or pose
-channel structs.
+Put each setting where it belongs, even when that header is expensive to rebuild. The user
+moved to a faster computer (2026-12-03), so long rebuilds are acceptable. Use the table only
+to batch changes to the same header.
 
 ## Phase 0: Baseline
 
@@ -806,7 +807,7 @@ Tagged `physics-p9`.
 - [x] **10.2** Build embedded CUDA physics kernels independently of Cycles with
   `WITH_XPBD_CUDA=ON`. Scene > Simulation selects the device. Each evaluated deformable world
   host exposes `active_physics_device` in Python and the Physics panel. Forced CUDA reports
-  initialization or execution errors on the modifier. Automatic uses CPU until 10.6.
+  initialization or execution errors on the modifier. Automatic uses CPU until 10.7.
   The first kernel predicts deformable positions. The RTX 4070 passed the forced-device drop,
   fractional sampling, backward replay, and repeated fresh-run checks. The CPU path passed
   all 29 physics and tetrahedralization tests in the CUDA build.
@@ -863,10 +864,55 @@ Tagged `physics-p9`.
     frames the GPU is busy 94% of the time, mostly in the narrow phase and the material passes.
     Both are double precision, which the RTX 4070 runs at 1/64 of its single-precision rate.
     Single precision is the next large gain, if the solver stays accurate enough.
-- [ ] **10.5** Port rigid integration, constraints, contacts and jiggle coupling in both world
-  entry points.
-- [ ] **10.6** Verify cache/replay, fallback and background/viewport evaluation. Run both test
-  configurations and benchmark the RTX 4070. Enable automatic selection and update the guide.
+- [ ] **10.5** Run the CUDA solver in mixed precision. The RTX 4070 does double-precision math
+  at 1/64 of its single-precision rate. In 10.4's contact frames the GPU is busy 94% of the
+  time, nearly all of it on that math: the contact narrow phase (`xpbd_contact_find`, about
+  1.7 ms per call and 48 calls per frame) and the material passes (`xpbd_material_groups`).
+  Positions stay in double precision, and the math of each constraint and contact runs in single
+  precision on short local vectors. Planned with the user on 2026-12-02. The measurement below
+  decides whether it is built.
+  - **First, a go/no-go measurement.**
+    1. Build a human-scale muscle-and-fat test, `physics_device_tissue.py`. Model an upper arm
+       about 30 cm long: an animated bone at its core, a muscle body around it, and a fat layer
+       attached over the muscle, with tens of thousands of tetrahedra in all. Animate a bend,
+       then hold still for 50 frames. Run it at the origin and 50 m away from it. The hug
+       scenes are a few centimetres across, so they can't show what precision does at human
+       size.
+    2. Make a throwaway build whose narrow phase and material kernels compute entirely in
+       single precision. Time its best case on the tissue scene and the dense hug.
+    3. If the best case isn't at least 2× faster on both, stop and record why here.
+
+    Otherwise the step goes ahead, with these bars. They are proposals, to adjust once the
+    double-precision values are known:
+    - **Still at rest:** over the held frames, no vertex moves more than 0.01 mm in a frame.
+    - **Volume:** each body's total volume stays within 0.1% of the double-precision run.
+    - **Layers:** no more fat vertices end up inside the muscle than in double precision.
+    - **Speed:** at least 2× faster than double precision on CUDA, on both scenes.
+  - **Switch.** Add a Physics Precision setting (Double, Mixed) beside Physics Device in
+    Scene > Simulation, stored in the scene's physics settings next to the device. It applies
+    to CUDA only, and Double stays the default. During the go/no-go measurement, a temporary
+    environment variable can stand in for it, like `XPBD_CUDA_CONTACT_ROOM`.
+  - **Materials.** In `xpbd_kernel.cu`, `xpbd_cuda_material.hh` and `xpbd_cuda_strand.cuh`,
+    read the positions in double precision and take each constraint's edges from its first
+    point. Project in single precision and add the corrections to the double positions. Store
+    rest data and compliances in single precision too, which halves what each pass reads.
+    Volume is the most sensitive: compute it from those edges, never from world positions.
+  - **Contacts.** In `xpbd_cuda_contact.cuh`, test features in single precision first, with
+    each margin widened by a bound on the rounding error so that no hit is lost. Run the
+    features that pass, and every crossing (orientation sign) test, in double precision. The
+    fixed-point sums stay, so a run still repeats exactly.
+  - **Tests.** Run `physics_cuda_drop` in both precisions. In mixed precision it compares
+    against the CPU with a looser tolerance, set from the measurement. It still requires exact
+    repeats and an exact cramped retry. The tissue test checks the bars above. Benchmark both
+    precisions with `physics_device_benchmark.py`, with the tissue scene added to it.
+  - **Measuring.** Nsight Systems with `--cuda-graph-trace=node` shows each kernel inside the
+    graphs. Nsight Compute also needs GPU performance counters allowed for all users (NVIDIA
+    Control Panel > Developer). That's an administrator setting, so only the user changes it.
+- [ ] **10.6** Port rigid integration, constraints, contacts and jiggle coupling in both world
+  entry points, in the precision 10.5 settled on.
+- [ ] **10.7** Verify cache/replay, fallback and background/viewport evaluation. Run both test
+  configurations and benchmark the RTX 4070. Enable automatic selection, decide whether it
+  picks mixed precision, and update the guide.
 
 ## Later (optional)
 
