@@ -979,6 +979,17 @@ Tagged `physics-p9`.
   jiggle CTests passed. The two support locations come from the keyed feet. General terrain
   collision and single-foot support remain future work.
 
+- [x] **11.1d** Package a multi-pose dance in the isolated armature preview. `Step Touch.blend`
+  plays 28 authored body poses over frames 0–156 at 24 fps. Independently keyed foot IK targets
+  and knee poles support the side steps, arm cross and knee lift. Apply chest follow-through on
+  12–48, pelvis on 60–96, and both on 108–144. The surrounding phrases and arm keys stay authored.
+  Store named, editable sections per source Action slot and rebuild one comparison Action.
+  Overlapping settings on the same control use the strongest influence at each frame.
+  The sidebar can mute individual sections and shows which controls have baked physics at the playhead.
+  Verified the viewport, half-frame samples across the dance, authored gaps, section edits,
+  overlaps and repeatable rebuilds. The feet tracked their targets within 0.1 mm.
+  All preview regressions and 32 tetrahedral and jiggle CTests passed.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's

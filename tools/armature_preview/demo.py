@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Generate the bundled torso, airborne and grounded jump previews."""
+"""Generate the bundled torso, jump and dance previews."""
 
 import filecmp
 import math
@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 import bpy
-from mathutils import Quaternion, Vector
+from mathutils import Euler, Quaternion, Vector
 
 
 def create_rig(alternate=False, name="Torso Turn"):
@@ -228,6 +228,145 @@ def add_jump_pads(model):
         pad.select_set(False)
 
 
+def dance_footwork(rig, names):
+    # Independent foot targets keep the support leg planted during a simulated hip sway.
+    bpy.ops.object.mode_set(mode='EDIT')
+    for side in ('l', 'r'):
+        foot = rig.data.edit_bones[names["foot_" + side]]
+        target = rig.data.edit_bones.new("Step " + side.upper())
+        target.head, target.tail, target.roll = foot.head.copy(), foot.tail.copy(), foot.roll
+        target.use_deform = False
+        knee = rig.data.edit_bones.new("Knee pole " + side.upper())
+        knee.head = rig.data.edit_bones[names["shin_" + side]].head + Vector((.12 if side == 'l' else -.12, -.7, 0))
+        knee.tail = knee.head + Vector((0, -.10, 0))
+        knee.parent = rig.data.edit_bones[names["pelvis"]]
+        knee.use_deform = False
+    bpy.ops.object.mode_set(mode='OBJECT')
+    # Swing windows, destination (x, y) and lift in metres. The other foot carries the weight.
+    steps = {
+        'l': [(3, 12, .43, -.04, .13), (36, 48, .19, 0, .13), (50, 59, .17, -.02, .17),
+              (70, 81, .02, -.04, .14), (94, 106, .20, -.05, .32), (109, 120, .39, 0, .17),
+              (132, 144, .20, 0, .15)],
+        'r': [(14, 24, -.05, .03, .14), (26, 36, -.29, .02, .16), (60, 69, -.48, .05, .12),
+              (82, 94, -.20, 0, .16), (121, 131, -.08, -.04, .18), (145, 153, -.20, 0, .10)]}
+    for side, swings in steps.items():
+        target = rig.pose.bones["Step " + side.upper()]
+        foot = rig.pose.bones[names["foot_" + side]]
+        ik = rig.pose.bones[names["shin_" + side]].constraints.new('IK')
+        ik.target, ik.subtarget, ik.chain_count, ik.use_stretch = rig, target.name, 2, False
+        ik.pole_target, ik.pole_subtarget, ik.pole_angle = rig, "Knee pole " + side.upper(), -math.pi / 2
+        orient = foot.constraints.new('COPY_ROTATION')
+        orient.target, orient.subtarget = rig, target.name
+        orient.owner_space = orient.target_space = 'POSE'
+        setattr(rig.data.armature_preview_map, "foot_" + side + "_control", target.name)
+        rest = target.bone.head_local
+        basis = target.bone.matrix_local.to_quaternion().inverted()
+        position = Vector((.20 if side == 'l' else -.20, 0, rest.z))
+
+        def place(frame, point):
+            target.location = basis @ (point - rest)
+            target.keyframe_insert("location", frame=frame, group=target.name)
+
+        place(0, position)
+        for start, end, x, y, lift in swings:
+            destination = Vector((x, y, rest.z))
+            place(start, position)
+            place((start + end) / 2, position.lerp(destination, .5) + Vector((0, -.065, lift)))
+            place(end, destination)
+            position = destination
+        place(156, position)
+
+
+def key_dance(rig, names):
+    # Arm directions in chest space, expressed as outward, forward, up.
+    shapes = {
+        'low': ((.30, -.10, -.90), (.24, .38, -.75)),
+        'hip': ((.75, -.22, -.72), (-.60, .40, .15)),
+        'guard': ((.58, .22, -.62), (-.38, .68, .69)),
+        'cross': ((-.32, .72, -.19), (-.84, .10, .45)),
+        'open': ((.95, .18, .04), (.95, .12, .18)),
+        'high': ((.72, .12, .78), (.49, .08, .95)),
+        'hook': ((.90, -.12, .22), (-.12, .40, .94)),
+        'point': ((.17, .86, -.15), (-.08, .95, .18)),
+    }
+    # Frame, hip travel and sink, hip yaw, chest twist and lean, left and right arm shapes.
+    poses = (
+        (0, 0, .13, 0, 0, 0, 'low', 'low'), (6, -.09, .18, -8, 12, -9, 'guard', 'hip'),
+        (12, .10, .11, 12, -18, 8, 'open', 'guard'), (18, .24, .19, 17, -34, 15, 'high', 'cross'),
+        (24, .16, .12, -4, 25, -12, 'hook', 'open'), (30, .20, .17, -17, 40, -8, 'cross', 'high'),
+        (36, -.01, .19, 10, -31, 16, 'open', 'hook'), (42, -.14, .12, 14, -38, -7, 'high', 'guard'),
+        (48, -.07, .16, -8, 10, -6, 'guard', 'open'),
+        (54, -.17, .10, -2, 0, 0, 'cross', 'cross'), (57, -.15, .12, 3, 5, 3, 'cross', 'cross'),
+        (60, -.05, .17, 13, -12, 8, 'open', 'open'), (66, .05, .20, 22, -18, 11, 'point', 'hip'),
+        (72, -.24, .12, -23, 18, -14, 'hip', 'open'), (78, -.33, .18, -12, 11, -9, 'guard', 'hook'),
+        (84, -.10, .21, 21, -19, 13, 'open', 'hip'), (90, -.02, .12, 9, -11, 8, 'hook', 'point'),
+        (96, -.13, .16, -16, 15, -12, 'guard', 'open'),
+        (102, -.16, .10, -8, 19, -10, 'high', 'hook'), (108, -.02, .17, 7, -8, 4, 'low', 'low'),
+        (114, -.11, .23, -18, 33, -10, 'cross', 'low'), (120, .10, .12, 19, -28, 17, 'open', 'cross'),
+        (126, .22, .18, 25, -40, 14, 'high', 'open'), (132, .09, .14, -17, 31, -15, 'hook', 'high'),
+        (138, -.01, .21, -24, 37, -12, 'open', 'hook'), (144, .06, .12, 10, -20, 7, 'high', 'high'),
+        (150, .09, .17, 5, -8, 4, 'hook', 'guard'), (156, 0, .13, 0, 0, 0, 'low', 'low'),
+    )
+    previous = {}
+
+    def rotate(role, rotation, frame):
+        bone = rig.pose.bones[names[role]]
+        axes = bone.bone.matrix_local.to_quaternion()
+        local = axes.inverted() @ rotation @ axes
+        if role in previous:
+            local.make_compatible(previous[role])
+        previous[role] = local
+        bone.rotation_quaternion = local
+        bone.keyframe_insert("rotation_quaternion", frame=frame, group=bone.name)
+
+    hip = rig.pose.bones[names["pelvis"]]
+    for frame, x, sink, yaw, twist, lean, left, right in poses:
+        hip.location = hip.bone.matrix_local.to_quaternion().inverted() @ Vector((x, 0, -sink))
+        hip.keyframe_insert("location", frame=frame, group=hip.name)
+        for role, angles in (("pelvis", (3, .28 * lean, yaw)), ("chest", (8, lean, twist)),
+                             ("head", (-6, -.6 * lean, -.62 * twist))):
+            rotate(role, Euler(tuple(map(math.radians, angles))).to_quaternion(), frame)
+        for side, sign, shape in (("l", 1, left), ("r", -1, right)):
+            parent = Quaternion()
+            for part, (out, forward, up) in zip(("upper_arm", "forearm"), shapes[shape]):
+                role = part + "_" + side
+                bone = rig.data.bones[names[role]]
+                goal = parent.inverted() @ Vector((sign * out, -forward, up))
+                swing = (bone.tail_local - bone.head_local).rotation_difference(goal)
+                rotate(role, swing, frame)
+                parent = parent @ swing
+    dance_footwork(rig, names)
+    action = rig.animation_data.action
+    action.name = "Step Touch"
+    rig.armature_preview.motion = 'SECTIONS'
+    for label, body, start, end, strength in (
+            ("Chest accents", 'CHEST', 12, 48, .80), ("Hip groove", 'PELVIS', 60, 96, .72),
+            ("Final sweep", 'BOTH', 108, 144, .78)):
+        section = action.armature_preview_sections.add()
+        section.slot_handle = rig.animation_data.action_slot.handle
+        section.name, section.body, section.start, section.end, section.strength = label, body, start, end, strength
+    scene = bpy.context.scene
+    scene.frame_start, scene.frame_end = 0, 156
+    for frame, label in ((0, "Pickup"), (12, "Chest"), (48, "Cross · authored"), (60, "Pelvis"),
+                         (96, "Knee lift · authored"), (108, "Pelvis + chest"), (144, "Finish · authored")):
+        scene.timeline_markers.new(label, frame=frame)
+    scene.frame_set(0)
+
+
+def add_dance_floor(model):
+    top = min(v.co.z for v in model.data.vertices)
+    bpy.ops.mesh.primitive_cylinder_add(vertices=96, radius=1.22, depth=.08, location=(0, 0, top - .04))
+    stage = bpy.context.object
+    stage.name = "Dance floor"
+    material = bpy.data.materials.new("Slate blue")
+    material.diffuse_color = (.18, .29, .32, 1)
+    stage.data.materials.append(material)
+    bevel = stage.modifiers.new("Rounded edge", 'BEVEL')
+    bevel.width, bevel.segments = .018, 3
+    stage.modifiers.new("Surface normals", 'WEIGHTED_NORMAL')
+    stage.select_set(False)
+
+
 def save_demo(path, focus, distance, direction):
     bpy.context.scene["armature_preview_demo"] = True
     for area in bpy.context.screen.areas:
@@ -253,9 +392,10 @@ def generate(package):
     turn, jump = package / "Torso Turn.blend", package / "Standing Jump.blend"
     ballistic = package / "Two Pose Jump.blend"
     grounded = package / "Grounded Jump.blend"
+    dance = package / "Step Touch.blend"
     startup = config / "startup.blend"
     update_startup = not startup.exists() or any(
-        p.exists() and filecmp.cmp(p, startup, shallow=False) for p in (turn, jump, ballistic, grounded))
+        p.exists() and filecmp.cmp(p, startup, shallow=False) for p in (turn, jump, ballistic, grounded, dance))
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if not (config / "userpref.blend").exists():
         bpy.context.preferences.view.show_splash = False
@@ -289,11 +429,20 @@ def generate(package):
         bpy.ops.pose.armature_preview_rebuild()
         bpy.context.scene.frame_set(bpy.context.scene.frame_start)
         save_demo(path, (.30, 0, 1.20), 4.35, (-.22, 1, -.11))
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    rig, names = create_rig(name="Step Touch Dancer")
+    key_dance(rig, names)
+    add_dance_floor(make_mannequin(rig, names))
+    rig.select_set(True)
+    select_torso(rig, names)
+    bpy.ops.pose.armature_preview_rebuild()
+    bpy.context.scene.frame_set(18)
+    save_demo(dance, (.13, 0, .91), 3.25, (-.28, 1, -.14))
     if update_startup:
         with NamedTemporaryFile(dir=config, delete=False) as staged:
             staged_path = Path(staged.name)
         try:
-            shutil.copyfile(grounded, staged_path)
+            shutil.copyfile(dance, staged_path)
             staged_path.replace(startup)
         finally:
             staged_path.unlink(missing_ok=True)

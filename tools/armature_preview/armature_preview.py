@@ -43,10 +43,23 @@ class ArmaturePreviewRestValue(bpy.types.PropertyGroup):
     value: FloatProperty()
 
 
+class ArmaturePreviewSection(bpy.types.PropertyGroup):
+    slot_handle: IntProperty()
+    enabled: BoolProperty(name="Enabled", default=True, description="Include this section on the next rebuild")
+    expanded: BoolProperty()
+    body: EnumProperty(name="Controls", items=[
+        ('CHEST', "Chest", ""), ('PELVIS', "Pelvis", ""), ('BOTH', "Pelvis + Chest", ""),
+    ])
+    start: IntProperty(name="Start", default=0, min=-1048574, max=1048574)
+    end: IntProperty(name="End", default=24, min=-1048574, max=1048574)
+    strength: FloatProperty(name="Strength", default=.7, min=0, max=1, subtype='FACTOR')
+
+
 class ArmaturePreviewSettings(bpy.types.PropertyGroup):
     motion: EnumProperty(name="Motion", items=[
         ('FOLLOW', "Follow-Through", "Add weight to the selected pelvis and chest controls"),
         ('JUMP', "Ballistic Jump", "Move the selected pelvis between two poses under scene gravity"),
+        ('SECTIONS', "Follow-Through Sections", "Apply timed pelvis and chest settings from the source Action"),
     ], default='FOLLOW')
     flight_from_keys: BoolProperty(name="Use Two Pose Keys", default=True,
                                    description="Use the two selected pelvis keys in the original Action, "
@@ -175,7 +188,30 @@ def shortest_rotation(quat):
     return quat.to_exponential_map()
 
 
-def solve(track, dt, lever, moment, gravity, strength, translate):
+def section_weight(frame, start, end, strength):
+    # Ease the physical offset into each authored boundary with zero slope.
+    return strength * smoothstep(min(frame - start, end - frame) / max(1.0, (end - start) * .22))
+
+
+def section_tracks(sections, role):
+    """Solve each continuous span once. Overlapping settings use the strongest influence."""
+    groups = []
+    for section in sorted(sections, key=lambda s: s.start):
+        if section.body not in ('BOTH', role.upper()):
+            continue
+        if groups and section.start < groups[-1][1]:
+            group = groups[-1]
+            group[1] = max(group[1], section.end)
+            group[2].append(section)
+        else:
+            groups.append([section.start, section.end, [section]])
+    for start, end, group in groups:
+        frames = range(start, end + 1)
+        weights = [max(section_weight(f, s.start, s.end, s.strength) for s in group) for f in frames]
+        yield frames, weights
+
+
+def solve(track, dt, lever, moment, gravity, weights, translate):
     """Track keyed poses using a damped linear/angular spring integrated in world space."""
     # track[0] samples the incoming motion one frame before the requested interval.
     pos, rot, _ = track[1].world.decompose()
@@ -206,8 +242,7 @@ def solve(track, dt, lever, moment, gravity, strength, translate):
             if translate:
                 velocity += (frequency**2 * (goal - pos) - 1.65 * frequency * velocity + gravity) * step
                 pos += velocity * step
-        # Fade the physical offset into each authored endpoint with zero slope.
-        blend = strength * smoothstep(min(i, last - i) / max(1.0, last * 0.22))
+        blend = weights[i]
         location = target_pos.lerp(pos, blend) if translate else target_pos
         result.append(Matrix.LocRotScale(location, target_rot.slerp(rot, blend), target_scale))
     return result
@@ -381,29 +416,47 @@ def rebuild(context):
     if (adt.use_tweak_mode or adt.action_blend_type != 'REPLACE' or adt.action_influence != 1
             or (adt.use_nla and any(not t.mute and t.strips for t in adt.nla_tracks))):
         raise ValueError("Preview requires a full-strength active Action; mute contributing NLA tracks")
-    selected = {b.name for b in context.selected_pose_bones or ()}
     jump = settings.motion == 'JUMP'
-    names, controls = mapped_controls(obj, selected, jump)
-    pelvis_control = next((bone for role, bone in controls if role == "pelvis"), None)
-    if jump and pelvis_control is None:
-        raise ValueError("Select the mapped pelvis or its FK control to build a ballistic jump")
+    use_sections = settings.motion == 'SECTIONS'
     original, old_slot = adt.action, adt.action_slot.identifier
     from_preview = original == settings.result
     source = settings.source if from_preview else original
-    slot_id = settings.slot_id if from_preview else old_slot
     if not source or len(source.layers) != 1 or len(source.layers[0].strips) != 1:
         raise ValueError("Preview needs an Action with one keyframe strip")
+    handle = adt.action_slot.handle
+    source_slot = next((slot for slot in source.slots if slot.handle == handle), None)
+    if source_slot is None:
+        raise ValueError("Choose an Action slot that also exists on the original")
+    slot_id = source_slot.identifier
+    if use_sections:
+        sections = [s for s in source.armature_preview_sections
+                    if s.slot_handle == handle and s.enabled and s.strength > 0]
+        for section in sections:
+            if section.end - section.start < 2:
+                raise ValueError(f"Choose a range with an in-between frame for '{section.name}'")
+        selected = {getattr(obj.data.armature_preview_map, role) for role in ("pelvis", "chest")
+                    if any(s.body in ('BOTH', role.upper()) for s in sections)}
+    else:
+        selected = {b.name for b in context.selected_pose_bones or ()}
+    names, controls = {}, []
+    if selected or not use_sections:
+        names, controls = mapped_controls(obj, selected, jump)
+    pelvis_control = next((bone for role, bone in controls if role == "pelvis"), None)
+    if jump and pelvis_control is None:
+        raise ValueError("Select the mapped pelvis or its FK control to build a ballistic jump")
     start, end = settings.start, settings.end
     if jump and settings.flight_from_keys:
-        source_bag = action_get_channelbag_for_slot(source, source.slots.get(slot_id))
+        source_bag = action_get_channelbag_for_slot(source, source_slot)
         if not source_bag:
             raise ValueError("The original armature slot has no keyframes")
         start, end = flight_keys(source_bag, pelvis_control)
-    if end <= start or (not jump and end - start < 2):
-        raise ValueError("Landing must follow takeoff" if jump else "Choose a range with an in-between frame")
-    steps = math.ceil(end - start)
-    step = (end - start) / steps
-    frames = [start + i * step for i in range(steps)] + [end]
+    segments = []
+    if not use_sections:
+        if end <= start or (not jump and end - start < 2):
+            raise ValueError("Landing must follow takeoff" if jump else "Choose a range with an in-between frame")
+        steps = math.ceil(end - start)
+        frames = [start + i * (end - start) / steps for i in range(steps)] + [end]
+        segments.append(frames)
     scene = context.scene
     frame, subframe = scene.frame_current, scene.frame_subframe
     old_preview = settings.result
@@ -413,7 +466,7 @@ def rebuild(context):
         if from_preview:
             assign_action(obj, source, slot_id)
             restore_values(obj, stored_values(settings))
-        set_frame(scene, start)
+        set_frame(scene, frame + subframe if use_sections else start)
         preview = source.copy()
         preview.name = source.name + " · Physics"
         preview.use_fake_user = False
@@ -424,7 +477,6 @@ def rebuild(context):
         fps = scene.render.fps / scene.render.fps_base
         gravity = scene.gravity.copy() if scene.use_gravity else Vector((0, 0, 0))
         stances = []
-        segments = [frames]
 
         def write(bone, channel, times, values, midpoints=None):
             write_channel(bag, bone, channel, times, values, missing, midpoints)
@@ -449,19 +501,24 @@ def rebuild(context):
         for role, bone in controls:
             if jump and role == "pelvis":
                 continue
-            if settings.strength == 0:
+            if not use_sections and settings.strength == 0:
                 continue
             rotation = rotation_channel(bone)
             paths = {bone.path_from_id(rotation), bone.path_from_id("location")}
             if not any(fc.data_path in paths for fc in bag.fcurves):
                 raise ValueError(f"Key the mapped {role_label(role)} control '{bone.name}' first")
-            set_frame(scene, start)
-            lever, moment = body_dimensions(obj, names, role, bone)
             translate = role == "pelvis" and not bone.bone.use_connect
-            for segment in segments:
+            if use_sections:
+                tracks = section_tracks(sections, role)
+            else:
+                tracks = ((s, [section_weight(i, 0, len(s) - 1, settings.strength) for i in range(len(s))])
+                          for s in segments)
+            for segment, weights in tracks:
+                set_frame(scene, segment[0])
+                lever, moment = body_dimensions(obj, names, role, bone)
                 dt = segment[1] - segment[0]
                 track = samples(context, obj, bone, [segment[0] - dt, *segment])
-                motion = solve(track, dt / fps, lever, moment, gravity, settings.strength, translate)
+                motion = solve(track, dt / fps, lever, moment, gravity, weights, translate)
                 locations, rotations = local_keys(track, motion, bone)
                 if translate:
                     write(bone, "location", segment, locations)
@@ -546,6 +603,81 @@ class POSE_OT_armature_preview_switch(bpy.types.Operator):
         return {'FINISHED'}
 
 
+def section_action(obj):
+    adt = obj.animation_data
+    settings = obj.armature_preview
+    if not adt or not adt.action_slot:
+        return None
+    return settings.source if adt.action == settings.result else adt.action
+
+
+class POSE_OT_armature_preview_section(bpy.types.Operator):
+    bl_idname = "pose.armature_preview_section"
+    bl_label = "Edit Physics Sections"
+    bl_options = {'UNDO'}
+    remove_index: IntProperty(default=-1)
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'POSE' and section_action(context.object) is not None
+
+    def execute(self, context):
+        obj = context.object
+        sections = section_action(obj).armature_preview_sections
+        handle = obj.animation_data.action_slot.handle
+        if self.remove_index >= 0:
+            if self.remove_index >= len(sections) or sections[self.remove_index].slot_handle != handle:
+                return {'CANCELLED'}
+            sections.remove(self.remove_index)
+        else:
+            mapping = obj.data.armature_preview_map
+            selected = {b.name for b in context.selected_pose_bones or ()}
+            roles = [role for role in ("pelvis", "chest")
+                     if {getattr(mapping, role), getattr(mapping, role + "_control")} & selected]
+            section = sections.add()
+            section.slot_handle = handle
+            if roles:
+                section.body = 'BOTH' if len(roles) == 2 else roles[0].upper()
+            section.name = "Follow-through"
+            section.start = context.scene.frame_current
+            section.end = section.start + 24
+            section.expanded = True
+        return {'FINISHED'}
+
+
+def draw_sections(layout, obj, frame):
+    action = section_action(obj)
+    if not action:
+        layout.label(text="Assign a keyed Action first")
+        return
+    handle = obj.animation_data.action_slot.handle
+    for i, section in enumerate(action.armature_preview_sections):
+        if section.slot_handle != handle:
+            continue
+        box = layout.box()
+        row = box.row(align=True)
+        row.prop(section, "enabled", text="")
+        row.prop(section, "expanded", text=section.name, emboss=False,
+                 icon='TRIA_DOWN' if section.expanded else 'TRIA_RIGHT')
+        row.label(text=f"{section.start}–{section.end}")
+        if section.expanded:
+            row = box.row(align=True)
+            row.prop(section, "name", text="")
+            row.operator("pose.armature_preview_section", text="", icon='X').remove_index = i
+            box.prop(section, "body")
+            row = box.row(align=True)
+            row.prop(section, "start")
+            row.prop(section, "end")
+            box.prop(section, "strength")
+    layout.operator("pose.armature_preview_section", text="Add Section", icon='ADD')
+    if obj.animation_data.action == obj.armature_preview.result:
+        baked = obj.armature_preview.result.armature_preview_sections
+        roles = [role.title() for role in ("pelvis", "chest")
+                 if any(s.slot_handle == handle and s.enabled and s.strength > 0 and s.start < frame < s.end
+                        and s.body in ('BOTH', role.upper()) for s in baked)]
+        layout.label(text=" + ".join(roles) if roles else "Authored motion", icon='TIME')
+
+
 class VIEW3D_PT_armature_preview(bpy.types.Panel):
     bl_label = "Armature Physics Preview"
     bl_space_type = 'VIEW_3D'
@@ -570,9 +702,12 @@ class VIEW3D_PT_armature_preview(bpy.types.Panel):
                 layout.prop_search(mapping, control, obj.data, "bones")
         layout.prop(settings, "motion")
         jump = settings.motion == 'JUMP'
+        use_sections = settings.motion == 'SECTIONS'
+        if use_sections:
+            draw_sections(layout, obj, context.scene.frame_current_final)
         if jump:
             layout.prop(settings, "flight_from_keys")
-        if not jump or not settings.flight_from_keys:
+        if not use_sections and (not jump or not settings.flight_from_keys):
             row = layout.row(align=True)
             row.prop(settings, "start", text="Takeoff" if jump else "Start")
             row.prop(settings, "end", text="Landing" if jump else "End")
@@ -582,7 +717,8 @@ class VIEW3D_PT_armature_preview(bpy.types.Panel):
                 row = layout.row(align=True)
                 row.prop(settings, "preparation_frames")
                 row.prop(settings, "recovery_frames")
-        if not jump or any(b.name in {mapping.chest, mapping.chest_control} for b in context.selected_pose_bones or ()):
+        if settings.motion == 'FOLLOW' or (jump and any(b.name in {mapping.chest, mapping.chest_control}
+                                                      for b in context.selected_pose_bones or ())):
             layout.prop(settings, "strength", text="Chest Strength" if jump else "Strength")
         layout.operator("pose.armature_preview_rebuild", icon='FILE_REFRESH')
         if settings.result:
@@ -592,8 +728,9 @@ class VIEW3D_PT_armature_preview(bpy.types.Panel):
                 row.operator("pose.armature_preview_switch", text=label, depress=(active == action)).display = mode
 
 
-CLASSES = (ArmaturePreviewMap, ArmaturePreviewRestValue, ArmaturePreviewSettings,
-           POSE_OT_armature_preview_rebuild, POSE_OT_armature_preview_switch, VIEW3D_PT_armature_preview)
+CLASSES = (ArmaturePreviewMap, ArmaturePreviewRestValue, ArmaturePreviewSection, ArmaturePreviewSettings,
+           POSE_OT_armature_preview_rebuild, POSE_OT_armature_preview_switch, POSE_OT_armature_preview_section,
+           VIEW3D_PT_armature_preview)
 
 
 def show_demo_controls():
@@ -628,6 +765,7 @@ def register():
         bpy.utils.register_class(cls)
     bpy.types.Armature.armature_preview_map = PointerProperty(type=ArmaturePreviewMap)
     bpy.types.Object.armature_preview = PointerProperty(type=ArmaturePreviewSettings)
+    bpy.types.Action.armature_preview_sections = CollectionProperty(type=ArmaturePreviewSection)
     bpy.app.handlers.load_post.append(demo_loaded)
 
 
@@ -636,6 +774,7 @@ def unregister():
     if bpy.app.timers.is_registered(show_demo_controls):
         bpy.app.timers.unregister(show_demo_controls)
     del bpy.types.Object.armature_preview
+    del bpy.types.Action.armature_preview_sections
     del bpy.types.Armature.armature_preview_map
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)

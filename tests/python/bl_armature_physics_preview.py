@@ -20,7 +20,8 @@ def difference(a, b):
 def sample(rig, frames):
     result = {}
     for frame in frames:
-        bpy.context.scene.frame_set(frame)
+        integer = math.floor(frame)
+        bpy.context.scene.frame_set(integer, subframe=frame - integer)
         obj = rig.evaluated_get(bpy.context.evaluated_depsgraph_get())
         result[frame] = {pb.name: (pb.matrix.copy(), pb.matrix_basis.copy()) for pb in obj.pose.bones}
     return result
@@ -501,8 +502,106 @@ def check_key_edits_and_partial_channels():
     print("PASS pelvis only, partial channels, interior range, source edit and rebuild")
 
 
+def check_dance():
+    rig, scene = bpy.context.object, bpy.context.scene
+    settings, mapping = rig.armature_preview, rig.data.armature_preview_map
+    assert settings.motion == 'SECTIONS' and rig.animation_data.action == settings.result
+    sections = settings.source.armature_preview_sections
+    assert [(s.body, s.start, s.end) for s in sections] == [
+        ('CHEST', 12, 48), ('PELVIS', 60, 96), ('BOTH', 108, 144)]
+    original()
+    signature = curves_signature(rig)
+    hip_path = rig.pose.bones[mapping.pelvis].path_from_id("location")
+    poses = {co[0] for path, _, keys in signature if path == hip_path for co, *_ in keys}
+    assert len(poses) == 28 and scene.frame_end == 156
+    frames = [i / 2 for i in range(313)]
+    authored = sample(rig, frames)
+    physics()
+    baked = sample(rig, frames)
+    peaks = {role: [] for role in ("pelvis", "chest")}
+    drift = 0
+    for frame in frames:
+        active = {role for role in peaks if any(s.body in (role.upper(), 'BOTH') and s.start < frame < s.end
+                                                for s in sections)}
+        if not active:
+            compare_at(authored, baked, [frame])
+        for role in peaks:
+            bone = getattr(mapping, role)
+            delta = difference(authored[frame][bone][1], baked[frame][bone][1])
+            if role in active:
+                peaks[role].append((frame, delta))
+            else:
+                assert delta < TOL, (frame, role, delta)
+        for side in ('l', 'r'):
+            for role in ("upper_arm", "forearm", "hand", "head"):
+                name = getattr(mapping, role if role == "head" else role + "_" + side)
+                assert difference(authored[frame][name][1], baked[frame][name][1]) < TOL
+            foot, target = getattr(mapping, "foot_" + side), getattr(mapping, "foot_" + side + "_control")
+            for clip in (authored, baked):
+                drift = max(drift, (clip[frame][foot][0].translation - clip[frame][target][0].translation).length)
+    assert drift < .002, drift
+    for foot, start, end in ((mapping.foot_l, 12, 36), (mapping.foot_r, 69, 82), (mapping.foot_r, 94, 121)):
+        anchor = authored[start][foot][0].translation
+        for time in frames:
+            if start <= time <= end:
+                assert (baked[time][foot][0].translation - anchor).length < .002, (foot, time)
+    for section in sections:
+        for role, values in peaks.items():
+            if section.body in (role.upper(), 'BOTH'):
+                assert max(d for f, d in values if section.start < f < section.end) > .075
+
+    # Muting only the hip groove removes that effect from the copied Action.
+    sections[1].enabled = False
+    scene.frame_set(73, subframe=.5)
+    rebuild()
+    assert scene.frame_current_final == 73.5
+    compare_at(authored, sample(rig, [66, 73.5, 88]), [66, 73.5, 88])
+    compare_at(baked, sample(rig, [21, 54, 123, 151]), [21, 54, 123, 151])
+    for s in sections:
+        s.enabled = False
+    rebuild()
+    assert curves_signature(rig) == signature
+    for s in sections:
+        s.enabled = True
+    rebuild()
+    compare_at(baked, sample(rig, [119, 68, 3.5, 27, 154]), [119, 68, 3.5, 27, 154])
+    original()
+    assert curves_signature(rig) == signature
+
+    # Overlapping sections on the same bone combine without doubling identical settings.
+    scene.frame_set(12)
+    assert bpy.ops.pose.armature_preview_section() == {'FINISHED'}
+    added = sections[-1]
+    added.body, added.start, added.end, added.strength = 'CHEST', 12, 48, sections[0].strength
+    rebuild()
+    compare_at(baked, sample(rig, [26, 73, 124]), [26, 73, 124])
+    added.end = 66
+    rebuild()
+    mixed = sample(rig, [54, 63])
+    assert difference(mixed[54][mapping.chest][1], authored[54][mapping.chest][1]) > .01
+    assert difference(mixed[63][mapping.pelvis][1], baked[63][mapping.pelvis][1]) < TOL
+    assert bpy.ops.pose.armature_preview_section(remove_index=3) == {'FINISHED'}
+    rebuild()
+    compare_at(baked, sample(rig, [54, 63]), [54, 63])
+    # A section on another Action slot belongs to that rig only.
+    other_slot = settings.source.slots.new('OBJECT', "Another dancer")
+    other = sections.add()
+    other.slot_handle, other.body, other.start, other.end = other_slot.handle, 'BOTH', 0, 156
+    rebuild()
+    compare_at(authored, sample(rig, [6, 54, 101, 151]), [6, 54, 101, 151])
+    # A range between existing keys must also preserve the surrounding Bézier motion.
+    sections[0].start, sections[0].end = 16, 43
+    untouched = [12.5, 15.5, 16, 43, 43.5, 47.5]
+    rebuild()
+    compare_at(authored, sample(rig, untouched), untouched)
+    print(f"PASS dance, {len(poses)} keyed poses, three masks, authored gaps, overlaps, toggle/rebuild, "
+          f"preserved arm keys and foot targets within {drift * 1000:.2f} mm")
+
+
 if __name__ == "__main__":
     package = Path(bpy.app.binary_path).parent
+    bpy.ops.wm.open_mainfile(filepath=str(package / "Step Touch.blend"))
+    check_dance()
     bpy.ops.wm.open_mainfile(filepath=str(package / "Grounded Jump.blend"))
     check_grounded_demo()
     bpy.ops.wm.open_mainfile(filepath=str(package / "Grounded Jump.blend"))
