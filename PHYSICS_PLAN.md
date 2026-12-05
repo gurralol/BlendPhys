@@ -1036,6 +1036,10 @@ Tagged `physics-p9`.
   mass of the evaluated rig and calibrate the response of its pelvis and chest controls.
   Compensate for hip and limb edits during posing, preserving the authored channels.
 
+- [x] **11.2f** Share the standing hip-drag correction across the spine, both hand IK
+  controls and both legs. Capture foot targets in world space, allow knee flexion and
+  calibrate against the resulting whole-body mass response. Verify planting and cancellation.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's

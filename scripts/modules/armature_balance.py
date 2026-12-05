@@ -196,20 +196,23 @@ def tick():
 
 def stop(rig):
     s = rig.armature_preview
-    for field in ("balance_offset", "balance_anchor"):
-        obj = getattr(s, field)
-        setattr(s, field, None)
-        if obj and obj.get("balance_owner") == rig:
-            for bone in rig.pose.bones:
-                for c in list(bone.constraints):
-                    if getattr(c, "target", None) == obj:
-                        bone.constraints.remove(c)
-            _cache.pop(obj.session_uid, None)
-            _dragging.discard(obj.session_uid)
-            action = obj.animation_data.action if obj.animation_data else None
-            bpy.data.objects.remove(obj, do_unlink=True)
-            if action and not action.users:
-                bpy.data.actions.remove(action)
+    helper = s.balance_offset
+    targets = [helper, s.balance_anchor]
+    if helper and helper.get("balance_owner") == rig:
+        targets.extend(helper.get(key) for key in ("hand_offset", "foot_pin_0", "foot_pin_1"))
+    s.balance_offset = s.balance_anchor = None
+    targets = [obj for obj in targets if obj and obj.get("balance_owner") == rig]
+    for bone in rig.pose.bones:
+        for constraint in list(bone.constraints):
+            if getattr(constraint, "target", None) in targets:
+                bone.constraints.remove(constraint)
+    for obj in targets:
+        _cache.pop(obj.session_uid, None)
+        _dragging.discard(obj.session_uid)
+        action = obj.animation_data.action if obj.animation_data else None
+        bpy.data.objects.remove(obj, do_unlink=True)
+        if action and not action.users:
+            bpy.data.actions.remove(action)
     s.balance_error = ""
 
 
@@ -304,6 +307,18 @@ def apply_body_offset(helper, mode, amount):
     if mode == "hip":
         helper.location = tangent
     else:
+        hands = helper.get("hand_offset")
+        if hands:
+            # Reach into the counter-lean, with a small lowering of the pelvis that
+            # flexes both IK legs against the captured foot transforms.
+            height = helper["height"]
+            reach = tangent * (.65 * height)
+            max_reach = .18 * height
+            if reach.length > max_reach:
+                reach = reach.normalized() * max_reach
+            hands.location = reach
+            flex = min(.055, .15 * (math.hypot(amount.length, .01) - .01))
+            helper.delta_location = -Vector(helper["up"]) * (height * flex)
         axis = Vector(helper["up"]).cross(tangent)
         helper.rotation_quaternion = Quaternion(axis.normalized(), tangent.length) if axis.length else Quaternion()
 
@@ -336,6 +351,39 @@ def update_body(rig):
         apply_body_offset(helper, mode, amount)
 
 
+def setup_shared_stance(context, rig, helper):
+    s = rig.armature_preview
+    names = (s.balance_lift, s.balance_pin, s.balance_hand_l, s.balance_hand_r)
+    if (len(set((*names, s.balance_hip, s.balance_chest))) != 6 or
+            not all(rig.pose.bones.get(n) for n in names)):
+        raise ValueError("Choose two foot IK controls and two hand IK controls, all distinct")
+
+    def target(key, label):
+        obj = bpy.data.objects.new(rig.name + " · " + label, None)
+        helper[key] = obj
+        obj["balance_owner"] = rig
+        context.scene.collection.objects.link(obj)
+        obj.hide_set(True)
+        return obj
+
+    hands = target("hand_offset", "Arm counterbalance")
+    for index, name in enumerate(names):
+        bone = rig.pose.bones[name]
+        if index < 2:
+            obj = target("foot_pin_" + str(index), "Plant " + name)
+            obj.matrix_world = rig.matrix_world @ bone.matrix
+        else:
+            obj = hands
+        kinds = ('COPY_LOCATION', 'COPY_ROTATION') if index < 2 else ('COPY_LOCATION',)
+        for kind in kinds:
+            constraint = bone.constraints.new(kind)
+            constraint.name = "Shared standing balance"
+            constraint.target = obj
+            constraint.target_space = constraint.owner_space = 'WORLD'
+            if kind == 'COPY_LOCATION':
+                constraint.use_offset = index >= 2
+
+
 def start_body(context, rig):
     s = rig.armature_preview
     hip, chest = (rig.pose.bones.get(n) for n in (s.balance_hip, s.balance_chest))
@@ -358,6 +406,8 @@ def start_body(context, rig):
         helper["east"], helper["north"], helper["up"] = tuple(east), tuple(up.cross(east)), tuple(up)
         heights = [(rig.matrix_world @ rig.pose.bones[n].head).dot(up) for n in weights]
         helper["height"] = max(.001, max(heights) - min(heights))
+        if s.balance_share:
+            setup_shared_stance(context, rig, helper)
         for bone, kind in ((hip, 'COPY_LOCATION'), (chest, 'COPY_ROTATION')):
             constraint = bone.constraints.new(kind)
             constraint.name = "Auto Balance Pose"

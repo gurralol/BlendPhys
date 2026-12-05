@@ -870,6 +870,34 @@ def check_body_balance():
     assert not hip.constraints and not chest.constraints and abs(chest.rotation_euler.x - .2) < TOL
     print("PASS pose balance on successive pelvis and chest edits, selection handoff and stop")
 
+    # Give all four limbs independent IK controls at the current chain endpoints.
+    chains = [names[part + "_" + side] for part in ("shin", "forearm") for side in ("l", "r")]
+    ends = [rig.pose.bones[name].tail.copy() for name in chains]
+    bpy.ops.object.mode_set(mode='EDIT')
+    for name, end in zip(chains, ends):
+        control = rig.data.edit_bones.new(name + " target")
+        control.head = end
+        control.tail = end.copy()
+        control.tail.z += .1
+    bpy.ops.object.mode_set(mode='POSE')
+    for name in chains:
+        ik = rig.pose.bones[name].constraints.new('IK')
+        ik.target, ik.subtarget, ik.chain_count = rig, name + " target", 2
+    s.balance_lift, s.balance_pin, s.balance_hand_l, s.balance_hand_r = [n + " target" for n in chains]
+    s.balance_share = True
+    demo["select_torso"](rig, names, ("pelvis",))
+    bpy.context.view_layer.update()
+    assert bpy.ops.pose.armature_live_balance() == {'FINISHED'}
+    helper = s.balance_offset
+    feet = [rig.pose.bones[n].tail.copy() for n in chains[:2]]
+    hip.location.x -= .03
+    settle()
+    assert helper["hand_offset"].location.length > .01 and helper.delta_location.z < -.003
+    assert max((rig.pose.bones[n].tail - pos).length for n, pos in zip(chains[:2], feet)) < .002
+    assert bpy.ops.pose.armature_live_balance() == {'FINISHED'}
+    assert not any(c.name == "Shared standing balance" for bone in rig.pose.bones for c in bone.constraints)
+    print("PASS four-limb standing balance, planted feet and constraint cleanup")
+
 
 if __name__ == "__main__":
     check_body_balance()

@@ -102,6 +102,9 @@ class ArmaturePreviewSettings(bpy.types.PropertyGroup):
     ], default='FOLLOW')
     balance_hip: StringProperty(name='Pelvis control')
     balance_chest: StringProperty(name='Chest control')
+    balance_share: BoolProperty(name='Share with Knees and Arms', description='Plant both feet and share the hip-drag response through the spine, leg IK and hand IK')
+    balance_hand_l: StringProperty(name='Left hand IK')
+    balance_hand_r: StringProperty(name='Right hand IK')
     balance_pin: StringProperty(name='Pinned foot IK')
     balance_lift: StringProperty(name='Lifting foot IK')
     balance_lead: IntProperty(name='Anticipation frames', default=10, min=1, max=120)
@@ -1001,6 +1004,11 @@ class VIEW3D_PT_armature_preview(bpy.types.Panel):
             controls.enabled = not active_balance
             for field in ("balance_hip", "balance_chest"):
                 controls.prop_search(settings, field, obj.data, "bones")
+            controls.prop(settings, "balance_share")
+            if settings.balance_share:
+                for field, label in (("balance_lift", "First foot IK"), ("balance_pin", "Second foot IK"),
+                                     ("balance_hand_l", "Left hand IK"), ("balance_hand_r", "Right hand IK")):
+                    controls.prop_search(settings, field, obj.data, "bones", text=label)
             if settings.balance_error:
                 layout.label(text=settings.balance_error, icon='ERROR')
             layout.operator("pose.armature_live_balance",
