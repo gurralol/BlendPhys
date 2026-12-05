@@ -12,6 +12,7 @@ from bpy.props import (
 )
 from bpy_extras.anim_utils import action_get_channelbag_for_slot
 from mathutils import Euler, Matrix, Quaternion, Vector
+from armature_ground import GroundPhase, location_key, rotation_channel, set_frame, smoothstep
 
 
 CENTRAL = ("pelvis", "chest", "head")
@@ -30,6 +31,8 @@ class ArmaturePreviewMap(bpy.types.PropertyGroup):
     __annotations__ = {role: StringProperty(name=role_label(role)) for role in ROLES}
     pelvis_control: StringProperty(name="Pelvis FK control", description="Leave empty to use the pelvis")
     chest_control: StringProperty(name="Chest FK control", description="Leave empty to use the chest")
+    foot_l_control: StringProperty(name="Left foot IK control", description="Optional keyed IK target for ground contact")
+    foot_r_control: StringProperty(name="Right foot IK control", description="Optional keyed IK target for ground contact")
 
 
 class ArmaturePreviewRestValue(bpy.types.PropertyGroup):
@@ -48,6 +51,12 @@ class ArmaturePreviewSettings(bpy.types.PropertyGroup):
     flight_from_keys: BoolProperty(name="Use Two Pose Keys", default=True,
                                    description="Use the two selected pelvis keys in the original Action, "
                                                "or its only two pelvis key times")
+    prepare_land: BoolProperty(name="Prepare and Land",
+                               description="Use both mapped feet to push off and absorb the landing")
+    preparation_frames: IntProperty(name="Preparation", description="Grounded frames before takeoff",
+                                    default=12, min=0, max=240)
+    recovery_frames: IntProperty(name="Recovery", description="Grounded frames after landing",
+                                 default=16, min=0, max=240)
     start: IntProperty(name="Start", default=0, min=-1048574, max=1048574)
     end: IntProperty(name="End", default=24, min=-1048574, max=1048574)
     strength: FloatProperty(name="Strength", default=0.7, min=0, max=1, subtype='FACTOR')
@@ -89,11 +98,6 @@ def mapped_controls(obj, selected, jump=False):
             raise ValueError(f"{role_label(role)} '{bone.name}' is driven; assign its keyed FK control")
     controls.sort(key=lambda item: len(item[1].parent_recursive))
     return names, controls
-
-
-def rotation_channel(bone):
-    return {'QUATERNION': "rotation_quaternion", 'AXIS_ANGLE': "rotation_axis_angle"}.get(
-        bone.rotation_mode, "rotation_euler")
 
 
 def assign_action(obj, action, slot_id):
@@ -151,11 +155,6 @@ class Sample:
     rotation: tuple
 
 
-def set_frame(scene, time):
-    frame = math.floor(time)
-    scene.frame_set(frame, subframe=time - frame)
-
-
 def samples(context, obj, bone, frames):
     graph = context.evaluated_depsgraph_get()
     channel = rotation_channel(bone)
@@ -174,11 +173,6 @@ def shortest_rotation(quat):
     if quat.w < 0:
         quat.negate()
     return quat.to_exponential_map()
-
-
-def smoothstep(t):
-    t = min(1.0, max(0.0, t))
-    return t * t * (3.0 - 2.0 * t)
 
 
 def solve(track, dt, lever, moment, gravity, strength, translate):
@@ -357,16 +351,7 @@ def bake_flight(context, obj, control, pelvis_name, bag, frames, gravity, fps, m
         if frame in (start, end):
             return bone.location.copy()
         # Translate the anatomical pelvis even when the keyed control's pivot is elsewhere.
-        pose = bone.matrix.copy()
-        pose.translation += rig.matrix_world.to_3x3().inverted() @ (target(frame) - pelvis_position(rig))
-        parent = bone.parent
-        parent_space = (dict(parent_matrix=parent.matrix, parent_matrix_local=parent.bone.matrix_local)
-                        if parent else {})
-        local = bone.bone.convert_local_to_pose(pose, bone.bone.matrix_local, invert=True, **parent_space)
-        for axis, locked in enumerate(bone.lock_location):
-            if locked and abs(local.translation[axis] - bone.location[axis]) > 1e-5:
-                raise ValueError(f"Unlock {'XYZ'[axis]} Location on '{control.name}' to reach the jump arc")
-        return local.translation
+        return location_key(rig, bone, target(frame) - pelvis_position(rig))
 
     centers = [(left + right) * 0.5 for left, right in zip(frames, frames[1:])]
     probes = sorted([*frames, *centers])
@@ -438,8 +423,29 @@ def rebuild(context):
             raise ValueError("The armature's Action slot has no keyframes")
         fps = scene.render.fps / scene.render.fps_base
         gravity = scene.gravity.copy() if scene.use_gravity else Vector((0, 0, 0))
+        stances = []
+        segments = [frames]
+
+        def write(bone, channel, times, values, midpoints=None):
+            write_channel(bag, bone, channel, times, values, missing, midpoints)
+            preview.update_tag()
+
         if jump:
             flight_path = bake_flight(context, obj, pelvis_control, names["pelvis"], bag, frames, gravity, fps, missing)
+            if settings.prepare_land:
+                duration = (end - start) / fps
+                mean_velocity = (flight_path[-1][1] - flight_path[0][1]) / duration
+                for contact, span in ((start, -settings.preparation_frames), (end, settings.recovery_frames)):
+                    if span:
+                        sign = -1 if span < 0 else 1
+                        velocity = mean_velocity + gravity * (sign * duration * .5)
+                        stance = GroundPhase(context, obj, names, pelvis_control, contact, span, velocity, gravity, fps)
+                        stances.append(stance)
+                for stance in stances:
+                    stance.move_pelvis(write)
+                    segments.append(stance.frames[::4])
+                    flight_path.extend(zip(stance.frames, stance.path))
+                segments.sort(key=lambda segment: segment[0])
         for role, bone in controls:
             if jump and role == "pelvis":
                 continue
@@ -451,15 +457,20 @@ def rebuild(context):
                 raise ValueError(f"Key the mapped {role_label(role)} control '{bone.name}' first")
             set_frame(scene, start)
             lever, moment = body_dimensions(obj, names, role, bone)
-            track = samples(context, obj, bone, [start - step, *frames])
             translate = role == "pelvis" and not bone.bone.use_connect
-            motion = solve(track, step / fps, lever, moment, gravity, settings.strength, translate)
-            locations, rotations = local_keys(track, motion, bone)
-            if translate:
-                write_channel(bag, bone, "location", frames, locations, missing)
-            write_channel(bag, bone, rotation, frames, rotations, missing)
-            # The next control samples the pose with its parent's correction already applied.
-            preview.update_tag()
+            for segment in segments:
+                dt = segment[1] - segment[0]
+                track = samples(context, obj, bone, [segment[0] - dt, *segment])
+                motion = solve(track, dt / fps, lever, moment, gravity, settings.strength, translate)
+                locations, rotations = local_keys(track, motion, bone)
+                if translate:
+                    write(bone, "location", segment, locations)
+                write(bone, rotation, segment, rotations)
+        for stance in stances:
+            stance.plant_feet(write)
+        # A shared parent or IK control can affect both feet. Check the completed rig.
+        for stance in stances:
+            stance.verify_contacts()
         if jump:
             # Also check the final pose when another control or rig constraint affects the pelvis.
             graph = context.evaluated_depsgraph_get()
@@ -555,7 +566,7 @@ class VIEW3D_PT_armature_preview(bpy.types.Panel):
         if settings.show_map:
             for role in ROLES:
                 layout.prop_search(mapping, role, obj.data, "bones")
-            for control in ("pelvis_control", "chest_control"):
+            for control in ("pelvis_control", "chest_control", "foot_l_control", "foot_r_control"):
                 layout.prop_search(mapping, control, obj.data, "bones")
         layout.prop(settings, "motion")
         jump = settings.motion == 'JUMP'
@@ -565,6 +576,12 @@ class VIEW3D_PT_armature_preview(bpy.types.Panel):
             row = layout.row(align=True)
             row.prop(settings, "start", text="Takeoff" if jump else "Start")
             row.prop(settings, "end", text="Landing" if jump else "End")
+        if jump:
+            layout.prop(settings, "prepare_land")
+            if settings.prepare_land:
+                row = layout.row(align=True)
+                row.prop(settings, "preparation_frames")
+                row.prop(settings, "recovery_frames")
         if not jump or any(b.name in {mapping.chest, mapping.chest_control} for b in context.selected_pose_bones or ()):
             layout.prop(settings, "strength", text="Chest Strength" if jump else "Strength")
         layout.operator("pose.armature_preview_rebuild", icon='FILE_REFRESH')

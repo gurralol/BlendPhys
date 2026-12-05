@@ -963,6 +963,22 @@ Tagged `physics-p9`.
   above the straight path at frame 23. Verified in the viewport and at fractional frames.
   The three packaged demo checks, the rig regressions and all 32 tetrahedral/jiggle CTests passed.
 
+- [x] **11.1c** Add two-foot jump preparation and landing to the isolated armature preview.
+  Use the ballistic pelvis velocity at each contact to drive a critically damped support
+  response. Read leg length from the rig and tune the response to the selected stance duration.
+  Solve the mapped FK legs to hold each foot's contact transform, or use the rig's foot IK.
+  Blend back into surrounding authored poses at the outer ends of the stance intervals.
+  Expose preparation and recovery in frames. Either duration can be zero.
+
+  `Grounded Jump.blend` uses two authored poses, at frames 14 and 32. The 24 fps demo loads
+  the legs for 12 frames and recovers over 16. The pelvis dips 0.189 m in each stance.
+  With half gravity the landing dip measures 0.134 m. Foot drift stayed below 0.5 mm on
+  sixteenth-frame samples. The packaged tests also check contact velocity, optional surrounding
+  poses, a mixed IK/FK rig, preview rebuilds and recovery from an unsolvable locked knee.
+  Verified the default demo and comparison controls in the viewport. All 32 tetrahedral and
+  jiggle CTests passed. The two support locations come from the keyed feet. General terrain
+  collision and single-foot support remain future work.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's

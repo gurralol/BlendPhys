@@ -196,6 +196,143 @@ def check_ballistic_control():
     print("PASS offset FK, moving parent, tilted gravity, retiming, fractional keys/FPS, manual range and locks")
 
 
+def check_grounded_demo():
+    rig, scene = bpy.context.object, bpy.context.scene
+    settings, mapping = rig.armature_preview, rig.data.armature_preview_map
+    start, end = (scene.timeline_markers[k].frame for k in ("Takeoff", "Landing"))
+    ready, recovered = start - settings.preparation_frames, end + settings.recovery_frames
+    assert settings.prepare_land and ready == 2 and recovered == 48
+    original()
+    signature = curves_signature(rig)
+    assert {co[0] for _, _, keys in signature for co, *_ in keys} == {start, end}
+    boundaries = [0, ready, start, end, recovered, 52]
+    source = sample(rig, boundaries)
+    a, b = world_pelvis(rig, start), world_pelvis(rig, end)
+    physics()
+    compare_at(source, sample(rig, boundaries), boundaries)
+    fps = scene.render.fps / scene.render.fps_base
+    duration = (end - start) / fps
+    speed = (b - a) / duration
+    depths, drift = [], 0
+    for contact, outer, sign in ((start, ready, -1), (end, recovered, 1)):
+        # A 1/100-frame difference samples either side of the contact tangent.
+        center = world_pelvis(rig, contact)
+        velocity = speed + scene.gravity * (sign * duration * .5)
+        for dt in (-.01, .01):
+            measured = (world_pelvis(rig, contact + dt) - center) * (fps / dt)
+            assert (measured - velocity).length < .035, (contact, measured, velocity)
+        deepest = 0
+        feet = [mapping.foot_l, mapping.foot_r]
+        for i in range(16 * abs(outer - contact) + 1):
+            time = contact + sign * i / 16
+            position = world_pelvis(rig, time)
+            deepest = max(deepest, center.z - position.z)
+            evaluated = rig.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            for name in feet:
+                delta = difference(evaluated.pose.bones[name].matrix, source[contact][name][0])
+                drift = max(drift, (evaluated.pose.bones[name].matrix.translation -
+                                    source[contact][name][0].translation).length)
+                assert delta < .002, (time, name, delta)
+        assert .12 < deepest < .32, deepest
+        depths.append(deepest)
+    assert drift < .001, drift
+    generated = sample(rig, [0, 7, 11, 14, 23, 32, 35, 44, 52])
+    for time in (14.125, 19.75, 23, 30.625, 31.875):
+        u = (time - start) / (end - start)
+        expected = a.lerp(b, u) - scene.gravity * (.5 * duration ** 2 * u * (1 - u))
+        assert (expected - world_pelvis(rig, time)).length < TOL
+    rebuild()
+    compare_at(generated, sample(rig, generated), generated)
+    original()
+    assert curves_signature(rig) == signature
+    settings.preparation_frames = 0
+    scene.gravity.z *= .5
+    rebuild()
+    assert (world_pelvis(rig, 10) - a).length < TOL
+    softer_landing = max(b.z - world_pelvis(rig, f).z for f in range(end, recovered + 1))
+    assert 0 < softer_landing < depths[1] - .015, softer_landing
+    # A failed leg solve restores the last preview Action, including the playhead.
+    saved = settings.result
+    rig.pose.bones[mapping.shin_l].lock_rotation = (True,) * 3
+    scene.frame_set(9, subframe=.25)
+    try:
+        rebuild()
+    except RuntimeError as exc:
+        assert "plant L foot" in str(exc)
+    else:
+        raise AssertionError("Expected the locked knee to prevent planting the foot")
+    assert rig.animation_data.action == settings.result == saved and scene.frame_current_final == 9.25
+    original()
+    assert curves_signature(rig) == signature
+    print(f"PASS two-pose preparation and landing, contact velocity, foot drift {1000 * drift:.3f} mm, "
+          f"preload {depths[0]:.3f} m, impact {depths[1]:.3f} m, lower gravity {softer_landing:.3f} m")
+
+
+def check_grounded_ik():
+    from armature_ground import local_basis
+    rig, scene = bpy.context.object, bpy.context.scene
+    mapping = rig.data.armature_preview_map
+    original()
+    # Build a pelvis-parented target on the left. The right leg stays in FK.
+    bpy.ops.object.mode_set(mode='EDIT')
+    deform = rig.data.edit_bones[mapping.foot_l]
+    control = rig.data.edit_bones.new("Sole IK")
+    control.head, control.tail, control.roll = deform.head.copy(), deform.tail.copy(), deform.roll
+    control.parent = rig.data.edit_bones[mapping.pelvis]
+    bpy.ops.object.mode_set(mode='POSE')
+    foot, shin = rig.pose.bones[mapping.foot_l], rig.pose.bones[mapping.shin_l]
+    target = rig.pose.bones["Sole IK"]
+    target.rotation_mode = 'XYZ'
+    for time in (14, 32):
+        scene.frame_set(time)
+        target.matrix_basis = local_basis(target, foot.matrix.copy())
+        target.keyframe_insert("location", frame=time)
+        target.keyframe_insert("rotation_euler", frame=time)
+    ik = shin.constraints.new('IK')
+    ik.target, ik.subtarget, ik.chain_count, ik.use_stretch = rig, target.name, 2, False
+    orient = foot.constraints.new('COPY_ROTATION')
+    orient.target, orient.subtarget = rig, target.name
+    orient.owner_space = orient.target_space = 'POSE'
+    mapping.foot_l_control = target.name
+    rig.data.bones.active = rig.data.bones[mapping.pelvis]
+    rig.pose.bones[mapping.pelvis].select = True
+    source = sample(rig, [2, 14, 32, 48])
+    rebuild()
+    generated = sample(rig, [2, 10, 14, 32, 35, 48])
+    for time, contact in ((10, 14), (35, 32)):
+        assert difference(generated[time][foot.name][0], source[contact][foot.name][0]) < .002
+        assert difference(generated[time][target.name][1], source[contact][target.name][1]) > .05
+        assert difference(generated[time][shin.name][1], source[contact][shin.name][1]) < TOL
+    print("PASS ground contacts on a mixed IK/FK rig with a pelvis-parented foot target")
+
+
+def check_grounded_guides():
+    from mathutils import Quaternion
+    rig, scene = bpy.context.object, bpy.context.scene
+    settings, mapping = rig.armature_preview, rig.data.armature_preview_map
+    original()
+    hip, chest, arm = (rig.pose.bones[name] for name in (mapping.pelvis, mapping.chest, mapping.upper_arm_l))
+    for frame, contact, offset in ((2, 14, -.04), (48, 32, .03)):
+        scene.frame_set(contact)
+        hip.location.x += offset
+        hip.keyframe_insert("location", frame=frame)
+        for bone, angle in ((chest, .1), (arm, .6)):
+            bone.rotation_quaternion = bone.rotation_quaternion @ Quaternion((1, 0, 0), angle)
+            bone.keyframe_insert("rotation_quaternion", frame=frame)
+    settings.flight_from_keys = False
+    source = sample(rig, [0, 2, 8, 14, 23, 32, 38, 48, 52])
+    signature = curves_signature(rig)
+    rebuild()
+    result = sample(rig, source)
+    compare_at(source, result, [0, 2, 14, 32, 48, 52])
+    for time in result:
+        assert difference(source[time][arm.name][1], result[time][arm.name][1]) < TOL
+    assert difference(source[38][hip.name][0], result[38][hip.name][0]) > .05
+    original()
+    assert curves_signature(rig) == signature
+    print("PASS optional ready and recovered poses, authored arm motion and source restoration")
+
+
 def check_torso_demo():
     rig = bpy.context.object
     assert rig and rig.mode == 'POSE', "The standalone preview must open on the mapped demo"
@@ -366,6 +503,12 @@ def check_key_edits_and_partial_channels():
 
 if __name__ == "__main__":
     package = Path(bpy.app.binary_path).parent
+    bpy.ops.wm.open_mainfile(filepath=str(package / "Grounded Jump.blend"))
+    check_grounded_demo()
+    bpy.ops.wm.open_mainfile(filepath=str(package / "Grounded Jump.blend"))
+    check_grounded_ik()
+    bpy.ops.wm.open_mainfile(filepath=str(package / "Grounded Jump.blend"))
+    check_grounded_guides()
     bpy.ops.wm.open_mainfile(filepath=str(package / "Two Pose Jump.blend"))
     check_ballistic_demo()
     check_ballistic_control()

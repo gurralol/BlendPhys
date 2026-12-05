@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Generate the torso turn, standing broad jump and two-pose ballistic jump demos."""
+"""Generate the bundled torso, airborne and grounded jump previews."""
 
 import filecmp
 import math
@@ -252,9 +252,10 @@ def generate(package):
         raise RuntimeError(f"Expected isolated portable preferences, got {config}")
     turn, jump = package / "Torso Turn.blend", package / "Standing Jump.blend"
     ballistic = package / "Two Pose Jump.blend"
+    grounded = package / "Grounded Jump.blend"
     startup = config / "startup.blend"
     update_startup = not startup.exists() or any(
-        p.exists() and filecmp.cmp(p, startup, shallow=False) for p in (turn, jump, ballistic))
+        p.exists() and filecmp.cmp(p, startup, shallow=False) for p in (turn, jump, ballistic, grounded))
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if not (config / "userpref.blend").exists():
         bpy.context.preferences.view.show_splash = False
@@ -267,10 +268,10 @@ def generate(package):
     bpy.context.scene.frame_set(6)
     save_demo(turn, (0, 0, .94), 2.75, (-.30, 1, -.10))
 
-    for path in (jump, ballistic):
+    for path in (jump, ballistic, grounded):
         bpy.ops.wm.read_factory_settings(use_empty=True)
-        two_poses = path == ballistic
-        rig, names = create_rig(name="Two-Pose Jumper" if two_poses else "Broad Jumper")
+        two_poses = path != jump
+        rig, names = create_rig(name={jump: "Broad Jumper", ballistic: "Two-Pose Jumper", grounded: "Grounded Jumper"}[path])
         key_jump(rig, names, two_poses=two_poses)
         add_jump_pads(make_mannequin(rig, names))
         rig.select_set(True)
@@ -279,6 +280,12 @@ def generate(package):
         preview.motion = 'JUMP' if two_poses else 'FOLLOW'
         preview.start, preview.end = (TAKEOFF, LANDING) if two_poses else (0, bpy.context.scene.frame_end)
         preview.strength = .85
+        if path == grounded:
+            preview.prepare_land = True
+            scene = bpy.context.scene
+            scene.frame_start, scene.frame_end = 0, 52
+            scene.timeline_markers.new("Prepare", frame=TAKEOFF - preview.preparation_frames)
+            scene.timeline_markers.new("Recovered", frame=LANDING + preview.recovery_frames)
         bpy.ops.pose.armature_preview_rebuild()
         bpy.context.scene.frame_set(bpy.context.scene.frame_start)
         save_demo(path, (.30, 0, 1.20), 4.35, (-.22, 1, -.11))
@@ -286,7 +293,7 @@ def generate(package):
         with NamedTemporaryFile(dir=config, delete=False) as staged:
             staged_path = Path(staged.name)
         try:
-            shutil.copyfile(ballistic, staged_path)
+            shutil.copyfile(grounded, staged_path)
             staged_path.replace(startup)
         finally:
             staged_path.unlink(missing_ok=True)
