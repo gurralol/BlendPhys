@@ -53,7 +53,7 @@ def rebuild():
     assert bpy.ops.pose.armature_preview_rebuild() == {'FINISHED'}
 
 
-def check_demo():
+def check_torso_demo():
     rig = bpy.context.object
     assert rig and rig.mode == 'POSE', "The standalone preview must open on the mapped demo"
     settings = rig.armature_preview
@@ -95,9 +95,46 @@ def check_demo():
     print(f"PASS demo, endpoints, local selection, joints, repeated build, scrubbing, zero strength; peak {peak:.1f} degrees")
 
 
+def check_jump_demo():
+    scene = bpy.context.scene
+    rig = bpy.context.object
+    assert rig.mode == 'POSE' and rig.animation_data.action == rig.armature_preview.result
+    assert {pb.name for pb in bpy.context.selected_pose_bones} == {rig.data.armature_preview_map.chest}
+    takeoff, apex, landing = (scene.timeline_markers[k].frame for k in ("Takeoff", "Apex", "Landing"))
+    assert scene.frame_start < takeoff < apex < landing < scene.frame_end
+    pads = [scene.objects[name] for name in ("Takeoff pad", "Landing pad")]
+    assert abs(pads[1].location.x - pads[0].location.x - 2) < TOL
+    frames = range(scene.frame_start, scene.frame_end + 1)
+    original()
+    authored = sample(rig, frames)
+    physics()
+    generated = sample(rig, frames)
+    hip, chest = rig.data.armature_preview_map.pelvis, rig.data.armature_preview_map.chest
+    feet = [getattr(rig.data.armature_preview_map, role) for role in ("foot_l", "foot_r")]
+    for frame in frames:
+        for name in (hip, *feet):
+            assert difference(authored[frame][name][0], generated[frame][name][0]) < TOL
+        for name in feet:
+            world = rig.matrix_world @ generated[frame][name][0].translation
+            if takeoff < frame < landing:
+                assert world.z > .18, (frame, name, world.z)
+            else:
+                pad = pads[int(frame >= landing)]
+                assert abs(world.x - pad.location.x) < .001 and abs(world.z - .09) < .001
+    takeoff_height = generated[takeoff][hip][0].translation.z
+    assert generated[apex][hip][0].translation.z - takeoff_height > .6
+    rebound = max(math.degrees(authored[i][chest][0].to_quaternion().rotation_difference(
+        generated[i][chest][0].to_quaternion()).angle) for i in range(landing + 1, scene.frame_end))
+    assert 10 < rebound < 45, rebound
+    rebuild()
+    compare_at(generated, sample(rig, [takeoff, apex, landing, landing + 9]), [takeoff, apex, landing, landing + 9])
+    print(f"PASS jump crosses the gap, feet plant on both pads, repeatable chest follow-through ({rebound:.1f} degrees)")
+
+
 def check_other_rig():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     rig, names = demo["create_rig"](alternate=True)
+    demo["key_torso_turn"](rig, names)
     # Separate keyed FK control with a constrained deform chest and a multi-slot Action.
     bpy.ops.object.mode_set(mode='EDIT')
     deform = rig.data.edit_bones[names["chest"]]
@@ -149,6 +186,7 @@ def check_other_rig():
 def check_key_edits_and_partial_channels():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     rig, names = demo["create_rig"]()
+    demo["key_torso_turn"](rig, names)
     demo["select_torso"](rig, names, ("pelvis",))
     hip = rig.pose.bones[names["pelvis"]]
     source = rig.animation_data.action
@@ -184,6 +222,10 @@ def check_key_edits_and_partial_channels():
 
 
 if __name__ == "__main__":
-    check_demo()
+    package = Path(bpy.app.binary_path).parent
+    bpy.ops.wm.open_mainfile(filepath=str(package / "Standing Jump.blend"))
+    check_jump_demo()
+    bpy.ops.wm.open_mainfile(filepath=str(package / "Torso Turn.blend"))
+    check_torso_demo()
     check_other_rig()
     check_key_edits_and_partial_channels()

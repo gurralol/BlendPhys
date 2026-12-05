@@ -47,13 +47,13 @@ foreach ($dir in @($resources[0].Name, 'blender.crt', 'blender.shared', 'license
     & robocopy (Join-Path $installed $dir) (Join-Path $package $dir) /E /XJ /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
     if ($LASTEXITCODE -ge 8) { throw "Copy of $dir failed ($LASTEXITCODE)." }
 }
-Get-ChildItem -LiteralPath $installed -File | Where-Object Extension -In '.dll', '.json' |
-    Copy-Item -Destination $package
+& robocopy $installed $package '*.dll' '*.json' /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
+if ($LASTEXITCODE -ge 8) { throw "Copy of runtime libraries failed ($LASTEXITCODE)." }
 $startup = Join-Path $package "$($resources[0].Name)/scripts/startup"
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'armature_preview.py') -Destination $startup
 $exe = Join-Path $package "$exeName.exe"
 & $exe --background --factory-startup --python-exit-code 1 --python (Join-Path $PSScriptRoot 'demo.py') -- $package
 if ($LASTEXITCODE) { throw "Demo generation failed ($LASTEXITCODE)." }
-& $exe --background --python-exit-code 1 --python (Join-Path $root 'tests/python/bl_armature_physics_preview.py')
+& $exe --background --factory-startup --python-exit-code 1 --python (Join-Path $root 'tests/python/bl_armature_physics_preview.py')
 if ($LASTEXITCODE) { throw "Preview regression test failed ($LASTEXITCODE)." }
 Write-Output $exe

@@ -942,6 +942,16 @@ Tagged `physics-p9`.
   Review the motion in the viewport before live interval evaluation, the interpolation menu,
   hand/foot pins, or promotion into the official executable.
 
+- [x] **11.1a** Add a standing broad jump to the isolated preview. The pads are 2 m apart.
+  Animate a crouch, takeoff on frame 14, apex on 23, touchdown on 32 and recovery through 52.
+  Use the scene gravity to author the airborne pelvis arc and apply the existing preview
+  solver to the chest across the jump. Original and Physics share the same foot placements.
+  Package `Standing Jump.blend` and open it on launch for the bundled profile. Keep the torso
+  demo available and preserve a customized startup file. The packaged-scene regression checks
+  the crossing, planted ankles, visible chest follow-through and repeatable rebuilds.
+  Verified both Actions in the viewport. The largest chest difference during landing recovery
+  was 20.7 degrees. The prototype checks and all 32 tetrahedral and jiggle CTests passed.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's

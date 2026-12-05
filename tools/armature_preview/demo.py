@@ -1,18 +1,21 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Generate the portable startup scene and a standalone copy to reopen after testing another rig."""
+"""Generate the jump and torso-turn scenes for the armature preview."""
 
+import filecmp
 import math
+import shutil
 import sys
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import bpy
-from mathutils import Vector
+from mathutils import Quaternion, Vector
 
 
-def create_rig(alternate=False):
+def create_rig(alternate=False, name="Torso Turn"):
     scene = bpy.context.scene
     armature = bpy.data.armatures.new("Humanoid")
-    rig = bpy.data.objects.new("Torso Turn", armature)
+    rig = bpy.data.objects.new(name, armature)
     scene.collection.objects.link(rig)
     bpy.context.view_layer.objects.active = rig
     rig.select_set(True)
@@ -51,6 +54,10 @@ def create_rig(alternate=False):
             setattr(mapping, role, name)
     scene.frame_start, scene.frame_end = 0, 24
     scene.render.fps = 24
+    return rig, names
+
+
+def key_torso_turn(rig, names):
     pelvis, chest, elbow = (rig.pose.bones[names[r]] for r in ("pelvis", "chest", "forearm_l"))
     for pb in (pelvis, chest, elbow):
         pb.rotation_mode = 'XYZ'
@@ -65,8 +72,7 @@ def create_rig(alternate=False):
         for pb in (pelvis, chest, elbow):
             pb.keyframe_insert("rotation_euler", frame=frame, group=pb.name)
     rig.animation_data.action.name = "Turn and reach"
-    scene.frame_set(0)
-    return rig, names
+    bpy.context.scene.frame_set(0)
 
 
 def make_mannequin(rig, names):
@@ -126,6 +132,7 @@ def make_mannequin(rig, names):
         model.vertex_groups.new(name=name).add(indices, 1, 'REPLACE')
     model.parent = rig
     model.modifiers.new("Pose", 'ARMATURE').object = rig
+    return model
 
 
 def select_torso(rig, names, roles=("pelvis", "chest")):
@@ -138,35 +145,142 @@ def select_torso(rig, names, roles=("pelvis", "chest")):
     rig.data.bones.active = rig.data.bones[names[roles[-1]]]
 
 
-def generate(package):
-    config = Path(bpy.utils.user_resource('CONFIG')).resolve()
-    if not config.is_relative_to(package / "portable"):
-        raise RuntimeError(f"Expected isolated portable preferences, got {config}")
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    rig, names = create_rig()
-    make_mannequin(rig, names)
-    select_torso(rig, names)
-    bpy.ops.pose.armature_preview_rebuild()
+TAKEOFF, LANDING = 14, 32
+PAD_X = 1.0
+
+
+def key_jump(rig, names):
+    scene = bpy.context.scene
+    scene.frame_end = 52
+    rig.rotation_euler.z = math.pi / 2  # The character faces the landing pad along world +X.
+    # Absolute pitches in the sagittal plane, in degrees. The body coils, extends,
+    # draws its knees up in flight, then absorbs the landing through the legs.
+    # frame, chest, head, thighs, shins, upper arms, forearms
+    poses = (
+        (0, 4, 0, -4, 4, 0, -10),
+        (4, 4, 0, -4, 4, 0, -10),
+        (10, 34, 8, -60, 53, 47, 22),
+        (TAKEOFF, 18, 1, 8, 24, -77, -101),
+        (23, 24, 0, -54, 48, -42, -88),
+        (LANDING, 6, -3, -23, -8, -58, -85),
+        (37, 39, 12, -65, 53, 9, -23),
+        (45, 12, 0, -20, 15, 17, -8),
+        (50, 4, 0, -4, 4, 0, -10),
+    )
+    for frame, chest, head, thigh, shin, arm, forearm in poses:
+        rotations = {"chest": chest, "head": head - chest}
+        for side in ("l", "r"):
+            rotations.update({f"thigh_{side}": thigh, f"shin_{side}": shin - thigh,
+                              f"foot_{side}": -shin, f"upper_arm_{side}": arm - chest,
+                              f"forearm_{side}": forearm - arm})
+        for role, degrees in rotations.items():
+            pb = rig.pose.bones[names[role]]
+            axis = pb.bone.matrix_local.to_quaternion().inverted() @ Vector((1, 0, 0))
+            pb.rotation_quaternion = Quaternion(axis, math.radians(degrees))
+            pb.keyframe_insert("rotation_quaternion", frame=frame, group=pb.name)
+
+    hip = rig.pose.bones[names["pelvis"]]
+    ankle = rig.pose.bones[names["foot_l"]]
+    # Calculate the supported root positions from the already keyed legs. Both ankles then
+    # stay over their pad as the knees bend. The airborne root follows a gravity-driven arc.
+    supported = {}
+    for frame in (*range(TAKEOFF + 1), *range(LANDING, scene.frame_end + 1)):
+        scene.frame_set(frame)
+        pad = -PAD_X if frame <= TAKEOFF else PAD_X
+        supported[frame] = ankle.bone.head_local - ankle.head + Vector((0, -pad, 0))
+    seconds = (LANDING - TAKEOFF) * scene.render.fps_base / scene.render.fps
+    to_local = hip.bone.matrix_local.to_quaternion().inverted()
+    for frame in range(scene.frame_end + 1):
+        if frame in supported:
+            offset = supported[frame]
+        else:
+            t = (frame - TAKEOFF) / (LANDING - TAKEOFF)
+            offset = supported[TAKEOFF].lerp(supported[LANDING], t)
+            offset.z += 0.5 * abs(scene.gravity.z) * seconds**2 * t * (1 - t)
+        hip.location = to_local @ offset
+        hip.keyframe_insert("location", frame=frame, group=hip.name)
+
+    rig.animation_data.action.name = "Standing broad jump"
+    for frame, label in ((TAKEOFF, "Takeoff"), ((TAKEOFF + LANDING) // 2, "Apex"), (LANDING, "Landing")):
+        scene.timeline_markers.new(label, frame=frame)
+    scene.frame_set(0)
+
+
+def add_jump_pads(model):
+    top = min(v.co.z for v in model.data.vertices)
+    for x, name, color in ((-PAD_X, "Takeoff", (.065, .24, .26, 1)),
+                           (PAD_X, "Landing", (.72, .29, .085, 1))):
+        bpy.ops.mesh.primitive_cube_add(size=1, location=(x, 0, top - .095))
+        pad = bpy.context.object
+        pad.name = name + " pad"
+        pad.dimensions = (1.15, .95, .19)
+        bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        bevel = pad.modifiers.new("Rounded edges", 'BEVEL')
+        bevel.width, bevel.segments = .035, 3
+        pad.modifiers.new("Surface normals", 'WEIGHTED_NORMAL')
+        mat = bpy.data.materials.new(name)
+        mat.diffuse_color = color
+        pad.data.materials.append(mat)
+        pad.select_set(False)
+
+
+def save_demo(path, focus, distance, direction):
     bpy.context.scene["armature_preview_demo"] = True
-    bpy.context.scene.frame_set(6)
     for area in bpy.context.screen.areas:
         if area.type == 'VIEW_3D':
             space = area.spaces.active
-            space.region_3d.view_rotation = Vector((-.30, 1, -.10)).to_track_quat('-Z', 'Y')
-            space.region_3d.view_distance = 2.75
-            space.region_3d.view_location = (0, 0, .94)
+            space.region_3d.view_rotation = Vector(direction).to_track_quat('-Z', 'Y')
+            space.region_3d.view_distance = distance
+            space.region_3d.view_location = focus
             space.region_3d.view_perspective = 'ORTHO'
             space.shading.color_type = 'MATERIAL'
             space.overlay.show_extras = False
             space.overlay.show_cursor = False
             space.show_region_ui = True
+    bpy.context.preferences.filepaths.file_preview_type = 'NONE'
+    bpy.context.preferences.filepaths.save_version = 0
+    bpy.ops.wm.save_as_mainfile(filepath=str(path), copy=True, compress=True)
+
+
+def generate(package):
+    config = Path(bpy.utils.user_resource('CONFIG')).resolve()
+    if not config.is_relative_to(package / "portable"):
+        raise RuntimeError(f"Expected isolated portable preferences, got {config}")
+    turn, jump = package / "Torso Turn.blend", package / "Standing Jump.blend"
+    startup = config / "startup.blend"
+    update_startup = not startup.exists() or any(
+        p.exists() and filecmp.cmp(p, startup, shallow=False) for p in (turn, jump))
+    bpy.ops.wm.read_factory_settings(use_empty=True)
     if not (config / "userpref.blend").exists():
         bpy.context.preferences.view.show_splash = False
         bpy.ops.wm.save_userpref()
-    bpy.context.preferences.filepaths.file_preview_type = 'NONE'
-    bpy.context.preferences.filepaths.save_version = 0
-    bpy.ops.wm.save_as_mainfile(filepath=str(package / "Torso Turn.blend"), copy=True, compress=True)
-    bpy.ops.wm.save_as_mainfile(filepath=str(config / "startup.blend"), copy=True, compress=True)
+    rig, names = create_rig()
+    key_torso_turn(rig, names)
+    make_mannequin(rig, names)
+    select_torso(rig, names)
+    bpy.ops.pose.armature_preview_rebuild()
+    bpy.context.scene.frame_set(6)
+    save_demo(turn, (0, 0, .94), 2.75, (-.30, 1, -.10))
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    rig, names = create_rig(name="Broad Jumper")
+    key_jump(rig, names)
+    add_jump_pads(make_mannequin(rig, names))
+    rig.select_set(True)
+    select_torso(rig, names, ("chest",))
+    preview = rig.armature_preview
+    preview.start, preview.end, preview.strength = 0, bpy.context.scene.frame_end, .85
+    bpy.ops.pose.armature_preview_rebuild()
+    bpy.context.scene.frame_set(0)
+    save_demo(jump, (.30, 0, 1.20), 4.35, (-.22, 1, -.11))
+    if update_startup:
+        with NamedTemporaryFile(dir=config, delete=False) as staged:
+            staged_path = Path(staged.name)
+        try:
+            shutil.copyfile(jump, staged_path)
+            staged_path.replace(startup)
+        finally:
+            staged_path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
