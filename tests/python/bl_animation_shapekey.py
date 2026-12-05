@@ -223,6 +223,55 @@ class ShapekeyFolderTest(unittest.TestCase):
             self.assertTrue(all(key.folder_id == 0 for key in keys.key_blocks))
             self.assertEqual(copied_keys.folders[0].name, "Copy")
 
+    def test_folder_mute(self):
+        cube = self.cube
+        keys = self.keys
+        blinks = keys.key_blocks["Blink"]
+        squint = keys.key_blocks["Squint"]
+        smile = keys.key_blocks["Smile"]
+        for key in (blinks, squint, smile):
+            key.data[0].co.x += 1.0
+            key.value = 1.0
+        rest_x = keys.key_blocks["Basis"].data[0].co.x
+
+        bpy.ops.object.shape_key_folder_add(name="Eyes")
+        folder = keys.folders["Eyes"]
+        self.assertEqual(blinks.folder_id, folder.identifier)
+        self.assertEqual(squint.folder_id, folder.identifier)
+        self.assertFalse(folder.mute)
+
+        def evaluated_x():
+            cube_eval = cube.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            return cube_eval.data.vertices[0].co.x
+
+        self.assertAlmostEqual(evaluated_x(), rest_x + 3.0)
+
+        folder.mute = True
+        self.assertTrue(blinks.mute)
+        self.assertTrue(squint.mute)
+        self.assertFalse(smile.mute)
+        self.assertAlmostEqual(evaluated_x(), rest_x + 1.0)
+
+        # A partly enabled folder reads as muted; enabling it enables every key.
+        blinks.mute = False
+        self.assertTrue(folder.mute)
+        folder.mute = False
+        self.assertFalse(blinks.mute)
+        self.assertFalse(squint.mute)
+        self.assertAlmostEqual(evaluated_x(), rest_x + 3.0)
+
+        # Adding a folder needs a selection and moves it in, so move it back out to get an empty one.
+        for key in keys.key_blocks:
+            key.select = key.name == "Blink"
+        cube.active_shape_key_index = keys.key_blocks.find("Blink")
+        bpy.ops.object.shape_key_folder_add(name="Empty")
+        bpy.ops.object.shape_key_folder_assign(folder_id=folder.identifier)
+        empty = keys.folders["Empty"]
+        self.assertEqual(sum(k.folder_id == empty.identifier for k in keys.key_blocks), 0)
+        self.assertFalse(empty.mute)
+        empty.mute = True
+        self.assertFalse(empty.mute)
+
     def test_reassign_absolute_keys(self):
         keys = self.keys
         keys.use_relative = False

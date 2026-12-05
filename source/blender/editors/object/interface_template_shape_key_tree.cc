@@ -377,6 +377,16 @@ class ShapeKeyFolderItem : public ui::AbstractTreeViewItem {
     return item && &folder_ == &item->folder_;
   }
 
+  bool all_keys_muted() const
+  {
+    for (const KeyBlock &kb : key_.block) {
+      if (kb.folder_id == folder_.identifier && !(kb.flag & KEYBLOCK_MUTE)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   void build_row(ui::Layout &row) override
   {
     PointerRNA ptr = RNA_pointer_create_discrete(&key_.id, RNA_ShapeKeyFolder, &folder_);
@@ -384,6 +394,10 @@ class ShapeKeyFolderItem : public ui::AbstractTreeViewItem {
     ui::Layout &controls = row.row(true);
     controls.alignment_set(ui::LayoutAlign::Right);
     controls.label(fmt::format("({})", children_.size()), ICON_NONE);
+    controls.prop(&ptr, "mute", ui::ITEM_R_ICON_ONLY, std::nullopt, ICON_NONE);
+    if (!children_.is_empty() && all_keys_muted()) {
+      row.active_set(false);
+    }
     PointerRNA props = controls.op("OBJECT_OT_shape_key_folder_remove", "", ICON_X);
     RNA_int_set(&props, "folder_id", folder_.identifier);
   }

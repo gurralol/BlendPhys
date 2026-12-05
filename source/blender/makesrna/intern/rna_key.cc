@@ -94,6 +94,31 @@ static void rna_ShapeKeyFolder_name_set(PointerRNA *ptr, const char *value)
       *rna_ShapeKey_find_key(ptr->owner_id), *static_cast<KeyFolder *>(ptr->data), value);
 }
 
+/* Derived from the folder's keys: muted when any of them is, so the checkbox reads as
+ * enabled only when every key in the folder is enabled. */
+static bool rna_ShapeKeyFolder_mute_get(PointerRNA *ptr)
+{
+  Key *key = rna_ShapeKey_find_key(ptr->owner_id);
+  const KeyFolder *folder = static_cast<const KeyFolder *>(ptr->data);
+  for (const KeyBlock &kb : key->block) {
+    if (kb.folder_id == folder->identifier && (kb.flag & KEYBLOCK_MUTE)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static void rna_ShapeKeyFolder_mute_set(PointerRNA *ptr, const bool value)
+{
+  Key *key = rna_ShapeKey_find_key(ptr->owner_id);
+  const KeyFolder *folder = static_cast<const KeyFolder *>(ptr->data);
+  for (KeyBlock &kb : key->block) {
+    if (kb.folder_id == folder->identifier) {
+      SET_FLAG_FROM_TEST(kb.flag, value, KEYBLOCK_MUTE);
+    }
+  }
+}
+
 static float rna_ShapeKey_frame_get(PointerRNA *ptr)
 {
   KeyBlock *kb = static_cast<KeyBlock *>(ptr->data);
@@ -1138,6 +1163,19 @@ static void rna_def_shape_key_folder(BlenderRNA *brna)
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_ui_text(prop, "Collapsed", "Hide the folder's keys in the Shape Keys panel");
   RNA_def_property_update(prop, NC_OBJECT | ND_DRAW, nullptr);
+
+  prop = RNA_def_property(srna, "mute", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_funcs(
+      prop, "rna_ShapeKeyFolder_mute_get", "rna_ShapeKeyFolder_mute_set");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  /* Derived from the keys' own mute flags, which carry the override state. */
+  RNA_def_property_override_flag(prop, PROPOVERRIDE_NO_COMPARISON);
+  RNA_def_property_ui_text(prop,
+                           "Mute",
+                           "Toggle all shape keys in this folder. Reads as muted when any key in "
+                           "the folder is muted");
+  RNA_def_property_ui_icon(prop, ICON_CHECKBOX_HLT, -1);
+  RNA_def_property_update(prop, 0, "rna_Key_update_data");
 }
 
 static void rna_def_key(BlenderRNA *brna)
