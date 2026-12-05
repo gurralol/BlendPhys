@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Generate the portable startup scene and a standalone copy to reopen after testing another rig."""
+
+import math
+import sys
+from pathlib import Path
+
+import bpy
+from mathutils import Vector
+
+
+def create_rig(alternate=False):
+    scene = bpy.context.scene
+    armature = bpy.data.armatures.new("Humanoid")
+    rig = bpy.data.objects.new("Torso Turn", armature)
+    scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    rig.select_set(True)
+    bpy.ops.object.mode_set(mode='EDIT')
+    names = {}
+    scale = (.79, 1.12, 1.22) if alternate else (1, 1, 1)
+
+    def bone(role, head, tail, parent=None):
+        name = f"Joint {len(names) + 1:02d}" if alternate else role.replace("_", " ").title()
+        item = armature.edit_bones.new(name)
+        item.head = [v * s for v, s in zip(head, scale)]
+        item.tail = [v * s for v, s in zip(tail, scale)]
+        if parent:
+            item.parent = armature.edit_bones[names[parent]]
+            item.use_connect = (item.head - item.parent.tail).length < 1e-5
+        names[role] = item.name
+
+    bone("pelvis", (0, 0, .91), (0, 0, 1.13))
+    if alternate:
+        bone("spine", (0, 0, 1.13), (0, 0, 1.27), "pelvis")
+    bone("chest", (0, 0, 1.27 if alternate else 1.13), (0, 0, 1.53), "spine" if alternate else "pelvis")
+    bone("head", (0, 0, 1.55), (0, -.01, 1.8), "chest")
+    for side, sign in [('l', 1), ('r', -1)]:
+        def limb(role, head, tail, parent):
+            bone(role + "_" + side, (sign * head[0], *head[1:]), (sign * tail[0], *tail[1:]), parent)
+        limb("upper_arm", (.205, 0, 1.46), (.35, -.035, 1.20), "chest")
+        limb("forearm", (.35, -.035, 1.20), (.40, -.20, 1.05), "upper_arm_" + side)
+        limb("hand", (.40, -.20, 1.05), (.41, -.27, .96), "forearm_" + side)
+        limb("thigh", (.105, 0, .935), (.13, -.025, .49), "pelvis")
+        limb("shin", (.13, -.025, .49), (.15, 0, .09), "thigh_" + side)
+        limb("foot", (.15, 0, .09), (.15, -.19, .06), "shin_" + side)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    mapping = armature.armature_preview_map
+    for role, name in names.items():
+        if role != "spine":
+            setattr(mapping, role, name)
+    scene.frame_start, scene.frame_end = 0, 24
+    scene.render.fps = 24
+    pelvis, chest, elbow = (rig.pose.bones[names[r]] for r in ("pelvis", "chest", "forearm_l"))
+    for pb in (pelvis, chest, elbow):
+        pb.rotation_mode = 'XYZ'
+    # Turn and reach, then hold. Local Y is the torso's long axis.
+    for frame, x, hip_turn, chest_turn, lean, bend in [
+            (0, -.06, -22, -15, 4, 8), (9, .06, 30, 25, -9, 58), (24, .08, 34, 30, -6, 70)]:
+        pelvis.location.x = x
+        pelvis.rotation_euler.y = math.radians(hip_turn)
+        chest.rotation_euler = (math.radians(lean), math.radians(chest_turn), 0)
+        elbow.rotation_euler.x = math.radians(bend)
+        pelvis.keyframe_insert("location", frame=frame, group=pelvis.name)
+        for pb in (pelvis, chest, elbow):
+            pb.keyframe_insert("rotation_euler", frame=frame, group=pb.name)
+    rig.animation_data.action.name = "Turn and reach"
+    scene.frame_set(0)
+    return rig, names
+
+
+def make_mannequin(rig, names):
+    # One skinned mesh, with separate tapered shells so joint motion reads in Solid view.
+    dims = {"pelvis": (.18, .115), "chest": (.22, .13), "head": (.102, .103),
+            "upper_arm": (.065, .065), "forearm": (.054, .05), "hand": (.054, .03),
+            "thigh": (.092, .089), "shin": (.065, .06), "foot": (.064, .052)}
+    colors = [("Porcelain", (.64, .77, .77, 1)), ("Petrol", (.055, .20, .22, 1)),
+              ("Ochre", (.91, .40, .12, 1))]
+    mesh = bpy.data.meshes.new("Segment shells")
+    model = bpy.data.objects.new("Articulated mannequin", mesh)
+    bpy.context.scene.collection.objects.link(model)
+    verts, faces, materials, groups = [], [], [], {}
+    for role, name in names.items():
+        if role == "spine":
+            continue
+        part = role.rsplit("_", 1)[0] if role.endswith(("_l", "_r")) else role
+        bone = rig.data.bones[name]
+        width, depth = dims[part]
+        base = len(verts)
+        sides = 16
+        rings = [(-.02, .38), (.09, .85), (.30, 1.0), (.72, .94), (.93, .73), (1.01, .30)]
+        for along, radius in rings:
+            for i in range(sides):
+                angle = math.tau * i / sides
+                v = Vector((width * radius * math.cos(angle), bone.length * along,
+                            depth * radius * math.sin(angle)))
+                verts.append(bone.matrix_local @ v)
+        material = 1 if part in {"pelvis", "hand", "foot"} else 0
+        for row in range(len(rings) - 1):
+            for i in range(sides):
+                a = base + row * sides + i
+                b = base + row * sides + (i + 1) % sides
+                faces.append((a, a + sides, b + sides, b))
+                face_material = material
+                if part == "head" and row == 2 and 2 <= i <= 5:
+                    face_material = 1
+                if part == "chest" and (row == 3 or (row == 2 and i in (2, 3))):
+                    face_material = 2
+                if role == "forearm_l" and row == 1:
+                    face_material = 2
+                materials.append(face_material)
+        faces.extend([tuple(base + i for i in range(sides)),
+                      tuple(base + (len(rings) - 1) * sides + i for i in reversed(range(sides)))])
+        materials.extend((material, material))
+        groups[name] = list(range(base, len(verts)))
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    for name, color in colors:
+        mat = bpy.data.materials.new(name)
+        mat.diffuse_color = color
+        mesh.materials.append(mat)
+    for poly, material in zip(mesh.polygons, materials):
+        poly.material_index = material
+        poly.use_smooth = True
+    for name, indices in groups.items():
+        model.vertex_groups.new(name=name).add(indices, 1, 'REPLACE')
+    model.parent = rig
+    model.modifiers.new("Pose", 'ARMATURE').object = rig
+
+
+def select_torso(rig, names, roles=("pelvis", "chest")):
+    bpy.context.view_layer.objects.active = rig
+    if rig.mode != 'POSE':
+        bpy.ops.object.mode_set(mode='POSE')
+    selected = {names[r] for r in roles}
+    for pb in rig.pose.bones:
+        pb.select = pb.name in selected
+    rig.data.bones.active = rig.data.bones[names[roles[-1]]]
+
+
+def generate(package):
+    config = Path(bpy.utils.user_resource('CONFIG')).resolve()
+    if not config.is_relative_to(package / "portable"):
+        raise RuntimeError(f"Expected isolated portable preferences, got {config}")
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    rig, names = create_rig()
+    make_mannequin(rig, names)
+    select_torso(rig, names)
+    bpy.ops.pose.armature_preview_rebuild()
+    bpy.context.scene["armature_preview_demo"] = True
+    bpy.context.scene.frame_set(6)
+    for area in bpy.context.screen.areas:
+        if area.type == 'VIEW_3D':
+            space = area.spaces.active
+            space.region_3d.view_rotation = Vector((-.30, 1, -.10)).to_track_quat('-Z', 'Y')
+            space.region_3d.view_distance = 2.75
+            space.region_3d.view_location = (0, 0, .94)
+            space.region_3d.view_perspective = 'ORTHO'
+            space.shading.color_type = 'MATERIAL'
+            space.overlay.show_extras = False
+            space.overlay.show_cursor = False
+            space.show_region_ui = True
+    if not (config / "userpref.blend").exists():
+        bpy.context.preferences.view.show_splash = False
+        bpy.ops.wm.save_userpref()
+    bpy.context.preferences.filepaths.file_preview_type = 'NONE'
+    bpy.context.preferences.filepaths.save_version = 0
+    bpy.ops.wm.save_as_mainfile(filepath=str(package / "Torso Turn.blend"), copy=True, compress=True)
+    bpy.ops.wm.save_as_mainfile(filepath=str(config / "startup.blend"), copy=True, compress=True)
+
+
+if __name__ == "__main__":
+    generate(Path(sys.argv[sys.argv.index("--") + 1]).resolve())

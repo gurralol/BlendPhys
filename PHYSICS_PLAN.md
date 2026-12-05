@@ -914,6 +914,34 @@ Tagged `physics-p9`.
   configurations and benchmark the RTX 4070. Enable automatic selection, decide whether it
   picks mixed precision, and update the guide.
 
+## Phase 11: Physics interpolation for armatures
+
+- [x] **11.1** Build an opt-in torso motion prototype for viewport evaluation.
+  1. Link `BlendPhys-ArmaturePreview.exe` under `build/armature-preview/` with its own
+     runtime and portable preferences. The regular Release build and shortcut stay available.
+  2. Map 15 humanoid roles on the armature: pelvis, chest, head, and left/right upper arm,
+     forearm, hand, thigh, shin and foot. Read proportions and orientations from rest bones.
+     Support intervening spine, neck and shoulder bones, and separate keyed pelvis/chest FK
+     controls. Identify mapping problems by role.
+  3. In Pose Mode, choose pelvis, chest or both, a frame range and Strength, then Rebuild
+     Preview. Use the character dimensions, inertia, gravity, damping and parent motion to
+     interpolate between the authored endpoints. Generate a separate Action from the source
+     on each rebuild. Switch between Original and Physics at the same frame.
+  4. Ship a pre-mapped, visible demo with a quick torso turn and an independently keyed elbow
+     over frames 0–24. Check endpoints, zero strength, selection, bone lengths, repeatability,
+     scrubbing and a second differently named and proportioned rig with an extra spine bone.
+     Verify side-by-side operation with the regular build.
+
+  Completed 2026-12-05. Run `tools/armature_preview/build.ps1` against the installed Windows
+  Release build to link the preview executable, stage the private startup module and generate
+  `Torso Turn.blend`. The prototype-only regression test runs against the packaged demo.
+  The two executables opened together, with the demo in Pose Mode and its controls visible.
+  The official executable and shortcut matched their pre-build hashes. All 32 tetrahedral
+  and jiggle CTests passed (450 s).
+
+  Review the motion in the viewport before live interval evaluation, the interpolation menu,
+  hand/foot pins, or promotion into the official executable.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's
