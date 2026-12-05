@@ -990,6 +990,15 @@ Tagged `physics-p9`.
   overlaps and repeatable rebuilds. The feet tracked their targets within 0.1 mm.
   All preview regressions and 32 tetrahedral and jiggle CTests passed.
 
+- [x] **11.1e** Support generic armatures in the separate preview. For new rigs, use selected
+  keyed controls for follow-through, a named bone for a timed section, and one movable control
+  for ballistic flight. Estimate generic rotational inertia from each bone's rest segment.
+  Keep the humanoid mass model and stored role mappings for existing shots.
+  Grounded jumps accept a list of upper/lower/contact chains with optional IK targets.
+  All participating limbs share takeoff and touchdown times.
+  Package `Fox Hop.blend` and check its four support paws, a flight with no limb map, selected
+  tail bones, an isolated tail-tip section, source recovery and the existing humanoid examples.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's

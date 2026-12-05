@@ -598,8 +598,68 @@ def check_dance():
           f"preserved arm keys and foot targets within {drift * 1000:.2f} mm")
 
 
+def check_generic_fox():
+    rig, scene = bpy.context.object, bpy.context.scene
+    settings, mapping = rig.armature_preview, rig.data.armature_preview_map
+    assert not mapping.humanoid and not mapping.pelvis and len(mapping.supports) == 4
+    original()
+    signature = curves_signature(rig)
+    frames = [i / 2 for i in range(81)]
+    source = sample(rig, frames)
+    physics()
+    result = sample(rig, frames)
+    compare_at(source, result, [0, 2, 12, 26, 38, 40])
+    assert result[19]["Trunk"][0].translation.z - source[19]["Trunk"][0].translation.z > .4
+    for limb in mapping.supports:
+        for frame in frames:
+            if frame <= 12 or frame >= 26:
+                contact = 12 if frame <= 12 else 26
+                assert difference(result[frame][limb.tip][0], source[contact][limb.tip][0]) < .002
+    original()
+    mapping.supports.clear()
+    scene.frame_set(9, subframe=.5)
+    try:
+        rebuild()
+    except RuntimeError as exc:
+        assert "Add a support limb" in str(exc)
+    else:
+        raise AssertionError("Expected missing support limbs to prevent a grounded jump")
+    assert rig.animation_data.action == settings.source and scene.frame_current_final == 9.5
+    settings.prepare_land = False
+    rebuild()
+    assert difference(sample(rig, [19])[19]["Trunk"][0], result[19]["Trunk"][0]) < TOL
+    original()
+    for pb in rig.pose.bones:
+        pb.select = pb.name.startswith("Brush")
+    settings.motion, settings.start, settings.end = 'FOLLOW', 12, 26
+    rebuild()
+    tail = sample(rig, [12, 18, 26])
+    compare_at(source, tail, [12, 26])
+    for name in ("Brush", "Brush tip"):
+        assert difference(source[18][name][1], tail[18][name][1]) > .01
+    assert difference(source[18]["Trunk"][0], tail[18]["Trunk"][0]) < TOL
+    original()
+    settings.motion = 'SECTIONS'
+    rig.data.bones.active = rig.data.bones["Brush tip"]
+    scene.frame_set(12)
+    assert bpy.ops.pose.armature_preview_section() == {'FINISHED'}
+    section = settings.source.armature_preview_sections[-1]
+    assert section.body == 'BONE' and section.target == "Brush tip"
+    section.end = 26
+    rebuild()
+    scoped = sample(rig, [6, 18, 35])
+    compare_at(source, scoped, [6, 35])
+    assert difference(source[18]["Brush tip"][1], scoped[18]["Brush tip"][1]) > .01
+    assert difference(source[18]["Brush"][1], scoped[18]["Brush"][1]) < TOL
+    original()
+    assert curves_signature(rig) == signature
+    print("PASS four planted fox paws, unmapped ballistic trunk, two tail controls and a named tail-tip section")
+
+
 if __name__ == "__main__":
     package = Path(bpy.app.binary_path).parent
+    bpy.ops.wm.open_mainfile(filepath=str(package / "Fox Hop.blend"))
+    check_generic_fox()
     bpy.ops.wm.open_mainfile(filepath=str(package / "Step Touch.blend"))
     check_dance()
     bpy.ops.wm.open_mainfile(filepath=str(package / "Grounded Jump.blend"))

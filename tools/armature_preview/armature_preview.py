@@ -27,8 +27,19 @@ def role_label(role):
     return ("Left " if side == "l" else "Right ") + part.replace("_", " ").title()
 
 
+class ArmaturePreviewSupport(bpy.types.PropertyGroup):
+    upper: StringProperty(name="Upper segment")
+    lower: StringProperty(name="Lower segment")
+    tip: StringProperty(name="Contact bone")
+    ik: StringProperty(name="IK control (optional)")
+
+
 class ArmaturePreviewMap(bpy.types.PropertyGroup):
     __annotations__ = {role: StringProperty(name=role_label(role)) for role in ROLES}
+    humanoid: BoolProperty(name="Use Humanoid Map",
+                           get=lambda self: self.get("use_humanoid", any(getattr(self, r) for r in ROLES)),
+                           set=lambda self, value: self.__setitem__("use_humanoid", bool(value)))
+    supports: CollectionProperty(type=ArmaturePreviewSupport)
     pelvis_control: StringProperty(name="Pelvis FK control", description="Leave empty to use the pelvis")
     chest_control: StringProperty(name="Chest FK control", description="Leave empty to use the chest")
     foot_l_control: StringProperty(name="Left foot IK control", description="Optional keyed IK target for ground contact")
@@ -49,7 +60,9 @@ class ArmaturePreviewSection(bpy.types.PropertyGroup):
     expanded: BoolProperty()
     body: EnumProperty(name="Controls", items=[
         ('CHEST', "Chest", ""), ('PELVIS', "Pelvis", ""), ('BOTH', "Pelvis + Chest", ""),
+        ('BONE', "Named bone", "Apply follow-through to this keyed bone"),
     ])
+    target: StringProperty(name="Bone")
     start: IntProperty(name="Start", default=0, min=-1048574, max=1048574)
     end: IntProperty(name="End", default=24, min=-1048574, max=1048574)
     strength: FloatProperty(name="Strength", default=.7, min=0, max=1, subtype='FACTOR')
@@ -57,15 +70,14 @@ class ArmaturePreviewSection(bpy.types.PropertyGroup):
 
 class ArmaturePreviewSettings(bpy.types.PropertyGroup):
     motion: EnumProperty(name="Motion", items=[
-        ('FOLLOW', "Follow-Through", "Add weight to the selected pelvis and chest controls"),
-        ('JUMP', "Ballistic Jump", "Move the selected pelvis between two poses under scene gravity"),
-        ('SECTIONS', "Follow-Through Sections", "Apply timed pelvis and chest settings from the source Action"),
+        ('FOLLOW', "Follow-Through", "Add weight to selected keyed controls"),
+        ('JUMP', "Ballistic Jump", "Move the selected body control between two poses under scene gravity"),
+        ('SECTIONS', "Follow-Through Sections", "Apply timed control settings from the source Action"),
     ], default='FOLLOW')
     flight_from_keys: BoolProperty(name="Use Two Pose Keys", default=True,
-                                   description="Use the two selected pelvis keys in the original Action, "
-                                               "or its only two pelvis key times")
+                                   description="Use two selected key times on the jump control, or its only two keys")
     prepare_land: BoolProperty(name="Prepare and Land",
-                               description="Use both mapped feet to push off and absorb the landing")
+                               description="Use the mapped support limbs to push off and absorb the landing")
     preparation_frames: IntProperty(name="Preparation", description="Grounded frames before takeoff",
                                     default=12, min=0, max=240)
     recovery_frames: IntProperty(name="Recovery", description="Grounded frames after landing",
@@ -73,7 +85,7 @@ class ArmaturePreviewSettings(bpy.types.PropertyGroup):
     start: IntProperty(name="Start", default=0, min=-1048574, max=1048574)
     end: IntProperty(name="End", default=24, min=-1048574, max=1048574)
     strength: FloatProperty(name="Strength", default=0.7, min=0, max=1, subtype='FACTOR')
-    show_map: BoolProperty(name="Humanoid Rig Map")
+    show_map: BoolProperty(name="Rig Setup")
     source: PointerProperty(type=bpy.types.Action)
     result: PointerProperty(type=bpy.types.Action)
     slot_id: StringProperty()
@@ -102,15 +114,38 @@ def mapped_controls(obj, selected, jump=False):
     controls = [(role, bone) for role, bone in controls if {names[role], bone.name} & selected]
     if not controls:
         raise ValueError("Select the mapped pelvis, chest, or their FK controls in Pose Mode")
+    return names, controls
+
+
+def validate_controls(obj, controls, jump):
     for role, bone in controls:
         if any(c.is_valid and not c.mute and c.influence for c in bone.constraints):
-            raise ValueError(f"{role_label(role)} '{bone.name}' is constrained; assign its keyed FK control")
+            raise ValueError(f"'{bone.name}' is constrained. Choose its keyed FK control")
         channels = ("location",) if jump and role == "pelvis" else ("location", rotation_channel(bone))
         paths = {bone.path_from_id(channel) for channel in channels}
         if any(fc.data_path in paths for fc in obj.animation_data.drivers):
-            raise ValueError(f"{role_label(role)} '{bone.name}' is driven; assign its keyed FK control")
+            raise ValueError(f"'{bone.name}' is driven. Choose its keyed FK control")
     controls.sort(key=lambda item: len(item[1].parent_recursive))
-    return names, controls
+
+
+def support_chains(obj, names):
+    mapping = obj.data.armature_preview_map
+    if mapping.humanoid:
+        return {s: ([names[k + "_" + s] for k in ("thigh", "shin", "foot")], getattr(mapping, "foot_" + s + "_control"))
+                for s in ("l", "r")}
+    chains = {}
+    used = set()
+    for support in mapping.supports:
+        chain = [support.upper, support.lower, support.tip]
+        if not all(obj.pose.bones.get(n) for n in chain):
+            raise ValueError("Assign the upper segment, lower segment and contact bone for every support")
+        if len(set(chain)) != 3 or used.intersection(chain):
+            raise ValueError("Each support needs three distinct bones belonging to that limb")
+        used.update(chain)
+        chains[support.tip] = (chain, support.ik)
+    if not chains:
+        raise ValueError("Add a support limb in Rig Setup to prepare and land")
+    return chains
 
 
 def assign_action(obj, action, slot_id):
@@ -141,6 +176,9 @@ MASS = dict(pelvis=0.16, chest=0.34, head=0.08, upper_arm=0.028, forearm=0.016,
 def body_dimensions(obj, names, role, control):
     control_rest = obj.matrix_world @ control.bone.matrix_local
     origin = control_rest.translation
+    if role == "bone":
+        segment = obj.matrix_world @ control.bone.tail_local - origin
+        return control_rest.to_quaternion().inverted() @ (segment * .5), max(segment.length_squared / 3, 1e-6)
     total = 0.0
     moment = 0.0
     center = Vector((0, 0, 0))
@@ -193,11 +231,14 @@ def section_weight(frame, start, end, strength):
     return strength * smoothstep(min(frame - start, end - frame) / max(1.0, (end - start) * .22))
 
 
-def section_tracks(sections, role):
+def section_tracks(sections, role, bone):
     """Solve each continuous span once. Overlapping settings use the strongest influence."""
     groups = []
     for section in sorted(sections, key=lambda s: s.start):
-        if section.body not in ('BOTH', role.upper()):
+        if section.body == 'BONE':
+            if section.target != bone.name:
+                continue
+        elif role == "bone" or section.body not in ('BOTH', role.upper()):
             continue
         if groups and section.start < groups[-1][1]:
             group = groups[-1]
@@ -356,7 +397,7 @@ def flight_keys(bag, control):
         return sorted(times)
     if len(selected) == 2:
         return sorted(selected)
-    raise ValueError("Select two key times on the original pelvis control, or enter Takeoff and Landing frames")
+    raise ValueError("Select two key times on the original jump control, or enter Takeoff and Landing frames")
 
 
 def bake_flight(context, obj, control, pelvis_name, bag, frames, gravity, fps, missing):
@@ -428,19 +469,37 @@ def rebuild(context):
     if source_slot is None:
         raise ValueError("Choose an Action slot that also exists on the original")
     slot_id = source_slot.identifier
+    mapping = obj.data.armature_preview_map
+    targets = set()
     if use_sections:
         sections = [s for s in source.armature_preview_sections
                     if s.slot_handle == handle and s.enabled and s.strength > 0]
         for section in sections:
             if section.end - section.start < 2:
                 raise ValueError(f"Choose a range with an in-between frame for '{section.name}'")
-        selected = {getattr(obj.data.armature_preview_map, role) for role in ("pelvis", "chest")
+        targets = {s.target for s in sections if s.body == 'BONE'}
+        selected = {getattr(mapping, role) for role in ("pelvis", "chest")
                     if any(s.body in ('BOTH', role.upper()) for s in sections)}
+        if selected and not mapping.humanoid:
+            raise ValueError("Choose Named Bone for generic sections or enable the humanoid map")
     else:
         selected = {b.name for b in context.selected_pose_bones or ()}
     names, controls = {}, []
-    if selected or not use_sections:
+    if mapping.humanoid and (selected or not use_sections):
         names, controls = mapped_controls(obj, selected, jump)
+    elif not use_sections:
+        targets = selected
+        if not targets or (jump and len(targets) != 1):
+            raise ValueError("Select one movable jump control" if jump else "Select the keyed bones for follow-through")
+    for target in sorted(targets):
+        bone = obj.pose.bones.get(target)
+        if not bone:
+            raise ValueError(f"Choose an existing bone for the section targeting '{target}'")
+        if all(pb != bone for _, pb in controls):
+            controls.append(("pelvis" if jump else "bone", bone))
+        if jump:
+            names["pelvis"] = target
+    validate_controls(obj, controls, jump)
     pelvis_control = next((bone for role, bone in controls if role == "pelvis"), None)
     if jump and pelvis_control is None:
         raise ValueError("Select the mapped pelvis or its FK control to build a ballistic jump")
@@ -491,7 +550,8 @@ def rebuild(context):
                     if span:
                         sign = -1 if span < 0 else 1
                         velocity = mean_velocity + gravity * (sign * duration * .5)
-                        stance = GroundPhase(context, obj, names, pelvis_control, contact, span, velocity, gravity, fps)
+                        stance = GroundPhase(context, obj, names["pelvis"], support_chains(obj, names),
+                                             pelvis_control, contact, span, velocity, gravity, fps)
                         stances.append(stance)
                 for stance in stances:
                     stance.move_pelvis(write)
@@ -506,10 +566,12 @@ def rebuild(context):
             rotation = rotation_channel(bone)
             paths = {bone.path_from_id(rotation), bone.path_from_id("location")}
             if not any(fc.data_path in paths for fc in bag.fcurves):
-                raise ValueError(f"Key the mapped {role_label(role)} control '{bone.name}' first")
+                raise ValueError(f"Key the control '{bone.name}' first")
             translate = role == "pelvis" and not bone.bone.use_connect
+            if role == "bone" and not bone.parent:
+                translate = any(fc.data_path == bone.path_from_id("location") for fc in bag.fcurves)
             if use_sections:
-                tracks = section_tracks(sections, role)
+                tracks = section_tracks(sections, role, bone)
             else:
                 tracks = ((s, [section_weight(i, 0, len(s) - 1, settings.strength) for i in range(len(s))])
                           for s in segments)
@@ -636,7 +698,10 @@ class POSE_OT_armature_preview_section(bpy.types.Operator):
                      if {getattr(mapping, role), getattr(mapping, role + "_control")} & selected]
             section = sections.add()
             section.slot_handle = handle
-            if roles:
+            if not mapping.humanoid:
+                section.body = 'BONE'
+                section.target = context.active_pose_bone.name if context.active_pose_bone else ""
+            elif roles:
                 section.body = 'BOTH' if len(roles) == 2 else roles[0].upper()
             section.name = "Follow-through"
             section.start = context.scene.frame_current
@@ -664,7 +729,10 @@ def draw_sections(layout, obj, frame):
             row = box.row(align=True)
             row.prop(section, "name", text="")
             row.operator("pose.armature_preview_section", text="", icon='X').remove_index = i
-            box.prop(section, "body")
+            if obj.data.armature_preview_map.humanoid or section.body != 'BONE':
+                box.prop(section, "body")
+            if section.body == 'BONE':
+                box.prop_search(section, "target", obj.data, "bones")
             row = box.row(align=True)
             row.prop(section, "start")
             row.prop(section, "end")
@@ -675,6 +743,8 @@ def draw_sections(layout, obj, frame):
         roles = [role.title() for role in ("pelvis", "chest")
                  if any(s.slot_handle == handle and s.enabled and s.strength > 0 and s.start < frame < s.end
                         and s.body in ('BOTH', role.upper()) for s in baked)]
+        roles.extend(sorted({s.target for s in baked if s.body == 'BONE' and s.slot_handle == handle
+                             and s.enabled and s.strength > 0 and s.start < frame < s.end}))
         layout.label(text=" + ".join(roles) if roles else "Authored motion", icon='TIME')
 
 
@@ -696,13 +766,24 @@ class VIEW3D_PT_armature_preview(bpy.types.Panel):
         layout.prop(settings, "show_map", emboss=False,
                     icon='TRIA_DOWN' if settings.show_map else 'TRIA_RIGHT')
         if settings.show_map:
-            for role in ROLES:
-                layout.prop_search(mapping, role, obj.data, "bones")
-            for control in ("pelvis_control", "chest_control", "foot_l_control", "foot_r_control"):
-                layout.prop_search(mapping, control, obj.data, "bones")
+            layout.prop(mapping, "humanoid")
+            if mapping.humanoid:
+                for role in (*ROLES, "pelvis_control", "chest_control", "foot_l_control", "foot_r_control"):
+                    layout.prop_search(mapping, role, obj.data, "bones")
+            else:
+                for i, support in enumerate(mapping.supports):
+                    box = layout.box()
+                    row = box.row()
+                    row.label(text=support.tip or "Support limb")
+                    row.operator("pose.armature_preview_support", text="", icon='X').index = i
+                    for field in ("upper", "lower", "tip", "ik"):
+                        box.prop_search(support, field, obj.data, "bones")
+                layout.operator("pose.armature_preview_support", text="Add Support Limb", icon='ADD')
         layout.prop(settings, "motion")
         jump = settings.motion == 'JUMP'
         use_sections = settings.motion == 'SECTIONS'
+        if not mapping.humanoid and not use_sections:
+            layout.label(text="Select one movable body control" if jump else "Select keyed bones in Pose Mode")
         if use_sections:
             draw_sections(layout, obj, context.scene.frame_current_final)
         if jump:
@@ -728,7 +809,22 @@ class VIEW3D_PT_armature_preview(bpy.types.Panel):
                 row.operator("pose.armature_preview_switch", text=label, depress=(active == action)).display = mode
 
 
-CLASSES = (ArmaturePreviewMap, ArmaturePreviewRestValue, ArmaturePreviewSection, ArmaturePreviewSettings,
+class POSE_OT_armature_preview_support(bpy.types.Operator):
+    bl_idname = "pose.armature_preview_support"
+    bl_label = "Edit Support Limbs"
+    bl_options = {'UNDO'}
+    index: IntProperty(default=-1)
+
+    def execute(self, context):
+        supports = context.object.data.armature_preview_map.supports
+        if self.index < 0:
+            supports.add()
+        elif self.index < len(supports):
+            supports.remove(self.index)
+        return {'FINISHED'}
+
+
+CLASSES = (ArmaturePreviewSupport, ArmaturePreviewMap, ArmaturePreviewRestValue, ArmaturePreviewSection, ArmaturePreviewSettings,
            POSE_OT_armature_preview_rebuild, POSE_OT_armature_preview_switch, POSE_OT_armature_preview_section,
            VIEW3D_PT_armature_preview)
 

@@ -367,6 +367,105 @@ def add_dance_floor(model):
     stage.select_set(False)
 
 
+def create_fox():
+    scene = bpy.context.scene
+    data = bpy.data.armatures.new("Fox skeleton")
+    rig = bpy.data.objects.new("Fox", data)
+    scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    rig.select_set(True)
+    bpy.ops.object.mode_set(mode='EDIT')
+
+    def joint(name, head, tail, parent=None):
+        bone = data.edit_bones.new(name)
+        bone.head, bone.tail = head, tail
+        if parent:
+            bone.parent = data.edit_bones[parent]
+
+    joint("Trunk", (0, .28, .62), (0, -.34, .68))
+    joint("Mask", (0, -.35, .71), (0, -.63, .82), "Trunk")
+    joint("Brush", (0, .29, .64), (0, .63, .78), "Trunk")
+    joint("Brush tip", (0, .63, .78), (0, .96, .85), "Brush")
+    limbs = []
+    for pair, y, bend in (("Front", -.27, .10), ("Rear", .25, -.13)):
+        for side, x in (("L", .12), ("R", -.12)):
+            label = f"{pair} {side}"
+            upper, lower, paw = [label + " " + part for part in ("upper", "lower", "paw")]
+            joint(upper, (x, y, .60), (x, y + bend, .32), "Trunk")
+            joint(lower, (x, y + bend, .32), (x, y, .08), upper)
+            joint(paw, (x, y, .08), (x, y - .12, .06), lower)
+            limbs.append((upper, lower, paw))
+    bpy.ops.object.mode_set(mode='OBJECT')
+    mapping = data.armature_preview_map
+    for upper, lower, paw in limbs:
+        limb = mapping.supports.add()
+        limb.upper, limb.lower, limb.tip = upper, lower, paw
+    fur = bpy.data.materials.new("Copper")
+    fur.diffuse_color = (.72, .19, .045, 1)
+    dark = bpy.data.materials.new("Charcoal")
+    dark.diffuse_color = (.07, .045, .045, 1)
+    cream = bpy.data.materials.new("Cream")
+    cream.diffuse_color = (.94, .79, .58, 1)
+
+    def shell(name, bone, center, size, rotation, material):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=16, ring_count=10, location=center)
+        obj = bpy.context.object
+        obj.rotation_mode = 'QUATERNION'
+        obj.name, obj.scale, obj.rotation_quaternion = name, size, rotation
+        obj.data.materials.append(material)
+        for poly in obj.data.polygons:
+            poly.use_smooth = True
+        obj.parent = rig
+        obj.vertex_groups.new(name=bone).add(range(len(obj.data.vertices)), 1, 'REPLACE')
+        obj.modifiers.new("Skeleton", 'ARMATURE').object = rig
+        obj.select_set(False)
+
+    for bone in data.bones:
+        length = bone.length
+        radius = .045 if bone.name.endswith(("lower", "paw")) else .062
+        width, depth = {"Trunk": (.20, .195), "Mask": (.145, .15), "Brush": (.09, .09),
+                        "Brush tip": (.10, .10)}.get(bone.name, (radius, radius))
+        mat = dark if bone.name.endswith(("lower", "paw")) else cream if bone.name == "Brush tip" else fur
+        shell(bone.name, bone.name, (bone.head_local + bone.tail_local) / 2,
+              (width, length * .64, depth), bone.matrix_local.to_quaternion(), mat)
+    for sign in (-1, 1):
+        shell("Ear", "Mask", (sign * .095, -.47, .93), (.048, .052, .10), Quaternion(), fur)
+        shell("Eye", "Mask", (sign * .104, -.602, .846), (.025, .02, .024), Quaternion(), dark)
+    shell("Muzzle", "Mask", (0, -.66, .791), (.085, .105, .062), Quaternion(), cream)
+    shell("Nose", "Mask", (0, -.753, .80), (.033, .027, .026), Quaternion(), dark)
+    bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, -.025))
+    stage = bpy.context.object
+    stage.name, stage.dimensions = "Ground", (1.05, 2.45, .09)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    stone = bpy.data.materials.new("Slate")
+    stone.diffuse_color = (.18, .27, .29, 1)
+    stage.data.materials.append(stone)
+    bevel = stage.modifiers.new("Rounded edge", 'BEVEL')
+    bevel.width, bevel.segments = .02, 3
+    stage.select_set(False)
+    trunk = rig.pose.bones["Trunk"]
+    for frame, y in ((12, .36), (26, -.36)):
+        trunk.location = trunk.bone.matrix_local.to_quaternion().inverted() @ Vector((0, y, 0))
+        trunk.keyframe_insert("location", frame=frame)
+    for name in ("Brush", "Brush tip"):
+        bone = rig.pose.bones[name]
+        for frame, angle in ((0, 0), (12, -.3), (19, .5), (26, -.2), (40, 0)):
+            bone.rotation_quaternion = Quaternion((1, 0, 0), angle)
+            bone.keyframe_insert("rotation_quaternion", frame=frame)
+    rig.select_set(True)
+    select_torso(rig, {"body": "Trunk"}, ("body",))
+    settings = rig.armature_preview
+    settings.motion, settings.prepare_land = 'JUMP', True
+    settings.preparation_frames, settings.recovery_frames = 10, 12
+    scene.frame_start, scene.frame_end = 0, 40
+    scene.render.fps = 24
+    bpy.ops.pose.armature_preview_rebuild()
+    scene.frame_set(19)
+    for area in bpy.context.screen.areas:
+        if area.type == 'VIEW_3D':
+            area.spaces.active.overlay.show_relationship_lines = False
+
+
 def save_demo(path, focus, distance, direction):
     bpy.context.scene["armature_preview_demo"] = True
     for area in bpy.context.screen.areas:
@@ -438,6 +537,9 @@ def generate(package):
     bpy.ops.pose.armature_preview_rebuild()
     bpy.context.scene.frame_set(18)
     save_demo(dance, (.13, 0, .91), 3.25, (-.28, 1, -.14))
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    create_fox()
+    save_demo(package / "Fox Hop.blend", (0, 0, .67), 2.85, (-1, .32, -.18))
     if update_startup:
         with NamedTemporaryFile(dir=config, delete=False) as staged:
             staged_path = Path(staged.name)

@@ -78,15 +78,15 @@ def smoothstep(t):
 class GroundPhase:
     """One planted stance. Negative span runs the loading response backward from liftoff."""
 
-    def __init__(self, context, obj, names, pelvis_control, contact, span, velocity, gravity, fps):
+    def __init__(self, context, obj, body_name, supports, pelvis_control, contact, span, velocity, gravity, fps):
         self.scene = context.scene
         self.graph = context.evaluated_depsgraph_get()
         self.obj = obj
-        self.pelvis_name = names["pelvis"]
+        self.pelvis_name = body_name
         self.pelvis_control = pelvis_control
         self.label = "preparation" if span < 0 else "landing"
-        self.legs = {side: [names[part + "_" + side] for part in ("thigh", "shin", "foot")]
-                     for side in ("l", "r")}
+        self.legs = {name: chain for name, (chain, _) in supports.items()}
+        self.ik_controls = {name: control for name, (_, control) in supports.items()}
         outer = contact + span
         first, last = sorted((outer, contact))
         # Eighth-frame probes resolve the rapid knee rotation near an extended contact pose.
@@ -166,7 +166,7 @@ class GroundPhase:
 
     def plant_feet(self, write):
         for side, chain in self.legs.items():
-            control = getattr(self.obj.data.armature_preview_map, "foot_" + side + "_control")
+            control = self.ik_controls[side]
             if self.feet_match(side):
                 continue  # An existing world-space IK target can already hold this foot.
             if control and not self.obj.pose.bones.get(control):
