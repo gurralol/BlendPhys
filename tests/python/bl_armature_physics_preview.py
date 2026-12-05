@@ -776,7 +776,44 @@ def check_supported_pose_anchors():
     print("PASS supported hold, full-strength moving hip, limited catch-up and exact interior poses")
 
 
+def check_live_balance():
+    import armature_balance
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    rig, names = demo["create_rig"]()
+    bpy.ops.object.mode_set(mode='EDIT')
+    for name, x in (("Pin", -.15), ("Lift", .15)):
+        b = rig.data.edit_bones.new(name)
+        b.head, b.tail = (x, 0, .1), (x, .1, .1)
+    bpy.ops.object.mode_set(mode='POSE')
+    s = rig.armature_preview
+    s.balance_hip, s.balance_chest = names["pelvis"], names["chest"]
+    s.balance_pin, s.balance_lift = "Pin", "Lift"
+    s.strength = 1
+    hip, pin, lift = (rig.pose.bones[n] for n in (s.balance_hip, "Pin", "Lift"))
+    scene = bpy.context.scene
+    for frame, z in ((1, 0), (12, 0), (20, .2), (28, 0)):
+        lift.location.z = z
+        lift.keyframe_insert("location", frame=frame)
+    scene.frame_set(1)
+    action = rig.animation_data.action
+    initial = pin.matrix.copy()
+    assert bpy.ops.pose.armature_live_balance() == {'FINISHED'}
+    scene.frame_set(12)
+    assert hip.head.x < -.08 and difference(initial, pin.matrix) < TOL
+    curves = action_get_channelbag_for_slot(action, rig.animation_data.action_slot).fcurves
+    curve = curves.find(lift.path_from_id("location"), index=2)
+    curve.keyframe_points[2].co.y = 0
+    curve.update()
+    armature_balance.tick()
+    bpy.context.view_layer.update()
+    assert abs(hip.head.x) < TOL, "Rekeying should update the held frame"
+    assert bpy.ops.pose.armature_live_balance() == {'FINISHED'}
+    assert rig.animation_data.action == action and not hip.constraints and not pin.constraints
+    print("PASS live balance anticipation, pin, stationary-playhead key edit and stop")
+
+
 if __name__ == "__main__":
+    check_live_balance()
     package = Path(bpy.app.binary_path).parent
     check_supported_pose_anchors()
     check_keyframe_workflow()

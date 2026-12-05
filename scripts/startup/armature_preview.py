@@ -2,6 +2,7 @@
 """Author, preview and bake physics intervals on armature Actions."""
 
 import math
+import armature_balance
 from dataclasses import dataclass
 
 import bpy
@@ -96,7 +97,16 @@ class ArmaturePreviewSettings(bpy.types.PropertyGroup):
         ('FOLLOW', "Follow-Through", "Add weight to selected keyed controls"),
         ('JUMP', "Ballistic Jump", "Move the selected body control between two poses under scene gravity"),
         ('SECTIONS', "Follow-Through Sections", "Apply timed control settings from the source Action"),
+        ('BALANCE', "Live Foot Balance", "Anticipate a keyed foot lift over a pinned support foot"),
     ], default='FOLLOW')
+    balance_hip: StringProperty(name='Pelvis control')
+    balance_chest: StringProperty(name='Chest control')
+    balance_pin: StringProperty(name='Pinned foot IK')
+    balance_lift: StringProperty(name='Lifting foot IK')
+    balance_lead: IntProperty(name='Anticipation frames', default=10, min=1, max=120)
+    balance_anchor: PointerProperty(type=bpy.types.Object)
+    balance_offset: PointerProperty(type=bpy.types.Object)
+    balance_error: StringProperty()
     flight_from_keys: BoolProperty(name="Use Two Pose Keys", default=True,
                                    description="Use two selected key times on the jump control, or its only two keys")
     prepare_land: BoolProperty(name="Prepare and Land",
@@ -940,6 +950,29 @@ class DATA_PT_armature_physics_setup(bpy.types.Panel):
             layout.operator("pose.armature_preview_support", text="Add Support Limb", icon='ADD')
 
 
+class POSE_OT_armature_live_balance(bpy.types.Operator):
+    bl_idname = "pose.armature_live_balance"
+    bl_label = "Toggle Live Foot Balance"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.object and context.object.type == 'ARMATURE' and context.mode == 'POSE'
+
+    def execute(self, context):
+        rig = context.object
+        if rig.armature_preview.balance_offset:
+            armature_balance.stop(rig)
+        else:
+            try:
+                armature_balance.start(context, rig)
+            except (ValueError, RuntimeError) as exc:
+                self.report({'ERROR'}, str(exc))
+                return {'CANCELLED'}
+        context.view_layer.update()
+        return {'FINISHED'}
+
+
 class VIEW3D_PT_armature_preview(bpy.types.Panel):
     bl_label = "Armature Physics"
     bl_space_type = 'VIEW_3D'
@@ -955,7 +988,24 @@ class VIEW3D_PT_armature_preview(bpy.types.Panel):
         obj = context.object
         settings = obj.armature_preview
         mapping = obj.data.armature_preview_map
-        layout.prop(settings, "motion")
+        active_balance = bool(settings.balance_offset)
+        choice = layout.row()
+        choice.enabled = not active_balance
+        choice.prop(settings, "motion")
+        if settings.motion == 'BALANCE' or active_balance:
+            controls = layout.column()
+            controls.enabled = not active_balance
+            for field in ("balance_hip", "balance_chest", "balance_pin", "balance_lift"):
+                controls.prop_search(settings, field, obj.data, "bones")
+            layout.prop(settings, "balance_lead")
+            layout.prop(settings, "strength")
+            if settings.balance_error:
+                layout.label(text=settings.balance_error, icon='ERROR')
+            if not active_balance:
+                layout.label(text="Start with both feet on the ground.")
+            layout.operator("pose.armature_live_balance",
+                            text="Stop Live Balance" if active_balance else "Pin Foot and Start Live Balance")
+            return
         jump = settings.motion == 'JUMP'
         use_sections = settings.motion == 'SECTIONS'
         if not mapping.humanoid and not use_sections:
@@ -1035,7 +1085,7 @@ CLASSES = (ArmaturePreviewSupport, ArmaturePreviewMap, ArmaturePreviewRestValue,
            ArmatureContactTiming, ArmaturePreviewSettings, POSE_OT_armature_contact_timing,
            POSE_OT_armature_preview_rebuild, POSE_OT_armature_preview_switch, POSE_OT_armature_preview_section,
            POSE_OT_physics_between_keys, POSE_OT_bake_physics_action, DATA_PT_armature_physics_setup,
-           VIEW3D_PT_armature_preview)
+           POSE_OT_armature_live_balance, VIEW3D_PT_armature_preview)
 
 
 def show_demo_controls():
@@ -1071,10 +1121,13 @@ def register():
     bpy.types.Armature.armature_preview_map = PointerProperty(type=ArmaturePreviewMap)
     bpy.types.Object.armature_preview = PointerProperty(type=ArmaturePreviewSettings)
     bpy.types.Action.armature_preview_sections = CollectionProperty(type=ArmaturePreviewSection)
+    bpy.app.timers.register(armature_balance.tick, first_interval=.25, persistent=True)
     bpy.app.handlers.load_post.append(demo_loaded)
 
 
 def unregister():
+    if bpy.app.timers.is_registered(armature_balance.tick):
+        bpy.app.timers.unregister(armature_balance.tick)
     bpy.app.handlers.load_post.remove(demo_loaded)
     if bpy.app.timers.is_registered(show_demo_controls):
         bpy.app.timers.unregister(show_demo_controls)

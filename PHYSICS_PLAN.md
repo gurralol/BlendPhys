@@ -1023,6 +1023,11 @@ Tagged `physics-p9`.
   exact anchors. In the reported 30 fps shot at full strength, the 94–95 rotation fell from
   9.72° to 3.34° against an authored 2.26°. Verified the full interval at quarter frames.
 
+- [x] **11.2c** Add Live Foot Balance to the armature preview panel. Capture an independent
+  foot IK target in world space, anticipate keyed lifts of the opposite IK control and apply
+  additive pelvis translation and chest counter-tilt. Recompute the helper animation when
+  lift keys or settings change and restore authored motion when the preview stops.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's
