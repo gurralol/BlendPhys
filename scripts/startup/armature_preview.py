@@ -60,7 +60,12 @@ def set_section_time(section, field, value):
     section[field + "_fraction"] = value - whole
 
 
+class ArmaturePoseAnchor(bpy.types.PropertyGroup):
+    frame: FloatProperty(name="Pose frame")
+
+
 class ArmaturePreviewSection(bpy.types.PropertyGroup):
+    anchors: CollectionProperty(type=ArmaturePoseAnchor)
     slot_handle: IntProperty()
     enabled: BoolProperty(name="Enabled", default=True, description="Include this section on the next rebuild")
     expanded: BoolProperty()
@@ -264,10 +269,19 @@ def section_tracks(sections, role, bone):
         else:
             groups.append([section.start_time, section.end_time, [section]])
     for start, end, group in groups:
-        steps = max(2, math.ceil(end - start))
-        frames = [start + (end - start) * i / steps for i in range(steps)] + [end]
-        weights = [max(section_weight(f, s.start_time, s.end_time, s.strength) for s in group) for f in frames]
-        yield frames, weights
+        boundaries = {start, end}
+        for section in group:
+            if section.anchors:
+                boundaries.update((section.start_time, section.end_time))
+                boundaries.update(a.frame for a in section.anchors if section.start_time < a.frame < section.end_time)
+        ordered = sorted(boundaries)
+        for left, right in zip(ordered, ordered[1:]):
+            steps = max(2, math.ceil(right - left))
+            frames = [left + (right - left) * i / steps for i in range(steps)] + [right]
+            spans = [(max(left, s.start_time), min(right, s.end_time), s.strength) for s in group
+                     if s.start_time < right and left < s.end_time]
+            weights = [max(section_weight(f, a, b, strength) for a, b, strength in spans) for f in frames]
+            yield frames, weights
 
 
 def solve(track, dt, lever, moment, gravity, weights, translate):
@@ -736,7 +750,7 @@ class POSE_OT_armature_preview_section(bpy.types.Operator):
 class POSE_OT_physics_between_keys(bpy.types.Operator):
     bl_idname = "pose.physics_between_keys"
     bl_label = "Physics Between Keys…"
-    bl_description = "Apply follow-through between two selected key times on the selected pose controls"
+    bl_description = "Apply follow-through between successive selected key times, preserving each selected pose"
     bl_options = {'UNDO'}
     strength: FloatProperty(name="Strength", default=.7, min=0, max=1, subtype='FACTOR')
 
@@ -764,17 +778,17 @@ class POSE_OT_physics_between_keys(bpy.types.Operator):
         times = {key.co.x for fc in (bag.fcurves if bag else ())
                  if fc.data_path in paths and (visible is None or fc in visible)
                  for key in fc.keyframe_points if key.select_control_point}
-        if len(times) != 2:
-            raise ValueError("Select exactly two key times on the selected pose controls")
+        if len(times) < 2:
+            raise ValueError("Select at least two different key times on the selected pose controls")
         return bones, sorted(times)
 
     def invoke(self, context, _event):
         try:
-            bones, (start, end) = self.selection(context)
+            bones, times = self.selection(context)
         except ValueError as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
-        self.interval_label = f"{start:g}–{end:g}  ·  " + ", ".join(b.name for b in bones)
+        self.interval_label = f"{times[0]:g}–{times[-1]:g}  ·  {len(times)} poses  ·  " + ", ".join(b.name for b in bones)
         return context.window_manager.invoke_props_dialog(self, title="Follow-through between keys",
                                                           confirm_text="Preview")
 
@@ -792,7 +806,8 @@ class POSE_OT_physics_between_keys(bpy.types.Operator):
         sections = source.armature_preview_sections
         count, old_mode = len(sections), settings.motion
         try:
-            bones, (start, end) = self.selection(context)
+            bones, times = self.selection(context)
+            start, end = times[0], times[-1]
             mapping = obj.data.armature_preview_map
             for bone in bones:
                 section = sections.add()
@@ -804,6 +819,8 @@ class POSE_OT_physics_between_keys(bpy.types.Operator):
                             section.body = role.upper()
                 section.slot_handle = obj.animation_data.action_slot.handle
                 section.start_time, section.end_time, section.strength = start, end, self.strength
+                for frame in times[1:-1]:
+                    section.anchors.add().frame = frame
             settings.motion = 'SECTIONS'
             rebuild(context)
         except Exception as exc:
@@ -872,6 +889,9 @@ def draw_sections(layout, obj, frame):
             row.prop(section, "start_time")
             row.prop(section, "end_time")
             box.prop(section, "strength")
+            if section.anchors:
+                count = sum(section.start_time < a.frame < section.end_time for a in section.anchors)
+                box.label(text=f"{count} interior poses preserved")
     layout.operator("pose.armature_preview_section", text="Add Section", icon='ADD')
     if obj.animation_data.action == obj.armature_preview.result:
         baked = obj.armature_preview.result.armature_preview_sections
@@ -1004,7 +1024,7 @@ class POSE_OT_armature_preview_support(bpy.types.Operator):
         return {'FINISHED'}
 
 
-CLASSES = (ArmaturePreviewSupport, ArmaturePreviewMap, ArmaturePreviewRestValue, ArmaturePreviewSection,
+CLASSES = (ArmaturePreviewSupport, ArmaturePreviewMap, ArmaturePreviewRestValue, ArmaturePoseAnchor, ArmaturePreviewSection,
            ArmatureContactTiming, ArmaturePreviewSettings, POSE_OT_armature_contact_timing,
            POSE_OT_armature_preview_rebuild, POSE_OT_armature_preview_switch, POSE_OT_armature_preview_section,
            POSE_OT_physics_between_keys, POSE_OT_bake_physics_action, DATA_PT_armature_physics_setup,

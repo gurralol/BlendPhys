@@ -1011,6 +1011,11 @@ Tagged `physics-p9`.
   staggered support on the fox, and ran the existing armature tests and 32 physics CTests.
   Distribute this step in the separate test executable pending animator feedback.
 
+- [x] **11.2a** Accept two or more selected key times in Physics Between Keys. Store the
+  selected interior times on each control's section and solve between adjacent poses.
+  Preserve those boundaries when follow-through sections overlap. Verify fractional
+  endpoints, the interior pose, motion on either side, and persistence after saving.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's

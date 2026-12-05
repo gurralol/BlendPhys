@@ -695,7 +695,8 @@ def check_keyframe_workflow():
     source = active.action
     authored = curves_signature(rig)
     area = next(a for a in bpy.context.screen.areas if a.type == 'VIEW_3D')
-    for editor, times in (('DOPESHEET_EDITOR', (3.5, 15.25)), ('GRAPH_EDITOR', (22, 34))):
+    for editor, times in (('DOPESHEET_EDITOR', (3.5, 9, 15.25)), ('GRAPH_EDITOR', (22, 34)),
+                          ('GRAPH_EDITOR', (3.5, 15.25, 22))):
         area.type = editor
         if editor == 'DOPESHEET_EDITOR':
             area.spaces.active.mode = 'ACTION'
@@ -709,15 +710,16 @@ def check_keyframe_workflow():
             assert bpy.ops.pose.physics_between_keys(strength=.65) == {'FINISHED'}
         assert active.action == rig.armature_preview.result
     assert [(s.start_time, s.end_time) for s in source.armature_preview_sections] == [
-        (3.5, 15.25), (3.5, 15.25), (22, 34), (22, 34)]
+        (3.5, 15.25), (3.5, 15.25), (22, 34), (22, 34), (3.5, 22), (3.5, 22)]
     area.type = 'VIEW_3D'
     original()
     assert curves_signature(rig) == authored
-    expected = sample(rig, [0, 3.5, 9, 15.25, 19, 34])
+    expected = sample(rig, [0, 3.5, 6, 9, 12, 15.25, 19, 22, 34])
     physics()
     generated = sample(rig, expected)
-    compare_at(expected, generated, [0, 3.5, 15.25, 19, 34])
-    assert difference(expected[9][bones[1].name][1], generated[9][bones[1].name][1]) > .01
+    compare_at(expected, generated, [0, 3.5, 9, 15.25, 22, 34])
+    for frame in (6, 12):
+        assert difference(expected[frame][bones[1].name][1], generated[frame][bones[1].name][1]) > .01
     assert bpy.ops.pose.bake_physics_action() == {'FINISHED'}
     assert active.action != source and source.use_fake_user and not active.action.armature_preview_sections
     with tempfile.TemporaryDirectory() as temp:
@@ -728,7 +730,8 @@ def check_keyframe_workflow():
         rig = bpy.data.objects[name]
         assert rig.animation_data.action.name == baked_name
         compare_at(generated, sample(rig, generated), generated)
-        assert len(rig.armature_preview.source.armature_preview_sections) == 4
+        assert len(rig.armature_preview.source.armature_preview_sections) == 6
+        assert [a.frame for a in rig.armature_preview.source.armature_preview_sections[0].anchors] == [9]
     print("PASS new shot, Dope Sheet and Graph Editor selections, fractional keys, repeat intervals, editable bake and reopen")
 
 
