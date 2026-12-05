@@ -53,6 +53,149 @@ def rebuild():
     assert bpy.ops.pose.armature_preview_rebuild() == {'FINISHED'}
 
 
+def world_pelvis(rig, time):
+    frame = math.floor(time)
+    bpy.context.scene.frame_set(frame, subframe=time - frame)
+    evaluated = rig.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    return evaluated.matrix_world @ evaluated.pose.bones[rig.data.armature_preview_map.pelvis].head
+
+
+def check_ballistic_demo():
+    rig, scene = bpy.context.object, bpy.context.scene
+    settings = rig.armature_preview
+    assert settings.motion == 'JUMP' and settings.flight_from_keys
+    original()
+    signature = curves_signature(rig)
+    times = {co[0] for _, _, keys in signature for co, *_ in keys}
+    assert times == {14, 32}, times
+    start, end = sorted(times)
+    endpoints = sample(rig, [9, 14, 32, 38])
+    a, b = world_pelvis(rig, start), world_pelvis(rig, end)
+    original_apex = world_pelvis(rig, 23)
+    physics()
+    bag = action_get_channelbag_for_slot(settings.result, rig.animation_data.action_slot)
+    hip = rig.pose.bones[rig.data.armature_preview_map.pelvis]
+    for axis in range(3):
+        curve = bag.fcurves.find(hip.path_from_id("location"), index=axis)
+        assert len(curve.keyframe_points) == 2 and curve.keyframe_points[0].interpolation == 'BEZIER'
+    compare_at(endpoints, sample(rig, endpoints), endpoints)
+    for frame in (14, 14.25, 16.75, 23, 25.125, 31.5, 32):
+        t = (frame - start) / (end - start)
+        expected = a.lerp(b, t)
+        expected.z += .5 * 9.81 * (.75 ** 2) * t * (1 - t)
+        assert (world_pelvis(rig, frame) - expected).length < 1e-5, frame
+    assert abs(world_pelvis(rig, 23).z - original_apex.z - .68977) < .001
+    rebuild()
+    original()
+    assert curves_signature(rig) == signature
+    bag = action_get_channelbag_for_slot(settings.source, rig.animation_data.action_slot)
+    for curve in bag.fcurves:
+        if curve.data_path == hip.path_from_id("location"):
+            curve.extrapolation = 'LINEAR'
+            for key in curve.keyframe_points:
+                key.interpolation = 'LINEAR'
+            curve.update()
+    before, after = world_pelvis(rig, 10), world_pelvis(rig, 36)
+    rebuild()
+    assert (world_pelvis(rig, 10) - before).length < TOL
+    assert (world_pelvis(rig, 36) - after).length < TOL
+    print("PASS two source poses, exact endpoints, 0.690 m gravity arc including subframes, rebuild and restore")
+
+
+def check_ballistic_control():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    rig, names = demo["create_rig"](alternate=True)
+    bpy.ops.object.mode_set(mode='EDIT')
+    hip = rig.data.edit_bones[names["pelvis"]]
+    root = rig.data.edit_bones.new("Moving base")
+    root.head, root.tail = (0, 0, 0), (0, 0, .3)
+    fk = rig.data.edit_bones.new("Hip FK")
+    fk.head, fk.tail = (.25, -.1, .6), (.3, .05, .9)
+    fk.parent = root
+    hip.parent = fk
+    bpy.ops.object.mode_set(mode='OBJECT')
+    mapping = rig.data.armature_preview_map
+    mapping.pelvis_control = "Hip FK"
+    rig.data.bones["Hip FK"].use_local_location = False
+    fk, root = rig.pose.bones["Hip FK"], rig.pose.bones["Moving base"]
+    fk.rotation_mode = root.rotation_mode = 'XYZ'
+    rig.scale = (1.3, .85, 1.15)
+    start, end = 2.5, 17.5
+    for frame, move in ((start, 0), (end, 1)):
+        rig.location = (2 + move, -.5 * move, .3)
+        rig.keyframe_insert("location", frame=frame)
+        root.rotation_euler.z = .6 * move
+        root.keyframe_insert("rotation_euler", frame=frame)
+        fk.location = (.7 * move, -.4 * move, .35 * move)
+        fk.rotation_euler.x = .5 * move
+        fk.keyframe_insert("location", frame=frame)
+        fk.keyframe_insert("rotation_euler", frame=frame)
+    demo["select_torso"](rig, names, ("pelvis",))
+    settings = rig.armature_preview
+    settings.motion = 'JUMP'
+    scene.gravity = (.7, -1.5, -7.5)
+    scene.render.fps, scene.render.fps_base = 30, 1.25
+    a, b = world_pelvis(rig, start), world_pelvis(rig, end)
+    assert abs(a.z - b.z) > .1
+    rebuild()
+    duration = (end - start) / 24
+    for frame in (start, 5.75, 10, 14.2, end):
+        t = (frame - start) / (end - start)
+        expected = a.lerp(b, t) - scene.gravity * (.5 * duration ** 2 * t * (1 - t))
+        assert (world_pelvis(rig, frame) - expected).length < 2e-5, (frame, expected)
+
+    original()
+    # A missing vertical location curve must still acquire lift in the preview.
+    # Retime the landing pose and have the next solve discover its new time.
+    bag = action_get_channelbag_for_slot(settings.source, rig.animation_data.action_slot)
+    for fc in bag.fcurves:
+        for key in fc.keyframe_points:
+            if key.co.x == end:
+                key.co.x = 26.5
+        fc.update()
+    end = 26.5
+    fk.location.z = .1
+    bag.fcurves.remove(bag.fcurves.find(fk.path_from_id("location"), index=2))
+    a, b = world_pelvis(rig, start), world_pelvis(rig, end)
+    rebuild()
+    expected = a.lerp(b, .5) - scene.gravity / 8  # 24 frames at 24 effective FPS.
+    assert (world_pelvis(rig, 14.5) - expected).length < 2e-5
+    original()
+    assert abs(fk.location.z - .1) < TOL
+    # Select a pair in a longer source clip. An unrelated later pose must survive the rebuild.
+    scene.frame_set(39)
+    fk.location.x += .3
+    fk.keyframe_insert("location", index=0, frame=39)
+    for fc in bag.fcurves:
+        for key in fc.keyframe_points:
+            key.select_control_point = key.co.x in (start, end)
+    before, after = world_pelvis(rig, 1), world_pelvis(rig, 34.25)
+    rebuild()
+    assert (world_pelvis(rig, 1) - before).length < TOL
+    assert (world_pelvis(rig, 34.25) - after).length < TOL
+    original()
+    # The manual range also works for a clip with more than two pose keys.
+    settings.flight_from_keys, settings.start, settings.end = False, 4, 20
+    scene.use_gravity = False
+    a, b = world_pelvis(rig, 4), world_pelvis(rig, 20)
+    rebuild()
+    assert (world_pelvis(rig, 12) - a.lerp(b, .5)).length < 2e-5
+    original()
+    # An unachievable flight must leave the Action and the playhead intact.
+    scene.use_gravity = True
+    fk.lock_location = (True, True, True)
+    scene.frame_set(9, subframe=.25)
+    try:
+        rebuild()
+    except RuntimeError as exc:
+        assert "Unlock" in str(exc)
+    else:
+        raise AssertionError("Expected locked location to prevent a ballistic jump")
+    assert rig.animation_data.action == settings.source and scene.frame_current_final == 9.25
+    print("PASS offset FK, moving parent, tilted gravity, retiming, fractional keys/FPS, manual range and locks")
+
+
 def check_torso_demo():
     rig = bpy.context.object
     assert rig and rig.mode == 'POSE', "The standalone preview must open on the mapped demo"
@@ -223,6 +366,9 @@ def check_key_edits_and_partial_channels():
 
 if __name__ == "__main__":
     package = Path(bpy.app.binary_path).parent
+    bpy.ops.wm.open_mainfile(filepath=str(package / "Two Pose Jump.blend"))
+    check_ballistic_demo()
+    check_ballistic_control()
     bpy.ops.wm.open_mainfile(filepath=str(package / "Standing Jump.blend"))
     check_jump_demo()
     bpy.ops.wm.open_mainfile(filepath=str(package / "Torso Turn.blend"))

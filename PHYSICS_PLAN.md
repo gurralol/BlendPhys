@@ -952,6 +952,17 @@ Tagged `physics-p9`.
   Verified both Actions in the viewport. The largest chest difference during landing recovery
   was 20.7 degrees. The prototype checks and all 32 tetrahedral and jiggle CTests passed.
 
+- [x] **11.1b** Add Ballistic Jump to the armature preview. Read the mapped pelvis at two
+  original pose keys (or explicit flight frames) and solve its world-space translation with
+  scene gravity and the elapsed seconds. Fit the resulting local location curves on the preview
+  Action. Use two Bézier keys per axis when one quadratic fits; sample moving control spaces
+  more densely. The selected chest can add follow-through over the same flight span.
+  Ship `Two Pose Jump.blend` with exactly two poses in the entire source Action, and retain the
+  two earlier demos. Check takeoff, subframes, landing, retiming, custom FK controls, source
+  recovery and a rejected flight on locked channels. The 18-frame demo at 24 fps rises 0.690 m
+  above the straight path at frame 23. Verified in the viewport and at fractional frames.
+  The three packaged demo checks, the rig regressions and all 32 tetrahedral/jiggle CTests passed.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's

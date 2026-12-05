@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Generate the jump and torso-turn scenes for the armature preview."""
+"""Generate the torso turn, standing broad jump and two-pose ballistic jump demos."""
 
 import filecmp
 import math
@@ -149,7 +149,7 @@ TAKEOFF, LANDING = 14, 32
 PAD_X = 1.0
 
 
-def key_jump(rig, names):
+def key_jump(rig, names, two_poses=False):
     scene = bpy.context.scene
     scene.frame_end = 52
     rig.rotation_euler.z = math.pi / 2  # The character faces the landing pad along world +X.
@@ -168,6 +168,8 @@ def key_jump(rig, names):
         (50, 4, 0, -4, 4, 0, -10),
     )
     for frame, chest, head, thigh, shin, arm, forearm in poses:
+        if two_poses and frame not in (TAKEOFF, LANDING):
+            continue
         rotations = {"chest": chest, "head": head - chest}
         for side in ("l", "r"):
             rotations.update({f"thigh_{side}": thigh, f"shin_{side}": shin - thigh,
@@ -181,26 +183,28 @@ def key_jump(rig, names):
 
     hip = rig.pose.bones[names["pelvis"]]
     ankle = rig.pose.bones[names["foot_l"]]
-    # Calculate the supported root positions from the already keyed legs. Both ankles then
-    # stay over their pad as the knees bend. The airborne root follows a gravity-driven arc.
+    # Place both ankles on the pads for the authored support poses.
     supported = {}
-    for frame in (*range(TAKEOFF + 1), *range(LANDING, scene.frame_end + 1)):
+    ground_frames = (TAKEOFF, LANDING) if two_poses else (*range(TAKEOFF + 1), *range(LANDING, scene.frame_end + 1))
+    for frame in ground_frames:
         scene.frame_set(frame)
         pad = -PAD_X if frame <= TAKEOFF else PAD_X
         supported[frame] = ankle.bone.head_local - ankle.head + Vector((0, -pad, 0))
-    seconds = (LANDING - TAKEOFF) * scene.render.fps_base / scene.render.fps
-    to_local = hip.bone.matrix_local.to_quaternion().inverted()
-    for frame in range(scene.frame_end + 1):
-        if frame in supported:
-            offset = supported[frame]
-        else:
+    if not two_poses:
+        seconds = (LANDING - TAKEOFF) * scene.render.fps_base / scene.render.fps
+        for frame in range(TAKEOFF + 1, LANDING):
             t = (frame - TAKEOFF) / (LANDING - TAKEOFF)
             offset = supported[TAKEOFF].lerp(supported[LANDING], t)
             offset.z += 0.5 * abs(scene.gravity.z) * seconds**2 * t * (1 - t)
+            supported[frame] = offset
+    to_local = hip.bone.matrix_local.to_quaternion().inverted()
+    for frame, offset in sorted(supported.items()):
         hip.location = to_local @ offset
         hip.keyframe_insert("location", frame=frame, group=hip.name)
 
-    rig.animation_data.action.name = "Standing broad jump"
+    rig.animation_data.action.name = "Takeoff and landing" if two_poses else "Standing broad jump"
+    if two_poses:
+        scene.frame_start, scene.frame_end = TAKEOFF - 5, LANDING + 6
     for frame, label in ((TAKEOFF, "Takeoff"), ((TAKEOFF + LANDING) // 2, "Apex"), (LANDING, "Landing")):
         scene.timeline_markers.new(label, frame=frame)
     scene.frame_set(0)
@@ -247,9 +251,10 @@ def generate(package):
     if not config.is_relative_to(package / "portable"):
         raise RuntimeError(f"Expected isolated portable preferences, got {config}")
     turn, jump = package / "Torso Turn.blend", package / "Standing Jump.blend"
+    ballistic = package / "Two Pose Jump.blend"
     startup = config / "startup.blend"
     update_startup = not startup.exists() or any(
-        p.exists() and filecmp.cmp(p, startup, shallow=False) for p in (turn, jump))
+        p.exists() and filecmp.cmp(p, startup, shallow=False) for p in (turn, jump, ballistic))
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if not (config / "userpref.blend").exists():
         bpy.context.preferences.view.show_splash = False
@@ -262,22 +267,26 @@ def generate(package):
     bpy.context.scene.frame_set(6)
     save_demo(turn, (0, 0, .94), 2.75, (-.30, 1, -.10))
 
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    rig, names = create_rig(name="Broad Jumper")
-    key_jump(rig, names)
-    add_jump_pads(make_mannequin(rig, names))
-    rig.select_set(True)
-    select_torso(rig, names, ("chest",))
-    preview = rig.armature_preview
-    preview.start, preview.end, preview.strength = 0, bpy.context.scene.frame_end, .85
-    bpy.ops.pose.armature_preview_rebuild()
-    bpy.context.scene.frame_set(0)
-    save_demo(jump, (.30, 0, 1.20), 4.35, (-.22, 1, -.11))
+    for path in (jump, ballistic):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        two_poses = path == ballistic
+        rig, names = create_rig(name="Two-Pose Jumper" if two_poses else "Broad Jumper")
+        key_jump(rig, names, two_poses=two_poses)
+        add_jump_pads(make_mannequin(rig, names))
+        rig.select_set(True)
+        select_torso(rig, names, ("pelvis", "chest") if two_poses else ("chest",))
+        preview = rig.armature_preview
+        preview.motion = 'JUMP' if two_poses else 'FOLLOW'
+        preview.start, preview.end = (TAKEOFF, LANDING) if two_poses else (0, bpy.context.scene.frame_end)
+        preview.strength = .85
+        bpy.ops.pose.armature_preview_rebuild()
+        bpy.context.scene.frame_set(bpy.context.scene.frame_start)
+        save_demo(path, (.30, 0, 1.20), 4.35, (-.22, 1, -.11))
     if update_startup:
         with NamedTemporaryFile(dir=config, delete=False) as staged:
             staged_path = Path(staged.name)
         try:
-            shutil.copyfile(jump, staged_path)
+            shutil.copyfile(ballistic, staged_path)
             staged_path.replace(startup)
         finally:
             staged_path.unlink(missing_ok=True)

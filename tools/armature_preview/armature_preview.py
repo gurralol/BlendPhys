@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Torso interpolation experiment. Installed only in the armature preview runtime."""
+"""Pose follow-through and ballistic pelvis motion for the armature preview runtime."""
 
 import math
 from dataclasses import dataclass
@@ -41,6 +41,13 @@ class ArmaturePreviewRestValue(bpy.types.PropertyGroup):
 
 
 class ArmaturePreviewSettings(bpy.types.PropertyGroup):
+    motion: EnumProperty(name="Motion", items=[
+        ('FOLLOW', "Follow-Through", "Add weight to the selected pelvis and chest controls"),
+        ('JUMP', "Ballistic Jump", "Move the selected pelvis between two poses under scene gravity"),
+    ], default='FOLLOW')
+    flight_from_keys: BoolProperty(name="Use Two Pose Keys", default=True,
+                                   description="Use the two selected pelvis keys in the original Action, "
+                                               "or its only two pelvis key times")
     start: IntProperty(name="Start", default=0, min=-1048574, max=1048574)
     end: IntProperty(name="End", default=24, min=-1048574, max=1048574)
     strength: FloatProperty(name="Strength", default=0.7, min=0, max=1, subtype='FACTOR')
@@ -51,7 +58,7 @@ class ArmaturePreviewSettings(bpy.types.PropertyGroup):
     rest_values: CollectionProperty(type=ArmaturePreviewRestValue)
 
 
-def mapped_controls(obj, selected):
+def mapped_controls(obj, selected, jump=False):
     mapping = obj.data.armature_preview_map
     names = {role: getattr(mapping, role) for role in ROLES}
     assigned = {}
@@ -76,7 +83,8 @@ def mapped_controls(obj, selected):
     for role, bone in controls:
         if any(c.is_valid and not c.mute and c.influence for c in bone.constraints):
             raise ValueError(f"{role_label(role)} '{bone.name}' is constrained; assign its keyed FK control")
-        paths = {bone.path_from_id(channel) for channel in ("location", rotation_channel(bone))}
+        channels = ("location",) if jump and role == "pelvis" else ("location", rotation_channel(bone))
+        paths = {bone.path_from_id(channel) for channel in channels}
         if any(fc.data_path in paths for fc in obj.animation_data.drivers):
             raise ValueError(f"{role_label(role)} '{bone.name}' is driven; assign its keyed FK control")
     controls.sort(key=lambda item: len(item[1].parent_recursive))
@@ -143,12 +151,17 @@ class Sample:
     rotation: tuple
 
 
+def set_frame(scene, time):
+    frame = math.floor(time)
+    scene.frame_set(frame, subframe=time - frame)
+
+
 def samples(context, obj, bone, frames):
     graph = context.evaluated_depsgraph_get()
     channel = rotation_channel(bone)
     result = []
     for frame in frames:
-        context.scene.frame_set(frame)
+        set_frame(context.scene, frame)
         rig = obj.evaluated_get(graph)
         pb = rig.pose.bones[bone.name]
         world = rig.matrix_world @ pb.matrix
@@ -250,9 +263,9 @@ def split_preview_boundaries(curve, start, end):
             key.handle_left_type = key.handle_right_type = 'FREE'
 
 
-def write_channel(bag, bone, channel, start, values, missing):
+def write_channel(bag, bone, channel, frames, values, missing, midpoints=None):
     path = bone.path_from_id(channel)
-    end = start + len(values) - 1
+    start, end = frames[0], frames[-1]
     locks = bone.lock_location if channel == "location" else bone.lock_rotation
     if len(values[0]) == 4:
         locks = (bone.lock_rotation_w, *locks) if bone.lock_rotations_4d else (all(locks),) * 4
@@ -265,16 +278,113 @@ def write_channel(bag, bone, channel, start, values, missing):
             curve = bag.fcurves.ensure(path, index=index, group_name=bone.name)
         elif curve.modifiers or curve.sampled_points or curve.mute:
             raise ValueError(f"'{bone.name}' has a modified, sampled, or muted {channel} curve")
-        split_preview_boundaries(curve, start, end)
         keys = curve.keyframe_points
+        # A new ballistic tangent faces inward. Keep the original extrapolation on
+        # the outward side even if the source used linear or constant interpolation.
+        left_value = right_value = None
+        if midpoints is not None and keys and curve.extrapolation == 'LINEAR':
+            if start <= keys[0].co.x:
+                left_value = curve.evaluate(start - 1)
+            if end >= keys[-1].co.x:
+                right_value = curve.evaluate(end + 1)
+        split_preview_boundaries(curve, start, end)
         for j in reversed(range(len(keys))):
             if start < keys[j].co.x < end:
                 keys.remove(keys[j], fast=True)
-        for i, value in enumerate(values):
-            key = keys.insert(start + i, value[index], options={'FAST'})
-            if i < len(values) - 1:
-                key.interpolation = 'LINEAR'
+        for frame, value in zip(frames, values):
+            key = keys.insert(frame, value[index], options={'FAST'})
+            if frame < end:
+                key.interpolation = 'LINEAR' if midpoints is None else 'BEZIER'
+        if midpoints is not None:
+            # A quadratic through each interval's endpoints and midpoint. This represents
+            # constant acceleration exactly between frames in a stationary control space.
+            span = [k for k in keys if start <= k.co.x <= end]
+            for left, right, middle in zip(span, span[1:], midpoints):
+                third = (right.co.x - left.co.x) / 3
+                left.handle_right_type = right.handle_left_type = 'FREE'
+                left.handle_right = (left.co.x + third, (4 * middle[index] - right.co.y) / 3)
+                right.handle_left = (right.co.x - third, (4 * middle[index] - left.co.y) / 3)
+            if left_value is not None:
+                keys[0].handle_left_type = 'FREE'
+                keys[0].handle_left = (start - 1, left_value)
+            if right_value is not None:
+                keys[-1].interpolation = 'BEZIER'
+                keys[-1].handle_right_type = 'FREE'
+                keys[-1].handle_right = (end + 1, right_value)
         curve.update()
+
+
+def flight_keys(bag, control):
+    paths = {control.path_from_id(prop) for prop in ("location", rotation_channel(control), "scale")}
+    times, selected = set(), set()
+    for curve in bag.fcurves:
+        if curve.data_path in paths:
+            for key in curve.keyframe_points:
+                times.add(key.co.x)
+                if key.select_control_point:
+                    selected.add(key.co.x)
+    if len(times) == 2:
+        return sorted(times)
+    if len(selected) == 2:
+        return sorted(selected)
+    raise ValueError("Select two key times on the original pelvis control, or enter Takeoff and Landing frames")
+
+
+def bake_flight(context, obj, control, pelvis_name, bag, frames, gravity, fps, missing):
+    if control.bone.use_connect and control.parent:
+        raise ValueError(f"'{control.name}' is connected to its parent; map a movable pelvis FK control")
+    scene = context.scene
+    graph = context.evaluated_depsgraph_get()
+    start, end = frames[0], frames[-1]
+    duration = (end - start) / fps
+
+    def evaluated(frame):
+        set_frame(scene, frame)
+        return obj.evaluated_get(graph)
+
+    def pelvis_position(rig):
+        return rig.matrix_world @ rig.pose.bones[pelvis_name].head
+
+    takeoff, landing = pelvis_position(evaluated(start)), pelvis_position(evaluated(end))
+
+    def target(frame):
+        t = (frame - start) / (end - start)
+        return takeoff.lerp(landing, t) - gravity * (0.5 * duration**2 * t * (1 - t))
+
+    def local_position(frame):
+        rig = evaluated(frame)
+        bone = rig.pose.bones[control.name]
+        if frame in (start, end):
+            return bone.location.copy()
+        # Translate the anatomical pelvis even when the keyed control's pivot is elsewhere.
+        pose = bone.matrix.copy()
+        pose.translation += rig.matrix_world.to_3x3().inverted() @ (target(frame) - pelvis_position(rig))
+        parent = bone.parent
+        parent_space = (dict(parent_matrix=parent.matrix, parent_matrix_local=parent.bone.matrix_local)
+                        if parent else {})
+        local = bone.bone.convert_local_to_pose(pose, bone.bone.matrix_local, invert=True, **parent_space)
+        for axis, locked in enumerate(bone.lock_location):
+            if locked and abs(local.translation[axis] - bone.location[axis]) > 1e-5:
+                raise ValueError(f"Unlock {'XYZ'[axis]} Location on '{control.name}' to reach the jump arc")
+        return local.translation
+
+    centers = [(left + right) * 0.5 for left, right in zip(frames, frames[1:])]
+    probes = sorted([*frames, *centers])
+    locations = [local_position(time) for time in probes]
+    first, middle, last = locations[0], locations[len(probes) // 2], locations[-1]
+    bow = 4 * (middle - first.lerp(last, .5))
+    # A stationary control space needs just two Bézier keys per axis. A moving or
+    # rotating parent can turn the same world parabola into a non-quadratic local path.
+    for time, location in zip(probes, locations):
+        t = (time - start) / (end - start)
+        if (first.lerp(last, t) + bow * (t * (1 - t)) - location).length > 1e-6:
+            midpoints = [local_position((a + b) * .5) for a, b in zip(probes, probes[1:])]
+            write_channel(bag, control, "location", probes, locations, missing, midpoints)
+            break
+    else:
+        write_channel(bag, control, "location", (start, end), (first, last), missing, [middle])
+    obj.animation_data.action.update_tag()
+    return [(time, target(time)) for time in probes]
 
 
 def rebuild(context):
@@ -286,16 +396,29 @@ def rebuild(context):
     if (adt.use_tweak_mode or adt.action_blend_type != 'REPLACE' or adt.action_influence != 1
             or (adt.use_nla and any(not t.mute and t.strips for t in adt.nla_tracks))):
         raise ValueError("Preview requires a full-strength active Action; mute contributing NLA tracks")
-    if settings.end - settings.start < 2:
-        raise ValueError("Choose a range with at least one frame between the endpoints")
     selected = {b.name for b in context.selected_pose_bones or ()}
-    names, controls = mapped_controls(obj, selected)
+    jump = settings.motion == 'JUMP'
+    names, controls = mapped_controls(obj, selected, jump)
+    pelvis_control = next((bone for role, bone in controls if role == "pelvis"), None)
+    if jump and pelvis_control is None:
+        raise ValueError("Select the mapped pelvis or its FK control to build a ballistic jump")
     original, old_slot = adt.action, adt.action_slot.identifier
     from_preview = original == settings.result
     source = settings.source if from_preview else original
     slot_id = settings.slot_id if from_preview else old_slot
     if not source or len(source.layers) != 1 or len(source.layers[0].strips) != 1:
         raise ValueError("Preview needs an Action with one keyframe strip")
+    start, end = settings.start, settings.end
+    if jump and settings.flight_from_keys:
+        source_bag = action_get_channelbag_for_slot(source, source.slots.get(slot_id))
+        if not source_bag:
+            raise ValueError("The original armature slot has no keyframes")
+        start, end = flight_keys(source_bag, pelvis_control)
+    if end <= start or (not jump and end - start < 2):
+        raise ValueError("Landing must follow takeoff" if jump else "Choose a range with an in-between frame")
+    steps = math.ceil(end - start)
+    step = (end - start) / steps
+    frames = [start + i * step for i in range(steps)] + [end]
     scene = context.scene
     frame, subframe = scene.frame_current, scene.frame_subframe
     old_preview = settings.result
@@ -305,7 +428,7 @@ def rebuild(context):
         if from_preview:
             assign_action(obj, source, slot_id)
             restore_values(obj, stored_values(settings))
-        scene.frame_set(settings.start)
+        set_frame(scene, start)
         preview = source.copy()
         preview.name = source.name + " · Physics"
         preview.use_fake_user = False
@@ -315,25 +438,37 @@ def rebuild(context):
             raise ValueError("The armature's Action slot has no keyframes")
         fps = scene.render.fps / scene.render.fps_base
         gravity = scene.gravity.copy() if scene.use_gravity else Vector((0, 0, 0))
+        if jump:
+            flight_path = bake_flight(context, obj, pelvis_control, names["pelvis"], bag, frames, gravity, fps, missing)
         for role, bone in controls:
+            if jump and role == "pelvis":
+                continue
             if settings.strength == 0:
-                break
+                continue
             rotation = rotation_channel(bone)
             paths = {bone.path_from_id(rotation), bone.path_from_id("location")}
             if not any(fc.data_path in paths for fc in bag.fcurves):
                 raise ValueError(f"Key the mapped {role_label(role)} control '{bone.name}' first")
-            scene.frame_set(settings.start)
+            set_frame(scene, start)
             lever, moment = body_dimensions(obj, names, role, bone)
-            frames = range(settings.start - 1, settings.end + 1)
-            track = samples(context, obj, bone, frames)
+            track = samples(context, obj, bone, [start - step, *frames])
             translate = role == "pelvis" and not bone.bone.use_connect
-            motion = solve(track, 1 / fps, lever, moment, gravity, settings.strength, translate)
+            motion = solve(track, step / fps, lever, moment, gravity, settings.strength, translate)
             locations, rotations = local_keys(track, motion, bone)
             if translate:
-                write_channel(bag, bone, "location", settings.start, locations, missing)
-            write_channel(bag, bone, rotation, settings.start, rotations, missing)
+                write_channel(bag, bone, "location", frames, locations, missing)
+            write_channel(bag, bone, rotation, frames, rotations, missing)
             # The next control samples the pose with its parent's correction already applied.
             preview.update_tag()
+        if jump:
+            # Also check the final pose when another control or rig constraint affects the pelvis.
+            graph = context.evaluated_depsgraph_get()
+            for time, target in flight_path:
+                set_frame(scene, time)
+                rig = obj.evaluated_get(graph)
+                position = rig.matrix_world @ rig.pose.bones[names["pelvis"]].head
+                if (position - target).length > max(1e-4, 2e-6 * target.length):
+                    raise ValueError(f"'{pelvis_control.name}' cannot place the mapped pelvis on the jump arc")
         scene.frame_set(frame, subframe=subframe)
     except Exception:
         assign_action(obj, original, old_slot)
@@ -354,7 +489,7 @@ def rebuild(context):
 class POSE_OT_armature_preview_rebuild(bpy.types.Operator):
     bl_idname = "pose.armature_preview_rebuild"
     bl_label = "Rebuild Preview"
-    bl_description = "Calculate torso physics from the original Action for the selected controls"
+    bl_description = "Calculate the selected motion from the original Action"
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod
@@ -372,7 +507,7 @@ class POSE_OT_armature_preview_rebuild(bpy.types.Operator):
 
 class POSE_OT_armature_preview_switch(bpy.types.Operator):
     bl_idname = "pose.armature_preview_switch"
-    bl_label = "Compare Torso Motion"
+    bl_label = "Compare Armature Motion"
     bl_options = {'UNDO'}
     display: EnumProperty(items=[('SOURCE', "Original", ""), ('RESULT', "Physics", "")])
 
@@ -422,10 +557,16 @@ class VIEW3D_PT_armature_preview(bpy.types.Panel):
                 layout.prop_search(mapping, role, obj.data, "bones")
             for control in ("pelvis_control", "chest_control"):
                 layout.prop_search(mapping, control, obj.data, "bones")
-        row = layout.row(align=True)
-        row.prop(settings, "start")
-        row.prop(settings, "end")
-        layout.prop(settings, "strength")
+        layout.prop(settings, "motion")
+        jump = settings.motion == 'JUMP'
+        if jump:
+            layout.prop(settings, "flight_from_keys")
+        if not jump or not settings.flight_from_keys:
+            row = layout.row(align=True)
+            row.prop(settings, "start", text="Takeoff" if jump else "Start")
+            row.prop(settings, "end", text="Landing" if jump else "End")
+        if not jump or any(b.name in {mapping.chest, mapping.chest_control} for b in context.selected_pose_bones or ()):
+            layout.prop(settings, "strength", text="Chest Strength" if jump else "Strength")
         layout.operator("pose.armature_preview_rebuild", icon='FILE_REFRESH')
         if settings.result:
             active = obj.animation_data.action if obj.animation_data else None
