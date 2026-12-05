@@ -1016,6 +1016,13 @@ Tagged `physics-p9`.
   Preserve those boundaries when follow-through sections overlap. Verify fractional
   endpoints, the interior pose, motion on either side, and persistence after saving.
 
+- [x] **11.2b** Correct follow-through near selected pose anchors. Use the authored pose as
+  the supported equilibrium, apply inertial torque from pivot acceleration, and ease the
+  response across each interval. Read every interval's incoming motion before writing
+  corrections to the same control. Test a stationary pitched hip and a moving hip with four
+  exact anchors. In the reported 30 fps shot at full strength, the 94–95 rotation fell from
+  9.72° to 3.34° against an authored 2.26°. Verified the full interval at quarter frames.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's

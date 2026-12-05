@@ -250,7 +250,7 @@ def shortest_rotation(quat):
 
 def section_weight(frame, start, end, strength):
     # Ease the physical offset into each authored boundary with zero slope.
-    return strength * smoothstep(min(frame - start, end - frame) / max(1.0, (end - start) * .22))
+    return strength * smoothstep(min(frame - start, end - frame) / ((end - start) * .5))
 
 
 def section_tracks(sections, role, bone):
@@ -284,8 +284,8 @@ def section_tracks(sections, role, bone):
             yield frames, weights
 
 
-def solve(track, dt, lever, moment, gravity, weights, translate):
-    """Track keyed poses using a damped linear/angular spring integrated in world space."""
+def solve(track, dt, lever, moment, weights, translate):
+    """Track supported animation with a damped linear/angular spring in world space."""
     # track[0] samples the incoming motion one frame before the requested interval.
     pos, rot, _ = track[1].world.decompose()
     velocity = (pos - track[0].world.translation) / dt
@@ -308,12 +308,14 @@ def solve(track, dt, lever, moment, gravity, weights, translate):
             goal = before.translation.lerp(target_pos, fraction)
             goal_rot = start_rot.slerp(target_rot, fraction)
             error = shortest_rotation(goal_rot @ rot.inverted())
-            torque = (rot @ lever).cross(gravity - pivot_acceleration) / moment
+            # The keyed pose already supports the segment's weight. Only acceleration
+            # of its pivot supplies an additional inertial load for follow-through.
+            torque = (rot @ lever).cross(-pivot_acceleration) / moment
             angular_velocity += (frequency**2 * error - 1.65 * frequency * angular_velocity + torque) * step
             rot = Quaternion(angular_velocity * step) @ rot
             rot.normalize()
             if translate:
-                velocity += (frequency**2 * (goal - pos) - 1.65 * frequency * velocity + gravity) * step
+                velocity += (frequency**2 * (goal - pos) - 1.65 * frequency * velocity) * step
                 pos += velocity * step
         blend = weights[i]
         location = target_pos.lerp(pos, blend) if translate else target_pos
@@ -612,13 +614,18 @@ def rebuild(context):
             else:
                 tracks = ((s, [section_weight(i, 0, len(s) - 1, settings.strength) for i in range(len(s))])
                           for s in segments)
+            baked_segments = []
             for segment, weights in tracks:
                 set_frame(scene, segment[0])
                 lever, moment = body_dimensions(obj, names, role, bone)
                 dt = segment[1] - segment[0]
                 track = samples(context, obj, bone, [segment[0] - dt, *segment])
-                motion = solve(track, dt / fps, lever, moment, gravity, weights, translate)
+                motion = solve(track, dt / fps, lever, moment, weights, translate)
                 locations, rotations = local_keys(track, motion, bone)
+                baked_segments.append((segment, locations, rotations))
+            # Sample incoming velocity from the authored control at every anchor
+            # before writing this control. Children still see their corrected parent.
+            for segment, locations, rotations in baked_segments:
                 if translate:
                     write(bone, "location", segment, locations)
                 write(bone, rotation, segment, rotations)

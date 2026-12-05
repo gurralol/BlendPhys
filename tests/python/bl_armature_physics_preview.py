@@ -735,8 +735,50 @@ def check_keyframe_workflow():
     print("PASS new shot, Dope Sheet and Graph Editor selections, fractional keys, repeat intervals, editable bake and reopen")
 
 
+def check_supported_pose_anchors():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    rig, names = demo["create_rig"](name="Hip anchor regression")
+    rig.data.armature_preview_map.humanoid = False
+    demo["select_torso"](rig, names, ("pelvis",))
+    hip = rig.pose.bones[names["pelvis"]]
+    hip.rotation_mode = 'YZX'
+    times = (84, 96, 114, 129)
+    for frame in times:
+        hip.rotation_euler.x = -.8
+        hip.keyframe_insert("rotation_euler", frame=frame)
+        hip.keyframe_insert("location", frame=frame)
+    source = rig.animation_data.action
+    curves = action_get_channelbag_for_slot(source, rig.animation_data.action_slot).fcurves
+    for curve in curves:
+        for key in curve.keyframe_points:
+            key.interpolation = 'LINEAR'
+            key.select_control_point = True
+        curve.update()
+    frames = range(84, 130)
+    held = sample(rig, frames)
+    assert bpy.ops.pose.physics_between_keys(strength=1) == {'FINISHED'}
+    compare_at(held, sample(rig, frames), frames)
+    original()
+    pitch = curves.find(hip.path_from_id("rotation_euler"), index=0)
+    for key, angle in zip(pitch.keyframe_points, (-.5, -1.15, -1.10, -.74)):
+        key.co.y = angle
+    pitch.update()
+    source.update_tag()
+    authored = sample(rig, frames)
+    rebuild()
+    baked = sample(rig, frames)
+    compare_at(authored, baked, times)
+    def peak_step(track):
+        rotations = [track[f][hip.name][0].to_quaternion() for f in frames]
+        return max(a.rotation_difference(b).angle for a, b in zip(rotations, rotations[1:]))
+    assert peak_step(baked) < 1.65 * peak_step(authored)
+    assert difference(baked[90][hip.name][1], authored[90][hip.name][1]) > .01
+    print("PASS supported hold, full-strength moving hip, limited catch-up and exact interior poses")
+
+
 if __name__ == "__main__":
     package = Path(bpy.app.binary_path).parent
+    check_supported_pose_anchors()
     check_keyframe_workflow()
     bpy.ops.wm.open_mainfile(filepath=str(package / "Fox Hop.blend"))
     check_staggered_support()
