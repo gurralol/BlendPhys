@@ -832,7 +832,47 @@ def check_live_balance():
     print("PASS live balance anticipation, pin, stationary-playhead key edit and stop")
 
 
+def check_body_balance():
+    import armature_balance as balance
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    rig, names = demo["create_rig"]()
+    demo["select_torso"](rig, names, ("pelvis",))
+    s = rig.armature_preview
+    s.motion = 'BODY_BALANCE'
+    s.balance_hip, s.balance_chest = names["pelvis"], names["chest"]
+    hip = rig.pose.bones[s.balance_hip]
+    assert bpy.ops.pose.armature_live_balance() == {'FINISHED'}
+    helper = s.balance_offset
+    goal = balance.projected_center(rig, helper)
+
+    def settle():
+        for _ in range(12):
+            bpy.context.view_layer.update()
+            balance.drag_tick()
+        bpy.context.view_layer.update()
+
+    hip.location.x -= .025
+    bpy.context.view_layer.update()
+    target = hip.head.copy()
+    settle()
+    assert (hip.head - target).length < TOL
+    assert (goal - balance.projected_center(rig, helper)).length < .001
+    assert helper.rotation_quaternion.angle > .02
+    lean = helper.rotation_quaternion.copy()
+    demo["select_torso"](rig, names, ("chest",))
+    chest = rig.pose.bones[s.balance_chest]
+    chest.rotation_mode = 'XYZ'
+    chest.rotation_euler.x += .2
+    settle()
+    assert helper.location.length > .005 and helper.rotation_quaternion.rotation_difference(lean).angle < TOL
+    assert (goal - balance.projected_center(rig, helper)).length < .001
+    assert bpy.ops.pose.armature_live_balance() == {'FINISHED'}
+    assert not hip.constraints and not chest.constraints and abs(chest.rotation_euler.x - .2) < TOL
+    print("PASS pose balance on successive pelvis and chest edits, selection handoff and stop")
+
+
 if __name__ == "__main__":
+    check_body_balance()
     check_live_balance()
     package = Path(bpy.app.binary_path).parent
     check_supported_pose_anchors()

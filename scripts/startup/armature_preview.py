@@ -98,6 +98,7 @@ class ArmaturePreviewSettings(bpy.types.PropertyGroup):
         ('JUMP', "Ballistic Jump", "Move the selected body control between two poses under scene gravity"),
         ('SECTIONS', "Follow-Through Sections", "Apply timed control settings from the source Action"),
         ('BALANCE', "Live Foot Balance", "Anticipate a keyed foot lift over a pinned support foot"),
+        ('BODY_BALANCE', "Auto Balance Pose", "Keep the current center of mass over the stance as you pose the rig"),
     ], default='FOLLOW')
     balance_hip: StringProperty(name='Pelvis control')
     balance_chest: StringProperty(name='Chest control')
@@ -965,7 +966,10 @@ class POSE_OT_armature_live_balance(bpy.types.Operator):
             armature_balance.stop(rig)
         else:
             try:
-                armature_balance.start(context, rig)
+                if rig.armature_preview.motion == 'BODY_BALANCE':
+                    armature_balance.start_body(context, rig)
+                else:
+                    armature_balance.start(context, rig)
             except (ValueError, RuntimeError) as exc:
                 self.report({'ERROR'}, str(exc))
                 return {'CANCELLED'}
@@ -992,6 +996,16 @@ class VIEW3D_PT_armature_preview(bpy.types.Panel):
         choice = layout.row()
         choice.enabled = not active_balance
         choice.prop(settings, "motion")
+        if settings.motion == 'BODY_BALANCE':
+            controls = layout.column()
+            controls.enabled = not active_balance
+            for field in ("balance_hip", "balance_chest"):
+                controls.prop_search(settings, field, obj.data, "bones")
+            if settings.balance_error:
+                layout.label(text=settings.balance_error, icon='ERROR')
+            layout.operator("pose.armature_live_balance",
+                            text="Stop Auto Balance" if active_balance else "Balance From Current Stance")
+            return
         if settings.motion == 'BALANCE' or active_balance:
             controls = layout.column()
             controls.enabled = not active_balance

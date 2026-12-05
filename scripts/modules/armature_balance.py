@@ -167,7 +167,10 @@ def drag_tick():
     rig = bpy.context.object
     if rig and rig.type == 'ARMATURE' and rig.mode == 'POSE' and rig.armature_preview.balance_offset:
         try:
-            preview_pose(rig)
+            if rig.armature_preview.balance_offset.get("mass_bones"):
+                update_body(rig)
+            else:
+                preview_pose(rig)
         except (RuntimeError, ValueError) as exc:
             if rig.armature_preview.balance_error != str(exc):
                 rig.armature_preview.balance_error = str(exc)
@@ -179,6 +182,8 @@ def tick():
     for rig in bpy.context.scene.objects if bpy.context.scene else ():
         if rig.type == 'ARMATURE' and rig.armature_preview.balance_offset:
             try:
+                if rig.armature_preview.balance_offset.get("mass_bones"):
+                    continue
                 refresh(rig)
                 preview_pose(rig)
                 if rig.armature_preview.balance_error:
@@ -262,6 +267,125 @@ def start(context, rig):
         constrain(hip, 'COPY_LOCATION', helper).use_offset = True
         constrain(chest, 'COPY_ROTATION', helper).mix_mode = 'BEFORE'
         refresh(rig, True)
+    except Exception:
+        stop(rig)
+        raise
+
+
+def segment_weights(rig):
+    from armature_preview import MASS, ROLES
+    mapping = rig.data.armature_preview_map
+    if mapping.humanoid:
+        weights = {}
+        for role in ROLES:
+            name = getattr(mapping, role)
+            if name not in rig.pose.bones or name in weights:
+                raise ValueError("Complete the humanoid segment map or turn off Use Humanoid Map")
+            weights[name] = MASS[role.rsplit("_", 1)[0] if role.endswith(("_l", "_r")) else role]
+        return weights
+    # Similar-shaped segments have volume proportional to the cube of their rest length.
+    return {b.name: b.length**3 for b in rig.data.bones if b.use_deform and b.length > .0001}
+
+
+def projected_center(rig, helper):
+    bones = rig.pose.bones
+    total = Vector((0, 0, 0))
+    for name, weight in helper["mass_bones"].items():
+        bone = bones.get(name)
+        if not bone:
+            raise ValueError("A mass segment was renamed. Stop and recapture the stance")
+        total += (bone.head + bone.tail) * (.5 * weight)
+    center = rig.matrix_world @ total
+    return Vector((center.dot(Vector(helper["east"])), center.dot(Vector(helper["north"]))))
+
+
+def apply_body_offset(helper, mode, amount):
+    tangent = Vector(helper["east"]) * amount.x + Vector(helper["north"]) * amount.y
+    if mode == "hip":
+        helper.location = tangent
+    else:
+        axis = Vector(helper["up"]).cross(tangent)
+        helper.rotation_quaternion = Quaternion(axis.normalized(), tangent.length) if axis.length else Quaternion()
+
+
+def update_body(rig):
+    s = rig.armature_preview
+    helper = s.balance_offset
+    if helper.get("balance_owner") != rig:
+        return
+    hip, chest = rig.pose.bones.get(s.balance_hip), rig.pose.bones.get(s.balance_chest)
+    if not hip or not chest:
+        raise ValueError("A balance control was renamed. Stop and choose the controls again")
+    # A directly posed pelvis stays at the requested location. For other controls,
+    # translate the pelvis without rotating their parent frame.
+    if hip.select and chest.select:
+        return
+    mode = "chest" if hip.select else "hip"
+    error = Vector(helper["goal"]) - projected_center(rig, helper)
+    if error.length < .00025 * helper["height"]:
+        return
+    a, b, c, d = helper[mode + "_inverse"]
+    correction = Vector((a * error.x + b * error.y, c * error.x + d * error.y))
+    old = Vector(helper[mode + "_amount"])
+    amount = old + correction * .75
+    limit = .23 * helper["height"] if mode == "hip" else math.radians(35)
+    if amount.length > limit:
+        amount = amount.normalized() * limit
+    if (amount - old).length > 1e-6 * limit:
+        helper[mode + "_amount"] = tuple(amount)
+        apply_body_offset(helper, mode, amount)
+
+
+def start_body(context, rig):
+    s = rig.armature_preview
+    hip, chest = (rig.pose.bones.get(n) for n in (s.balance_hip, s.balance_chest))
+    if not hip or not chest or hip == chest:
+        raise ValueError("Choose distinct movable pelvis and chest controls")
+    weights = segment_weights(rig)
+    if not weights:
+        raise ValueError("Map the body segments or enable Deform on the mass-bearing bones")
+    total = sum(weights.values())
+    up = -context.scene.gravity.normalized() if context.scene.use_gravity and context.scene.gravity.length else Vector((0, 0, 1))
+    east = up.orthogonal().normalized()
+    helper = bpy.data.objects.new(rig.name + " · Pose balance", None)
+    try:
+        context.scene.collection.objects.link(helper)
+        s.balance_offset = helper
+        helper["balance_owner"] = rig
+        helper.hide_set(True)
+        helper.rotation_mode = 'QUATERNION'
+        helper["mass_bones"] = {name: w / total for name, w in weights.items()}
+        helper["east"], helper["north"], helper["up"] = tuple(east), tuple(up.cross(east)), tuple(up)
+        heights = [(rig.matrix_world @ rig.pose.bones[n].head).dot(up) for n in weights]
+        helper["height"] = max(.001, max(heights) - min(heights))
+        for bone, kind in ((hip, 'COPY_LOCATION'), (chest, 'COPY_ROTATION')):
+            constraint = bone.constraints.new(kind)
+            constraint.name = "Auto Balance Pose"
+            constraint.target = helper
+            constraint.target_space = constraint.owner_space = 'WORLD'
+            if kind == 'COPY_LOCATION':
+                constraint.use_offset = True
+            else:
+                constraint.mix_mode = 'BEFORE'
+        context.view_layer.update()
+        goal = projected_center(rig, helper)
+        helper["goal"] = tuple(goal)
+        # Measure how this rig's actual constraints and IK transmit a small correction.
+        for mode, step in (("chest", .012), ("hip", .006 * helper["height"])):
+            columns = []
+            for direction in ((step, 0), (0, step)):
+                apply_body_offset(helper, mode, Vector(direction))
+                context.view_layer.update()
+                columns.append((projected_center(rig, helper) - goal) / step)
+            x, y = columns
+            determinant = x.x * y.y - x.y * y.x
+            if abs(determinant) < .0001 * x.length * y.length or abs(determinant) < 1e-12:
+                raise ValueError("Choose a pelvis and chest control that can move the mapped body mass")
+            helper[mode + "_inverse"] = (y.y / determinant, -y.x / determinant,
+                                        -x.y / determinant, x.x / determinant)
+            apply_body_offset(helper, mode, Vector((0., 0.)))
+            context.view_layer.update()
+        helper["hip_amount"] = helper["chest_amount"] = (0., 0.)
     except Exception:
         stop(rig)
         raise

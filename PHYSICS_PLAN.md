@@ -1032,6 +1032,10 @@ Tagged `physics-p9`.
   pelvis and chest during a viewport transform, retain the pose on confirm and restore the
   keyed response on cancel. Verify both operations and key insertion on Rachel.
 
+- [x] **11.2e** Add a live stance-based pose balance mode. Measure the projected center of
+  mass of the evaluated rig and calibrate the response of its pelvis and chest controls.
+  Compensate for hip and limb edits during posing, preserving the authored channels.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's
