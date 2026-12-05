@@ -437,7 +437,7 @@ class GRAPH_MT_key_smoothing(Menu):
 class GRAPH_MT_key(Menu):
     bl_label = "Key"
 
-    def draw(self, _context):
+    def draw(self, context):
         layout = self.layout
 
         layout.menu("GRAPH_MT_key_transform", text="Transform")
@@ -459,6 +459,8 @@ class GRAPH_MT_key(Menu):
         layout.separator()
         layout.operator_menu_enum("graph.handle_type", "type", text="Handle Type")
         layout.operator_menu_enum("graph.interpolation_type", "type", text="Interpolation Mode")
+        if context.mode == 'POSE':
+            layout.operator("pose.physics_between_keys")
         layout.operator_menu_enum("graph.easing_type", "type", text="Easing Type")
 
         layout.separator()
@@ -531,7 +533,7 @@ class GRAPH_MT_delete(Menu):
 class GRAPH_MT_context_menu(Menu):
     bl_label = "F-Curve"
 
-    def draw(self, _context):
+    def draw(self, context):
         layout = self.layout
 
         layout.operator_context = 'INVOKE_DEFAULT'
@@ -544,6 +546,8 @@ class GRAPH_MT_context_menu(Menu):
 
         layout.operator_menu_enum("graph.handle_type", "type", text="Handle Type")
         layout.operator_menu_enum("graph.interpolation_type", "type", text="Interpolation Mode")
+        if context.mode == 'POSE':
+            layout.operator("pose.physics_between_keys")
         layout.operator_menu_enum("graph.easing_type", "type", text="Easing Type")
 
         layout.separator()

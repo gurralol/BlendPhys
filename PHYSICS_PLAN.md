@@ -999,6 +999,18 @@ Tagged `physics-p9`.
   Package `Fox Hop.blend` and check its four support paws, a flight with no limb map, selected
   tail bones, an isolated tail-tip section, source recovery and the existing humanoid examples.
 
+- [x] **11.2** Integrate armature physics with the standard startup scripts and animation
+  editors. In Pose Mode, the Dope Sheet and Graph Editor Key and context menus preview
+  follow-through from two selected key times on one or more rig controls. Store the
+  intervals on the original Action slot, including fractional frames. Put rig setup
+  under Armature Data Properties and preview, comparison and editable bake in the viewport
+  sidebar. The bake creates an independent working Action and retains the original.
+  Add per-limb early release and late planting to grounded jumps. Carry body velocity
+  between changes in support stiffness, keeping simultaneous contacts as the default.
+  Verified both editors on a fresh shot, saved and reopened its baked Action, checked
+  staggered support on the fox, and ran the existing armature tests and 32 physics CTests.
+  Distribute this step in the separate test executable pending animator feedback.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's

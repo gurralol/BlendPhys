@@ -656,8 +656,87 @@ def check_generic_fox():
     print("PASS four planted fox paws, unmapped ballistic trunk, two tail controls and a named tail-tip section")
 
 
+def check_staggered_support():
+    rig = bpy.context.object
+    settings = rig.armature_preview
+    assert bpy.ops.pose.armature_contact_timing() == {'FINISHED'}
+    baseline = sample(rig, [10, 12, 26, 28, 30, 34])
+    for timing in settings.contact_timing:
+        if timing.name.startswith("Rear"):
+            timing.late = 4
+        else:
+            timing.early = 4
+    rebuild()
+    staggered = sample(rig, baseline)
+    compare_at(baseline, staggered, [12, 26])
+    for timing in settings.contact_timing:
+        foot = timing.name
+        swing, support = (28, 10) if timing.late else (10, 28)
+        assert staggered[swing][foot][0].translation.z > baseline[swing][foot][0].translation.z + .015
+        assert difference(staggered[support][foot][0], baseline[support][foot][0]) < .001
+        assert difference(staggered[30][foot][0], baseline[30][foot][0]) < .001
+    assert staggered[28]["Trunk"][0].translation.z < baseline[28]["Trunk"][0].translation.z - .003
+    print("PASS per-paw lift, contact anchors, preserved flight endpoints and reduced initial support stiffness")
+
+
+def check_keyframe_workflow():
+    import tempfile
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    rig, names = demo["create_rig"](name="New shot")
+    rig.data.armature_preview_map.humanoid = False
+    demo["select_torso"](rig, names)
+    bones = [rig.pose.bones[names[role]] for role in ("pelvis", "chest")]
+    for bone in bones:
+        bone.rotation_mode = 'XYZ'
+        for frame, angle in ((0, 0), (3.5, .15), (9, .7), (15.25, -.25), (22, .45), (34, 0)):
+            bone.rotation_euler.x = angle
+            bone.keyframe_insert("rotation_euler", frame=frame)
+    active = rig.animation_data
+    source = active.action
+    authored = curves_signature(rig)
+    area = next(a for a in bpy.context.screen.areas if a.type == 'VIEW_3D')
+    for editor, times in (('DOPESHEET_EDITOR', (3.5, 15.25)), ('GRAPH_EDITOR', (22, 34))):
+        area.type = editor
+        if editor == 'DOPESHEET_EDITOR':
+            area.spaces.active.mode = 'ACTION'
+        bag = action_get_channelbag_for_slot(active.action, active.action_slot)
+        for curve in bag.fcurves:
+            curve.select = True
+            for key in curve.keyframe_points:
+                key.select_control_point = key.co.x in times
+        region = next(r for r in area.regions if r.type == 'WINDOW')
+        with bpy.context.temp_override(area=area, region=region):
+            assert bpy.ops.pose.physics_between_keys(strength=.65) == {'FINISHED'}
+        assert active.action == rig.armature_preview.result
+    assert [(s.start_time, s.end_time) for s in source.armature_preview_sections] == [
+        (3.5, 15.25), (3.5, 15.25), (22, 34), (22, 34)]
+    area.type = 'VIEW_3D'
+    original()
+    assert curves_signature(rig) == authored
+    expected = sample(rig, [0, 3.5, 9, 15.25, 19, 34])
+    physics()
+    generated = sample(rig, expected)
+    compare_at(expected, generated, [0, 3.5, 15.25, 19, 34])
+    assert difference(expected[9][bones[1].name][1], generated[9][bones[1].name][1]) > .01
+    assert bpy.ops.pose.bake_physics_action() == {'FINISHED'}
+    assert active.action != source and source.use_fake_user and not active.action.armature_preview_sections
+    with tempfile.TemporaryDirectory() as temp:
+        file = str(Path(temp) / "Shot.blend")
+        name, baked_name = rig.name, active.action.name
+        bpy.ops.wm.save_as_mainfile(filepath=file, copy=True)
+        bpy.ops.wm.open_mainfile(filepath=file)
+        rig = bpy.data.objects[name]
+        assert rig.animation_data.action.name == baked_name
+        compare_at(generated, sample(rig, generated), generated)
+        assert len(rig.armature_preview.source.armature_preview_sections) == 4
+    print("PASS new shot, Dope Sheet and Graph Editor selections, fractional keys, repeat intervals, editable bake and reopen")
+
+
 if __name__ == "__main__":
     package = Path(bpy.app.binary_path).parent
+    check_keyframe_workflow()
+    bpy.ops.wm.open_mainfile(filepath=str(package / "Fox Hop.blend"))
+    check_staggered_support()
     bpy.ops.wm.open_mainfile(filepath=str(package / "Fox Hop.blend"))
     check_generic_fox()
     bpy.ops.wm.open_mainfile(filepath=str(package / "Step Touch.blend"))

@@ -78,7 +78,7 @@ def smoothstep(t):
 class GroundPhase:
     """One planted stance. Negative span runs the loading response backward from liftoff."""
 
-    def __init__(self, context, obj, body_name, supports, pelvis_control, contact, span, velocity, gravity, fps):
+    def __init__(self, context, obj, body_name, supports, offsets, pelvis_control, contact, span, velocity, gravity, fps):
         self.scene = context.scene
         self.graph = context.evaluated_depsgraph_get()
         self.obj = obj
@@ -94,6 +94,10 @@ class GroundPhase:
         self.targets = {side: [] for side in self.legs}
         self.poles = {}
         self.path = []
+        if min(offsets.values()) != 0:
+            raise ValueError(f"Keep at least one limb supporting the body at {self.label} contact")
+        if max(offsets.values()) >= abs(span):
+            raise ValueError(f"Each limb's offset must fit inside the {self.label} interval")
 
         rig = self.evaluated(contact)
         origin = self.hip(rig)
@@ -115,11 +119,30 @@ class GroundPhase:
 
         duration = abs(span) / fps
         sign = 1 if span > 0 else -1
+        limb_anchors = dict(anchors)
+        for side, offset in offsets.items():
+            if offset:
+                rig = self.evaluated(contact + sign * offset)
+                limb_anchors[side] = rig.matrix_world @ rig.pose.bones[self.legs[side][-1]].matrix
         length = min(leg_lengths)
         # Unit-mass critically damped support: x = v*t*exp(-omega*t). Scale stiffness
         # with leg length, available stance time and a comfortable fraction of leg travel.
         omega = max(2.1 * math.sqrt(gravity.length / length), 3.2 / duration,
                     velocity.length / (math.e * .38 * length))
+        # Parallel support springs add stiffness. Carry displacement and velocity
+        # continuously across each additional contact, running backward for takeoff.
+        events = []
+        x, speed, previous, frequency = 0.0, 1.0, 0.0, 0.0
+        for offset in sorted(set(offsets.values())):
+            t = offset / fps
+            dt = t - previous
+            slope = speed + frequency * x
+            decay = math.exp(-frequency * dt)
+            x, speed = (x + slope * dt) * decay, (speed - frequency * slope * dt) * decay
+            count = sum(delay <= offset for delay in offsets.values())
+            frequency = omega * math.sqrt(count / len(offsets))
+            events.append((t, x, speed + frequency * x, frequency))
+            previous = t
         rest = self.hip(self.evaluated(outer))
         rest_velocity = (self.hip(self.evaluated(outer + sign * .05)) - rest) * (sign * fps / .05)
         for frame in self.frames:
@@ -129,11 +152,21 @@ class GroundPhase:
             baseline = origin.lerp(rest, smoothstep(u)) + rest_velocity * (span / fps * (u**3 - u**2))
             # Fade the last, small residual into the animator's outer pose at rest.
             release = smoothstep((u - .55) / .45)
-            response = sign * elapsed * math.exp(-omega * elapsed)
+            t, x, slope, frequency = next(event for event in reversed(events) if elapsed >= event[0])
+            dt = elapsed - t
+            response = sign * (x + slope * dt) * math.exp(-frequency * dt)
             self.path.append(baseline + velocity * (response * (1 - release)))
             for side, chain in self.legs.items():
                 authored = rig.matrix_world @ rig.pose.bones[chain[2]].matrix
-                self.targets[side].append(anchors[side].lerp(authored, release))
+                offset = offsets[side] / fps
+                if elapsed < offset:
+                    progress = elapsed / offset
+                    target = anchors[side].lerp(limb_anchors[side], smoothstep(progress))
+                    target.translation -= gravity.normalized() * (.065 * length * math.sin(math.pi * progress)**2)
+                else:
+                    supported = (elapsed - offset) / (duration - offset)
+                    target = limb_anchors[side].lerp(authored, smoothstep((supported - .55) / .45))
+                self.targets[side].append(target)
 
     def evaluated(self, frame):
         set_frame(self.scene, frame)

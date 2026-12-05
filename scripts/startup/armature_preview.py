@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Pose follow-through and ballistic pelvis motion for the armature preview runtime."""
+"""Author, preview and bake physics intervals on armature Actions."""
 
 import math
 from dataclasses import dataclass
@@ -54,6 +54,12 @@ class ArmaturePreviewRestValue(bpy.types.PropertyGroup):
     value: FloatProperty()
 
 
+def set_section_time(section, field, value):
+    whole = math.floor(value)
+    setattr(section, field, whole)
+    section[field + "_fraction"] = value - whole
+
+
 class ArmaturePreviewSection(bpy.types.PropertyGroup):
     slot_handle: IntProperty()
     enabled: BoolProperty(name="Enabled", default=True, description="Include this section on the next rebuild")
@@ -66,9 +72,21 @@ class ArmaturePreviewSection(bpy.types.PropertyGroup):
     start: IntProperty(name="Start", default=0, min=-1048574, max=1048574)
     end: IntProperty(name="End", default=24, min=-1048574, max=1048574)
     strength: FloatProperty(name="Strength", default=.7, min=0, max=1, subtype='FACTOR')
+    start_time: FloatProperty(name="Start", min=-1048574, max=1048574,
+                              get=lambda s: s.start + s.get("start_fraction", 0.0),
+                              set=lambda s, v: set_section_time(s, "start", v))
+    end_time: FloatProperty(name="End", min=-1048574, max=1048574,
+                            get=lambda s: s.end + s.get("end_fraction", 0.0),
+                            set=lambda s, v: set_section_time(s, "end", v))
+
+
+class ArmatureContactTiming(bpy.types.PropertyGroup):
+    early: IntProperty(name="Release early", description="Frames before body takeoff", min=0, max=240)
+    late: IntProperty(name="Plant late", description="Frames after body touchdown", min=0, max=240)
 
 
 class ArmaturePreviewSettings(bpy.types.PropertyGroup):
+    contact_timing: CollectionProperty(type=ArmatureContactTiming)
     motion: EnumProperty(name="Motion", items=[
         ('FOLLOW', "Follow-Through", "Add weight to selected keyed controls"),
         ('JUMP', "Ballistic Jump", "Move the selected body control between two poses under scene gravity"),
@@ -85,7 +103,6 @@ class ArmaturePreviewSettings(bpy.types.PropertyGroup):
     start: IntProperty(name="Start", default=0, min=-1048574, max=1048574)
     end: IntProperty(name="End", default=24, min=-1048574, max=1048574)
     strength: FloatProperty(name="Strength", default=0.7, min=0, max=1, subtype='FACTOR')
-    show_map: BoolProperty(name="Rig Setup")
     source: PointerProperty(type=bpy.types.Action)
     result: PointerProperty(type=bpy.types.Action)
     slot_id: StringProperty()
@@ -144,7 +161,7 @@ def support_chains(obj, names):
         used.update(chain)
         chains[support.tip] = (chain, support.ik)
     if not chains:
-        raise ValueError("Add a support limb in Rig Setup to prepare and land")
+        raise ValueError("Add a support limb in Armature Data → Armature Physics Setup to prepare and land")
     return chains
 
 
@@ -234,21 +251,22 @@ def section_weight(frame, start, end, strength):
 def section_tracks(sections, role, bone):
     """Solve each continuous span once. Overlapping settings use the strongest influence."""
     groups = []
-    for section in sorted(sections, key=lambda s: s.start):
+    for section in sorted(sections, key=lambda s: s.start_time):
         if section.body == 'BONE':
             if section.target != bone.name:
                 continue
         elif role == "bone" or section.body not in ('BOTH', role.upper()):
             continue
-        if groups and section.start < groups[-1][1]:
+        if groups and section.start_time < groups[-1][1]:
             group = groups[-1]
-            group[1] = max(group[1], section.end)
+            group[1] = max(group[1], section.end_time)
             group[2].append(section)
         else:
-            groups.append([section.start, section.end, [section]])
+            groups.append([section.start_time, section.end_time, [section]])
     for start, end, group in groups:
-        frames = range(start, end + 1)
-        weights = [max(section_weight(f, s.start, s.end, s.strength) for s in group) for f in frames]
+        steps = max(2, math.ceil(end - start))
+        frames = [start + (end - start) * i / steps for i in range(steps)] + [end]
+        weights = [max(section_weight(f, s.start_time, s.end_time, s.strength) for s in group) for f in frames]
         yield frames, weights
 
 
@@ -475,7 +493,7 @@ def rebuild(context):
         sections = [s for s in source.armature_preview_sections
                     if s.slot_handle == handle and s.enabled and s.strength > 0]
         for section in sections:
-            if section.end - section.start < 2:
+            if section.end_time <= section.start_time:
                 raise ValueError(f"Choose a range with an in-between frame for '{section.name}'")
         targets = {s.target for s in sections if s.body == 'BONE'}
         selected = {getattr(mapping, role) for role in ("pelvis", "chest")
@@ -483,7 +501,7 @@ def rebuild(context):
         if selected and not mapping.humanoid:
             raise ValueError("Choose Named Bone for generic sections or enable the humanoid map")
     else:
-        selected = {b.name for b in context.selected_pose_bones or ()}
+        selected = {b.name for b in obj.pose.bones if b.select}
     names, controls = {}, []
     if mapping.humanoid and (selected or not use_sections):
         names, controls = mapped_controls(obj, selected, jump)
@@ -550,8 +568,13 @@ def rebuild(context):
                     if span:
                         sign = -1 if span < 0 else 1
                         velocity = mean_velocity + gravity * (sign * duration * .5)
-                        stance = GroundPhase(context, obj, names["pelvis"], support_chains(obj, names),
-                                             pelvis_control, contact, span, velocity, gravity, fps)
+                        supports = support_chains(obj, names)
+                        offsets = {}
+                        for label, (chain, _) in supports.items():
+                            timing = settings.contact_timing.get(chain[-1])
+                            offsets[label] = (timing.early if span < 0 else timing.late) if timing else 0
+                        stance = GroundPhase(context, obj, names["pelvis"], supports, offsets, pelvis_control,
+                                             contact, span, velocity, gravity, fps)
                         stances.append(stance)
                 for stance in stances:
                     stance.move_pelvis(write)
@@ -710,6 +733,118 @@ class POSE_OT_armature_preview_section(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class POSE_OT_physics_between_keys(bpy.types.Operator):
+    bl_idname = "pose.physics_between_keys"
+    bl_label = "Physics Between Keys…"
+    bl_description = "Apply follow-through between two selected key times on the selected pose controls"
+    bl_options = {'UNDO'}
+    strength: FloatProperty(name="Strength", default=.7, min=0, max=1, subtype='FACTOR')
+
+    @classmethod
+    def poll(cls, context):
+        return (context.mode == 'POSE' and context.object and context.object.type == 'ARMATURE'
+                and section_action(context.object) is not None)
+
+    def selection(self, context):
+        obj = context.object
+        adt = obj.animation_data
+        bones = [b for b in obj.pose.bones if b.select and not b.bone.hide]
+        if not bones:
+            raise ValueError("Select the pose controls to animate")
+        bag = action_get_channelbag_for_slot(adt.action, adt.action_slot)
+        paths = {b.path_from_id(channel) for b in bones for channel in ("location", rotation_channel(b), "scale")}
+        space = context.space_data
+        if space and space.type == 'DOPESHEET_EDITOR' and space.mode == 'ACTION' and context.active_action != adt.action:
+            raise ValueError("Show the active armature Action in this editor")
+        visible = None
+        if space and space.type == 'GRAPH_EDITOR':
+            if space.mode != 'FCURVES':
+                raise ValueError("Switch the Graph Editor to F-Curves")
+            visible = set(context.visible_fcurves)
+        times = {key.co.x for fc in (bag.fcurves if bag else ())
+                 if fc.data_path in paths and (visible is None or fc in visible)
+                 for key in fc.keyframe_points if key.select_control_point}
+        if len(times) != 2:
+            raise ValueError("Select exactly two key times on the selected pose controls")
+        return bones, sorted(times)
+
+    def invoke(self, context, _event):
+        try:
+            bones, (start, end) = self.selection(context)
+        except ValueError as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+        self.interval_label = f"{start:g}–{end:g}  ·  " + ", ".join(b.name for b in bones)
+        return context.window_manager.invoke_props_dialog(self, title="Follow-through between keys",
+                                                          confirm_text="Preview")
+
+    def draw(self, _context):
+        self.layout.label(text=self.interval_label)
+        self.layout.prop(self, "strength")
+
+    def execute(self, context):
+        obj = context.object
+        settings = obj.armature_preview
+        source = section_action(obj)
+        if not source.is_editable:
+            self.report({'ERROR'}, "Make the Action local to store physics intervals")
+            return {'CANCELLED'}
+        sections = source.armature_preview_sections
+        count, old_mode = len(sections), settings.motion
+        try:
+            bones, (start, end) = self.selection(context)
+            mapping = obj.data.armature_preview_map
+            for bone in bones:
+                section = sections.add()
+                section.name = section.target = bone.name
+                section.body = 'BONE'
+                if mapping.humanoid:
+                    for role in ("pelvis", "chest"):
+                        if bone.name in {getattr(mapping, role), getattr(mapping, role + "_control")}:
+                            section.body = role.upper()
+                section.slot_handle = obj.animation_data.action_slot.handle
+                section.start_time, section.end_time, section.strength = start, end, self.strength
+            settings.motion = 'SECTIONS'
+            rebuild(context)
+        except Exception as exc:
+            while len(sections) > count:
+                sections.remove(len(sections) - 1)
+            settings.motion = old_mode
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+        self.report({'INFO'}, f"Previewing frames {start:g}–{end:g}. Adjust in the Armature Physics sidebar")
+        return {'FINISHED'}
+
+
+class POSE_OT_bake_physics_action(bpy.types.Operator):
+    bl_idname = "pose.bake_physics_action"
+    bl_label = "Bake Editable Copy"
+    bl_description = "Keep the displayed physics curves in a new editable Action and retain the original in this file"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.object
+        return (context.mode == 'POSE' and obj.animation_data and obj.armature_preview.result
+                and obj.animation_data.action == obj.armature_preview.result)
+
+    def execute(self, context):
+        obj = context.object
+        settings = obj.armature_preview
+        baked = settings.result.copy()
+        baked.name = settings.source.name + " · Baked"
+        baked.use_fake_user = False
+        handle = obj.animation_data.action_slot.handle
+        for i in reversed(range(len(baked.armature_preview_sections))):
+            if baked.armature_preview_sections[i].slot_handle == handle:
+                baked.armature_preview_sections.remove(i)
+        assign_action(obj, baked, obj.animation_data.action_slot.identifier)
+        if settings.source.library is None:
+            settings.source.use_fake_user = True
+        self.report({'INFO'}, f"Editing '{baked.name}'")
+        return {'FINISHED'}
+
+
 def draw_sections(layout, obj, frame):
     action = section_action(obj)
     if not action:
@@ -724,7 +859,7 @@ def draw_sections(layout, obj, frame):
         row.prop(section, "enabled", text="")
         row.prop(section, "expanded", text=section.name, emboss=False,
                  icon='TRIA_DOWN' if section.expanded else 'TRIA_RIGHT')
-        row.label(text=f"{section.start}–{section.end}")
+        row.label(text=f"{section.start_time:g}–{section.end_time:g}")
         if section.expanded:
             row = box.row(align=True)
             row.prop(section, "name", text="")
@@ -734,51 +869,65 @@ def draw_sections(layout, obj, frame):
             if section.body == 'BONE':
                 box.prop_search(section, "target", obj.data, "bones")
             row = box.row(align=True)
-            row.prop(section, "start")
-            row.prop(section, "end")
+            row.prop(section, "start_time")
+            row.prop(section, "end_time")
             box.prop(section, "strength")
     layout.operator("pose.armature_preview_section", text="Add Section", icon='ADD')
     if obj.animation_data.action == obj.armature_preview.result:
         baked = obj.armature_preview.result.armature_preview_sections
         roles = [role.title() for role in ("pelvis", "chest")
-                 if any(s.slot_handle == handle and s.enabled and s.strength > 0 and s.start < frame < s.end
+                 if any(s.slot_handle == handle and s.enabled and s.strength > 0 and s.start_time < frame < s.end_time
                         and s.body in ('BOTH', role.upper()) for s in baked)]
         roles.extend(sorted({s.target for s in baked if s.body == 'BONE' and s.slot_handle == handle
-                             and s.enabled and s.strength > 0 and s.start < frame < s.end}))
+                             and s.enabled and s.strength > 0 and s.start_time < frame < s.end_time}))
         layout.label(text=" + ".join(roles) if roles else "Authored motion", icon='TIME')
 
 
+class DATA_PT_armature_physics_setup(bpy.types.Panel):
+    bl_label = "Armature Physics Setup"
+    bl_space_type = 'PROPERTIES'
+    bl_region_type = 'WINDOW'
+    bl_context = "data"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.armature is not None
+
+    def draw(self, context):
+        data = context.armature
+        mapping = data.armature_preview_map
+        layout = self.layout
+        layout.prop(mapping, "humanoid")
+        if mapping.humanoid:
+            for role in (*ROLES, "pelvis_control", "chest_control", "foot_l_control", "foot_r_control"):
+                layout.prop_search(mapping, role, data, "bones")
+        else:
+            for i, support in enumerate(mapping.supports):
+                box = layout.box()
+                row = box.row()
+                row.label(text=support.tip or "Support limb")
+                row.operator("pose.armature_preview_support", text="", icon='X').index = i
+                for field in ("upper", "lower", "tip", "ik"):
+                    box.prop_search(support, field, data, "bones")
+            layout.operator("pose.armature_preview_support", text="Add Support Limb", icon='ADD')
+
+
 class VIEW3D_PT_armature_preview(bpy.types.Panel):
-    bl_label = "Armature Physics Preview"
+    bl_label = "Armature Physics"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = "Armature Physics"
 
     @classmethod
     def poll(cls, context):
-        return context.object and context.object.type == 'ARMATURE'
+        return context.mode == 'POSE'
 
     def draw(self, context):
         layout = self.layout
         obj = context.object
         settings = obj.armature_preview
         mapping = obj.data.armature_preview_map
-        layout.prop(settings, "show_map", emboss=False,
-                    icon='TRIA_DOWN' if settings.show_map else 'TRIA_RIGHT')
-        if settings.show_map:
-            layout.prop(mapping, "humanoid")
-            if mapping.humanoid:
-                for role in (*ROLES, "pelvis_control", "chest_control", "foot_l_control", "foot_r_control"):
-                    layout.prop_search(mapping, role, obj.data, "bones")
-            else:
-                for i, support in enumerate(mapping.supports):
-                    box = layout.box()
-                    row = box.row()
-                    row.label(text=support.tip or "Support limb")
-                    row.operator("pose.armature_preview_support", text="", icon='X').index = i
-                    for field in ("upper", "lower", "tip", "ik"):
-                        box.prop_search(support, field, obj.data, "bones")
-                layout.operator("pose.armature_preview_support", text="Add Support Limb", icon='ADD')
         layout.prop(settings, "motion")
         jump = settings.motion == 'JUMP'
         use_sections = settings.motion == 'SECTIONS'
@@ -798,15 +947,45 @@ class VIEW3D_PT_armature_preview(bpy.types.Panel):
                 row = layout.row(align=True)
                 row.prop(settings, "preparation_frames")
                 row.prop(settings, "recovery_frames")
+                tips = ([mapping.foot_l, mapping.foot_r] if mapping.humanoid else [s.tip for s in mapping.supports])
+                for tip in filter(None, tips):
+                    timing = settings.contact_timing.get(tip)
+                    if timing:
+                        box = layout.box()
+                        box.label(text=tip)
+                        box.prop(timing, "early")
+                        box.prop(timing, "late")
+                if any(tip and not settings.contact_timing.get(tip) for tip in tips):
+                    layout.operator("pose.armature_contact_timing", text="Set Per-Limb Timing")
+                if not any(tips):
+                    layout.label(text="Add limbs in Armature Data → Physics Setup")
         if settings.motion == 'FOLLOW' or (jump and any(b.name in {mapping.chest, mapping.chest_control}
                                                       for b in context.selected_pose_bones or ())):
             layout.prop(settings, "strength", text="Chest Strength" if jump else "Strength")
         layout.operator("pose.armature_preview_rebuild", icon='FILE_REFRESH')
-        if settings.result:
-            active = obj.animation_data.action if obj.animation_data else None
+        active = obj.animation_data.action if obj.animation_data else None
+        if settings.result and active in (settings.source, settings.result):
             row = layout.row(align=True)
             for mode, label, action in [('SOURCE', "Original", settings.source), ('RESULT', "Physics", settings.result)]:
                 row.operator("pose.armature_preview_switch", text=label, depress=(active == action)).display = mode
+            if active == settings.result:
+                layout.operator("pose.bake_physics_action", icon='ACTION')
+
+
+class POSE_OT_armature_contact_timing(bpy.types.Operator):
+    bl_idname = "pose.armature_contact_timing"
+    bl_label = "Set Per-Limb Timing"
+    bl_options = {'UNDO'}
+
+    def execute(self, context):
+        obj = context.object
+        mapping = obj.data.armature_preview_map
+        timings = obj.armature_preview.contact_timing
+        tips = [mapping.foot_l, mapping.foot_r] if mapping.humanoid else [s.tip for s in mapping.supports]
+        for tip in filter(None, tips):
+            if timings.get(tip) is None:
+                timings.add().name = tip
+        return {'FINISHED'}
 
 
 class POSE_OT_armature_preview_support(bpy.types.Operator):
@@ -816,7 +995,8 @@ class POSE_OT_armature_preview_support(bpy.types.Operator):
     index: IntProperty(default=-1)
 
     def execute(self, context):
-        supports = context.object.data.armature_preview_map.supports
+        data = getattr(context, "armature", None) or context.object.data
+        supports = data.armature_preview_map.supports
         if self.index < 0:
             supports.add()
         elif self.index < len(supports):
@@ -824,8 +1004,10 @@ class POSE_OT_armature_preview_support(bpy.types.Operator):
         return {'FINISHED'}
 
 
-CLASSES = (ArmaturePreviewSupport, ArmaturePreviewMap, ArmaturePreviewRestValue, ArmaturePreviewSection, ArmaturePreviewSettings,
+CLASSES = (ArmaturePreviewSupport, ArmaturePreviewMap, ArmaturePreviewRestValue, ArmaturePreviewSection,
+           ArmatureContactTiming, ArmaturePreviewSettings, POSE_OT_armature_contact_timing,
            POSE_OT_armature_preview_rebuild, POSE_OT_armature_preview_switch, POSE_OT_armature_preview_section,
+           POSE_OT_physics_between_keys, POSE_OT_bake_physics_action, DATA_PT_armature_physics_setup,
            VIEW3D_PT_armature_preview)
 
 

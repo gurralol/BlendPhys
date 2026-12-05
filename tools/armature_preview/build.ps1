@@ -50,8 +50,11 @@ foreach ($dir in @($resources[0].Name, 'blender.crt', 'blender.shared', 'license
 & robocopy $installed $package '*.dll' '*.json' /R:1 /W:1 /NFL /NDL /NJH /NJS /NP
 if ($LASTEXITCODE -ge 8) { throw "Copy of runtime libraries failed ($LASTEXITCODE)." }
 $startup = Join-Path $package "$($resources[0].Name)/scripts/startup"
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'armature_preview.py') -Destination $startup
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'armature_ground.py') -Destination (Join-Path $package "$($resources[0].Name)/scripts/modules")
+Copy-Item -LiteralPath (Join-Path $root 'scripts/startup/armature_preview.py') -Destination $startup
+Copy-Item -LiteralPath (Join-Path $root 'scripts/modules/armature_ground.py') -Destination (Join-Path $package "$($resources[0].Name)/scripts/modules")
+foreach ($menu in @('space_dopesheet.py', 'space_graph.py')) {
+    Copy-Item -LiteralPath (Join-Path $root "scripts/startup/bl_ui/$menu") -Destination (Join-Path $startup 'bl_ui')
+}
 $exe = Join-Path $package "$exeName.exe"
 & $exe --background --factory-startup --python-exit-code 1 --python (Join-Path $PSScriptRoot 'demo.py') -- $package
 if ($LASTEXITCODE) { throw "Demo generation failed ($LASTEXITCODE)." }
