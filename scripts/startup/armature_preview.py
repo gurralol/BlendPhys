@@ -1122,10 +1122,13 @@ def register():
     bpy.types.Object.armature_preview = PointerProperty(type=ArmaturePreviewSettings)
     bpy.types.Action.armature_preview_sections = CollectionProperty(type=ArmaturePreviewSection)
     bpy.app.timers.register(armature_balance.tick, first_interval=.25, persistent=True)
+    bpy.app.timers.register(armature_balance.drag_tick, first_interval=.25, persistent=True)
     bpy.app.handlers.load_post.append(demo_loaded)
 
 
 def unregister():
+    if bpy.app.timers.is_registered(armature_balance.drag_tick):
+        bpy.app.timers.unregister(armature_balance.drag_tick)
     if bpy.app.timers.is_registered(armature_balance.tick):
         bpy.app.timers.unregister(armature_balance.tick)
     bpy.app.handlers.load_post.remove(demo_loaded)

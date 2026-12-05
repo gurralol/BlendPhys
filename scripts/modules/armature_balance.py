@@ -111,6 +111,68 @@ def refresh(rig, force=False):
 
 
 _cache = {}
+_dragging = set()
+
+
+def preview_pose(rig):
+    """Layer the unkeyed change in foot height over the anticipated, keyed balance."""
+    s = rig.armature_preview
+    helper = s.balance_offset
+    if not helper or helper.get("balance_owner") != rig:
+        return
+    lift = rig.pose.bones.get(s.balance_lift)
+    if not lift or not helper.animation_data or not helper.animation_data.action:
+        return
+    frame = bpy.context.scene.frame_current_final
+    rest = Vector(helper["rest"])
+    vertical = Vector(helper["vertical"])
+    keyed = rest.copy()
+    for fc in lift_curves(rig):
+        keyed[fc.array_index] = fc.evaluate(frame)
+    scale = helper["lift_scale"]
+
+    def fraction(location):
+        return min(1., max(0., vertical.dot(location - rest) / scale))
+
+    change = s.strength * (fraction(lift.location) - fraction(keyed))
+    uid = helper.session_uid
+    if abs(change) < 1e-5:
+        if uid not in _dragging:
+            return
+        _dragging.discard(uid)
+        # A confirmed key may have replaced the unkeyed pose since the last slow refresh.
+        refresh(rig)
+    else:
+        _dragging.add(uid)
+
+    bag = action_get_channelbag_for_slot(helper.animation_data.action, helper.animation_data.action_slot)
+    if not bag:
+        return
+    delta = Vector(helper["delta"])
+    axis = max(range(3), key=lambda i: abs(delta[i]))
+    fc = bag.fcurves.find("location", index=axis)
+    if not fc:
+        return
+    base = fc.evaluate(frame) / delta[axis]
+    weight = min(s.strength, max(0., base + change))
+    location = delta * weight
+    rotation = Quaternion(Vector(helper["axis"]), helper["tilt"] * weight)
+    if (helper.location - location).length_squared > 1e-14:
+        helper.location = location
+    if sum((a - b)**2 for a, b in zip(helper.rotation_quaternion, rotation)) > 1e-14:
+        helper.rotation_quaternion = rotation
+
+
+def drag_tick():
+    rig = bpy.context.object
+    if rig and rig.type == 'ARMATURE' and rig.mode == 'POSE' and rig.armature_preview.balance_offset:
+        try:
+            preview_pose(rig)
+        except (RuntimeError, ValueError) as exc:
+            if rig.armature_preview.balance_error != str(exc):
+                rig.armature_preview.balance_error = str(exc)
+        return 1 / 30
+    return .25
 
 
 def tick():
@@ -118,6 +180,7 @@ def tick():
         if rig.type == 'ARMATURE' and rig.armature_preview.balance_offset:
             try:
                 refresh(rig)
+                preview_pose(rig)
                 if rig.armature_preview.balance_error:
                     rig.armature_preview.balance_error = ""
             except (ValueError, RuntimeError) as exc:
@@ -137,6 +200,7 @@ def stop(rig):
                     if getattr(c, "target", None) == obj:
                         bone.constraints.remove(c)
             _cache.pop(obj.session_uid, None)
+            _dragging.discard(obj.session_uid)
             action = obj.animation_data.action if obj.animation_data else None
             bpy.data.objects.remove(obj, do_unlink=True)
             if action and not action.users:

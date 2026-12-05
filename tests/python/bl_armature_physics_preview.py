@@ -809,6 +809,26 @@ def check_live_balance():
     assert abs(hip.head.x) < TOL, "Rekeying should update the held frame"
     assert bpy.ops.pose.armature_live_balance() == {'FINISHED'}
     assert rig.animation_data.action == action and not hip.constraints and not pin.constraints
+    scene.frame_set(1)
+    assert bpy.ops.pose.armature_live_balance() == {'FINISHED'}
+    chest = rig.pose.bones[s.balance_chest]
+    rest_rotation = chest.matrix.to_quaternion()
+    rest_location = lift.location.copy()
+    count = len(curve.keyframe_points)
+    lift.location.z += .06
+    armature_balance.drag_tick()
+    bpy.context.view_layer.update()
+    assert hip.head.x < -.03 and chest.matrix.to_quaternion().rotation_difference(rest_rotation).angle > .02
+    assert difference(initial, pin.matrix) < TOL and len(curve.keyframe_points) == count
+    held = hip.head.copy()
+    armature_balance.drag_tick()
+    bpy.context.view_layer.update()
+    assert (hip.head - held).length < TOL
+    lift.location = rest_location
+    armature_balance.drag_tick()
+    bpy.context.view_layer.update()
+    assert abs(hip.head.x) < TOL
+    assert bpy.ops.pose.armature_live_balance() == {'FINISHED'}
     print("PASS live balance anticipation, pin, stationary-playhead key edit and stop")
 
 

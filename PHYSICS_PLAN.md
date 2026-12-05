@@ -1028,6 +1028,10 @@ Tagged `physics-p9`.
   additive pelvis translation and chest counter-tilt. Recompute the helper animation when
   lift keys or settings change and restore authored motion when the preview stops.
 
+- [x] **11.2d** Preview unkeyed foot IK drags on top of the keyed balance response. Update
+  pelvis and chest during a viewport transform, retain the pose on confirm and restore the
+  keyed response on cancel. Verify both operations and key insertion on Rachel.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's
