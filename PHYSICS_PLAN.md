@@ -1040,6 +1040,10 @@ Tagged `physics-p9`.
   controls and both legs. Capture foot targets in world space, allow knee flexion and
   calibrate against the resulting whole-body mass response. Verify planting and cancellation.
 
+- [x] **11.2g** Select pelvis, chest, head, hand and foot controls during Auto Balance
+  Pose. Release a selected foot from the standing pin and recapture its new placement
+  when selection changes. Verify both foot targets on Rachel.
+
 ## Later (optional)
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's

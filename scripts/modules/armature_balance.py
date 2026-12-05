@@ -331,6 +331,18 @@ def update_body(rig):
     hip, chest = rig.pose.bones.get(s.balance_hip), rig.pose.bones.get(s.balance_chest)
     if not hip or not chest:
         raise ValueError("A balance control was renamed. Stop and choose the controls again")
+    # Hand back a selected foot to the animator. Capture its final world transform
+    # before re-enabling the plant when they move on to another control.
+    for index, name in enumerate((s.balance_lift, s.balance_pin)):
+        pin = helper.get("foot_pin_" + str(index))
+        foot = rig.pose.bones.get(name)
+        if pin and foot:
+            constraints = [c for c in foot.constraints if getattr(c, "target", None) == pin]
+            if constraints and constraints[0].mute != foot.select:
+                if not foot.select:
+                    pin.matrix_world = rig.matrix_world @ foot.matrix
+                for c in constraints:
+                    c.mute = foot.select
     # A directly posed pelvis stays at the requested location. For other controls,
     # translate the pelvis without rotating their parent frame.
     if hip.select and chest.select:

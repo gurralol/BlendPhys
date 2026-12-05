@@ -894,6 +894,16 @@ def check_body_balance():
     settle()
     assert helper["hand_offset"].location.length > .01 and helper.delta_location.z < -.003
     assert max((rig.pose.bones[n].tail - pos).length for n, pos in zip(chains[:2], feet)) < .002
+    foot = rig.pose.bones[s.balance_lift]
+    assert bpy.ops.pose.balance_select_control(bone=foot.name) == {'FINISHED'}
+    settle()
+    foot.location.x += .03
+    settle()
+    moved = foot.head.copy()
+    assert bpy.ops.pose.balance_select_control(bone=names["head"]) == {'FINISHED'}
+    settle()
+    assert (foot.head - moved).length < TOL
+    assert not any(c.mute for c in foot.constraints if c.target == helper["foot_pin_0"])
     assert bpy.ops.pose.armature_live_balance() == {'FINISHED'}
     assert not any(c.name == "Shared standing balance" for bone in rig.pose.bones for c in bone.constraints)
     print("PASS four-limb standing balance, planted feet and constraint cleanup")

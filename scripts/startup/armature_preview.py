@@ -102,6 +102,7 @@ class ArmaturePreviewSettings(bpy.types.PropertyGroup):
     ], default='FOLLOW')
     balance_hip: StringProperty(name='Pelvis control')
     balance_chest: StringProperty(name='Chest control')
+    balance_head: StringProperty(name='Head control')
     balance_share: BoolProperty(name='Share with Knees and Arms', description='Plant both feet and share the hip-drag response through the spine, leg IK and hand IK')
     balance_hand_l: StringProperty(name='Left hand IK')
     balance_hand_r: StringProperty(name='Right hand IK')
@@ -954,6 +955,30 @@ class DATA_PT_armature_physics_setup(bpy.types.Panel):
             layout.operator("pose.armature_preview_support", text="Add Support Limb", icon='ADD')
 
 
+class POSE_OT_balance_select_control(bpy.types.Operator):
+    bl_idname = "pose.balance_select_control"
+    bl_label = "Select Auto-Pose Control"
+    bl_options = {'UNDO'}
+    bone: StringProperty()
+
+    def execute(self, context):
+        rig = context.object
+        if not rig or rig.mode != 'POSE' or rig.type != 'ARMATURE':
+            return {'CANCELLED'}
+        target = rig.pose.bones.get(self.bone)
+        if not target:
+            return {'CANCELLED'}
+        for collection in target.bone.collections:
+            while collection:
+                collection.is_visible = True
+                collection = collection.parent
+        target.bone.hide = target.bone.hide_select = False
+        for bone in rig.pose.bones:
+            bone.select = bone == target
+        rig.data.bones.active = target.bone
+        return {'FINISHED'}
+
+
 class POSE_OT_armature_live_balance(bpy.types.Operator):
     bl_idname = "pose.armature_live_balance"
     bl_label = "Toggle Live Foot Balance"
@@ -1000,15 +1025,24 @@ class VIEW3D_PT_armature_preview(bpy.types.Panel):
         choice.enabled = not active_balance
         choice.prop(settings, "motion")
         if settings.motion == 'BODY_BALANCE':
-            controls = layout.column()
-            controls.enabled = not active_balance
-            for field in ("balance_hip", "balance_chest"):
-                controls.prop_search(settings, field, obj.data, "bones")
-            controls.prop(settings, "balance_share")
-            if settings.balance_share:
+            if not active_balance:
+                controls = layout.column()
+                for field in ("balance_hip", "balance_chest", "balance_head"):
+                    controls.prop_search(settings, field, obj.data, "bones")
                 for field, label in (("balance_lift", "First foot IK"), ("balance_pin", "Second foot IK"),
                                      ("balance_hand_l", "Left hand IK"), ("balance_hand_r", "Right hand IK")):
                     controls.prop_search(settings, field, obj.data, "bones", text=label)
+                controls.prop(settings, "balance_share")
+            if active_balance:
+                layout.label(text="Select a posing control")
+                grid = layout.grid_flow(columns=2, align=True)
+                for label, name in (("Pelvis", settings.balance_hip), ("Chest", settings.balance_chest),
+                                    ("Head", settings.balance_head or mapping.head),
+                                    ("Left hand", settings.balance_hand_l), ("Right hand", settings.balance_hand_r),
+                                    (settings.balance_lift, settings.balance_lift), (settings.balance_pin, settings.balance_pin)):
+                    if name in obj.pose.bones:
+                        grid.operator("pose.balance_select_control", text=label,
+                                      depress=obj.pose.bones[name].select).bone = name
             if settings.balance_error:
                 layout.label(text=settings.balance_error, icon='ERROR')
             layout.operator("pose.armature_live_balance",
@@ -1107,7 +1141,7 @@ CLASSES = (ArmaturePreviewSupport, ArmaturePreviewMap, ArmaturePreviewRestValue,
            ArmatureContactTiming, ArmaturePreviewSettings, POSE_OT_armature_contact_timing,
            POSE_OT_armature_preview_rebuild, POSE_OT_armature_preview_switch, POSE_OT_armature_preview_section,
            POSE_OT_physics_between_keys, POSE_OT_bake_physics_action, DATA_PT_armature_physics_setup,
-           POSE_OT_armature_live_balance, VIEW3D_PT_armature_preview)
+           POSE_OT_balance_select_control, POSE_OT_armature_live_balance, VIEW3D_PT_armature_preview)
 
 
 def show_demo_controls():
