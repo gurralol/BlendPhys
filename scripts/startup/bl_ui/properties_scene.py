@@ -371,9 +371,25 @@ class SCENE_OT_physics_group_remove(Operator):
     def poll(cls, context):
         return 0 < context.scene.active_physics_group_index < len(context.scene.physics_groups)
 
+    def invoke(self, context, event):
+        scene = context.scene
+        group = scene.physics_groups[scene.active_physics_group_index]
+        count = sum(member.object is not None for member in group.members)
+        if count:
+            return context.window_manager.invoke_confirm(
+                self, event, title=iface_("Remove %s?") % group.name,
+                message=iface_("Move assigned objects (%d) to %s?") % (count, scene.physics_groups[0].name),
+                confirm_text="Move and Remove",
+            )
+        return self.execute(context)
+
     def execute(self, context):
         scene = context.scene
-        scene.physics_groups.remove(scene.physics_groups[scene.active_physics_group_index])
+        try:
+            scene.physics_groups.remove(scene.physics_groups[scene.active_physics_group_index])
+        except RuntimeError as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
         return {'FINISHED'}
 
 
@@ -401,10 +417,14 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
         bpy.types.WindowManager.show_physics_group_settings = bpy.props.BoolProperty(
             name="Group Settings", options={'SKIP_SAVE'},
         )
+        bpy.types.WindowManager.show_physics_group_members = bpy.props.BoolProperty(
+            name="Assigned Objects", default=True, options={'SKIP_SAVE'},
+        )
 
     @classmethod
     def unregister(cls):
         del bpy.types.WindowManager.show_physics_group_settings
+        del bpy.types.WindowManager.show_physics_group_members
 
     @staticmethod
     def draw_group_settings(layout, context, group, index):
@@ -459,7 +479,16 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
             return
         group = scene.physics_groups[index]
         selection.operator("scene.physics_group_assign")
-        self.draw_group_settings(sections.column(), context, group, index)
+        members = sections.column().box()
+        objects = [member.object for member in group.members if member.object is not None]
+        heading = iface_("Explicitly Assigned Objects (%d)") if index == 0 else iface_("Assigned Objects (%d)")
+        expanded = context.window_manager.show_physics_group_members
+        members.prop(context.window_manager, "show_physics_group_members", text=heading % len(objects),
+                     translate=False, emboss=False, icon='TRIA_DOWN' if expanded else 'TRIA_RIGHT')
+        if expanded:
+            for obj in objects:
+                members.label(text=obj.name, translate=False, icon='OBJECT_DATA')
+        self.draw_group_settings(layout, context, group, index)
 
         layout.separator()
         layout.label(text=iface_("Bakes for %s") % group.name, translate=False)

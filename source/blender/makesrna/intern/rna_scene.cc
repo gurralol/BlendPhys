@@ -2006,14 +2006,32 @@ static void rna_PhysicsGroups_remove(Scene *scene, Main *bmain, ReportList *repo
     BKE_report(reports, RPT_ERROR, "Choose a non-default group from this scene");
     return;
   }
-  if (group->members.first) {
-    BKE_report(reports, RPT_ERROR, "Move this group's members before removing it");
-    return;
-  }
   for (const PointCache &slot : group->cache->slots) {
     if (slot.flag & (PTCACHE_BAKED | PTCACHE_BAKING)) {
       BKE_report(reports, RPT_ERROR, "Free this group's bakes before removing it");
       return;
+    }
+  }
+  PhysicsGroup &destination = *scene->physics_groups.begin();
+  for (const PhysicsGroupMember &member : group->members) {
+    if (member.object) {
+      for (const PointCache &slot : destination.cache->slots) {
+        if (slot.flag & (PTCACHE_BAKED | PTCACHE_BAKING)) {
+          BKE_report(reports, RPT_ERROR, "Free the default group's bakes before moving members");
+          return;
+        }
+      }
+      break;
+    }
+  }
+  for (PhysicsGroupMember &member : group->members.items_mutable()) {
+    BLI_remlink(&group->members, &member);
+    if (member.object) {
+      BLI_addtail(&destination.members, &member);
+      DEG_id_tag_update(&member.object->id, ID_RECALC_GEOMETRY);
+    }
+    else {
+      MEM_delete(&member);
     }
   }
   BLI_remlink(&scene->physics_groups, group);
@@ -9161,7 +9179,8 @@ static void rna_def_physics_group(BlenderRNA *brna)
   RNA_def_function_return(func, prop);
   func = RNA_def_function(srna, "remove", "rna_PhysicsGroups_remove");
   RNA_def_function_flag(func, FUNC_USE_MAIN | FUNC_USE_REPORTS);
-  prop = RNA_def_pointer(func, "group", "PhysicsGroup", "", "Empty group to remove");
+  prop = RNA_def_pointer(
+      func, "group", "PhysicsGroup", "", "Group to remove, moving its members to the default group");
   RNA_def_parameter_flags(prop, PROP_NEVER_NULL, PARM_REQUIRED | PARM_RNAPTR);
   RNA_def_parameter_clear_flags(prop, PROP_THICK_WRAP, ParameterFlag(0));
 }

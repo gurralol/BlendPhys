@@ -74,6 +74,9 @@ ctest --test-dir build -C Release -R "^(modifier_(tetrahedral|physics)|physics_c
   only when the group has live solver history. Verify that an unsaved cloth
   scene with a collider can delete its memory bake at a playback frame,
   respond to a gravity edit, and bake again.
+- [x] **1.8 Show and remove group assignments.** Display the selected group's
+  live assignments beside the selector. Ignore deleted objects during removal
+  and move surviving members to the default group after confirmation.
 
 ## Pre-change measurements
 

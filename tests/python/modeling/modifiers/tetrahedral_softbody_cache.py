@@ -215,6 +215,16 @@ def check_group_settings(directory):
     assert not default.point_cache.is_baked and default.effective_frame_end == 12
     default.point_cache.point_caches.active_index = 0
     assert default.point_cache.is_baked and default.effective_frame_end == 8
+    survivor, protected = new_body()
+    try:
+        scene.physics_groups.remove(protected)
+    except RuntimeError as error:
+        assert "default group's bakes" in str(error)
+    else:
+        raise AssertionError("Moved an object into a baked default group")
+    assert [member.object for member in protected.members] == [survivor]
+    bpy.data.objects.remove(survivor, do_unlink=True)
+    scene.physics_groups.remove(protected)
     assert len(group.point_cache.point_caches) == 1
 
     path = directory / "group_settings.blend"
@@ -225,6 +235,31 @@ def check_group_settings(directory):
     assert group.effective_colliders.name == "Group Colliders"
     assert group.baked_source == default
     assert default.point_cache.is_baked and default.effective_frame_end == 8
+
+
+def check_group_removal(directory):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    deleted, empty = new_body()
+    empty.name = "Empty after deletion"
+    bpy.data.objects.remove(deleted, do_unlink=True)
+
+    deleted, mixed = new_body()
+    mixed.name = "Mixed"
+    for name in ("First", "Second"):
+        bpy.ops.mesh.primitive_cube_add()
+        bpy.context.object.name = name
+        mixed.assign(bpy.context.object)
+    bpy.data.objects.remove(deleted, do_unlink=True)
+
+    path = directory / "group_removal.blend"
+    bpy.ops.wm.save_as_mainfile(filepath=str(path))
+    bpy.ops.wm.open_mainfile(filepath=str(path))
+    groups = bpy.context.scene.physics_groups
+    groups.remove(groups["Empty after deletion"])
+    assert bpy.ops.scene.physics_group_remove() == {'FINISHED'}
+    assert len(groups) == 1
+    assert {m.object.name for m in groups[0].members} == {"First", "Second"}
 
 
 def check_preroll(directory, disk):
@@ -250,6 +285,7 @@ assert hasattr(bpy.types, "SCENE_PT_physics_groups")
 assert not hasattr(bpy.types, "PHYSICS_PT_tetrahedral_soft_body_cache")
 check_delete_unsaved_cloth_bake()
 with TemporaryDirectory() as temp:
+    check_group_removal(Path(temp))
     check_group_settings(Path(temp))
     check_group_isolation(Path(temp))
     for disk in (False, True):
