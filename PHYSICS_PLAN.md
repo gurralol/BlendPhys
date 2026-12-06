@@ -261,6 +261,8 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
 
 - [x] **5.8** Preview the accepted rest-pose links for each tetrahedral soft body attachment
   while adjusting Max Distance.
+- [x] **5.8a** Redraw the stationary viewport when attachment link visibility changes.
+  Verify both toggles through the normal event loop.
 
 ## Phase 6: Strands
 

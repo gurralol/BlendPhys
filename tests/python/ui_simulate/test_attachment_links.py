@@ -6,6 +6,7 @@ import modules.ui_test_utils as ui
 
 
 def bind_distance_preview():
+    from datetime import timedelta
     from pathlib import Path
     from tempfile import TemporaryDirectory
 
@@ -43,9 +44,7 @@ def bind_distance_preview():
         links.append(attachment)
 
     def visible_links():
-        bpy.context.view_layer.update()
         with bpy.context.temp_override(window=window, area=area, region=region):
-            bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=2)
             with TemporaryDirectory() as temp:
                 path = str(Path(temp) / "links.png")
                 bpy.ops.screen.screenshot(filepath=path)
@@ -65,16 +64,30 @@ def bind_distance_preview():
                 finally:
                     bpy.data.images.remove(image)
 
-    yield
+    # Let the normal event loop present the viewport. Forcing a redraw here would hide
+    # a missing notifier. Allow screenshot-related notifications to settle before each edit.
+    settle = timedelta(seconds=0.3)
+    yield settle
+    test.assertEqual(visible_links(), [False, False])
+    yield settle
+    links[0].show_links = True
+    yield settle
+    test.assertEqual(visible_links(), [True, False])
+    yield settle
+    links[0].show_links = False
+    yield settle
     test.assertEqual(visible_links(), [False, False])
     links[0].show_links = True
-    test.assertEqual(visible_links(), [True, False])
     links[1].show_links = True
+    yield settle
     test.assertEqual(visible_links(), [True, True])
     links[0].max_distance = 0.4
+    yield settle
     test.assertEqual(visible_links(), [False, True])
     links[0].max_distance = 0.6
     links[1].show_links = False
+    yield settle
     test.assertEqual(visible_links(), [True, False])
     space.overlay.show_overlays = False
+    yield settle
     test.assertEqual(visible_links(), [False, False])

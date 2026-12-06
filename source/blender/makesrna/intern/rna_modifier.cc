@@ -7655,7 +7655,8 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_ui_text(
       prop, "Show Attachment Links", "Draw links to the target surface in the bind pose");
-  RNA_def_property_update(prop, NC_SPACE | ND_SPACE_VIEW3D, nullptr);
+  RNA_def_property_flag(prop, PROP_NO_DEG_UPDATE);
+  RNA_def_property_update(prop, NC_OBJECT | ND_DRAW, nullptr);
 
   srna = RNA_def_struct(brna, "PhysicsAttachments", nullptr);
   RNA_def_struct_sdna(srna, "ModifierData");
