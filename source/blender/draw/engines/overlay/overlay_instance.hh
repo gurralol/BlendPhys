@@ -41,6 +41,7 @@
 #include "overlay_particle.hh"
 #include "overlay_pointcloud.hh"
 #include "overlay_prepass.hh"
+#include "overlay_attachment_links.hh"
 #include "overlay_relation.hh"
 #include "overlay_sculpt.hh"
 #include "overlay_speaker.hh"
@@ -72,6 +73,7 @@ class Instance : public DrawEngine {
   View panoramic_view = {"overlay_panoramic_view"};
 
   /** Overlay types. */
+  AttachmentLinks attachment_links;
   Background background;
   ImagePrepass image_prepass;
   Origins origins = {selection_type_};

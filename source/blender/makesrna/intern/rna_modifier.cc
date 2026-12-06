@@ -7650,6 +7650,13 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
       prop, "Bone Position", "Anchor along the source jiggle bone, from head to tail");
   RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
 
+  prop = RNA_def_property(srna, "show_links", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "show_links", 1);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_ui_text(
+      prop, "Show Attachment Links", "Draw links to the target surface in the bind pose");
+  RNA_def_property_update(prop, NC_SPACE | ND_SPACE_VIEW3D, nullptr);
+
   srna = RNA_def_struct(brna, "PhysicsAttachments", nullptr);
   RNA_def_struct_sdna(srna, "ModifierData");
   RNA_def_struct_ui_text(srna, "Attachments", "Attachments of a physics body");

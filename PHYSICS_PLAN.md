@@ -259,6 +259,9 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
   crossing mode and spring frequency. The CPU and CUDA slide tests cover a convex crease,
   smoothing width, timed release and saved settings.
 
+- [x] **5.8** Preview the accepted rest-pose links for each tetrahedral soft body attachment
+  while adjusting Max Distance.
+
 ## Phase 6: Strands
 
 - [x] **6.1** A strand body type for necklaces and cords: stretch, bending and a thickness

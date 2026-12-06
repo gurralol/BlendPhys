@@ -126,6 +126,8 @@ def attachments_ui(layout, context, modifier, *, jiggle=False):
         else:
             box.prop(attachment, "strength", slider=True)
         box.prop(attachment, "max_distance")
+        if not jiggle and modifier.type == 'TETRAHEDRAL_SOFT_BODY':
+            box.prop(attachment, "show_links")
     layout.operator("object.physics_attachment_add", icon='ADD')
 
 

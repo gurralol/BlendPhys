@@ -810,7 +810,8 @@ int add_attachments(World &world,
                     const Body &target,
                     double max_distance,
                     double strength,
-                    const SlideSettings *slide = nullptr);
+                    const SlideSettings *slide = nullptr,
+                    Vector<std::array<float3, 2>> *bind_lines = nullptr);
 
 /**
  * Advance from the world's current frame towards \a time. Only whole ticks are taken, unless

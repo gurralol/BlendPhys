@@ -499,6 +499,7 @@ void Instance::begin_sync()
 
   resources.begin_sync(state.clipping_plane_count);
 
+  attachment_links.begin_sync(resources, state);
   background.begin_sync(resources, state);
   cursor.begin_sync(resources, state);
   image_prepass.begin_sync(resources, state);
@@ -656,6 +657,9 @@ void Instance::object_sync(ObjectRef &ob_ref, Manager &manager)
 
   if (!state.hide_overlays) {
     switch (ob_ref.object->type) {
+      case OB_MESH:
+        attachment_links.object_sync(manager, ob_ref, resources, state);
+        break;
       case OB_EMPTY:
         layer.empties.object_sync(manager, ob_ref, resources, state);
         break;
@@ -715,6 +719,7 @@ void Instance::object_sync(ObjectRef &ob_ref, Manager &manager)
 
 void Instance::end_sync()
 {
+  attachment_links.end_sync(resources, state);
   origins.end_sync(resources, state);
   resources.end_sync();
 
@@ -1020,6 +1025,7 @@ void Instance::draw_v3d(Manager &manager, View &view)
     regular.cameras.draw_in_front(resources.overlay_color_only_fb, manager, view);
     infront.cameras.draw_in_front(resources.overlay_color_only_fb, manager, view);
 
+    attachment_links.draw_line(resources.overlay_line_fb, manager, view);
     origins.draw_color_only(resources.overlay_color_only_fb, manager, view);
   }
 

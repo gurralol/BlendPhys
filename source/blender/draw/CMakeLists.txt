@@ -278,6 +278,7 @@ set(SRC
   engines/overlay/overlay_pointcloud.hh
   engines/overlay/overlay_prepass.hh
   engines/overlay/overlay_private.hh
+  engines/overlay/overlay_attachment_links.hh
   engines/overlay/overlay_relation.hh
   engines/overlay/overlay_sculpt.hh
   engines/overlay/overlay_speaker.hh

@@ -496,6 +496,7 @@ set(SRC
   BKE_paint_types.hh
   BKE_particle.h
   BKE_path_templates.hh
+  BKE_physics_attachment_preview.hh
   BKE_pointcache.h
   BKE_pointcloud.hh
   BKE_pose.hh

@@ -41,6 +41,7 @@
 #include "BKE_mesh_types.hh"
 #include "BKE_mesh.hh"
 #include "BKE_mesh_runtime.hh"
+#include "BKE_physics_attachment_preview.hh"
 #include "BKE_modifier.hh"
 #include "BKE_object.hh"
 #include "BKE_object_types.hh"
@@ -293,6 +294,7 @@ struct AttachmentSpec {
   unsigned int target;
   double strength;
   double max_distance;
+  int attachment_index = -1;
   double bone_position = 1.0;
   bool surface_slide = false;
   double spring_strength = 2.0;
@@ -392,6 +394,8 @@ struct TetSoftbodyCache : xpbd::World {
   /* Runtime history belongs to one editable cache slot. */
   const PointCache *slot;
   Vector<BodyKey> keys;
+  /** World-space bind segments in scene units, keyed by source object and attachment. */
+  Map<std::pair<unsigned int, int>, Vector<std::array<float3, 2>>> attachment_links;
   /** Surfaces whose connectivity changed during this run. Rebind at the start frame. */
   Set<unsigned int> invalid_collider_targets;
   Vector<RigidKey> rigid_keys;
@@ -455,6 +459,21 @@ static const TetSoftbodyCache *group_runtime(const Scene &scene, const Object &o
   const PhysicsGroup *group = BKE_scene_physics_group_for_object(scene, object);
   const auto *slot = group ? scene.runtime->physics_groups.lookup_ptr(group->identifier) : nullptr;
   return slot ? slot->get() : nullptr;
+}
+
+Span<std::array<float3, 2>> attachment_bind_links(const Scene &scene,
+                                                 const Object &object,
+                                                 int attachment_index)
+{
+  const auto *cache = group_runtime(scene, object);
+  if (cache && cache->output_time) {
+    const auto *lines = cache->attachment_links.lookup_ptr(
+        {DEG_get_original_id(&object.id)->session_uid, attachment_index});
+    if (lines) {
+      return *lines;
+    }
+  }
+  return {};
 }
 
 int active_device(const Scene &scene, const int group_id)
@@ -1036,8 +1055,9 @@ static const char *read_body(const Depsgraph &depsgraph,
     r_body.has_driver = true;
   }
   if (settings.attachments) {
-    for (const PhysicsAttachment &attachment : *settings.attachments) {
+    for (const auto [index, attachment] : settings.attachments->enumerate()) {
       AttachmentSpec spec;
+      spec.attachment_index = index;
       if (geometry.curves) {
         const bke::AttributeAccessor attributes = geometry.curves->attributes();
         if (attachment.vertex_group[0] == '\0') {
@@ -2325,6 +2345,16 @@ static void simulate(const ModifierEvalContext *ctx,
     }
     /* Bind attachments once every body of the world is in place. Those to rigid bodies wait for
      * the rigid bodies. */
+    const auto preview_for = [&](const int b, const AttachmentSpec &spec)
+        -> Vector<std::array<float3, 2>> * {
+      const BodySource &source = sources[b];
+      const ModifierData *modifier = find_body_modifier(*source.object);
+      if (!modifier || modifier->type != eModifierType_TetrahedralSoftbody) {
+        return nullptr;
+      }
+      return &cache->attachment_links.lookup_or_add_default(
+          {source.key.object, spec.attachment_index});
+    };
     Vector<std::pair<int, const AttachmentSpec *>> rigid_specs;
     for (const int b : sources.index_range()) {
       for (const AttachmentSpec &spec : sources[b].key.attachments) {
@@ -2359,13 +2389,21 @@ static void simulate(const ModifierEvalContext *ctx,
         }
         const xpbd::SlideSettings slide{
             spec.spring_strength, spec.surface_smoothing, spec.slide_weights};
+        auto *lines = preview_for(b, spec);
         xpbd::add_attachments(*cache,
                               cache->bodies[b],
                               points,
                               target_body,
                               spec.max_distance,
                               spec.strength,
-                              spec.surface_slide ? &slide : nullptr);
+                              spec.surface_slide ? &slide : nullptr,
+                              lines);
+        if (lines) {
+          for (auto &line : *lines) {
+            line[0] /= float(meters_per_unit);
+            line[1] /= float(meters_per_unit);
+          }
+        }
       }
     }
     if (!rigid_targets.is_empty()) {
@@ -2502,11 +2540,13 @@ static void simulate(const ModifierEvalContext *ctx,
         }
       }
       const int64_t offset = cache->bodies[b].points.start();
+      auto *lines = preview_for(b, *spec);
       for (const int point : spec->points) {
         const int index = int(point + offset);
         const double3 &position = cache->particles.rest[index];
         int nearest = -1;
         double best = spec->max_distance;
+        double3 nearest_normal(0.0);
         for (const int m : candidates) {
           double side = 0.0;
           double3 normal;
@@ -2515,6 +2555,7 @@ static void simulate(const ModifierEvalContext *ctx,
           if (distance <= best) {
             best = distance;
             nearest = m;
+            nearest_normal = normal;
           }
         }
         if (nearest == -1) {
@@ -2524,6 +2565,10 @@ static void simulate(const ModifierEvalContext *ctx,
         const double3 local = xpbd::rigid::rotate(xpbd::rigid::conjugate(state.rotation),
                                                   position - state.position);
         cache->rigid->attachments.append({nearest, int3(index), local, spec->strength});
+        if (lines) {
+          lines->append({float3(position / meters_per_unit),
+                         float3((position - best * nearest_normal) / meters_per_unit)});
+        }
       }
     }
     const auto bind_rigid = [&](const int r,

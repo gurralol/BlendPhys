@@ -952,7 +952,8 @@ struct PhysicsAttachment {
   float bone_position = 1.0f;
   ePhysicsAttachmentMode mode = PHYSICS_ATTACHMENT_FIXED;
   char use_smooth_crossings = 1;
-  char _pad[2] = {};
+  char show_links = 0;
+  char _pad[1] = {};
   /** Natural frequency in Hz at full sliding freedom. */
   float spring_strength = 2.0f;
   char slide_group[/*MAX_VGROUP_NAME*/ 64] = "";

@@ -432,7 +432,8 @@ int add_attachments(World &world,
                     const Body &target,
                     const double max_distance,
                     const double strength,
-                    const SlideSettings *slide)
+                    const SlideSettings *slide,
+                    Vector<std::array<float3, 2>> *bind_lines)
 {
   const Particles &sim = world.particles;
   Vector<int3> fixed_faces;
@@ -528,6 +529,9 @@ int add_attachments(World &world,
     double rest_length = math::length(sim.rest[point] - closest);
     if (rest_length < 1e-6) {
       rest_length = 0.0;
+    }
+    if (bind_lines) {
+      bind_lines->append({float3(sim.rest[point]), float3(closest)});
     }
     attached++;
     if (slide) {
