@@ -337,6 +337,15 @@ void deg_graph_flush_updates(Depsgraph *graph)
       /* Inform corresponding ID and component nodes about the change. */
       ComponentNode *comp_node = op_node->owner;
       IDNode *id_node = comp_node->owner;
+      /* Only propagation through an input invalidates the prefix. The blanket component
+       * update also schedules clean upstream operations on every physics tick. */
+      if (id_node->physics_mesh_checkpoint &&
+          (ELEM(op_node->opcode, OperationCode::GEOMETRY_EVAL_INIT, OperationCode::VISIBILITY) ||
+           (op_node->opcode == OperationCode::MODIFIER &&
+            id_node->physics_mesh_checkpoint->modifier_names.contains(op_node->name))))
+      {
+        id_node->physics_mesh_checkpoint.reset();
+      }
       flush_handle_id_node(id_node);
       flush_handle_component_node(id_node, comp_node, &queue);
       /* Flush to nodes along links. */

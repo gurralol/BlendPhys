@@ -16,6 +16,10 @@
 #include "BLI_string_ref.hh"
 #include "BLI_sys_types.h"
 
+#include <memory>
+
+#include "DEG_physics_mesh.hh"
+
 namespace blender::deg {
 
 struct ComponentNode;
@@ -73,6 +77,7 @@ struct IDNode : public Node {
 
   /* ID Block referenced. */
   ID *id_orig;
+  std::unique_ptr<PhysicsMeshCheckpoint> physics_mesh_checkpoint;
 
   /* Session-wide UUID of the id_orig.
    * Is used on relations update to map evaluated state from old nodes to the new ones, without

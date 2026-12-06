@@ -17,6 +17,7 @@
 #include "DNA_action_types.h"
 #include "DNA_constraint_types.h"
 #include "DNA_key_types.h"
+#include "DNA_modifier_types.h"
 #include "DNA_object_types.h"
 
 #include "BKE_constraint.h"
@@ -144,6 +145,19 @@ bool RNANodeQuery::contains(const char *prop_identifier, const char *rna_path_co
   const size_t component_len = strlen(rna_path_component);
   const bool end_ok = ELEM(substr[component_len], '\0', '.', '[');
   return end_ok;
+}
+
+static bool precedes_tetrahedral_body(const ModifierData *md)
+{
+  for (; md; md = md->next) {
+    if (md->type == eModifierType_TetrahedralSoftbody) {
+      return true;
+    }
+    if (ELEM(md->type, eModifierType_Cloth, eModifierType_Strand)) {
+      break;
+    }
+  }
+  return false;
 }
 
 RNANodeIdentifier RNANodeQuery::construct_node_identifier(const PointerRNA *ptr,
@@ -293,6 +307,22 @@ RNANodeIdentifier RNANodeQuery::construct_node_identifier(const PointerRNA *ptr,
     switch (source) {
       case RNAPointerSource::ENTRY:
         node_identifier.type = NodeType::GEOMETRY;
+        /* A keyframe on a modifier above a tetrahedral body dirties its suffix. Starting at
+         * geometry init would also invalidate the static input on every animation tick. */
+        if (RNA_struct_is_a(ptr->type, RNA_Modifier) && ptr->owner_id &&
+            GS(ptr->owner_id->name) == ID_OB)
+        {
+          auto *md = static_cast<ModifierData *>(ptr->data);
+          if (!ELEM(md->type,
+                    eModifierType_Cloth,
+                    eModifierType_Strand,
+                    eModifierType_TetrahedralSoftbody) &&
+              precedes_tetrahedral_body(md->next))
+          {
+            node_identifier.operation_code = OperationCode::MODIFIER;
+            node_identifier.operation_name = md->name;
+          }
+        }
         break;
       case RNAPointerSource::EXIT:
         node_identifier.type = NodeType::PARAMETERS;

@@ -53,6 +53,7 @@
 #include "DEG_depsgraph_build.hh"
 #include "DEG_depsgraph_physics.hh"
 #include "DEG_depsgraph_query.hh"
+#include "DEG_physics_mesh.hh"
 #include "DNA_action_types.h"
 #include "DNA_armature_types.h"
 #include "DNA_cloth_types.h"
@@ -1375,10 +1376,14 @@ using MeshPtr = std::unique_ptr<Mesh, MeshDeleter>;
 /** A member's geometry at the input to its body modifier. */
 struct MemberGeometry {
   MeshPtr mesh;
+  std::shared_ptr<const Mesh> checkpoint;
   bke::GeometrySet curves;
 
   BodyGeometry geometry() const
   {
+    if (checkpoint) {
+      return {checkpoint.get(), nullptr};
+    }
     if (mesh) {
       return {mesh.get(), nullptr};
     }
@@ -1392,7 +1397,8 @@ struct MemberGeometry {
  */
 static MemberGeometry member_geometry(const ModifierEvalContext &ctx,
                                       Object &member,
-                                      const ModifierData *stop = nullptr)
+                                      const ModifierData *stop = nullptr,
+                                      const bool group_input = false)
 {
   MemberGeometry result;
   const ModifierData *body = stop ? stop : find_body_modifier(member);
@@ -1417,13 +1423,35 @@ static MemberGeometry member_geometry(const ModifierEvalContext &ctx,
     return result;
   }
   const Mesh *data = DEG_get_evaluated(ctx.depsgraph, reinterpret_cast<Mesh *>(data_orig));
-  result.mesh.reset(BKE_mesh_copy_for_eval(*data));
   VirtualModifierData virtual_data;
   bke::GeometrySet geometry_set;
-  for (ModifierData *md = BKE_modifiers_get_virtual_modifierlist(&member, &virtual_data);
-       md && md != body;
-       md = md->next)
+  ModifierData *md = BKE_modifiers_get_virtual_modifierlist(&member, &virtual_data);
+  const Mesh *input = data;
+  if (group_input && body && body->type == eModifierType_TetrahedralSoftbody &&
+      member.mode == OB_MODE_OBJECT && mode == eModifierMode_Realtime &&
+      md == member.modifiers.first && !data->runtime->edit_mesh)
   {
+    const PhysicsMeshCheckpoint *cache = DEG_physics_mesh_checkpoint(
+        *ctx.depsgraph, member, false);
+    if (cache && cache->mesh) {
+      for (ModifierData *candidate = md; candidate && candidate != body;
+           candidate = candidate->next)
+      {
+        if (candidate->persistent_uid == cache->last_uid) {
+          md = candidate->next;
+          if (md == body) {
+            /* The solver only reads its input. Share the untouched checkpoint directly. */
+            result.checkpoint = cache->mesh;
+            return result;
+          }
+          input = cache->mesh.get();
+          break;
+        }
+      }
+    }
+  }
+  result.mesh.reset(BKE_mesh_copy_for_eval(*input));
+  for (; md && md != body; md = md->next) {
     if (!BKE_modifier_is_enabled(scene, md, mode)) {
       continue;
     }
@@ -1767,7 +1795,7 @@ static void simulate(const ModifierEvalContext *ctx,
   }
   Vector<MemberGeometry> member_geometries;
   for (Object *member : members) {
-    member_geometries.append(member_geometry(*ctx, *member));
+    member_geometries.append(member_geometry(*ctx, *member, nullptr, true));
   }
   const int substeps = group.overrides & PHYS_GROUP_SUBSTEPS ? group.substeps :
                                                               scene.physics_settings.substeps;

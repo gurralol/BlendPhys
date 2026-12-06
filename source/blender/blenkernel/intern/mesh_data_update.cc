@@ -6,6 +6,7 @@
  * \ingroup bke
  */
 
+#include "DNA_anim_types.h"
 #include "DNA_cloth_types.h"
 #include "DNA_customdata_types.h"
 #include "DNA_key_types.h"
@@ -19,10 +20,12 @@
 #include "BLI_math_matrix.h"
 #include "BLI_math_vector_types.hh"
 #include "BLI_span.hh"
+#include "BLI_string.h"
 #include "BLI_task.hh"
 #include "BLI_utildefines.h"
 #include "BLI_vector.hh"
 
+#include "BKE_anim_data.hh"
 #include "BKE_editmesh.hh"
 #include "BKE_editmesh_cache.hh"
 #include "BKE_geometry_set.hh"
@@ -43,6 +46,7 @@
 #include "BKE_shrinkwrap.hh"
 #include "DEG_depsgraph.hh"
 #include "DEG_depsgraph_query.hh"
+#include "DEG_physics_mesh.hh"
 
 namespace blender::bke {
 
@@ -268,6 +272,103 @@ static void set_rest_position(Mesh &mesh)
   }
 }
 
+/** These modifiers produce local mesh geometry and declare their input dependencies.
+ * Stateful modifiers and operations producing other geometry components end the prefix. */
+static bool supports_physics_checkpoint(const ModifierData &md)
+{
+  if (md.type == eModifierType_Mirror) {
+    return reinterpret_cast<const MirrorModifierData &>(md).mirror_ob == nullptr;
+  }
+  const ModifierTypeInfo *type = BKE_modifier_get_info(md.type);
+  if (type->type == ModifierTypeType::NonGeometrical && type->modify_mesh &&
+      !type->depends_on_time && !type->foreach_tex_link)
+  {
+    return true;
+  }
+  return ELEM(md.type,
+              eModifierType_Remesh,
+              eModifierType_Tetrahedralize,
+              eModifierType_Triangulate,
+              eModifierType_Decimate,
+              eModifierType_Bevel,
+              eModifierType_Solidify,
+              eModifierType_Smooth,
+              eModifierType_Weld,
+              eModifierType_Subsurf);
+}
+
+static bool modifier_has_animation(Object &object, const ModifierData &md)
+{
+  if (!object.adt) {
+    return false;
+  }
+  const std::string path = "modifiers[\"" + BLI_str_escape(md.name) + "\"]";
+  bool animated = false;
+  BKE_fcurves_id_cb(&object.id, [&](ID *, FCurve *curve) {
+    animated |= curve->rna_path && StringRef(curve->rna_path).startswith(path);
+  });
+  return animated;
+}
+
+static ModifierData *physics_prefix_end(const Scene &scene, Object &object, ModifierData *first)
+{
+  if (first != object.modifiers.first) {
+    /* Virtual modifiers include shape keys and armature parenting. */
+    return nullptr;
+  }
+  ModifierData *body = BKE_modifiers_findby_type(&object, eModifierType_TetrahedralSoftbody);
+  if (!body || !BKE_modifier_is_enabled(&scene, body, eModifierMode_Realtime)) {
+    return nullptr;
+  }
+  ModifierData *last = nullptr;
+  for (ModifierData *md = first; md != body; md = md->next) {
+    if (modifier_has_animation(object, *md)) {
+      break;
+    }
+    if (!BKE_modifier_is_enabled(&scene, md, eModifierMode_Realtime)) {
+      continue;
+    }
+    if (!supports_physics_checkpoint(*md)) {
+      break;
+    }
+    last = md;
+  }
+  return last;
+}
+
+static std::shared_ptr<const Mesh> copy_checkpoint_mesh(const Mesh &mesh)
+{
+  return {BKE_mesh_copy_for_eval(mesh),
+          [](const Mesh *m) { BKE_id_free(nullptr, const_cast<Mesh *>(m)); }};
+}
+
+static void store_physics_checkpoint(PhysicsMeshCheckpoint &cache,
+                                     ModifierData *first,
+                                     ModifierData *last,
+                                     const CustomData_MeshMasks &mask,
+                                     const Mesh &mesh,
+                                     const Mesh *leading_deform,
+                                     const bool constructive)
+{
+  cache = {};
+  if (mesh.runtime->wrapper_type != ME_WRAPPER_TYPE_MDATA || mesh.runtime->subsurf_runtime_data) {
+    return;
+  }
+  for (ModifierData *md = first; md != last->next; md = md->next) {
+    if (md->error) {
+      return;
+    }
+    cache.modifier_names.append(md->name);
+  }
+  cache.mesh = copy_checkpoint_mesh(mesh);
+  if (leading_deform) {
+    cache.leading_deform = copy_checkpoint_mesh(*leading_deform);
+  }
+  cache.mask = mask;
+  cache.last_uid = last->persistent_uid;
+  cache.constructive = constructive;
+}
+
 static void mesh_calc_modifiers(Depsgraph &depsgraph,
                                 const Scene &scene,
                                 Object &ob,
@@ -279,7 +380,8 @@ static void mesh_calc_modifiers(Depsgraph &depsgraph,
                                 /* return args */
                                 Mesh **r_deform,
                                 Mesh **r_final,
-                                GeometrySet **r_geometry_set)
+                                GeometrySet **r_geometry_set,
+                                const bool physics_playback = false)
 {
   /* Input mesh shouldn't be modified. */
   Mesh &mesh_input = *id_cast<Mesh *>(ob.data);
@@ -330,10 +432,30 @@ static void mesh_calc_modifiers(Depsgraph &depsgraph,
   /* XXX Always copying POLYINDEX, else tessellated data are no more valid! */
   CustomData_MeshMasks append_mask = CD_MASK_BAREMESH_ORIGINDEX;
 
+  ModifierData *prefix_end = nullptr;
+  PhysicsMeshCheckpoint *checkpoint = nullptr;
+  if (physics_playback && !use_render && !need_mapping && ob.mode == OB_MODE_OBJECT) {
+    prefix_end = physics_prefix_end(scene, ob, firstmd);
+    if (prefix_end) {
+      /* ORCO and picking may require a parallel intermediate mesh. */
+      for (CDMaskLink *link = datamasks; link; link = link->next) {
+        if (link->mask.vmask & (CD_MASK_ORCO | CD_MASK_CLOTH_ORCO)) {
+          prefix_end = nullptr;
+          break;
+        }
+      }
+    }
+    if (prefix_end && !(final_datamask.vmask & (CD_MASK_ORCO | CD_MASK_CLOTH_ORCO))) {
+      checkpoint = DEG_physics_mesh_checkpoint(depsgraph, ob, true);
+    }
+  }
+  const bool reuse = checkpoint && checkpoint->mesh &&
+                     checkpoint->last_uid == prefix_end->persistent_uid &&
+                     CustomData_MeshMasks_are_matching(&checkpoint->mask, &dataMask);
   /* Clear errors before evaluation. */
   BKE_modifiers_clear_errors(&ob);
 
-  if (ob.modifier_flag & OB_MODIFIER_FLAG_ADD_REST_POSITION) {
+  if (!reuse && (ob.modifier_flag & OB_MODIFIER_FLAG_ADD_REST_POSITION)) {
     if (mesh == nullptr) {
       ASSERT_IS_VALID_MESH_INPUT(&mesh_input);
       mesh = BKE_mesh_copy_for_eval(mesh_input);
@@ -342,8 +464,19 @@ static void mesh_calc_modifiers(Depsgraph &depsgraph,
     set_rest_position(*mesh);
   }
 
+  if (reuse) {
+    mesh = BKE_mesh_copy_for_eval(*checkpoint->mesh);
+    while (md != prefix_end->next) {
+      md->execution_time = 0.0f;
+      md = md->next;
+      md_datamask = md_datamask->next;
+    }
+  }
+
   /* Apply all leading deform modifiers. */
-  if (use_deform) {
+  bool has_leading_deformation = false;
+  const bool resumed_constructive = reuse && checkpoint->constructive;
+  if (use_deform && !resumed_constructive) {
     for (; md; md = md->next, md_datamask = md_datamask->next) {
       const ModifierTypeInfo *mti = BKE_modifier_get_info(md->type);
 
@@ -368,6 +501,10 @@ static void mesh_calc_modifiers(Depsgraph &depsgraph,
         }
 
         BKE_modifier_deform_verts(md, &mectx, mesh, mesh->vert_positions_for_write());
+        has_leading_deformation = true;
+        if (checkpoint && md == prefix_end) {
+          store_physics_checkpoint(*checkpoint, firstmd, md, dataMask, *mesh, nullptr, false);
+        }
       }
       else {
         break;
@@ -382,8 +519,13 @@ static void mesh_calc_modifiers(Depsgraph &depsgraph,
     }
   }
 
+  if (resumed_constructive && r_deform) {
+    mesh_deform = BKE_mesh_copy_for_eval(checkpoint->leading_deform ? *checkpoint->leading_deform :
+                                                                      mesh_input);
+  }
+
   /* Apply all remaining constructive and deforming modifiers. */
-  bool have_non_onlydeform_modifiers_applied = false;
+  bool have_non_onlydeform_modifiers_applied = resumed_constructive;
   for (; md; md = md->next, md_datamask = md_datamask->next) {
     const ModifierTypeInfo *mti = BKE_modifier_get_info(md->type);
 
@@ -617,6 +759,19 @@ static void mesh_calc_modifiers(Depsgraph &depsgraph,
       }
 
       mesh->runtime->deformed_only = false;
+    }
+
+    if (checkpoint && md == prefix_end) {
+      store_physics_checkpoint(*checkpoint,
+                               firstmd,
+                               md,
+                               dataMask,
+                               *mesh,
+                               has_leading_deformation ||
+                                       (ob.modifier_flag & OB_MODIFIER_FLAG_ADD_REST_POSITION) ?
+                                   mesh_deform :
+                                   nullptr,
+                               true);
     }
 
     if (sculpt_mode && md->type == eModifierType_Multires) {
@@ -975,7 +1130,8 @@ static void mesh_build_data(Depsgraph &depsgraph,
                       true,
                       &mesh_deform_eval,
                       &mesh_eval,
-                      &geometry_set_eval);
+                      &geometry_set_eval,
+                      true);
 
   /* The modifier stack evaluation is storing result in mesh->runtime.mesh_eval, but this result
    * is not guaranteed to be owned by object.

@@ -791,6 +791,11 @@ Tagged `physics-p9`.
   of its waist-to-hem length, and measured a minimum vertex clearance of 1.69 mm. Both tests
   also checked release and replay. All 32 cloth and tetrahedral regression tests passed.
 
+- [x] **9.6** Reuse the static mesh above Tetrahedral Soft Body for live and baked Object
+  Mode playback. The viewport and physics group share a dependency-graph checkpoint.
+  In a 279-vertex Remesh and Tetrahedralize benchmark, ten warm frames dropped from twenty
+  calls per upstream modifier to zero for both live and baked playback.
+
 ## Phase 10 — CUDA physics
 
 - [x] **10.1** Fix CPU benchmarks before changing the solver. Run

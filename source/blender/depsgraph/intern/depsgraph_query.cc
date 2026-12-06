@@ -155,6 +155,19 @@ uint32_t DEG_get_eval_flags_for_id(const Depsgraph *graph, const ID *id)
   return id_node->eval_flags;
 }
 
+PhysicsMeshCheckpoint *DEG_physics_mesh_checkpoint(Depsgraph &graph, Object &object, bool create)
+{
+  auto &depsgraph = reinterpret_cast<deg::Depsgraph &>(graph);
+  deg::IDNode *node = depsgraph.find_id_node(DEG_get_original(&object.id));
+  if (!node || node->id_cow != &object.id) {
+    return nullptr;
+  }
+  if (create && !node->physics_mesh_checkpoint) {
+    node->physics_mesh_checkpoint = std::make_unique<PhysicsMeshCheckpoint>();
+  }
+  return node->physics_mesh_checkpoint.get();
+}
+
 void DEG_get_customdata_mask_for_object(const Depsgraph *graph,
                                         Object *ob,
                                         CustomData_MeshMasks *r_mask)

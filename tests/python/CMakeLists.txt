@@ -781,6 +781,11 @@ add_blender_test(
 )
 
 add_blender_test(
+  modifier_tetrahedral_softbody_modifier_stack
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_modifier_stack.py
+)
+
+add_blender_test(
   modifier_tetrahedral_softbody_baked_input
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_baked_input.py
 )

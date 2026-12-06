@@ -93,6 +93,7 @@ set(SRC
   DEG_depsgraph_physics.hh
   DEG_depsgraph_query.hh
   DEG_depsgraph_writeback_sync.hh
+  DEG_physics_mesh.hh
 
   intern/builder/deg_builder.h
   intern/builder/deg_builder_cache.h
