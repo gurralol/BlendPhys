@@ -3322,6 +3322,16 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
 
   G.is_break = false;
 
+  Set<PointCache *> disabled_group_caches;
+  for (const PhysicsGroup &group : scene->physics_groups) {
+    if (!BKE_scene_physics_group_is_enabled(*scene, group)) {
+      disabled_group_caches.add(group.cache->active);
+    }
+  }
+  if (pid->owner_id && disabled_group_caches.contains(pid->cache)) {
+    return;
+  }
+
   /* set caches to baking mode and figure out start frame */
   if (pid->owner_id) {
     /* cache/bake a single object */
@@ -3385,7 +3395,7 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
 
       for (pid = static_cast<PTCacheID *>(pidlist.first); pid; pid = pid->next) {
         cache = pid->cache;
-        if (!prepared.add(cache)) {
+        if (disabled_group_caches.contains(cache) || !prepared.add(cache)) {
           continue;
         }
         if ((cache->flag & PTCACHE_BAKED) == 0) {
@@ -3539,7 +3549,7 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
         }
 
         cache = pid.cache;
-        if (!finished.add(cache)) {
+        if (disabled_group_caches.contains(cache) || !finished.add(cache)) {
           continue;
         }
 

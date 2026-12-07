@@ -225,6 +225,13 @@ static bool ptcache_validate_group_inputs(PTCacheBaker &baker, ReportList *repor
 {
   Scene &scene = *baker.scene;
   for (PhysicsGroup &receiver : scene.physics_groups) {
+    if (!BKE_scene_physics_group_is_enabled(scene, receiver)) {
+      if (baker.pid.cache == receiver.cache->active) {
+        BKE_reportf(reports, RPT_ERROR, "Physics group '%s' is disabled", receiver.name);
+        return false;
+      }
+      continue;
+    }
     if (!receiver.source_identifier ||
         (baker.pid.owner_id && baker.pid.cache != receiver.cache->active) ||
         (receiver.cache->active->flag & PTCACHE_BAKED))
@@ -232,6 +239,9 @@ static bool ptcache_validate_group_inputs(PTCacheBaker &baker, ReportList *repor
       continue;
     }
     PhysicsGroup *source = BKE_scene_physics_group_find(scene, receiver.source_identifier);
+    if (source && !BKE_scene_physics_group_is_enabled(scene, *source)) {
+      continue;
+    }
     if (!source || !(source->cache->active->flag & PTCACHE_BAKED) ||
         (source->cache->active->flag & PTCACHE_SOURCE_CHANGED))
     {

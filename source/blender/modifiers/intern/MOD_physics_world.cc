@@ -393,6 +393,7 @@ struct RecordedRigid {
 struct TetSoftbodyCache : xpbd::World {
   /* Runtime history belongs to one editable cache slot. */
   const PointCache *slot;
+  int baked_input_identifier = 0;
   Vector<BodyKey> keys;
   /** World-space bind segments in scene units, keyed by source object and attachment. */
   Map<std::pair<unsigned int, int>, Vector<std::array<float3, 2>>> attachment_links;
@@ -457,7 +458,10 @@ static Array<double3> gather_pins(const Span<double3> positions, const Span<int>
 static const TetSoftbodyCache *group_runtime(const Scene &scene, const Object &object)
 {
   const PhysicsGroup *group = BKE_scene_physics_group_for_object(scene, object);
-  const auto *slot = group ? scene.runtime->physics_groups.lookup_ptr(group->identifier) : nullptr;
+  if (!group || !BKE_scene_physics_group_is_enabled(scene, *group)) {
+    return nullptr;
+  }
+  const auto *slot = scene.runtime->physics_groups.lookup_ptr(group->identifier);
   return slot ? slot->get() : nullptr;
 }
 
@@ -480,7 +484,7 @@ int active_device(const Scene &scene, const int group_id)
 {
   const auto *slot = scene.runtime->physics_groups.lookup_ptr(group_id);
   const TetSoftbodyCache *cache = slot ? slot->get() : nullptr;
-  if (!cache || cache->history.empty()) {
+  if (!cache || !cache->output_time || cache->history.empty()) {
     return PHYS_DEVICE_AUTO;
   }
   return cache->device_solver ? PHYS_DEVICE_CUDA : PHYS_DEVICE_CPU;
@@ -2006,8 +2010,10 @@ static void simulate(const ModifierEvalContext *ctx,
   Vector<unsigned int> rigid_targets = member_objects;
   Vector<RecordedRigid> recorded_rigid;
   Vector<xpbd::RigidInputs> recorded_poses;
-  if (group.source_identifier) {
-    PhysicsGroup *source = BKE_scene_physics_group_find(scene, group.source_identifier);
+  PhysicsGroup *source = BKE_scene_physics_group_find(scene, group.source_identifier);
+  const int input_identifier = source && !BKE_scene_physics_group_is_enabled(scene, *source) ?
+                                   0 : group.source_identifier;
+  if (input_identifier) {
     const auto *slot = scene.runtime->physics_groups.lookup_ptr(group.source_identifier);
     const auto *sample = slot ? slot->get() : nullptr;
     if (!source || !(source->cache->active->flag & PTCACHE_BAKED) ||
@@ -2263,7 +2269,8 @@ static void simulate(const ModifierEvalContext *ctx,
   /* With a target group the upstream pose is animated input. Capture the material reference
    * at the start of the run and allow editing that pose at the start frame. */
   const auto world_matches = [&]() {
-    if (!has_history || !(cache->settings == world_settings) ||
+    if (!has_history || cache->baked_input_identifier != input_identifier ||
+        !(cache->settings == world_settings) ||
         cache->bodies.size() != sources.size() || cache->rigid_keys != rigid_keys ||
         cache->joint_keys != joint_keys || cache->jiggle_keys != jiggle_keys ||
         cache->recorded_rigid != recorded_rigid)
@@ -2303,6 +2310,7 @@ static void simulate(const ModifierEvalContext *ctx,
     cache = runtime.get();
     cache->slot = &point_cache;
     cache->settings = world_settings;
+    cache->baked_input_identifier = input_identifier;
     cache->invalid_collider_targets = std::move(invalid_colliders);
     /* Rigid-only groups use the rigid solver. CUDA accelerates the particle constraints. */
     if (world_settings.device == xpbd::Device::CUDA && !sources.is_empty()) {
@@ -3116,14 +3124,25 @@ void BKE_modifier_eval_physics_group(Depsgraph *graph, Scene *scene, int group_i
   if (!runtime) {
     return;
   }
+  const PhysicsGroup *group = BKE_scene_physics_group_find(*scene, group_id);
+  if (!group || !BKE_scene_physics_group_is_enabled(*scene, *group)) {
+    /* Drop the simulated pose but keep sampled animation for replay. A paused
+     * toggle cannot reconstruct earlier pin, collider or bone motion from the current pose. */
+    if (*runtime && (*runtime)->output_time) {
+      if (!(*runtime)->history.empty()) {
+        (*runtime)->reset();
+      }
+      (*runtime)->output_time.reset();
+    }
+    return;
+  }
   const int mode = modifier_mode(graph);
   uint count = 0;
   Object **objects = BKE_collision_objects_create(graph, nullptr, nullptr, &count,
                                                   eModifierType_TetrahedralSoftbody);
   Vector<Object *> world;
   for (Object *object : Span(objects, count)) {
-    const PhysicsGroup *group = BKE_scene_physics_group_for_object(*scene, *object);
-    if (group && group->identifier == group_id &&
+    if (BKE_scene_physics_group_for_object(*scene, *object) == group &&
         (body_is_enabled(*object, scene, mode) || BKE_modifier_owns_rigid_attachments(*object)))
     {
       world = world_of(Span(objects, count), scene, *object, mode);

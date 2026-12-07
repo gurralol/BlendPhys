@@ -2506,6 +2506,7 @@ struct UnitSettings {
 /** #PhysicsSettings::flag */
 enum ePhysics_Flag : int {
   PHYS_GLOBAL_GRAVITY = 1,
+  PHYS_GROUPS_DISABLED = 1 << 1,
 };
 ENUM_OPERATORS(ePhysics_Flag)
 
@@ -2530,6 +2531,7 @@ enum ePhysicsGroupOverride : int {
   PHYS_GROUP_SUBSTEPS = 1 << 0,
   PHYS_GROUP_RANGE = 1 << 1,
   PHYS_GROUP_COLLIDERS = 1 << 2,
+  PHYS_GROUP_DISABLED = 1 << 3,
 };
 
 struct PhysicsGroup {

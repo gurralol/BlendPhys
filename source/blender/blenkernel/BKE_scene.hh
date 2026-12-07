@@ -70,6 +70,7 @@ Scene *BKE_scene_add(Main *bmain, const char *name);
 PhysicsGroup *BKE_scene_physics_group_add(Scene &scene, const char *name);
 PhysicsGroup *BKE_scene_physics_group_for_object(const Scene &scene, const Object &object);
 PhysicsGroup *BKE_scene_physics_group_find(const Scene &scene, int identifier);
+bool BKE_scene_physics_group_is_enabled(const Scene &scene, const PhysicsGroup &group);
 void BKE_scene_physics_source_changed(Scene &scene, const PhysicsGroup &source);
 
 void BKE_scene_remove_rigidbody_object(Main *bmain, Scene *scene, Object *ob, bool free_us);

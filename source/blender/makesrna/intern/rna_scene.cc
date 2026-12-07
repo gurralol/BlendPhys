@@ -747,6 +747,7 @@ static const EnumPropertyItem eevee_resolution_scale_items[] = {
 
 #  include "BKE_animsys.h"
 #  include "BKE_armature.hh"
+#  include "BKE_armature_jiggle.hh"
 #  include "BKE_bake_geometry_nodes_modifier.hh"
 #  include "BKE_brush.hh"
 #  include "BKE_collection.hh"
@@ -1849,6 +1850,38 @@ static void rna_PhysicsGroup_source_set(PointerRNA *ptr, PointerRNA value, Repor
     }
   }
   BKE_scene_physics_source_changed(scene, group);
+}
+
+static void rna_PhysicsGroup_enable_update(Main *, Scene *, PointerRNA *ptr)
+{
+  Scene &scene = *id_cast<Scene *>(ptr->owner_id);
+  const PhysicsGroup *changed = ptr->type == RNA_PhysicsGroup ?
+                                    static_cast<PhysicsGroup *>(ptr->data) : nullptr;
+  const auto affected = [changed](const PhysicsGroup &group) {
+    return !changed || &group == changed || group.source_identifier == changed->identifier;
+  };
+  for (PhysicsGroup &group : scene.physics_groups) {
+    if (!affected(group)) {
+      continue;
+    }
+    for (PointCache &slot : group.cache->slots) {
+      if (!(slot.flag & PTCACHE_BAKED)) {
+        slot.flag |= PTCACHE_OUTDATED;
+      }
+    }
+  }
+  /* The jiggle solver writes into the evaluated pose. Restore its animated inputs
+   * even when a switch changes without advancing the frame. */
+  FOREACH_SCENE_OBJECT_BEGIN (&scene, object) {
+    if (object->type == OB_ARMATURE && BKE_pose_jiggle_uses_world(*object)) {
+      const PhysicsGroup *group = BKE_scene_physics_group_for_object(scene, *object);
+      if (group && affected(*group)) {
+        DEG_id_tag_update(&object->id, ID_RECALC_GEOMETRY);
+      }
+    }
+  }
+  FOREACH_SCENE_OBJECT_END;
+  DEG_id_tag_update(&scene.id, ID_RECALC_SYNC_TO_EVAL | ID_RECALC_POINT_CACHE);
 }
 
 static void rna_PhysicsGroup_dependency_update(Main *bmain, Scene *, PointerRNA *ptr)
@@ -9087,6 +9120,11 @@ static void rna_def_physics_group(BlenderRNA *brna)
       {PHYS_DEVICE_CUDA, "CUDA", 0, "CUDA", "Deformable dynamics run on CUDA"},
       {0, nullptr, 0, nullptr, nullptr},
   };
+  prop = RNA_def_property(srna, "enabled", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_negative_sdna(prop, nullptr, "overrides", PHYS_GROUP_DISABLED);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Enabled", "Evaluate this group and supply its baked motion to other groups");
+  RNA_def_property_update(prop, NC_SCENE | ND_FRAME, "rna_PhysicsGroup_enable_update");
   prop = RNA_def_property(srna, "active_device", PROP_ENUM, PROP_NONE);
   RNA_def_property_enum_items(prop, devices);
   RNA_def_property_enum_funcs(prop, "rna_PhysicsGroup_device_get", nullptr, nullptr);
@@ -9578,6 +9616,11 @@ void RNA_def_scene(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Unit Settings", "Unit editing settings");
 
   /* Physics Settings */
+  prop = RNA_def_property(srna, "physics_enabled", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_negative_sdna(prop, nullptr, "physics_settings.flag", PHYS_GROUPS_DISABLED);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Enable Group Physics", "Evaluate live and baked physics groups in this scene");
+  RNA_def_property_update(prop, NC_SCENE | ND_FRAME, "rna_PhysicsGroup_enable_update");
   prop = RNA_def_property(srna, "physics_substeps", PROP_INT, PROP_NONE);
   RNA_def_property_int_sdna(prop, nullptr, "physics_settings.substeps");
   RNA_def_property_range(prop, 1, 32);

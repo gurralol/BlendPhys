@@ -100,7 +100,18 @@ receiver.point_cache.frame_end = 16
 bake(receiver)
 assert points(coat, 16)[:, 2].min() >= expected[16][:, 2].max() - 0.003
 assert points(tag, 16)[:, 2].mean() > points(tag, 1)[:, 2].mean() + 0.03
+recorded_coat = points(coat, 16)
+source.enabled = False
+assert points(pad, 16)[:, 2].max() < expected[16][:, 2].max() - 0.03
+np.testing.assert_array_equal(points(coat, 16), recorded_coat)
 free(receiver)
+# Without the pad's recording the live coat falls through its former contact surface.
+assert points(coat, 16)[:, 2].min() < recorded_coat[:, 2].min() - 0.01
+assert source.point_cache.is_baked and receiver.baked_source == source
+source.enabled = True
+for frame in range(1, 17):
+    scene.frame_set(frame)
+assert points(coat, 16)[:, 2].min() >= expected[16][:, 2].max() - 0.003
 for frame, recorded in expected.items():
     np.testing.assert_array_equal(points(pad, frame), recorded)
 # Changing the object's transform after baking must not move its recorded collision surface.

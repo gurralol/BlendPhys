@@ -194,6 +194,12 @@ def check_scrubbing():
     for frame in (10, 30):
         np.testing.assert_array_equal(transform(box, frame), recorded[frame])
 
+    scene = bpy.context.scene
+    scene.physics_groups[0].enabled = False
+    graph = bpy.context.evaluated_depsgraph_get()
+    np.testing.assert_allclose(np.array(box.evaluated_get(graph).matrix_world)[:3, 3],
+                               box.location, atol=1e-6)
+
 
 def check_separate_world_unchanged():
     """Rigid bodies that share no world with a deformable body simulate as before."""

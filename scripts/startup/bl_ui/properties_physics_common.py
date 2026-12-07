@@ -272,7 +272,7 @@ def point_cache_ui(self, cache, enabled, cachetype, *, show_frame_range=True):
 
         if is_group:
             row = layout.row()
-            row.enabled = can_bake and not cache.is_baking
+            row.enabled = can_bake and not cache.is_baking and (enabled or cache.is_baked)
             point_cache_bake_button(row, cache)
             header, layout = layout.panel("physics_group_bake_tools", default_closed=True)
             header.label(text="Bake Tools")

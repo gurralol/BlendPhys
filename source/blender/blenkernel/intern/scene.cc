@@ -163,6 +163,12 @@ CurveMapping *BKE_paint_default_curve()
   return cumap;
 }
 
+bool BKE_scene_physics_group_is_enabled(const Scene &scene, const PhysicsGroup &group)
+{
+  return !(scene.physics_settings.flag & PHYS_GROUPS_DISABLED) &&
+         !(group.overrides & PHYS_GROUP_DISABLED);
+}
+
 PhysicsGroup *BKE_scene_physics_group_add(Scene &scene, const char *name)
 {
   PhysicsGroup *group = MEM_new<PhysicsGroup>(__func__);

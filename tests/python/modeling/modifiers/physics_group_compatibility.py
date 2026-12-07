@@ -21,6 +21,65 @@ def coords(obj, graph):
     return np.array([tuple(v.co) for v in mesh.vertices])
 
 
+def check_group_switches():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.physics_frame_end = 6
+    first = scene.physics_groups[0]
+    second = scene.physics_groups.new("Second")
+    sheets = []
+    for x in (0, 3):
+        bpy.ops.mesh.primitive_grid_add(x_subdivisions=3, y_subdivisions=3, location=(x, 0, 0))
+        sheets.append(bpy.context.object)
+        sheets[-1].modifiers.new("Falling", 'CLOTH')
+    second.assign(sheets[1])
+    graph = bpy.context.evaluated_depsgraph_get()
+    rest = coords(sheets[0], graph)
+    for frame in range(1, 7):
+        scene.frame_set(frame)
+    falling = coords(sheets[0], graph)
+    assert falling[:, 2].mean() < rest[:, 2].mean() - 0.01
+
+    def check(expected):
+        graph.update()
+        for sheet, positions in zip(sheets, expected):
+            np.testing.assert_allclose(coords(sheet, graph), positions, atol=1e-6)
+
+    first.enabled = False
+    check((rest, falling))
+    scene.physics_enabled = False
+    check((rest, rest))
+    scene.physics_enabled = True
+    check((rest, falling))
+    first.enabled = True
+    check((falling, falling))
+
+    second.enabled = False
+    with bpy.context.temp_override(point_cache=second.point_cache):
+        for op, kwargs in ((bpy.ops.ptcache.bake, {"bake": True}), (bpy.ops.ptcache.bake_from_cache, {})):
+            try:
+                op(**kwargs)
+            except RuntimeError as error:
+                assert "disabled" in str(error)
+            else:
+                raise AssertionError("Baking a disabled group succeeded")
+    bpy.ops.ptcache.bake_all(bake=True)
+    assert first.point_cache.is_baked and not second.point_cache.is_baked
+    scene.physics_enabled = False
+    with TemporaryDirectory() as temp:
+        path = str(Path(temp, "disabled.blend"))
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        scene = bpy.context.scene
+        assert not scene.physics_enabled
+        first, second = scene.physics_groups
+        assert first.enabled and not second.enabled
+        assert first.point_cache.is_baked
+        with bpy.context.temp_override(point_cache=first.point_cache):
+            assert bpy.ops.ptcache.free_bake() == {'FINISHED'}
+        assert not first.point_cache.is_baked
+
+
 def check_render():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -55,6 +114,9 @@ def check_render():
         bpy.ops.render.render()
         assert len(actual) == 1
         np.testing.assert_array_equal(actual[0], expected)
+        scene.physics_groups[0].enabled = False
+        bpy.ops.render.render()
+        np.testing.assert_array_equal(actual[1], np.array([tuple(v.co) for v in sheet.data.vertices]))
     finally:
         scene.render.engine = 'BLENDER_WORKBENCH'
         bpy.utils.unregister_class(GroupRenderTest)
@@ -177,6 +239,7 @@ def check_parallel_disk_bakes():
             np.testing.assert_array_equal(coords(bpy.data.objects[name], graph), result)
 
 
+check_group_switches()
 check_parallel_disk_bakes()
 check_recorded_rigid_targets()
 check_render()

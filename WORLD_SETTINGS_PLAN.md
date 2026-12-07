@@ -78,6 +78,10 @@ ctest --test-dir build -C Release -R "^(modifier_(tetrahedral|physics)|physics_c
   live assignments beside the selector. Ignore deleted objects during removal
   and move surviving members to the default group after confirmation.
 
+- [x] **1.9 Enable or disable group physics.** Add scene-wide and per-group switches for
+  live simulation, baked playback, recorded inputs and baking. Preserve saved bakes
+  and each group's choice when toggling the scene switch.
+
 ## Pre-change measurements
 
 Release binary in this checkout, reporting build hash `29a4e46ef371`, RTX 4070.

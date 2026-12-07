@@ -90,6 +90,19 @@ def jiggle_in_flesh(hit):
         axis /= np.linalg.norm(axis)
         tilts.append(math.degrees(math.acos(np.clip(axis[2], -1.0, 1.0))))
         tips.append(axis[0])
+    if hit:
+        scene = bpy.context.scene
+        scene.frame_set(1 + int(np.argmax(tilts)))
+        graph = bpy.context.evaluated_depsgraph_get()
+        expected = np.array(rig.evaluated_get(graph).pose.bones["Jiggle"].matrix)
+        scene.physics_enabled = False
+        graph.update()
+        pose = rig.evaluated_get(graph).pose.bones["Jiggle"]
+        np.testing.assert_allclose(np.array(pose.matrix), np.array(pose.bone.matrix_local), atol=1e-6)
+        scene.physics_enabled = True
+        graph.update()
+        np.testing.assert_allclose(np.array(rig.evaluated_get(graph).pose.bones["Jiggle"].matrix),
+                                   expected, atol=1e-5)
     return np.array(tilts), np.array(tips)
 
 

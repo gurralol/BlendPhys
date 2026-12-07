@@ -334,6 +334,7 @@ class SCENE_PT_simulation(SceneButtonsPanel, Panel):
         layout.use_property_split = True
 
         scene = context.scene
+        layout.prop(scene, "physics_enabled")
         layout.prop(scene, "physics_device")
         layout.prop(scene, "physics_substeps", text="Substeps")
         physics_frame_range_ui(layout, scene, "physics_frame_start", "physics_frame_end")
@@ -406,6 +407,14 @@ class SCENE_OT_physics_group_assign(Operator):
         return {'FINISHED'}
 
 
+class SCENE_UL_physics_groups(UIList):
+    def draw_item(self, _context, layout, scene, group, _icon, _active_data, _active_propname):
+        layout.prop(group, "name", text="", emboss=False, icon='PHYSICS')
+        toggle = layout.row()
+        toggle.active = scene.physics_enabled
+        toggle.prop(group, "enabled", text="")
+
+
 class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
     bl_label = "Physics Groups"
     bl_parent_id = "SCENE_PT_simulation"
@@ -469,7 +478,7 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
         sections = layout.split(factor=0.40) if wide else layout.column()
         selection = sections.column()
         row = selection.row()
-        row.template_list("UI_UL_list", "physics_groups", scene, "physics_groups",
+        row.template_list("SCENE_UL_physics_groups", "physics_groups", scene, "physics_groups",
                           scene, "active_physics_group_index", rows=2)
         buttons = row.column(align=True)
         buttons.operator("scene.physics_group_add", text="", icon='ADD')
@@ -497,7 +506,9 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
         cache = group.point_cache
         if cache.is_baked:
             layout.label(text=iface_("Baked Frames: %d – %d") % (cache.frame_start, cache.frame_end), translate=False)
-        point_cache_ui(self, cache, not (cache.is_baked or cache.is_baking), 'PHYSICS_GROUP', show_frame_range=False)
+        can_simulate = scene.physics_enabled and group.enabled
+        point_cache_ui(self, cache, can_simulate and not (cache.is_baked or cache.is_baking),
+                       'PHYSICS_GROUP', show_frame_range=False)
 
 
 class SCENE_PT_rigid_body_world(SceneButtonsPanel, Panel):
@@ -644,6 +655,7 @@ classes = (
     SCENE_OT_physics_group_add,
     SCENE_OT_physics_group_remove,
     SCENE_OT_physics_group_assign,
+    SCENE_UL_physics_groups,
     SCENE_PT_physics_groups,
     SCENE_PT_keying_sets,
     SCENE_PT_keying_set_paths,
