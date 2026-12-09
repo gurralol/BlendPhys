@@ -31,7 +31,7 @@ static double eyelet_fraction(const double3 &a, const double3 &b, const double3 
 
 const char *World::bind_eyelet(const int b, const int guide, const double3 &origin,
                               const Span<int> selection, const bool unrestricted,
-                              const double max_distance)
+                              const double max_distance, const double smoothness)
 {
   const Body &body = bodies[b];
   Array<bool> selected(body.points.size(), unrestricted);
@@ -69,7 +69,7 @@ const char *World::bind_eyelet(const int b, const int guide, const double3 &orig
       break;
     }
   }
-  StrandEyelet eyelet{{}, b, guide, -1, 0.0};
+  StrandEyelet eyelet{{}, b, guide, -1, 0.0, smoothness};
   int v = start;
   prev = -1;
   do {
@@ -119,9 +119,38 @@ void World::solve_eyelets(const FrameInputs &from, const FrameInputs &to, const 
     const int edges = int(chain.size()) - 1;
     const bool cyclic = chain.first() == chain.last();
     const auto project = [&](const int e, const double fallback) {
-      return eyelet_fraction(particles.positions[chain[e]], particles.positions[chain[e + 1]],
-                             guide, fallback);
+      return eyelet_fraction(
+          particles.positions[chain[e]], particles.positions[chain[e + 1]], guide, fallback);
     };
+    /* When a moving guide leaves the common vertex of a hairpin, both rays
+     * can project into their interiors. Compare just those two incident edges
+     * before the local walk chooses a direction. */
+    const auto within_guide_travel = [&]() {
+      const double travel = math::distance(from.bodies[eyelet.body].guides[eyelet.guide],
+                                           to.bodies[eyelet.body].guides[eyelet.guide]);
+      const double length = math::distance(particles.positions[chain[pos.edge]],
+                                           particles.positions[chain[pos.edge + 1]]);
+      return length * std::min(pos.fraction, 1.0 - pos.fraction) <= travel;
+    };
+    if (eyelet.smoothness > 0.0 && within_guide_travel()) {
+      const int other = pos.edge + (pos.fraction < 0.5 ? -1 : 1);
+      if (cyclic || (other >= 0 && other < edges)) {
+        const int next = (other + edges) % edges;
+        const double t = project(next, pos.fraction < 0.5 ? 1.0 : 0.0);
+        if (t > 0.0 && t < 1.0) {
+          const auto distance_sq = [&](int e, double u) {
+            return math::distance_squared(guide,
+                                          math::interpolate(particles.positions[chain[e]],
+                                                            particles.positions[chain[e + 1]],
+                                                            u));
+          };
+          const double old = std::clamp(project(pos.edge, pos.fraction), 0.0, 1.0);
+          if (distance_sq(next, t) < distance_sq(pos.edge, old)) {
+            pos = {next, t};
+          }
+        }
+      }
+    }
     for (int step = 0; step < edges; ++step) {
       const double t = project(pos.edge, pos.fraction);
       pos.fraction = std::clamp(t, 0.0, 1.0);
@@ -146,31 +175,90 @@ void World::solve_eyelets(const FrameInputs &from, const FrameInputs &to, const 
      * A pure closest-point walk then holds that vertex until a whole edge flips.
      * Near a crossing, estimate the threaded length from both legs: a free
      * eyelet shares axial strain between them, even for a hairpin turn. */
-    const bool near_start = pos.fraction < 0.5;
-    const int vertex = near_start ? pos.edge : pos.edge + 1;
-    if (cyclic || (vertex > 0 && vertex < edges)) {
-      const int left = (vertex + edges - 1) % edges, right = vertex % edges;
+    const EyeletPosition projected = pos;
+    const auto rest_length = [&](int e) {
+      return math::distance(particles.rest[chain[e]], particles.rest[chain[e + 1]]);
+    };
+    /* Return the strain imbalance and turn factor at either end of the edge. */
+    const auto estimate =
+        [&](const int vertex, const double offset, const double width) -> double2 {
+      if (!cyclic && (vertex == 0 || vertex == edges)) {
+        return double2(0);
+      }
+      const int right = vertex % edges, left = (right + edges - 1) % edges;
       const int p = chain[left], q = chain[right], r = chain[right + 1];
-      const double l = math::distance(particles.rest[p], particles.rest[q]);
-      const double h = math::distance(particles.rest[q], particles.rest[r]);
+      const double l = rest_length(left), h = rest_length(right);
       const double3 before = particles.positions[p] - guide;
       const double3 after = particles.positions[r] - guide;
-      const double dl = math::length(before), dh = math::length(after);
-      if (dl > 0.0 && dh > 0.0) {
-        const double turn = std::clamp(0.5 + 0.5 * math::dot(before / dl, after / dh), 0.0, 1.0);
-        const double offset = near_start ? pos.fraction : pos.fraction - 1.0;
-        /* Compare against an unstretched chain at the same bend and coordinate.
-         * Otherwise even a resting strand would feed as the chord cuts the corner. */
-        const double3 left_leg = math::normalize(particles.positions[p] - particles.positions[q]) * l;
-        const double3 right_leg = math::normalize(particles.positions[r] - particles.positions[q]) * h;
-        const double3 rest_point = offset < 0.0 ? left_leg * -offset : right_leg * offset;
-        const double dl0 = math::distance(left_leg, rest_point);
-        const double dh0 = math::distance(right_leg, rest_point);
-        const double balance = (dl * dh0 - dh * dl0) / (dl + dh);
-        const double blend = turn * (1.0 - 2.0 * std::abs(offset));
-        const double feed = offset * (offset < 0.0 ? l : h) + balance * blend;
-        pos.edge = feed < 0.0 ? left : right;
-        pos.fraction = feed < 0.0 ? std::max(0.0, 1.0 + feed / l) : std::min(1.0, feed / h);
+      double dl = math::length(before), dh = math::length(after);
+      if (dl == 0.0 || dh == 0.0) {
+        return double2(0);
+      }
+      const double turn = std::clamp(0.5 + 0.5 * math::dot(before / dl, after / dh), 0.0, 1.0);
+      const double3 left_leg = math::normalize(particles.positions[p] - particles.positions[q]) *
+                               l;
+      const double3 right_leg = math::normalize(particles.positions[r] - particles.positions[q]) *
+                                h;
+      const double3 rest_point = offset < 0.0 ? left_leg * -offset : right_leg * offset;
+      double dl0 = math::distance(left_leg, rest_point);
+      double dh0 = math::distance(right_leg, rest_point);
+      if (width > 0.0) {
+        /* Sample at most one more edge on each side. Bound its contribution by
+         * the inner rest length so unequal edges cannot dominate the handoff. */
+        const auto extend = [&](int outer, double inner, double &d, double &d0) {
+          if (!cyclic && (outer < 0 || outer >= edges)) {
+            return;
+          }
+          outer = (outer + edges) % edges;
+          if (outer != left && outer != right) {
+            const double rest = rest_length(outer);
+            const double w = 0.5 * width * std::min(1.0, inner / rest);
+            d += w * math::distance(particles.positions[chain[outer]],
+                                    particles.positions[chain[outer + 1]]);
+            d0 += w * rest;
+          }
+        };
+        extend(left - 1, l, dl, dl0);
+        extend(right + 1, h, dh, dh0);
+      }
+      return {(dl * dh0 - dh * dl0) / (dl + dh), turn};
+    };
+    const bool near_start = pos.fraction < 0.5;
+    const int vertex = near_start ? pos.edge : pos.edge + 1;
+    if (eyelet.smoothness < 1.0 && (cyclic || (vertex > 0 && vertex < edges))) {
+      const int left = (vertex + edges - 1) % edges, right = vertex % edges;
+      const double l = rest_length(left), h = rest_length(right);
+      const double offset = near_start ? pos.fraction : pos.fraction - 1.0;
+      const double2 local = estimate(vertex, offset, 0.0);
+      const double blend = local.y * (1.0 - 2.0 * std::abs(offset));
+      const double feed = offset * (offset < 0.0 ? l : h) + local.x * blend;
+      pos.edge = feed < 0.0 ? left : right;
+      pos.fraction = feed < 0.0 ? std::max(0.0, 1.0 + feed / l) : std::min(1.0, feed / h);
+    }
+    if (eyelet.smoothness > 0.0) {
+      const int e = projected.edge;
+      const double length = rest_length(e);
+      /* Express both endpoint estimates as distances along the strand, including
+       * candidates across the closing edge of a loop. */
+      double legacy = pos.fraction * rest_length(pos.edge);
+      if (pos.edge != e) {
+        legacy += pos.edge == (e + 1) % edges ? length : -rest_length(pos.edge);
+      }
+      const double u = projected.fraction;
+      const double t = u * u * (3.0 - 2.0 * u);
+      const double2 a = estimate(e, u, eyelet.smoothness);
+      const double2 b = estimate(e + 1, u - 1.0, eyelet.smoothness);
+      const double delta = std::lerp(a.x * a.y, b.x * b.y, t);
+      const double feed = std::lerp(legacy, u * length + delta, eyelet.smoothness);
+      pos.edge = e;
+      pos.fraction = std::clamp(feed / length, 0.0, 1.0);
+      if (feed < 0.0 && (e > 0 || cyclic)) {
+        pos.edge = (e + edges - 1) % edges;
+        pos.fraction = std::max(0.0, 1.0 + feed / rest_length(pos.edge));
+      }
+      else if (feed > length && (e + 1 < edges || cyclic)) {
+        pos.edge = (e + 1) % edges;
+        pos.fraction = std::min(1.0, (feed - length) / rest_length(pos.edge));
       }
     }
     const int a = chain[pos.edge], b = chain[pos.edge + 1];

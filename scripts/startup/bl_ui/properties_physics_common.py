@@ -131,6 +131,7 @@ def attachments_ui(layout, context, modifier, *, jiggle=False):
                 box.prop(attachment, prop, slider=True)
                 box.prop_search(attachment, prop + "_group", group_owner, "vertex_groups")
         if not jiggle and attachment.mode == 'SLIDING_EYELET':
+            box.prop(attachment, "eyelet_smoothness", slider=True)
             box.prop(attachment, "max_distance", text="Max Bind Distance")
         else:
             box.prop(attachment, "max_distance")

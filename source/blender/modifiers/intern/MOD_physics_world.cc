@@ -299,6 +299,7 @@ struct AttachmentSpec {
   bool surface_slide = false;
   bool pivot = false;
   int guide = -1;
+  double eyelet_smoothness = 0.0;
   bool unrestricted = false;
   Vector<float2> bend_weights;
   double spring_strength = 2.0;
@@ -1078,6 +1079,7 @@ static const char *read_body(const Depsgraph &depsgraph,
       spec.attachment_index = index;
       if (md.type == eModifierType_Strand && attachment.mode == PHYSICS_ATTACHMENT_SLIDING_EYELET) {
         spec.guide = int(r_body.inputs.guides.size());
+        spec.eyelet_smoothness = attachment.eyelet_smoothness;
         spec.unrestricted = attachment.vertex_group[0] == '\0';
         const Object *guide = attachment.target ?
             DEG_get_evaluated(&depsgraph, DEG_get_original(attachment.target)) : nullptr;
@@ -2411,7 +2413,7 @@ static void simulate(const ModifierEvalContext *ctx,
         if (spec.guide >= 0) {
           const char *error = spec.target == sources[b].key.object ? "Choose an eyelet guide object" :
               cache->bind_eyelet(b, spec.guide, sources[b].inputs.guides[spec.guide],
-                                 spec.points, spec.unrestricted, spec.max_distance);
+                                 spec.points, spec.unrestricted, spec.max_distance, spec.eyelet_smoothness);
           if (error) {
             report(true, "%s: %s", sources[b].object->id.name + 2, error);
           }

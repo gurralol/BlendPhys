@@ -1292,6 +1292,7 @@ static PhysicsAttachment *rna_PhysicsAttachments_new(ID *id,
     return nullptr;
   }
   auto *attachment = MEM_new<PhysicsAttachment>(__func__);
+  attachment->eyelet_smoothness = 0.5f;
   STRNCPY_UTF8(attachment->name, name[0] ? name : "Attachment");
   BLI_addtail(attachments, attachment);
   BLI_uniquename(attachments,
@@ -7623,6 +7624,13 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
   prop = RNA_def_property(srna, "use_smooth_crossings", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_ui_text(prop, "Smooth Edge Crossings",
                            "Blend the direction of the surface gap around connected edges");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "eyelet_smoothness", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_float_default(prop, 0.5f);
+  RNA_def_property_ui_text(prop, "Smoothness", "Share sliding across neighboring strand edges at bends");
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
 

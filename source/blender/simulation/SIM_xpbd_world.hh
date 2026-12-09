@@ -705,6 +705,7 @@ struct StrandEyelet {
   Vector<int> chain;
   int body, guide, bind_edge;
   double bind_fraction;
+  double smoothness;
 };
 
 struct EyeletPosition {
@@ -728,7 +729,7 @@ struct World {
   Vector<StrandEyelet> eyelets;
   Vector<EyeletPosition> eyelet_positions;
   const char *bind_eyelet(int body, int guide, const double3 &origin, Span<int> selection,
-                          bool unrestricted, double max_distance);
+                          bool unrestricted, double max_distance, double smoothness);
   void solve_eyelets(const FrameInputs &from, const FrameInputs &to, double fraction);
   Vector<SlideSurface> slide_surfaces;
   Vector<PivotAttachment> pivots;

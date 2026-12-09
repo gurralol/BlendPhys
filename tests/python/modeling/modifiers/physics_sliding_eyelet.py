@@ -40,6 +40,7 @@ def setup(points, edges, origin, hair=False):
     body.bending_compliance = 100000
     a = body.attachments.new()
     a.mode = 'SLIDING_EYELET'
+    assert a.eyelet_smoothness == 0.5
     a.target = guide
     a.max_distance = 0.015
     return scene, cord, guide, a
@@ -73,6 +74,7 @@ edges = [(i, i + 1) for i in range(len(xs) - 1)]
 
 def feed():
     scene, cord, guide, a = setup(line, edges, (0.155, 0, 0))
+    a.eyelet_smoothness = 0.75
     for f, x in [(1, 0.155), (2, 0.665), (9, 0.12), (18, 0.734)]:
         key(guide, f, (x, 0, 0))
     # Move over several edges in a tick, reverse, then lift. A frictionless guide
@@ -105,6 +107,7 @@ def feed():
     cord = bpy.data.objects["Cord"]
     assert cord.modifiers[0].attachments[0].target == bpy.data.objects["Guide"]
     assert cord.modifiers[0].attachments[0].mode == 'SLIDING_EYELET'
+    assert cord.modifiers[0].attachments[0].eyelet_smoothness == 0.75
     bpy.context.scene.frame_set(19)
     np.testing.assert_allclose(sample(cord), final, atol=2e-5)
 
@@ -202,11 +205,12 @@ def rebind():
         np.testing.assert_allclose(pos[other:other + len(xs)], points[other:other + len(xs)], atol=2e-5)
 
 
-def corner_pull():
+def corner_pull(smoothness):
     # Both legs point to the same side of the eyelet. Pull one and pay out
     # the other. The central vertex must start feeding before either edge flips.
     points = [(-0.1, 0, 0), (0, 0, 0), (-0.06, 0.08, 0)]
-    scene, cord, guide, _ = setup(points, [(0, 1), (1, 2)], (0, 0, 0))
+    scene, cord, guide, a = setup(points, [(0, 1), (1, 2)], (0, 0, 0))
+    a.eyelet_smoothness = smoothness
     cord.shape_key_add(name="Basis")
     pull = cord.shape_key_add(name="Pull")
     pull.data[0].co *= 1.15
@@ -215,19 +219,23 @@ def corner_pull():
     pull.keyframe_insert(data_path="value", frame=1)
     pull.value = 1
     pull.keyframe_insert(data_path="value", frame=12)
+    pull.value = 0
+    pull.keyframe_insert(data_path="value", frame=23)
     ends = cord.vertex_groups.new(name="Ends")
     ends.add([0, 2], 1, 'REPLACE')
     pin = cord.modifiers[0].pin_groups[0]
     pin.vertex_group = ends.name
     pin.strength = 1
     coordinates = []
-    for frame in range(1, 13):
+    for frame in range(1, 24):
         scene.frame_set(frame)
         distance, coordinate = closest(sample(cord), np.array(guide.location))
         assert distance < 2e-5
         coordinates.append(coordinate)
     assert coordinates[6] > 1.01, coordinates
-    assert coordinates[-1] > 1.06, coordinates
+    assert coordinates[11] > 1.06, coordinates
+    assert coordinates[12] < coordinates[11], coordinates
+    assert abs(coordinates[-1] - 1) < 0.01, coordinates
 
 
 feed()
@@ -239,4 +247,17 @@ invalid(line, edges, (0.15, 0.1, 0))
 invalid(line + [(0.4, 0.1, 0)], edges + [(4, 9)], (0.15, 0, 0))
 loop()
 rebind()
-corner_pull()
+for smoothness in (0, 0.5, 1):
+    corner_pull(smoothness)
+
+# Unstretched unequal edges at a sharp bend must remain at rest. Slide the
+# guide slowly along the polyline, including a crossing of the short edge.
+points = [(-0.25, 0, 0), (-0.08, 0, 0), (0, 0, 0), (-0.024, 0.032, 0), (-0.12, 0.16, 0)]
+scene, cord, guide, a = setup(points, [(i, i + 1) for i in range(4)], (-0.04, 0, 0))
+a.eyelet_smoothness = 1
+for f, co in [(1, (-0.04, 0, 0)), (8, (-0.04, 0, 0)), (20, (0, 0, 0)),
+              (32, points[3]), (40, (-0.048, 0.064, 0))]:
+    key(guide, f, co)
+for frame in range(1, 41):
+    scene.frame_set(frame)
+    np.testing.assert_allclose(sample(cord), points, atol=3e-5)

@@ -270,6 +270,12 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
   interior and feed along the connected chain in either direction, retaining open ends.
   Cover mesh and Curves authoring, moving guides, CUDA, replay and baked reload.
 
+- [x] **5.11** Add Smoothness to Sliding Eyelet. Blend the feed estimated from both ends of
+  an edge and sample strain on the adjacent legs. Keep guide contact exact and preserve
+  the original behavior at zero. New eyelets start at 0.5. On the 33-point ring demo,
+  0.25 reduced the largest frame-to-frame change in feed from 0.244 to 0.121 scene units
+  over 72 frames. Cumulative travel changed from 2.119 to 2.080 scene units.
+
 ## Phase 6: Strands
 
 - [x] **6.1** A strand body type for necklaces and cords: stretch, bending and a thickness
