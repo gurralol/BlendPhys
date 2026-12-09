@@ -799,7 +799,7 @@ int add_attachments(World &world,
                     const double max_distance,
                     const double strength,
                     const SlideSettings *slide,
-                    Vector<std::array<float3, 2>> *bind_lines,
+                    Vector<AttachmentPreviewAnchor> *preview,
                     const Span<float2> bend_weights)
 {
   const Particles &sim = world.particles;
@@ -907,8 +907,8 @@ int add_attachments(World &world,
     if (rest_length < 1e-6) {
       rest_length = 0.0;
     }
-    if (bind_lines) {
-      bind_lines->append({float3(sim.rest[point]), float3(closest)});
+    if (preview) {
+      preview->append({point, face, w});
     }
     attached++;
     if (!bend_weights.is_empty()) {
@@ -945,6 +945,9 @@ int add_attachments(World &world,
           math::cross(sim.rest[face.y] - sim.rest[face.x], sim.rest[face.z] - sim.rest[face.x]));
       const double frequency = freedom > 0 ? slide->frequency / std::sqrt(freedom) : 0;
       const double gap = math::dot(sim.rest[point] - closest, normal);
+      if (preview) {
+        preview->last().slider = int(world.sliders.size());
+      }
       world.sliders.append({point, surface, target_body, {nearest.index, w}, gap,
                             frequency, settle, freedom > 0 ? slide->smoothing : 0.0});
       continue;

@@ -55,7 +55,7 @@ class AttachmentLinks : Overlay {
           continue;
         }
         const float4 color(0.1f, 0.85f, 1.0f, 1.0f);
-        const auto links = physics_world::attachment_bind_links(*state.scene, object, index);
+        const auto links = physics_world::attachment_links(*state.scene, object, index);
         for (const auto &line : links) {
           lines_.append(line[0], line[1], color);
           points_.append(line[1], color);

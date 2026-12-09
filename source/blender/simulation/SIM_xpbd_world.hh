@@ -241,6 +241,14 @@ struct Attachment {
   double3 lambda = double3(0);
 };
 
+/** Geometry selected at bind, used to display a link on the evaluated frame. */
+struct AttachmentPreviewAnchor {
+  int point;
+  int3 triangle;
+  double3 weights;
+  int slider = -1;
+};
+
 struct SurfaceAnchor {
   int face;
   double3 weights;
@@ -845,7 +853,7 @@ int add_attachments(World &world,
                     double max_distance,
                     double strength,
                     const SlideSettings *slide = nullptr,
-                    Vector<std::array<float3, 2>> *bind_lines = nullptr,
+                    Vector<AttachmentPreviewAnchor> *preview = nullptr,
                     Span<float2> bend_weights = {});
 
 /**

@@ -342,7 +342,10 @@ struct RigidKey {
            std::memcmp(&this->settings, &other.settings, sizeof(RigidBodyOb)) == 0 &&
            this->positions.as_span() == other.positions.as_span() &&
            this->bounds_min == other.bounds_min && this->bounds_max == other.bounds_max &&
-           this->scale == other.scale && this->attachments == other.attachments;
+           /* Extracting scale from an animated rotation introduces float roundoff.
+            * Rebuilding here would bind the attachments again on the moving frame. */
+           math::almost_equal_relative(this->scale, other.scale, 1e-6f) &&
+           this->attachments == other.attachments;
   }
 };
 
@@ -395,12 +398,28 @@ struct RecordedRigid {
   bool operator==(const RecordedRigid &) const = default;
 };
 
+struct RigidPreviewAnchor {
+  int point, rigid;
+  double3 local;
+};
+
+struct AttachmentPreview {
+  Vector<xpbd::AttachmentPreviewAnchor> surface;
+  Vector<RigidPreviewAnchor> rigid;
+
+  int64_t size() const
+  {
+    return surface.size() + rigid.size();
+  }
+};
+
 struct TetSoftbodyCache : xpbd::World {
   /* Runtime history belongs to one editable cache slot. */
   const PointCache *slot;
   int baked_input_identifier = 0;
   Vector<BodyKey> keys;
-  /** World-space bind segments in scene units, keyed by source object and attachment. */
+  Map<std::pair<unsigned int, int>, AttachmentPreview> preview_anchors;
+  /** Published segments in world-space scene units. */
   Map<std::pair<unsigned int, int>, Vector<std::array<float3, 2>>> attachment_links;
   /** Surfaces whose connectivity changed during this run. Rebind at the start frame. */
   Set<unsigned int> invalid_collider_targets;
@@ -470,9 +489,9 @@ static const TetSoftbodyCache *group_runtime(const Scene &scene, const Object &o
   return slot ? slot->get() : nullptr;
 }
 
-Span<std::array<float3, 2>> attachment_bind_links(const Scene &scene,
-                                                 const Object &object,
-                                                 int attachment_index)
+Span<std::array<float3, 2>> attachment_links(const Scene &scene,
+                                            const Object &object,
+                                            int attachment_index)
 {
   const auto *cache = group_runtime(scene, object);
   if (cache && cache->output_time) {
@@ -1912,6 +1931,20 @@ static void simulate(const ModifierEvalContext *ctx,
       add_frame_member(*members[index], 4, transform_key);
     }
   }
+  /* Each optional pair range belongs to a deformable object (which has no bone entries).
+   * Old caches have no such ranges. The regular point cache interpolates their endpoints. */
+  const auto preview_member_name = [](int index) { return "@links_" + std::to_string(index); };
+  using PreviewKey = std::pair<unsigned int, int>;
+  Vector<std::pair<PreviewKey, IndexRange>> preview_ranges;
+  const auto publish_links = [&](const Span<float3> positions) {
+    cache->attachment_links.clear();
+    for (const auto &[key, range] : preview_ranges) {
+      auto &lines = cache->attachment_links.lookup_or_add_default(key);
+      for (int64_t i = range.start(); i < range.one_after_last(); i += 2) {
+        lines.append({positions[i], positions[i + 1]});
+      }
+    }
+  };
   const auto publish = [&](const Span<float3> frame_positions, const double frame_time) {
     cache->output_objects = layout_objects;
     cache->output_transforms.clear();
@@ -1977,6 +2010,19 @@ static void simulate(const ModifierEvalContext *ctx,
         stored.add_overwrite({member.object, member.bone}, IndexRange(stored_size, member.point_count));
         stored_size += member.point_count;
       }
+      for (Object *object : members) {
+        const ModifierData *md = find_body_modifier(*object);
+        if (md->type != eModifierType_TetrahedralSoftbody) {
+          continue;
+        }
+        const auto &body = reinterpret_cast<const TetrahedralSoftbodyModifierData &>(*md);
+        for (const int index : IndexRange(body.attachments.count())) {
+          const IndexRange *range = stored.lookup_ptr({DEG_get_original(object), preview_member_name(index)});
+          if (range && range->size() % 2 == 0) {
+            preview_ranges.append({{original_uid(*object), index}, *range});
+          }
+        }
+      }
       for (const PhysicsCacheMember &member : frame_members) {
         const IndexRange *range = stored.lookup_ptr({member.object, member.bone});
         if (!range || range->size() != member.point_count) {
@@ -1991,6 +2037,11 @@ static void simulate(const ModifierEvalContext *ctx,
     const bool any_read = BKE_ptcache_read(&pid, time, false) && frame.has_positions;
     const bool read = any_read && !frame.error;
     if (read) {
+      if (!cache || !cache->history.empty()) {
+        runtime = std::make_shared<TetSoftbodyCache>();
+        cache = runtime.get();
+      }
+      publish_links(cached);
       Array<float3> reordered;
       if (!ranges.is_empty()) {
         reordered.reinitialize(frame_size);
@@ -2000,10 +2051,6 @@ static void simulate(const ModifierEvalContext *ctx,
           offset += range.size();
         }
         cached = std::move(reordered);
-      }
-      if (!cache || !cache->history.empty()) {
-        runtime = std::make_shared<TetSoftbodyCache>();
-        cache = runtime.get();
       }
       cache->slot = &point_cache;
       cache->steps_per_frame = steps_per_frame;
@@ -2016,6 +2063,7 @@ static void simulate(const ModifierEvalContext *ctx,
     }
     /* A disabled member can change which body is first. Simulate the visible subset
      * from its own inputs and preserve the stored take for the original membership. */
+    preview_ranges.clear();
     frame = PhysicsBodyCacheFrame{MutableSpan<float3>(world_frame)};
   }
   if (cache && (cache->slot != &point_cache ||
@@ -2345,6 +2393,7 @@ static void simulate(const ModifierEvalContext *ctx,
     return true;
   };
   const bool can_write = DEG_is_active(ctx->depsgraph) && !(point_cache.flag & PTCACHE_BAKED);
+  bool solver_changed = false;
   if (!world_matches()) {
     if (can_write && (cache || time == start || (point_cache.flag & PTCACHE_OUTDATED))) {
       BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
@@ -2352,6 +2401,7 @@ static void simulate(const ModifierEvalContext *ctx,
     runtime.reset();
     runtime = std::make_shared<TetSoftbodyCache>();
     cache = runtime.get();
+    solver_changed = true;
     cache->slot = &point_cache;
     cache->settings = world_settings;
     cache->baked_input_identifier = input_identifier;
@@ -2398,13 +2448,13 @@ static void simulate(const ModifierEvalContext *ctx,
     /* Bind attachments once every body of the world is in place. Those to rigid bodies wait for
      * the rigid bodies. */
     const auto preview_for = [&](const int b, const AttachmentSpec &spec)
-        -> Vector<std::array<float3, 2>> * {
+        -> AttachmentPreview * {
       const BodySource &source = sources[b];
       const ModifierData *modifier = find_body_modifier(*source.object);
       if (!modifier || modifier->type != eModifierType_TetrahedralSoftbody) {
         return nullptr;
       }
-      return &cache->attachment_links.lookup_or_add_default(
+      return &cache->preview_anchors.lookup_or_add_default(
           {source.key.object, spec.attachment_index});
     };
     Vector<std::pair<int, const AttachmentSpec *>> rigid_specs;
@@ -2460,14 +2510,8 @@ static void simulate(const ModifierEvalContext *ctx,
                               spec.max_distance,
                               spec.strength,
                               spec.surface_slide ? &slide : nullptr,
-                              lines,
+                              lines ? &lines->surface : nullptr,
                               spec.bend_weights);
-        if (lines) {
-          for (auto &line : *lines) {
-            line[0] /= float(meters_per_unit);
-            line[1] /= float(meters_per_unit);
-          }
-        }
       }
     }
     if (!rigid_targets.is_empty()) {
@@ -2630,8 +2674,9 @@ static void simulate(const ModifierEvalContext *ctx,
                                                   position - state.position);
         cache->rigid->attachments.append({nearest, int3(index), local, spec->strength});
         if (lines) {
-          lines->append({float3(position / meters_per_unit),
-                         float3((position - best * nearest_normal) / meters_per_unit)});
+          const double3 surface_local = xpbd::rigid::rotate(
+              xpbd::rigid::conjugate(state.rotation), position - best * nearest_normal - state.position);
+          lines->rigid.append({index, nearest, surface_local});
         }
       }
     }
@@ -2765,6 +2810,7 @@ static void simulate(const ModifierEvalContext *ctx,
              return cache->bodies[b].skin != sources[b].skin;
            }))
   {
+    solver_changed = true;
     /* Keep the original rest mesh and replay the recorded pin, collider and field
      * trajectories. */
     for (const int b : sources.index_range()) {
@@ -2778,13 +2824,31 @@ static void simulate(const ModifierEvalContext *ctx,
       BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
     }
   }
-  else if (time == whole_frame && whole_frame <= cache->history_end) {
+  {
+    int64_t offset = frame_size;
+    for (const auto item : cache->preview_anchors.items()) {
+      if (item.value.size() == 0) {
+        continue;
+      }
+      const int m = layout_objects.first_index_of(item.key.first);
+      const int count = int(2 * item.value.size());
+      add_frame_member(*members[m], count, preview_member_name(item.key.second).c_str());
+      preview_ranges.append({item.key, IndexRange(offset, count)});
+      offset += count;
+    }
+    if (offset != frame_size) {
+      world_frame.reinitialize(offset);
+      frame.positions = world_frame.as_mutable_span();
+    }
+  }
+  if (!solver_changed && time == whole_frame && whole_frame <= cache->history_end) {
     const xpbd::FrameInputs &saved = cache->inputs_at(whole_frame);
     if (saved == inputs) {
       if (!baked && !(point_cache.flag & PTCACHE_REDO_NEEDED) && BKE_ptcache_id_exist(&pid, whole_frame) &&
           BKE_ptcache_read(&pid, time, false) == PTCACHE_READ_EXACT && frame.has_positions &&
           !frame.error)
       {
+        publish_links(world_frame);
         publish(world_frame, time);
         return;
       }
@@ -2820,6 +2884,32 @@ static void simulate(const ModifierEvalContext *ctx,
   const double sample_step = cache->step_at_frame(time);
   Array<double3> sampled_positions;
   Vector<float4x4> rigid_output;
+  const auto sample_links = [&]() {
+    const auto &positions = particles.positions;
+    for (const auto &[key, range] : preview_ranges) {
+      const AttachmentPreview &anchors = cache->preview_anchors.lookup(key);
+      int64_t i = range.start();
+      for (const xpbd::AttachmentPreviewAnchor &anchor : anchors.surface) {
+        int3 face = anchor.triangle;
+        double3 w = anchor.weights;
+        if (anchor.slider >= 0) {
+          const auto &slider = cache->sliders[anchor.slider];
+          const auto &current = cache->slide_states[anchor.slider].current;
+          face = cache->slide_surfaces[slider.surface].faces[current.face];
+          w = current.weights;
+        }
+        world_frame[i++] = float3(positions[anchor.point] / meters_per_unit);
+        world_frame[i++] = float3((positions[face.x] * w.x + positions[face.y] * w.y +
+                                   positions[face.z] * w.z) / meters_per_unit);
+      }
+      for (const RigidPreviewAnchor &anchor : anchors.rigid) {
+        const auto &state = cache->rigid->body(anchor.rigid).state;
+        world_frame[i++] = float3(positions[anchor.point] / meters_per_unit);
+        world_frame[i++] = float3((state.position + xpbd::rigid::rotate(state.rotation, anchor.local)) /
+                                  meters_per_unit);
+      }
+    }
+  };
   if (sample_step > std::floor(cache->step_at_frame(cache->frame))) {
     /* Only the positions and velocities carry over into the next tick. Keep the sampled
      * positions for output and restore the solver to its last completed tick. */
@@ -2829,6 +2919,7 @@ static void simulate(const ModifierEvalContext *ctx,
     Vector<xpbd::EyeletPosition> saved_eyelets = cache->eyelet_positions;
     Vector<xpbd::SlideState> saved_sliders = cache->slide_states;
     xpbd::advance(*cache, time, inputs, true);
+    sample_links();
     std::swap(particles.positions, sampled_positions);
     particles.velocities = std::move(saved_velocities);
     rigid_output = rigid_transforms(*cache, meters_per_unit);
@@ -2837,6 +2928,7 @@ static void simulate(const ModifierEvalContext *ctx,
     cache->eyelet_positions = std::move(saved_eyelets);
   }
   else {
+    sample_links();
     rigid_output = rigid_transforms(*cache, meters_per_unit);
   }
   if (!cache->device_error.empty()) {
@@ -2898,6 +2990,7 @@ static void simulate(const ModifierEvalContext *ctx,
         }
       }
     }
+    publish_links(world_frame);
     publish(world_frame, time);
   }
   if (can_write && time == whole_frame) {

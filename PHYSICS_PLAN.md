@@ -263,6 +263,9 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
   while adjusting Max Distance.
 - [x] **5.8a** Redraw the stationary viewport when attachment link visibility changes.
   Verify both toggles through the normal event loop.
+- [x] **5.8b** Follow the evaluated source point and target surface in the attachment overlay.
+  Track sliding contacts and rotating rigid surfaces during playback and scrubbing. Store the
+  endpoints in new bakes so the overlay can also be enabled after reopening the file.
 - [x] **5.9** Add per-vertex Pivot attachments for tetrahedral soft bodies. Keep the rest gap
   and paint angular stiffness and damping independently on links to mesh surfaces.
 
