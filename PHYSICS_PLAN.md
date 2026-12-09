@@ -287,6 +287,9 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
 - [x] **5.12a** Allow shallow fascia intersections near the skin. Bound each local
   adjustment, preserve the outer sculpt, and test the repaired fat volume under motion.
 
+- [x] **5.12b** Classify fascia containment across deep skin folds using the closed
+  surface. Check the Rachel hip and thigh selection and a synthetic concave fold.
+
 ## Phase 6: Strands
 
 - [x] **6.1** A strand body type for necklaces and cords: stretch, bending and a thickness

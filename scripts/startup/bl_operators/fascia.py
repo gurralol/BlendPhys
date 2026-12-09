@@ -103,6 +103,30 @@ def issues(sheet, islands, outer, voxel, preview, tolerance):
     points, tris = outer
     a, b, c = (points - points[0])[tris].transpose(1, 0, 2)
     winding = 1 if np.einsum("ij,ij->", a, np.cross(b, c)) > 0 else -1
+
+    def inside_body(co):
+        # A nearest triangle can end at a concave edge. Its plane does not
+        # determine containment there. For a closed oriented body the first
+        # ray hit from inside is an exit. Vote across non-axis-aligned rays
+        # so a ray through an edge or a nearly tangent face isn't decisive.
+        exits = 0
+        for direction in ((.73, .41, .55), (-.37, .82, .43), (.51, -.32, .80)):
+            _, n, face, _ = tree.ray_cast(co, direction)
+            exits += face is not None and winding * n.dot(direction) > 0
+        return exits >= 2
+
+    def classify(crossings):
+        if crossings:
+            return [inside_body(co) for co in coords]
+        # With no crossing, containment is constant on each connected wall.
+        result = [False] * len(coords)
+        for island in islands:
+            inside = inside_body(coords[island[0]])
+            for i in island:
+                result[i] = inside
+        return result
+
+    contained = classify(bad)
     minimum = voxel * (0.1 if tolerance else 0.5)
     if tolerance and len(islands) == 1:
         # Spend a bounded displacement budget on the generated wall only. A
@@ -114,13 +138,14 @@ def issues(sheet, islands, outer, voxel, preview, tolerance):
             changed = False
             for i, co in enumerate(coords):
                 near, normal, _, dist = tree.find_nearest(co)
-                inside = winding * (co - near).dot(normal) <= 0
+                inside = contained[i]
                 if inside and dist >= minimum and i not in bad:
                     continue
                 # When a face bridges a concavity its corners may all be
                 # inside. Nudge its corners inward and retest actual triangles.
                 depth = max(minimum * 1.2, dist + minimum if inside and i in bad else 0)
-                candidate = near - normal * (winding * depth)
+                inward = (co - near) * (1 if inside else -1)
+                candidate = near + (inward.normalized() if dist > voxel * 1e-6 else -normal * winding) * depth
                 delta = candidate - original[i]
                 budget = tolerance * voxel
                 if delta.length > budget:
@@ -136,6 +161,7 @@ def issues(sheet, islands, outer, voxel, preview, tolerance):
             coords = [v.co for v in mesh.vertices]
             own = BVHTree.FromPolygons(coords, faces, all_triangles=True)
             bad = {i for a, _ in own.overlap(tree) for i in faces[a]}
+            contained = classify(bad)
         if moved:
             sheet.vertex_groups.new(name="Adjusted Clearance").add(sorted(moved), 1.0, 'REPLACE')
             for p, normal in zip(mesh.polygons, original_normals):
@@ -147,7 +173,7 @@ def issues(sheet, islands, outer, voxel, preview, tolerance):
                     bad.update(faces[b])
     for i, co in enumerate(coords):
         near, normal, _, dist = tree.find_nearest(co)
-        if dist < minimum or winding * (co - near).dot(normal) > 0:
+        if dist < minimum or not contained[i]:
             bad.add(i)
     for extra in islands[1:]:
         bad.update(extra)
@@ -207,6 +233,8 @@ def build_rig(context, collection, sheet, body, outer, bones, voxel, group):
     from mathutils.bvhtree import BVHTree
 
     cloth = sheet.modifiers.new("Fascia", 'CLOTH')
+    if group:
+        group.assign(sheet)
     cloth.collision_settings.distance_min = voxel * 0.25
     cloth.collision_settings.friction = 0.05
     # Assign a vertex to at most one patch where several bones meet.
@@ -262,7 +290,6 @@ def build_rig(context, collection, sheet, body, outer, bones, voxel, group):
     link.return_time = 0.5
     link.surface_smoothing = voxel
     if group:
-        group.assign(sheet)
         group.assign(fat)
 
     evaluated = body.evaluated_get(context.evaluated_depsgraph_get())

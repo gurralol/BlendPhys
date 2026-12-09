@@ -116,6 +116,28 @@ def check_close_bone(offset, intersects):
         assert np.all(np.einsum("ij,ij->i", b - a, np.cross(c - a, d - a)) > 0), frame
 
 
+def check_concave_fold():
+    from bl_operators import fascia
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    # A thin V notch. A point below the tip can be inside while lying on
+    # the exterior side of the nearest triangle's plane.
+    contour = [(-2, -2), (2, -2), (2, 2), (.03, 2), (0, 0), (-.03, 2), (-2, 2)]
+    n = len(contour)
+    pts = [(x, y, z) for z in (-2, 2) for x, y in contour]
+    faces = [list(reversed(range(n))), list(range(n, 2 * n))]
+    faces.extend((i, (i + 1) % n, (i + 1) % n + n, i + n) for i in range(n))
+    body = fascia.new_surface(bpy.context.collection, "Fold", pts, faces)
+    outer = fascia.surface(body, bpy.context.evaluated_depsgraph_get())
+    for x in (-.22, .22):
+        sheet = ellipsoid("Near fold", (.02, .02, .02), (x, -.2, 0))
+        bpy.ops.object.transform_apply(location=True)
+        rest = points(sheet)
+        assert fascia.issues(sheet, fascia.prepare_sheet(sheet), outer, .01, False, .75) is None
+        np.testing.assert_array_equal(points(sheet), rest)
+
+
+check_concave_fold()
 check_close_bone(.027, intersects=False)
 check_close_bone(.035, intersects=True)
 scene, source, bone, muscles = setup()
