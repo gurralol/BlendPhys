@@ -273,6 +273,15 @@ struct SlideState {
   double3 lambda = double3(0);
 };
 
+/** A finite-length link whose preferred direction turns with the bound triangle. */
+struct PivotAttachment {
+  int point, target_body;
+  int3 triangle;
+  double3 weights, local_direction;
+  double radius, strength, stiffness, damping;
+  double bend_lambda = 0, length_lambda = 0;
+};
+
 struct SlideSettings {
   double frequency;
   double smoothing;
@@ -704,6 +713,8 @@ struct World {
   /** Points held rigidly to triangles, from the attachments at full strength. */
   Vector<Embedding> embeddings;
   Vector<SlideSurface> slide_surfaces;
+  Vector<PivotAttachment> pivots;
+  void solve_pivots(double dt, bool first_pass);
   Vector<SurfaceSlider> sliders;
   Vector<SlideState> slide_states;
 
@@ -811,7 +822,8 @@ int add_attachments(World &world,
                     double max_distance,
                     double strength,
                     const SlideSettings *slide = nullptr,
-                    Vector<std::array<float3, 2>> *bind_lines = nullptr);
+                    Vector<std::array<float3, 2>> *bind_lines = nullptr,
+                    Span<float2> bend_weights = {});
 
 /**
  * Advance from the world's current frame towards \a time. Only whole ticks are taken, unless

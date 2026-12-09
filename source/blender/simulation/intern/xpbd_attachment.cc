@@ -251,6 +251,118 @@ static bool triangle_frame(const double3 &a, const double3 &b, const double3 &c,
   return true;
 }
 
+/* Use the gradients of the rotating triangle frame as well as of the barycentric anchor.
+ * The former transfer the reaction torque, including to a corner with zero bind weight. */
+void World::solve_pivots(const double dt, const bool first_pass)
+{
+  Particles &sim = particles;
+  for (PivotAttachment &p : pivots) {
+    if (first_pass) {
+      p.bend_lambda = p.length_lambda = 0;
+    }
+    const int indices[] = {p.point, p.triangle.x, p.triangle.y, p.triangle.z};
+    const auto offset = [&](const Span<double3> x) -> double3 {
+      return x[p.point] - (p.weights.x * x[indices[1]] + p.weights.y * x[indices[2]] +
+                           p.weights.z * x[indices[3]]);
+    };
+    const auto project = [&](const double3(&g)[4],
+                             const double error,
+                             const double strength,
+                             double &lambda,
+                             const double fraction = 1.0) {
+      double w = 0;
+      for (int j = 0; j < 4; j++) {
+        w += sim.inverse_masses[indices[j]] * math::length_squared(g[j]);
+      }
+      if (w == 0 || strength <= 0) {
+        return;
+      }
+      const double alpha = w * (1 - strength) / (strength * 3600 * dt * dt);
+      const double step = -fraction * (error + alpha * lambda) / (w + alpha);
+      lambda += step;
+      for (int j = 0; j < 4; j++) {
+        sim.positions[indices[j]] += (sim.inverse_masses[indices[j]] * step) * g[j];
+      }
+    };
+    const auto bend =
+        [&](const double3 &local, const double strength, double &lambda, const double fraction) {
+          const double3 &a = sim.positions[indices[1]], &b = sim.positions[indices[2]],
+                        &c = sim.positions[indices[3]];
+          double3 frame[3];
+          const double3 delta = offset(sim.positions);
+          const double length = math::length(delta);
+          if (length < 1e-12 || !triangle_frame(a, b, c, frame)) {
+            return;
+          }
+          const auto &[u, v, n] = frame;
+          const double3 goal = u * local.x + v * local.y + n * local.z;
+          const double3 direction = delta / length;
+          double3 axis = math::cross(goal, direction);
+          const double sine = math::length(axis);
+          const double cosine = math::dot(goal, direction);
+          if (sine < 1e-12 && cosine >= 0) {
+            return;
+          }
+          axis = sine > 1e-12 ? axis / sine :
+                                math::normalize(math::cross(
+                                    direction, std::abs(math::dot(direction, u)) < 0.8 ? u : v));
+          const double3 grad = math::cross(axis, direction) / length;
+          /* Virtual rotation of the frame about u comes from the third corner's height;
+           * rotations about v and n come from the first edge's direction. */
+          const double edge = math::length(b - a);
+          const double3 gc = -math::dot(axis, u) * n / math::dot(c - a, v);
+          const double3 gb = (math::dot(axis, v) * n - math::dot(axis, n) * v -
+                              math::dot(c - a, u) * gc) /
+                             edge;
+          const double3 g[] = {grad,
+                               -p.weights.x * grad - gb - gc,
+                               -p.weights.y * grad + gb,
+                               -p.weights.z * grad + gc};
+          project(g, std::atan2(sine, cosine), strength, lambda, fraction);
+        };
+
+    if (first_pass && p.damping > 0) {
+      double3 prev[3];
+      const double3 last = math::normalize(offset(sim.previous));
+      if (!math::is_zero(last) &&
+          triangle_frame(
+              sim.previous[indices[1]], sim.previous[indices[2]], sim.previous[indices[3]], prev))
+      {
+        /* Compare directions in material coordinates, removing translation and rotation
+         * of the face. Apply once per substep, independently of solver iteration count. */
+        const double3 local(
+            math::dot(last, prev[0]), math::dot(last, prev[1]), math::dot(last, prev[2]));
+        double lambda = 0;
+        bend(local, 1, lambda, 1 - std::pow(1 - p.damping, dt * 60));
+      }
+    }
+    if (p.stiffness > 0) {
+      bend(p.local_direction, p.stiffness, p.bend_lambda, 1);
+    }
+    const double3 delta = offset(sim.positions);
+    const double length = math::length(delta);
+    double3 direction;
+    if (length > 1e-12) {
+      direction = delta / length;
+    }
+    else {
+      double3 frame[3];
+      if (!triangle_frame(sim.positions[indices[1]],
+                          sim.positions[indices[2]],
+                          sim.positions[indices[3]],
+                          frame))
+      {
+        continue;
+      }
+      direction = frame[0] * p.local_direction.x + frame[1] * p.local_direction.y +
+                  frame[2] * p.local_direction.z;
+    }
+    const double3 g[] = {
+        direction, -p.weights.x * direction, -p.weights.y * direction, -p.weights.z * direction};
+    project(g, length - p.radius, p.strength, p.length_lambda);
+  }
+}
+
 static double3 embedded_position(const Span<double3> positions, const Embedding &embedding)
 {
   const double3 &a = positions[embedding.triangle.x];
@@ -433,7 +545,8 @@ int add_attachments(World &world,
                     const double max_distance,
                     const double strength,
                     const SlideSettings *slide,
-                    Vector<std::array<float3, 2>> *bind_lines)
+                    Vector<std::array<float3, 2>> *bind_lines,
+                    const Span<float2> bend_weights)
 {
   const Particles &sim = world.particles;
   Vector<int3> fixed_faces;
@@ -466,7 +579,17 @@ int add_attachments(World &world,
     faces = topology.faces;
   }
   else {
-    fixed_faces = attachment_faces(target);
+    if (!bend_weights.is_empty()) {
+      fixed_faces.extend(target.boundary_faces);
+      fixed_faces.extend(target.shell_faces);
+      fixed_faces.remove_if([&](const int3 &f) {
+        double3 frame[3];
+        return !triangle_frame(sim.rest[f.x], sim.rest[f.y], sim.rest[f.z], frame);
+      });
+    }
+    else {
+      fixed_faces = attachment_faces(target);
+    }
     faces = fixed_faces;
   }
   if (faces.is_empty() || points.is_empty()) {
@@ -534,6 +657,30 @@ int add_attachments(World &world,
       bind_lines->append({float3(sim.rest[point]), float3(closest)});
     }
     attached++;
+    if (!bend_weights.is_empty()) {
+      if (strength > 0) {
+        if (rest_length == 0) {
+          set->attachments.append({point, {face.x, face.y, face.z}, w, 0, strength});
+        }
+        else {
+          double3 frame[3];
+          triangle_frame(sim.rest[face.x], sim.rest[face.y], sim.rest[face.z], frame);
+          const double3 dir = (sim.rest[point] - closest) / rest_length;
+          const double3 local(
+              math::dot(dir, frame[0]), math::dot(dir, frame[1]), math::dot(dir, frame[2]));
+          world.pivots.append({point,
+                               target_body,
+                               face,
+                               w,
+                               local,
+                               rest_length,
+                               strength,
+                               bend_weights[index].x,
+                               bend_weights[index].y});
+        }
+      }
+      continue;
+    }
     if (slide) {
       const float freedom = slide->weights[index].x;
       const float settle = slide->weights[index].y;

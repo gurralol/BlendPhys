@@ -297,6 +297,8 @@ struct AttachmentSpec {
   int attachment_index = -1;
   double bone_position = 1.0;
   bool surface_slide = false;
+  bool pivot = false;
+  Vector<float2> bend_weights;
   double spring_strength = 2.0;
   double surface_smoothing = 0.0;
   Vector<float2> slide_weights;
@@ -1121,6 +1123,24 @@ static const char *read_body(const Depsgraph &depsgraph,
         spec.slide_weights.resize(spec.points.size(), float2(1, 0));
         paint(attachment.slide_group, 0);
         paint(attachment.settle_group, 1);
+      }
+      if (md.type == eModifierType_TetrahedralSoftbody &&
+          attachment.mode == PHYSICS_ATTACHMENT_PIVOT)
+      {
+        spec.pivot = true;
+        const int stiffness_group = group_index(geometry, attachment.bend_stiffness_group);
+        const int damping_group = group_index(geometry, attachment.bend_damping_group);
+        for (const int point : spec.points) {
+          const auto weight = [&](const char *name, const int group) {
+            return !name[0]  ? 1.0f :
+                   group < 0 ? 0.0f :
+                               BKE_defvert_find_weight(&weights[point], group);
+          };
+          spec.bend_weights.append(
+              {attachment.bend_stiffness *
+                   weight(attachment.bend_stiffness_group, stiffness_group),
+               attachment.bend_damping * weight(attachment.bend_damping_group, damping_group)});
+        }
       }
       spec.strength = std::clamp(attachment.strength, 0.0f, 1.0f);
       spec.max_distance = attachment.max_distance * meters_per_unit;
@@ -2368,8 +2388,9 @@ static void simulate(const ModifierEvalContext *ctx,
       for (const AttachmentSpec &spec : sources[b].key.attachments) {
         const int64_t target = attachment_targets.first_index_of_try(spec.target);
         if (target == -1 && rigid_targets.contains(spec.target)) {
-          if (spec.surface_slide) {
-            report(true, "%s: Surface Slide requires a target with mesh faces",
+          if (spec.surface_slide || spec.pivot) {
+            report(true,
+                   "%s: This attachment mode requires a target with mesh faces",
                    sources[b].object->id.name + 2);
             continue;
           }
@@ -2388,10 +2409,11 @@ static void simulate(const ModifierEvalContext *ctx,
           points[i] = int(spec.points[i] + offset);
         }
         const xpbd::Body &target_body = cache->bodies[target];
-        if (spec.surface_slide && target_body.boundary_faces.is_empty() &&
+        if ((spec.surface_slide || spec.pivot) && target_body.boundary_faces.is_empty() &&
             target_body.shell_faces.is_empty())
         {
-          report(true, "%s: Surface Slide requires a target with mesh faces",
+          report(true,
+                 "%s: This attachment mode requires a target with mesh faces",
                  sources[b].object->id.name + 2);
           continue;
         }
@@ -2405,7 +2427,8 @@ static void simulate(const ModifierEvalContext *ctx,
                               spec.max_distance,
                               spec.strength,
                               spec.surface_slide ? &slide : nullptr,
-                              lines);
+                              lines,
+                              spec.bend_weights);
         if (lines) {
           for (auto &line : *lines) {
             line[0] /= float(meters_per_unit);

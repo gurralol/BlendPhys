@@ -413,6 +413,12 @@ static void advance_substep(World &world,
         }
       }
     }
+    for (const PivotAttachment &pivot : world.pivots) {
+      if (attached_to.is_empty()) {
+        attached_to = Array<int>(sim.positions.size(), -1);
+      }
+      attached_to[pivot.point] = pivot.target_body;
+    }
     for (const SurfaceSlider &slider : world.sliders) {
       if (attached_to.is_empty()) {
         attached_to = Array<int>(sim.positions.size(), -1);
@@ -593,11 +599,14 @@ static void advance_substep(World &world,
     }
     /* A slider can cross onto any neighboring triangle during this pass. Its fixed bind
      * coloring is therefore unusable. Solve in binding order on the shared particle state. */
-    if (!world.sliders.is_empty()) {
+    if (!world.sliders.is_empty() || !world.pivots.is_empty()) {
       if (world.device_solver && !world.device_solver->host_positions(world)) {
         return;
       }
-      world.solve_sliders(dt, i == 0);
+      if (!world.sliders.is_empty()) {
+        world.solve_sliders(dt, i == 0);
+      }
+      world.solve_pivots(dt, i == 0);
     }
     if (!embed(true)) {
       return;

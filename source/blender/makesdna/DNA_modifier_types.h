@@ -932,6 +932,7 @@ struct PhysicsPinGroup {
 enum ePhysicsAttachmentMode : char {
   PHYSICS_ATTACHMENT_FIXED = 0,
   PHYSICS_ATTACHMENT_SURFACE_SLIDE = 1,
+  PHYSICS_ATTACHMENT_PIVOT = 2,
 };
 
 /**
@@ -960,6 +961,10 @@ struct PhysicsAttachment {
   char settle_group[/*MAX_VGROUP_NAME*/ 64] = "";
   /** Distance on the target over which the offset direction rounds a crease. */
   float surface_smoothing = 0.02f;
+  float bend_stiffness = 0.0f;
+  float bend_damping = 0.0f;
+  char bend_stiffness_group[/*MAX_VGROUP_NAME*/ 64] = "";
+  char bend_damping_group[/*MAX_VGROUP_NAME*/ 64] = "";
 };
 
 struct ClothModifierData {

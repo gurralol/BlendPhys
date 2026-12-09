@@ -136,6 +136,14 @@ firmly as its weight times the group's Strength: weight 0.5 at Strength 1 holds 
 0.5, so a painted gradient fades from held to free. Attachments use their vertex groups only to
 pick the points they hold.
 
+For flesh that should swing from a surface, choose **Pivot** in the attachment's **Mode**
+menu. Each selected vertex swings about its own spot on the target. Leave **Strength** at 1
+to keep the original gap. A vertex touching the surface has no gap and stays at its spot.
+Raise **Bend Stiffness** to pull the link back toward its original direction on the moving
+surface. Raise **Bend Damping** to slow its swing. Each control has an optional vertex group
+whose painted weights multiply the slider. Use **Show Attachment Links** to inspect the gaps
+in the rest pose.
+
 ## Settings, in physical units
 
 **Flesh** (Tetrahedral Soft Body). Density in kg/m³. Shear (edge) compliance is 1/G and volume

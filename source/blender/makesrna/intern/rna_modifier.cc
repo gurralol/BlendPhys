@@ -860,6 +860,21 @@ static const EnumPropertyItem grease_pencil_build_time_mode_items[] = {
     {0, nullptr, 0, nullptr, nullptr},
 };
 
+static const EnumPropertyItem physics_attachment_modes[] = {
+    {PHYSICS_ATTACHMENT_FIXED, "FIXED", 0, "Fixed", "Hold the original attachment"},
+    {PHYSICS_ATTACHMENT_SURFACE_SLIDE,
+     "SURFACE_SLIDE",
+     0,
+     "Surface Slide",
+     "Slide over connected mesh faces while keeping the original surface gap"},
+    {PHYSICS_ATTACHMENT_PIVOT,
+     "PIVOT",
+     0,
+     "Pivot",
+     "Swing around the original surface point at the original distance"},
+    {0, nullptr, 0, nullptr, nullptr},
+};
+
 }  // namespace blender
 
 #ifdef RNA_RUNTIME
@@ -1310,6 +1325,31 @@ static void rna_PhysicsAttachments_remove(ID *id,
   DEG_id_tag_update(id, ID_RECALC_GEOMETRY);
   DEG_relations_tag_update(bmain);
   WM_main_add_notifier(NC_OBJECT | ND_MODIFIER, id);
+}
+
+static const EnumPropertyItem *rna_PhysicsAttachment_mode_itemf(bContext * /*C*/,
+                                                                PointerRNA *ptr,
+                                                                PropertyRNA * /*prop*/,
+                                                                bool *r_free)
+{
+  if (ptr->owner_id && GS(ptr->owner_id->name) == ID_OB) {
+    Object *object = reinterpret_cast<Object *>(ptr->owner_id);
+    for (ModifierData &md : object->modifiers) {
+      if (md.type == eModifierType_TetrahedralSoftbody &&
+          BLI_findindex(rna_physics_attachments(&md), ptr->data) >= 0)
+      {
+        return physics_attachment_modes;
+      }
+    }
+  }
+  EnumPropertyItem *items = nullptr;
+  int count = 0;
+  RNA_enum_items_add_value(&items, &count, physics_attachment_modes, PHYSICS_ATTACHMENT_FIXED);
+  RNA_enum_items_add_value(
+      &items, &count, physics_attachment_modes, PHYSICS_ATTACHMENT_SURFACE_SLIDE);
+  RNA_enum_item_end(&items, &count);
+  *r_free = true;
+  return items;
 }
 
 static void rna_PhysicsAttachment_vertex_group_set(PointerRNA *ptr,
@@ -7526,12 +7566,6 @@ static void rna_def_tetrahedral_softbody_pin_groups(BlenderRNA *brna)
 
 static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
 {
-  static const EnumPropertyItem modes[] = {
-      {PHYSICS_ATTACHMENT_FIXED, "FIXED", 0, "Fixed", "Hold the original attachment"},
-      {PHYSICS_ATTACHMENT_SURFACE_SLIDE, "SURFACE_SLIDE", 0, "Surface Slide",
-       "Slide over connected mesh faces while keeping the original surface gap"},
-      {0, nullptr, 0, nullptr, nullptr},
-  };
   StructRNA *srna = RNA_def_struct(brna, "PhysicsAttachment", nullptr);
   RNA_def_struct_sdna(srna, "PhysicsAttachment");
   RNA_def_struct_ui_text(
@@ -7543,7 +7577,9 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Name", "Name of this attachment");
 
   prop = RNA_def_property(srna, "mode", PROP_ENUM, PROP_NONE);
-  RNA_def_property_enum_items(prop, modes);
+  RNA_def_property_enum_items(prop, physics_attachment_modes);
+  RNA_def_property_enum_funcs(prop, nullptr, nullptr, "rna_PhysicsAttachment_mode_itemf");
+  RNA_def_property_flag(prop, PROP_ENUM_NO_CONTEXT);
   RNA_def_property_ui_text(prop, "Mode", "How the selected points attach to the target");
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
@@ -7586,6 +7622,30 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
                            "Distance from a connected edge over which the surface gap changes "
                            "direction. Zero uses the triangle normals");
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "bend_stiffness", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(
+      prop, "Bend Stiffness", "Restore the original link direction relative to the target face");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "bend_stiffness_group", PROP_STRING, PROP_NONE);
+  RNA_def_property_ui_text(
+      prop, "Stiffness Group", "Optional vertex weights that multiply bend stiffness");
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "bend_damping", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(
+      prop, "Bend Damping", "Resist swing relative to the moving target face");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "bend_damping_group", PROP_STRING, PROP_NONE);
+  RNA_def_property_ui_text(
+      prop, "Damping Group", "Optional vertex weights that multiply bend damping");
   RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
 
   prop = RNA_def_property(srna, "slide_group", PROP_STRING, PROP_NONE);
