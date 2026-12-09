@@ -74,6 +74,50 @@ def setup():
     return s, body, bone, muscles
 
 
+def check_close_bone(offset, intersects):
+    scene, source, bone, _ = setup()
+    bone.location.z += offset
+    bpy.context.view_layer.update()
+    settings = dict(voxel_size=.013, bridge_distance=.024)
+    sculpt, skeleton = points(source), points(bone)
+    tree = BVHTree.FromPolygons(sculpt, [p.vertices[:] for p in source.data.polygons], all_triangles=True)
+
+    def preview(**kwargs):
+        assert bpy.ops.object.generate_fascia_fat(preview=True, **settings, **kwargs) == {'FINISHED'}
+        return next(c.objects[0] for c in scene.collection.children if c.get("fascia_preview_body") == source)
+
+    strict = preview(clearance_tolerance=0)
+    faces = [p.vertices[:] for p in strict.data.polygons]
+    count = max(max(face) for face in faces) + 1  # Ignore the preview's wire crosses.
+    before = points(strict)[:count]
+    assert "Envelope Issues" in strict.vertex_groups
+    assert bool(tree.overlap(BVHTree.FromPolygons(before, faces, all_triangles=True))) == intersects
+    if intersects:
+        assert "Envelope Issues" in preview(clearance_tolerance=.01).vertex_groups
+    fitted = preview()
+    after = points(fitted)
+    assert [p.vertices[:] for p in fitted.data.polygons] == faces
+    assert not tree.overlap(BVHTree.FromPolygons(after, faces, all_triangles=True))
+    displacement = np.linalg.norm(after - before, axis=1)
+    assert 0 < np.count_nonzero(displacement) < count // 4
+    assert displacement.max() <= .75 * settings["voxel_size"] + 1e-7
+    assert "Adjusted Clearance" in fitted.vertex_groups and "Envelope Issues" not in fitted.vertex_groups
+    assert bpy.ops.object.generate_fascia_fat(**settings) == {'FINISHED'}
+    display = bpy.context.object
+    np.testing.assert_allclose(points(display), sculpt, atol=1e-6)
+    np.testing.assert_array_equal(points(bone), skeleton)
+    fat = display.modifiers[0].target
+    np.testing.assert_array_equal(points(fat.modifiers[-1].attachments[0].target), after)
+    cells = np.array([(*a.value, *b.value) for a, b in zip(fat.data.attributes[".blendphys_tet_ab"].data,
+                     fat.data.attributes[".blendphys_tet_cd"].data) if a.value[0] >= 0])
+    for frame in range(1, 13):
+        scene.frame_set(frame)
+        a, b, c, d = points(fat)[cells].transpose(1, 0, 2)
+        assert np.all(np.einsum("ij,ij->i", b - a, np.cross(c - a, d - a)) > 0), frame
+
+
+check_close_bone(.027, intersects=False)
+check_close_bone(.035, intersects=True)
 scene, source, bone, muscles = setup()
 start = points(source)
 settings = dict(voxel_size=.013, bridge_distance=.024)

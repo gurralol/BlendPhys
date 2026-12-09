@@ -89,7 +89,7 @@ def prepare_sheet(obj):
         bm.free()
 
 
-def issues(sheet, islands, outer, voxel, preview):
+def issues(sheet, islands, outer, voxel, preview, tolerance):
     from mathutils.bvhtree import BVHTree
 
     mesh = sheet.data
@@ -103,9 +103,51 @@ def issues(sheet, islands, outer, voxel, preview):
     points, tris = outer
     a, b, c = (points - points[0])[tris].transpose(1, 0, 2)
     winding = 1 if np.einsum("ij,ij->", a, np.cross(b, c)) > 0 else -1
+    minimum = voxel * (0.1 if tolerance else 0.5)
+    if tolerance and len(islands) == 1:
+        # Spend a bounded displacement budget on the generated wall only. A
+        # true gap smaller than the old half-voxel cutoff is already usable.
+        original = [co.copy() for co in coords]
+        original_normals = [p.normal.copy() for p in mesh.polygons]
+        moved = set()
+        for _ in range(5):
+            changed = False
+            for i, co in enumerate(coords):
+                near, normal, _, dist = tree.find_nearest(co)
+                inside = winding * (co - near).dot(normal) <= 0
+                if inside and dist >= minimum and i not in bad:
+                    continue
+                # When a face bridges a concavity its corners may all be
+                # inside. Nudge its corners inward and retest actual triangles.
+                depth = max(minimum * 1.2, dist + minimum if inside and i in bad else 0)
+                candidate = near - normal * (winding * depth)
+                delta = candidate - original[i]
+                budget = tolerance * voxel
+                if delta.length > budget:
+                    candidate = original[i] + delta.normalized() * budget
+                if (candidate - co).length <= voxel * 1e-6:
+                    continue
+                mesh.vertices[i].co = candidate
+                moved.add(i)
+                changed = True
+            if not changed:
+                break
+            mesh.update()
+            coords = [v.co for v in mesh.vertices]
+            own = BVHTree.FromPolygons(coords, faces, all_triangles=True)
+            bad = {i for a, _ in own.overlap(tree) for i in faces[a]}
+        if moved:
+            sheet.vertex_groups.new(name="Adjusted Clearance").add(sorted(moved), 1.0, 'REPLACE')
+            for p, normal in zip(mesh.polygons, original_normals):
+                if p.normal.dot(normal) <= 0:
+                    bad.update(p.vertices)
+            for a, b in own.overlap(own):
+                if a < b and not set(faces[a]).intersection(faces[b]):
+                    bad.update(faces[a])
+                    bad.update(faces[b])
     for i, co in enumerate(coords):
         near, normal, _, dist = tree.find_nearest(co)
-        if dist < 0.5 * voxel or winding * (co - near).dot(normal) > 0:
+        if dist < minimum or winding * (co - near).dot(normal) > 0:
             bad.add(i)
     for extra in islands[1:]:
         bad.update(extra)
@@ -263,6 +305,9 @@ class OBJECT_OT_generate_fascia_fat(Operator):
                                    description="Approximate gap width to bridge (zero uses four voxels)")
     voxel_size: FloatProperty(name="Voxel Size", subtype='DISTANCE', min=0, default=0,
                               description="Envelope sampling distance (zero uses 1/48 of body length)")
+    clearance_tolerance: FloatProperty(name="Clearance Tolerance (voxels)", min=0, max=3, default=0.75,
+                                       description="Maximum local inward adjustment of the fascia in voxel widths; "
+                                       "zero restores the strict half-voxel clearance check")
     preview: BoolProperty(name="Preview Envelope Only", default=False,
                           description="Show a wire envelope and mark problem vertices without creating physics")
 
@@ -329,7 +374,7 @@ class OBJECT_OT_generate_fascia_fat(Operator):
             remesh.target_edge_length = 1.8 * voxel
             with context.temp_override(object=sheet, active_object=sheet):
                 bpy.ops.object.modifier_apply(modifier=remesh.name)
-            problem = issues(sheet, prepare_sheet(sheet), outer, voxel, self.preview)
+            problem = issues(sheet, prepare_sheet(sheet), outer, voxel, self.preview, self.clearance_tolerance)
             if self.preview:
                 collection["fascia_preview_body"] = body
                 collection["fascia_preview_mesh"] = sheet

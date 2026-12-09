@@ -284,6 +284,9 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
   copy. Check a two-muscle crossing, a tether, release, cell orientation and invalid walls
   in `fascia_fat.py`.
 
+- [x] **5.12a** Allow shallow fascia intersections near the skin. Bound each local
+  adjustment, preserve the outer sculpt, and test the repaired fat volume under motion.
+
 ## Phase 6: Strands
 
 - [x] **6.1** A strand body type for necklaces and cords: stretch, bending and a thickness

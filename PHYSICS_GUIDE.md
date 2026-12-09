@@ -228,6 +228,12 @@ by half or more can't flow aside fast enough, so it gives way in a burst.
    span a groove or join separate muscles. Reduce **Voxel Size** for finer anatomy.
    Crosses mark disconnected regions or insufficient room for fat. The preview keeps your
    inputs selected. Run the operator again with preview disabled to generate the rig.
+   At bony landmarks, **Clearance Tolerance (voxels)** lets the generated fascia move
+   inward locally. It defaults to 0.75 voxel and accepts thin spots down to 0.1 voxel.
+   Increase it for shallow clipping, or set it to zero for the original strict check.
+   Inspect the **Adjusted Clearance** vertex group to see which fascia vertices moved.
+   The bone and outer sculpt stay unchanged. A repaired patch can sit closer to, or
+   slightly inside, its bone, so check that landmark during playback.
 3. Play the animation. In the generated collection, the visible skin follows the fat.
    The original sculpt is hidden in the current view layer and in renders. Its geometry,
    materials and modifier stack are retained. The fascia and fat are hidden helpers that
