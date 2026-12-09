@@ -218,6 +218,33 @@ by half or more can't flow aside fast enough, so it gives way in a burst.
 - A jiggle bone with Damping 0 still stops swinging, slowly: its joint takes about as much of
   the swing as a Damping of 0.05 would.
 
+## Fascia and sliding fat
+
+1. At the physics group's start frame, select the anatomy meshes for one closed limb
+   region. Use Collision on modeled bones and Tetrahedral Soft Body with collisions enabled
+   on the muscles. Select the outer body sculpt last to make it active.
+2. Press F3 and run **Generate Fascia and Fat**, also available in **Object → Quick Effects**.
+   Enable **Preview Envelope Only** for a wire overlay. Increase **Bridge Distance** to
+   span a groove or join separate muscles. Reduce **Voxel Size** for finer anatomy.
+   Crosses mark disconnected regions or insufficient room for fat. The preview keeps your
+   inputs selected. Run the operator again with preview disabled to generate the rig.
+3. Play the animation. In the generated collection, the visible skin follows the fat.
+   The original sculpt is hidden in the current view layer and in renders. Its geometry,
+   materials and modifier stack are retained. The fascia and fat are hidden helpers that
+   can be shown individually in the Outliner.
+4. On the fascia, edit the **Anchor** groups to change where it attaches to bone. On the
+   fat, paint **Slide Freedom** on the inner wall. One allows glide and zero holds the
+   original spot. **Return Time** controls recovery after a pull. Fascia supplies muscle
+   contact to the fat. Direct fat collisions are disabled by default, including contact
+   with external props, to avoid the enclosed anatomy pushing it twice.
+
+The regression example uses two independently animated muscles and adds a controlled
+12 mm skin pull to make the crossing visible. Play from frame 1. Yellow marks the sliding
+fat and green marks a tether. Disable the skin's **Inspection window** modifier to see
+the whole outer surface. To recreate the playable file, run the BlendPhys executable in
+background mode with `--factory-startup --python tests/python/modeling/modifiers/fascia_fat.py
+-- <absolute-output-path.blend>` from the checkout.
+
 ## Tests
 
 The checks under `tests/python/modeling/modifiers/` show each feature in a small scene:

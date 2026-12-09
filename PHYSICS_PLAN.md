@@ -279,6 +279,11 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
   0.25 reduced the largest frame-to-frame change in feed from 0.244 to 0.121 scene units
   over 72 frames. Cumulative travel changed from 2.119 to 2.080 scene units.
 
+- [x] **5.12** Generate a shared cloth fascia around a selected limb's anatomy and bind
+  the fat cavity to it with painted surface sliding. Preserve the outer sculpt on a display
+  copy. Check a two-muscle crossing, a tether, release, cell orientation and invalid walls
+  in `fascia_fat.py`.
+
 ## Phase 6: Strands
 
 - [x] **6.1** A strand body type for necklaces and cords: stretch, bending and a thickness

@@ -1,0 +1,233 @@
+# SPDX-FileCopyrightText: 2026 Blender Authors
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+"""Exercise the same F3 operator used on a limb. Pass -- <path.blend> to save the example."""
+
+import sys
+import bpy
+import numpy as np
+from mathutils.bvhtree import BVHTree
+
+
+def ellipsoid(name, radii, xyz, subdivisions=2):
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=subdivisions, location=xyz)
+    obj = bpy.context.object
+    obj.name = name
+    for v in obj.data.vertices:
+        for i in range(3):
+            v.co[i] *= radii[i]
+    obj.data.update()
+    return obj
+
+
+def points(obj):
+    ev = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    return np.array([ev.matrix_world @ v.co for v in ev.data.vertices])
+
+
+def material(obj, name, color):
+    mat = bpy.data.materials.new(name)
+    mat.diffuse_color = (*color, 1)
+    obj.data.materials.append(mat)
+
+
+def select(body, others):
+    bpy.ops.object.select_all(action='DESELECT')
+    for o in [body, *others]:
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = body
+
+
+def setup():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    s = bpy.context.scene
+    s.physics_device = 'CPU'
+    s.use_gravity = False
+    s.physics_substeps = 6
+    s.frame_end = 58
+    bone = ellipsoid("Bone", (.026, .024, .158), (0, -.014, 0))
+    bone.modifiers.new("Contact", 'COLLISION')
+    bone.collision.thickness_outer = .0005
+    muscles = []
+    for side in (-1, 1):
+        m = ellipsoid("Muscle " + ("L" if side < 0 else "R"), (.023, .034, .13), (side * .024, .015, 0))
+        volume = m.modifiers.new("Volume", 'TETRAHEDRALIZE')
+        volume.target_size = .023
+        bpy.ops.object.modifier_apply(modifier=volume.name)
+        held = m.vertex_groups.new(name="Driven")
+        held.add(range(len(m.data.vertices)), 1, 'REPLACE')
+        sim = m.modifiers.new("Driven muscle", 'TETRAHEDRAL_SOFT_BODY')
+        sim.pin_vertex_group = held.name
+        sim.use_floor = False
+        sim.distance_min = .0005
+        for frame, x, y in ((1, 0, 0), (12, .008, .004 * side), (24, -.006, -.004 * side),
+                            (36, 0, 0), (48, 0, 0)):
+            m.location.x = side * .024 + x
+            m.location.y = .015 + y
+            m.keyframe_insert(data_path="location", frame=frame)
+        muscles.append(m)
+    body = ellipsoid("Upper arm", (.075, .080, .198), (0, 0, 0), 2)
+    material(body, "Skin", (.78, .43, .28))
+    s.frame_set(1)
+    select(body, [bone, *muscles])
+    return s, body, bone, muscles
+
+
+scene, source, bone, muscles = setup()
+start = points(source)
+settings = dict(voxel_size=.013, bridge_distance=.024)
+create = bpy.ops.object.generate_fascia_fat
+original_objects = set(scene.objects)
+source.scale.x = 0.4
+bpy.context.view_layer.update()
+try:
+    create(**settings)
+except RuntimeError as err:
+    assert "Insufficient room" in str(err), err
+else:
+    raise AssertionError("Intersecting walls accepted")
+assert set(scene.objects) == original_objects and not source.hide_get()
+assert create(preview=True, **settings) == {'FINISHED'}
+diagnostic = next(c for c in scene.collection.children if c.get("fascia_preview_body") == source)
+assert "Envelope Issues" in diagnostic.objects[0].vertex_groups
+source.scale.x = 1
+bpy.context.view_layer.update()
+assert create(preview=True, **settings) == {'FINISHED'}
+preview = next(c for c in scene.collection.children if c.get("fascia_preview_body") == source)
+assert len(preview.objects) == 1 and "Envelope Issues" not in preview.objects[0].vertex_groups
+# The preview leaves the selection ready for generation.
+assert create(**settings) == {'FINISHED'}
+skin = bpy.context.object
+assert skin.modifiers[0].is_bound
+fat = skin.modifiers[0].target
+link = fat.modifiers[-1].attachments[0]
+sheet = link.target
+assert link.mode == 'SURFACE_SLIDE' and sheet.modifiers[-1].attachments[0].target == bone
+assert set(scene.objects).issuperset([source, bone, *muscles])
+assert not source.modifiers and not any(c.get("fascia_preview_body") for c in scene.collection.children)
+np.testing.assert_allclose(points(skin), start, atol=1e-6)
+inner = np.array([v.index for v in fat.data.vertices if any(
+    g.group == fat.vertex_groups[link.vertex_group].index for g in v.groups)])
+material(sheet, "Over left muscle", (.10, .45, .85))
+material(sheet, "Over right muscle", (.90, .32, .12))
+faces = [p.vertices[:] for p in sheet.data.polygons]
+for p in sheet.data.polygons:
+    p.material_index = int(p.center.x > 0)
+rest = points(sheet)
+initial = points(fat)
+# One nearby tether and an otherwise freely sliding interface.
+tether = min(inner, key=lambda i: np.linalg.norm(initial[i] - [.012, .04, 0]))
+fat.vertex_groups[link.slide_group].add([int(tether)], 0, 'REPLACE')
+cells = np.array([(*a.value, *b.value) for a, b in zip(fat.data.attributes[".blendphys_tet_ab"].data,
+                 fat.data.attributes[".blendphys_tet_cd"].data) if a.value[0] >= 0])
+
+
+def volumes(pos):
+    a, b, c, d = pos[cells].transpose(1, 0, 2)
+    return np.einsum("ij,ij->i", b - a, np.cross(c - a, d - a))
+
+
+def sample():
+    # Project onto the moving cloth and map the closest point back to its rest
+    # triangle. X in that material coordinate system distinguishes the muscles.
+    from mathutils.geometry import barycentric_transform
+    from mathutils import Vector
+    cloth = points(sheet)
+    tree = BVHTree.FromPolygons(cloth, faces, all_triangles=True)
+    current = points(fat)
+    data = []
+    for i in inner:
+        p, _, f, gap = tree.find_nearest(current[i])
+        tri = faces[f]
+        r = barycentric_transform(p, *(Vector(cloth[j]) for j in tri), *(Vector(rest[j]) for j in tri))
+        data.append([*r, gap, sheet.data.polygons[f].material_index])
+    return np.array(data), (volumes(current) / volumes(initial)).min()
+
+
+# Fixture controls. A supported back and ends represent the continuation of
+# this limb. Pull an outer skin patch sideways, then return it and observe the
+# free inner wall. No individual sliding vertex is given a motion path.
+support = sheet.vertex_groups.new(name="Demo - supported back and ends")
+support.add([v.index for v in sheet.data.vertices if v.co.y < -.01 or abs(v.co.z) > .1], 1, 'REPLACE')
+sheet.modifiers[-1].settings.vertex_group_mass = support.name
+link.return_time = 1.5
+outer = fat.vertex_groups["Outer Shell"]
+grip = fat.vertex_groups.new(name="Demo - skin pull")
+grip.add([v.index for v in fat.data.vertices if v.co.y > .048 and abs(v.co.z) < .11
+          and any(g.group == outer.index for g in v.groups)], 1, 'REPLACE')
+fat.modifiers[-1].pin_groups.new().vertex_group = grip.name
+for fr, x in [(1, 0), (13, .012), (22, .012), (36, 0), (58, 0)]:
+    fat.location.x = x
+    fat.keyframe_insert(data_path="location", frame=fr)
+scene.frame_set(1)
+samples = []
+ratios = []
+for frame in range(1, scene.frame_end + 1):
+    scene.frame_set(frame)
+    data, ratio = sample()
+    samples.append(data)
+    ratios.append(ratio)
+samples = np.array(samples)
+cross = np.minimum(-samples[0, :, 0], samples[:, :, 0].max(axis=0))
+cross[samples[0, :, 1] < .025] = -1
+cross[(samples[0, :, 4] != 0) | (samples[:, :, 4].max(axis=0) == 0)] = -1
+index = cross.argmax()
+track = samples[:, index]
+tether_track = samples[:, inner == tether, :3]
+assert cross[index] > .001, cross[index]
+assert track[:, 3].max() < .0005
+assert np.linalg.norm(np.diff(track[:, :3], axis=0), axis=1).max() < .002
+assert np.linalg.norm(track[-1, :3] - track[0, :3]) < .0005
+assert np.linalg.norm(tether_track - tether_track[0], axis=2).max() < .0001
+assert min(ratios) > 0, min(ratios)
+print("Fascia glide %.2f mm, maximum gap %.2f mm, recovery error %.2f mm, minimum volume ratio %.3f" %
+      (1000 * (track[:, 0].max() - track[0, 0]), 1000 * track[:, 3].max(),
+       1000 * np.linalg.norm(track[-1, :3] - track[0, :3]), min(ratios)))
+
+
+def save_example(path):
+    from mathutils import Vector
+
+    scene.frame_set(1)
+    sheet.hide_set(False)
+    sheet.display_type = 'SOLID'
+    sheet.hide_render = False
+    for obj in [sheet, skin, *muscles, bone]:
+        for face in obj.data.polygons:
+            face.use_smooth = True
+    # Open a window in the display copy only. Disable this modifier to see
+    # the complete sculpt with the dark skin mark on its outer surface.
+    visible = skin.vertex_groups.new(name="Demo - cutaway")
+    visible.add([v.index for v in skin.data.vertices if v.co.y < .015 or abs(v.co.z) > .10], 1, 'REPLACE')
+    window = skin.modifiers.new("Inspection window (disable for full skin)", 'MASK')
+    window.vertex_group = visible.name
+    material(skin, "Skin landmark", (.15, .043, .020))
+    nearest = min(skin.data.polygons, key=lambda p: (p.center - Vector((0, .08, .10))).length)
+    nearest.material_index = 1
+    for name, point, color in (("Fat landmark - slides", initial[inner[index]], (.96, .83, .06)),
+                               ("Fat landmark - tethered", initial[tether], (.14, .90, .43))):
+        dot = ellipsoid(name, (.002, .002, .002), point, 2)
+        material(dot, name, color)
+        dot.show_in_front = True
+        follow = dot.modifiers.new("Follow fat", 'DEFORM_POINTS')
+        follow.target = fat
+        bpy.ops.object.deform_points_bind(modifier=follow.name)
+        assert follow.is_bound
+    for frame, label in ((1, "Rest"), (13, "Skin pull"), (22, "Hold"), (36, "Release"), (58, "Recovered")):
+        scene.timeline_markers.new(label, frame=frame)
+    select(skin, [])
+    for area in bpy.context.screen.areas:
+        if area.type == 'VIEW_3D':
+            space = area.spaces.active
+            space.shading.color_type = 'MATERIAL'
+            space.overlay.show_overlays = False
+            space.region_3d.view_rotation = Vector((0, -1, 0)).to_track_quat('-Z', 'Y')
+            space.region_3d.view_distance = .63
+            space.region_3d.view_location = (0, 0, 0)
+            space.region_3d.view_perspective = 'ORTHO'
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+
+
+if "--" in sys.argv:
+    save_example(sys.argv[sys.argv.index("--") + 1])

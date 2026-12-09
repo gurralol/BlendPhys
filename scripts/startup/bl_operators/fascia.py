@@ -1,0 +1,359 @@
+# SPDX-FileCopyrightText: 2026 Blender Authors
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+"""Build a closed fascia and a conforming fat volume from rest-pose meshes."""
+
+import bpy
+from bpy.props import BoolProperty, FloatProperty
+from bpy.types import Operator
+
+
+def surface(obj, depsgraph):
+    import numpy as np
+
+    evaluated = obj.evaluated_get(depsgraph)
+    mesh = evaluated.data
+    mesh.calc_loop_triangles()
+    faces = np.array([face.vertices[:] for face in mesh.loop_triangles], dtype=np.uint32)
+    if not len(faces):
+        raise ValueError(f"{obj.name} has no surface")
+    # Tetrahedral bodies also contain interior vertices and loose edges.
+    used, remap = np.unique(faces, return_inverse=True)
+    points = np.array([evaluated.matrix_world @ mesh.vertices[int(i)].co for i in used], dtype=np.float32)
+    faces = remap.reshape(faces.shape).astype(np.uint32)
+    edges = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+    if not np.all(np.unique(edges, axis=0, return_counts=True)[1] == 2):
+        raise ValueError(f"{obj.name} needs a closed manifold surface")
+    return points, faces
+
+
+def envelope(parts, voxel, radius):
+    import numpy as np
+    import openvdb as vdb
+
+    xform = vdb.createLinearTransform(voxel)
+    width = radius / voxel + 4
+    union = None
+    for points, faces in parts:
+        field = vdb.FloatGrid.createLevelSetFromPolygons(points, triangles=faces, transform=xform, halfWidth=width)
+        if union is None:
+            union = field
+        else:
+            union.combine(field, min)
+    # Close grooves by expanding the union, rebuilding its distance field and
+    # stepping back inward. Retain half a voxel of clearance above the anatomy.
+    points, quads = union.convertToQuads(radius)
+    field = vdb.FloatGrid.createLevelSetFromPolygons(points, quads=quads, transform=xform, halfWidth=width)
+    points, tris, quads = field.convertToPolygons(0.5 * voxel - radius, 0.18)
+    if not len(points):
+        raise ValueError("The anatomy is too thin for this voxel size")
+    return points, [*tris.tolist(), *quads.tolist()]
+
+
+def new_surface(collection, name, points, faces):
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(points, [], faces)
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    collection.objects.link(obj)
+    return obj
+
+
+def prepare_sheet(obj):
+    import bmesh
+
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(obj.data)
+        bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+        bmesh.ops.triangulate(bm, faces=list(bm.faces))
+        bm.verts.index_update()
+        unseen = set(bm.verts)
+        islands = []
+        while unseen:
+            stack = [unseen.pop()]
+            ids = []
+            while stack:
+                v = stack.pop()
+                ids.append(v.index)
+                for edge in v.link_edges:
+                    other = edge.other_vert(v)
+                    if other in unseen:
+                        unseen.remove(other)
+                        stack.append(other)
+            islands.append(ids)
+        bm.to_mesh(obj.data)
+        return sorted(islands, key=len, reverse=True)
+    finally:
+        bm.free()
+
+
+def issues(sheet, islands, outer, voxel, preview):
+    from mathutils.bvhtree import BVHTree
+
+    mesh = sheet.data
+    tree = BVHTree.FromPolygons(*outer, all_triangles=True)
+    coords = [v.co for v in mesh.vertices]
+    faces = [p.vertices[:] for p in mesh.polygons]
+    own = BVHTree.FromPolygons(coords, faces, all_triangles=True)
+    bad = {i for a, _ in own.overlap(tree) for i in faces[a]}
+    # Signed volume supplies the winding sign for mirrored or inward-wound bodies.
+    import numpy as np
+    points, tris = outer
+    a, b, c = (points - points[0])[tris].transpose(1, 0, 2)
+    winding = 1 if np.einsum("ij,ij->", a, np.cross(b, c)) > 0 else -1
+    for i, co in enumerate(coords):
+        near, normal, _, dist = tree.find_nearest(co)
+        if dist < 0.5 * voxel or winding * (co - near).dot(normal) > 0:
+            bad.add(i)
+    for extra in islands[1:]:
+        bad.update(extra)
+    if bad:
+        group = sheet.vertex_groups.new(name="Envelope Issues")
+        group.add(list(bad), 1.0, 'REPLACE')
+        for face in mesh.polygons:
+            face.select = any(i in bad for i in face.vertices)
+        if preview:
+            # Crosses stay visible on top of the original sculpt. Only add
+            # this loose geometry to the disposable wire preview.
+            import bmesh
+            from mathutils import Vector
+            bm = bmesh.new()
+            try:
+                bm.from_mesh(mesh)
+                for i in sorted(bad)[::max(1, len(bad) // 160)]:
+                    for axis in range(3):
+                        offset = Vector((0, 0, 0))
+                        offset[axis] = voxel * 0.6
+                        bm.edges.new((bm.verts.new(coords[i] - offset), bm.verts.new(coords[i] + offset)))
+                bm.to_mesh(mesh)
+            finally:
+                bm.free()
+        return ("Disconnected envelope; increase Bridge Distance" if len(islands) != 1 else
+                "Insufficient room for fat; inspect the Envelope Issues group")
+    return None
+
+
+def delete_collection(collection, *, preview_only=False):
+    for obj in list(collection.objects):
+        if preview_only and obj != collection.get("fascia_preview_mesh"):
+            continue
+        if preview_only and len(obj.users_collection) > 1:
+            collection.objects.unlink(obj)
+            continue
+        mesh = obj.data
+        bpy.data.objects.remove(obj, do_unlink=True)
+        if not mesh.users:
+            bpy.data.meshes.remove(mesh)
+    if not collection.objects and not collection.children:
+        bpy.data.collections.remove(collection)
+    elif preview_only:
+        del collection["fascia_preview_body"]
+        del collection["fascia_preview_mesh"]
+
+
+def make_active(context, obj):
+    for selected in context.selected_objects:
+        selected.select_set(False)
+    obj.select_set(True)
+    context.view_layer.objects.active = obj
+
+
+def build_rig(context, collection, sheet, body, outer, bones, voxel, group):
+    import numpy as np
+    from mathutils.bvhtree import BVHTree
+
+    cloth = sheet.modifiers.new("Fascia", 'CLOTH')
+    cloth.collision_settings.distance_min = voxel * 0.25
+    cloth.collision_settings.friction = 0.05
+    # Assign a vertex to at most one patch where several bones meet.
+    claimed = set()
+    for bone, geom in bones:
+        tree = BVHTree.FromPolygons(*geom, all_triangles=True)
+        distances = [(tree.find_nearest(v.co)[3], v.index) for v in sheet.data.vertices if v.index not in claimed]
+        if not distances:
+            break
+        closest = min(distances)[0]
+        ids = [i for d, i in sorted(distances)[:max(3, len(distances) // 40)] if d < closest + voxel]
+        patch = sheet.vertex_groups.new(name="Anchor - " + bone.name)
+        patch.add(ids, 1, 'REPLACE')
+        claimed.update(ids)
+        link = cloth.attachments.new()
+        link.target = bone
+        link.vertex_group = patch.name
+        link.max_distance = closest + 2 * voxel
+
+    points, faces = outer
+    inner = [v.co[:] for v in sheet.data.vertices]
+    walls = [*faces.tolist(), *[[len(points) + i for i in reversed(p.vertices[:])] for p in sheet.data.polygons]]
+    fat = new_surface(collection, "Fat - " + body.name, np.concatenate((points, inner)), walls)
+    make_active(context, fat)
+    tet = fat.modifiers.new("Fat volume", 'TETRAHEDRALIZE')
+    tet.method = 'CONFORM'
+    tet.allow_surface_modifications = True
+    # Keep both authored walls. Uniform interior refinement of thin irregular
+    # shells can introduce very small slivers at the sliding interface.
+    tet.target_size = 0
+    bpy.ops.object.modifier_apply(modifier=tet.name)
+    boundary = fat.vertex_groups.get("Inner Shell")
+    if boundary is None or ".blendphys_tet_ab" not in fat.data.attributes:
+        raise ValueError("Conform could not mesh the fat between these walls")
+    ids = [v.index for v in fat.data.vertices if any(g.group == boundary.index for g in v.groups)]
+    freedom = fat.vertex_groups.new(name="Slide Freedom")
+    freedom.add(ids, 1, 'REPLACE')
+    sim = fat.modifiers.new("Fat", 'TETRAHEDRAL_SOFT_BODY')
+    sim.edge_compliance = 0.0002
+    sim.volume_compliance = 0.000002
+    sim.damping = 8
+    # The cavity is already coupled to the sheet. Ordinary body collisions
+    # also see the enclosed muscles and can push the shell a second time.
+    sim.use_collision = False
+    sim.distance_min = voxel * 0.25
+    sim.use_floor = False
+    link = sim.attachments.new()
+    link.mode = 'SURFACE_SLIDE'
+    link.vertex_group = boundary.name
+    link.slide_group = freedom.name
+    link.target = sheet
+    link.max_distance = voxel
+    link.return_time = 0.5
+    link.surface_smoothing = voxel
+    if group:
+        group.assign(sheet)
+        group.assign(fat)
+
+    evaluated = body.evaluated_get(context.evaluated_depsgraph_get())
+    mesh = bpy.data.meshes.new_from_object(evaluated, preserve_all_data_layers=True,
+                                           depsgraph=context.evaluated_depsgraph_get())
+    skin = bpy.data.objects.new("Skin - " + body.name, mesh)
+    collection.objects.link(skin)
+    skin.matrix_world = evaluated.matrix_world.copy()
+    # Keep vertex-group names for the evaluated display mesh's deform weights.
+    for vg in body.vertex_groups:
+        skin.vertex_groups.new(name=vg.name)
+    for src, dst in zip(body.material_slots, skin.material_slots):
+        if src.link == 'OBJECT':
+            dst.link = 'OBJECT'
+            dst.material = src.material
+    skin.color = body.color
+    make_active(context, skin)
+    deform = skin.modifiers.new("Follow Fat", 'DEFORM_POINTS')
+    deform.target = fat
+    bpy.ops.object.deform_points_bind(modifier=deform.name)
+    if not deform.is_bound:
+        raise ValueError("Could not bind the display skin to the generated volume")
+    for obj in (sheet, fat):
+        obj.display_type = 'WIRE'
+        obj.hide_render = True
+        obj.hide_set(True)
+    body.hide_set(True)
+    body.hide_render = True
+    return skin
+
+
+class OBJECT_OT_generate_fascia_fat(Operator):
+    """Wrap selected physics anatomy inside the active closed body mesh"""
+
+    bl_idname = "object.generate_fascia_fat"
+    bl_label = "Generate Fascia and Fat"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    bridge_distance: FloatProperty(name="Bridge Distance", subtype='DISTANCE', min=0, default=0,
+                                   description="Approximate gap width to bridge (zero uses four voxels)")
+    voxel_size: FloatProperty(name="Voxel Size", subtype='DISTANCE', min=0, default=0,
+                              description="Envelope sampling distance (zero uses 1/48 of body length)")
+    preview: BoolProperty(name="Preview Envelope Only", default=False,
+                          description="Show a wire envelope and mark problem vertices without creating physics")
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT' and context.object and context.object.type == 'MESH'
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self)
+
+    def execute(self, context):
+        import numpy as np
+
+        body = context.object
+        selected = list(context.selected_objects)
+        parts = sorted((obj for obj in selected if obj != body), key=lambda o: o.name)
+        collection = None
+        try:
+            if body not in selected or not parts or any(obj.type != 'MESH' for obj in parts):
+                raise ValueError("Select the bone and muscle meshes, with the closed body mesh active")
+            if not self.preview and not body.is_editable:
+                raise ValueError("Use a local body object so its display copy can replace it in renders")
+            if any(m.type in {'COLLISION', 'CLOTH', 'TETRAHEDRAL_SOFT_BODY'} for m in body.modifiers):
+                raise ValueError("Use the outer sculpt before adding body physics")
+            types = {obj: {m.type for m in obj.modifiers if m.show_viewport} for obj in parts}
+            if any(not t.intersection({'COLLISION', 'TETRAHEDRAL_SOFT_BODY'}) for t in types.values()):
+                raise ValueError("Each anatomy mesh needs Collision or Tetrahedral Soft Body")
+            bones = [obj for obj in parts if 'COLLISION' in types[obj] and 'TETRAHEDRAL_SOFT_BODY' not in types[obj]]
+            if not bones:
+                raise ValueError("Select at least one Collision bone mesh to anchor the sheet")
+            groups = context.scene.physics_groups
+
+            def membership(obj):
+                return next((g for g in groups if any(m.object == obj for m in g.members)), groups[0])
+
+            group = membership(next((o for o in parts if o not in bones), bones[0]))
+            if any(membership(o) != group for o in parts if o not in bones):
+                raise ValueError("Selected muscles must share a physics group")
+            if context.scene.frame_current_final != group.effective_frame_start or group.point_cache.is_baked:
+                raise ValueError("Use the start frame of an unbaked physics group")
+            if not group.enabled:
+                raise ValueError("Enable the anatomy physics group before generating fascia")
+            if any(not m.use_collision for o in parts for m in o.modifiers if m.type == 'TETRAHEDRAL_SOFT_BODY'):
+                raise ValueError("Enable body collisions on the selected muscles")
+            colliders = group.effective_colliders
+            if colliders and any(o.name not in colliders.all_objects for o in bones):
+                raise ValueError("Include each selected bone in the physics group's collider collection")
+            graph = context.evaluated_depsgraph_get()
+            outer = surface(body, graph)
+            geom = {obj: surface(obj, graph) for obj in parts}
+            span = float(np.ptp(outer[0], axis=0).max())
+            if span == 0:
+                raise ValueError("The outer body has zero size")
+            voxel = self.voxel_size or span / 48
+            radius = self.bridge_distance / 2 or 2 * voxel
+            if voxel < span / 512 or radius > 24 * voxel:
+                raise ValueError("Choose a coarser voxel size or a smaller bridge distance")
+            points, faces = envelope(geom.values(), voxel, radius)
+            collection = bpy.data.collections.new(("Fascia preview - " if self.preview else "Fascia rig - ") + body.name)
+            context.scene.collection.children.link(collection)
+            sheet = new_surface(collection, "Fascia - " + body.name, points, faces)
+            remesh = sheet.modifiers.new("Regularize fascia triangles", 'REMESH')
+            remesh.mode = 'UNIFORM_TRIANGLES'
+            remesh.target_edge_length = 1.8 * voxel
+            with context.temp_override(object=sheet, active_object=sheet):
+                bpy.ops.object.modifier_apply(modifier=remesh.name)
+            problem = issues(sheet, prepare_sheet(sheet), outer, voxel, self.preview)
+            if self.preview:
+                collection["fascia_preview_body"] = body
+                collection["fascia_preview_mesh"] = sheet
+                sheet.display_type = 'WIRE'
+                sheet.show_in_front = True
+                sheet.hide_render = True
+                if problem:
+                    self.report({'WARNING'}, problem)
+            else:
+                if problem:
+                    raise ValueError(problem + ". Use Preview Envelope Only to locate the problem")
+                build_rig(context, collection, sheet, body, outer, [(o, geom[o]) for o in bones], voxel, group)
+            for previous in list(context.scene.collection.children):
+                if previous != collection and previous.get("fascia_preview_body") == body:
+                    delete_collection(previous, preview_only=True)
+            return {'FINISHED'}
+        except (ValueError, RuntimeError, ImportError) as exc:
+            if collection:
+                delete_collection(collection)
+            for obj in selected:
+                obj.select_set(True)
+            context.view_layer.objects.active = body
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+
+
+classes = (OBJECT_OT_generate_fascia_fat,)

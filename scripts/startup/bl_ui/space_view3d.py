@@ -3371,6 +3371,7 @@ class VIEW3D_MT_object_quick_effects(Menu):
         layout = self.layout
 
         layout.operator("object.quick_fur")
+        layout.operator("object.generate_fascia_fat")
         layout.operator("object.quick_explode")
         layout.operator("object.quick_smoke")
         layout.operator("object.quick_liquid")

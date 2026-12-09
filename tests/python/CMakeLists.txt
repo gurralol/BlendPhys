@@ -731,6 +731,11 @@ add_blender_test(
 )
 
 add_blender_test(
+  modifier_fascia_fat
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/fascia_fat.py
+)
+
+add_blender_test(
   modifier_physics_surface_slide
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_surface_slide.py
 )
