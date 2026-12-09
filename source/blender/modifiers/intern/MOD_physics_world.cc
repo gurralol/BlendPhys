@@ -298,6 +298,8 @@ struct AttachmentSpec {
   double bone_position = 1.0;
   bool surface_slide = false;
   bool pivot = false;
+  int guide = -1;
+  bool unrestricted = false;
   Vector<float2> bend_weights;
   double spring_strength = 2.0;
   double surface_smoothing = 0.0;
@@ -857,10 +859,20 @@ static const char *read_strand(const BodyGeometry &geometry,
     return nullptr;
   }
   const OffsetIndices<int> points_by_curve = geometry.curves->points_by_curve();
+  /* Existing hair setups simulate open guides. Include the closing edge when threading
+   * cyclic curves through an eyelet, without changing strands in older files. */
+  bool thread_loops = false;
+  for (const PhysicsAttachment &attachment : data.attachments) {
+    thread_loops |= attachment.mode == PHYSICS_ATTACHMENT_SLIDING_EYELET;
+  }
+  const VArray<bool> cyclic = geometry.curves->cyclic();
   for (const int curve : points_by_curve.index_range()) {
     const IndexRange points = points_by_curve[curve];
     for (const int point : points.drop_back(1)) {
       r_body.key.strands.append({point, point + 1});
+    }
+    if (thread_loops && cyclic[curve] && points.size() > 2) {
+      r_body.key.strands.append({int(points.last()), int(points.first())});
     }
     for (const int point : points.take_front(2)) {
       r_body.held.append(point);
@@ -1064,7 +1076,15 @@ static const char *read_body(const Depsgraph &depsgraph,
     for (const auto [index, attachment] : settings.attachments->enumerate()) {
       AttachmentSpec spec;
       spec.attachment_index = index;
-      if (geometry.curves) {
+      if (md.type == eModifierType_Strand && attachment.mode == PHYSICS_ATTACHMENT_SLIDING_EYELET) {
+        spec.guide = int(r_body.inputs.guides.size());
+        spec.unrestricted = attachment.vertex_group[0] == '\0';
+        const Object *guide = attachment.target ?
+            DEG_get_evaluated(&depsgraph, DEG_get_original(attachment.target)) : nullptr;
+        r_body.inputs.guides.append(guide ? double3(guide->object_to_world().location()) *
+                                                meters_per_unit : double3(0));
+      }
+      if (geometry.curves && !spec.unrestricted) {
         const bke::AttributeAccessor attributes = geometry.curves->attributes();
         if (attachment.vertex_group[0] == '\0') {
           for (const int i : geometry.curves->points_range()) {
@@ -1082,13 +1102,13 @@ static const char *read_body(const Depsgraph &depsgraph,
           }
         }
       }
-      else {
+      else if (!spec.unrestricted) {
         const int group = group_index(geometry, attachment.vertex_group);
-        if (group < 0) {
+        if (group < 0 && spec.guide < 0) {
           continue;
         }
         for (const int i : weights.index_range()) {
-          if (BKE_defvert_find_weight(&weights[i], group) > 0.0f) {
+          if (group >= 0 && BKE_defvert_find_weight(&weights[i], group) > 0.0f) {
             spec.points.append(i);
           }
         }
@@ -1307,7 +1327,7 @@ static Vector<Object *> legacy_world_of(const Span<Object *> bodies,
       continue;
     }
     for (const PhysicsAttachment &attachment : *settings.attachments) {
-      if (!attachment.target) {
+      if (!attachment.target || attachment.mode == PHYSICS_ATTACHMENT_SLIDING_EYELET) {
         continue;
       }
       const unsigned int target = original_uid(*attachment.target);
@@ -1547,7 +1567,8 @@ static Vector<Object *> attachment_colliders(const Span<Object *> members)
   const auto collect = [&](const ListBaseT<PhysicsAttachment> &attachments) {
     for (const PhysicsAttachment &attachment : attachments) {
       Object *target = attachment.target;
-      if (target && target->type == OB_MESH && !find_body_modifier(*target) &&
+      if (attachment.mode != PHYSICS_ATTACHMENT_SLIDING_EYELET && target &&
+          target->type == OB_MESH && !find_body_modifier(*target) &&
           !target->rigidbody_object && BKE_modifier_is_physics_attachment_target(*target))
       {
         targets.append_non_duplicates(target);
@@ -2308,7 +2329,8 @@ static void simulate(const ModifierEvalContext *ctx,
           key.cloth_fit != source.key.cloth_fit || key.fit_warning != source.key.fit_warning ||
           key.cells.as_span() != source.key.cells.as_span() ||
           key.attachments.as_span() != source.key.attachments.as_span() ||
-          key.strands.as_span() != source.key.strands.as_span())
+          key.strands.as_span() != source.key.strands.as_span() ||
+          (time == world_settings.start_frame && known.bodies[b].guides != source.inputs.guides))
       {
         return false;
       }
@@ -2386,6 +2408,15 @@ static void simulate(const ModifierEvalContext *ctx,
     Vector<std::pair<int, const AttachmentSpec *>> rigid_specs;
     for (const int b : sources.index_range()) {
       for (const AttachmentSpec &spec : sources[b].key.attachments) {
+        if (spec.guide >= 0) {
+          const char *error = spec.target == sources[b].key.object ? "Choose an eyelet guide object" :
+              cache->bind_eyelet(b, spec.guide, sources[b].inputs.guides[spec.guide],
+                                 spec.points, spec.unrestricted, spec.max_distance);
+          if (error) {
+            report(true, "%s: %s", sources[b].object->id.name + 2, error);
+          }
+          continue;
+        }
         const int64_t target = attachment_targets.first_index_of_try(spec.target);
         if (target == -1 && rigid_targets.contains(spec.target)) {
           if (spec.surface_slide || spec.pivot) {
@@ -2793,6 +2824,7 @@ static void simulate(const ModifierEvalContext *ctx,
     sampled_positions = particles.positions;
     Array<double3> saved_velocities = particles.velocities;
     const Vector<RigidSnapshot> saved_rigid = save_rigid(*cache);
+    Vector<xpbd::EyeletPosition> saved_eyelets = cache->eyelet_positions;
     Vector<xpbd::SlideState> saved_sliders = cache->slide_states;
     xpbd::advance(*cache, time, inputs, true);
     std::swap(particles.positions, sampled_positions);
@@ -2800,6 +2832,7 @@ static void simulate(const ModifierEvalContext *ctx,
     rigid_output = rigid_transforms(*cache, meters_per_unit);
     restore_rigid(*cache, saved_rigid);
     cache->slide_states = std::move(saved_sliders);
+    cache->eyelet_positions = std::move(saved_eyelets);
   }
   else {
     rigid_output = rigid_transforms(*cache, meters_per_unit);
@@ -3045,6 +3078,17 @@ void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ct
       (md ? world.first() != ctx->object : find_body_modifier(*world.first()) != nullptr))
   {
     return;
+  }
+  for (Object *member : world) {
+    const ModifierData *body = find_body_modifier(*member);
+    if (!body || body->type != eModifierType_Strand) {
+      continue;
+    }
+    for (const PhysicsAttachment &attachment : *modifier_settings(*body).attachments) {
+      if (attachment.mode == PHYSICS_ATTACHMENT_SLIDING_EYELET && attachment.target) {
+        DEG_add_object_relation(ctx->node, attachment.target, DEG_OB_COMP_TRANSFORM, "Sliding Eyelet Guide");
+      }
+    }
   }
   for (Object *target : attachment_colliders(world)) {
     DEG_add_object_relation(ctx->node, target, DEG_OB_COMP_GEOMETRY, "Physics Attachment Surface");

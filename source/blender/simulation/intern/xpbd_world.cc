@@ -599,7 +599,7 @@ static void advance_substep(World &world,
     }
     /* A slider can cross onto any neighboring triangle during this pass. Its fixed bind
      * coloring is therefore unusable. Solve in binding order on the shared particle state. */
-    if (!world.sliders.is_empty() || !world.pivots.is_empty()) {
+    if (!world.sliders.is_empty() || !world.pivots.is_empty() || !world.eyelets.is_empty()) {
       if (world.device_solver && !world.device_solver->host_positions(world)) {
         return;
       }
@@ -607,6 +607,7 @@ static void advance_substep(World &world,
         world.solve_sliders(dt, i == 0);
       }
       world.solve_pivots(dt, i == 0);
+      world.solve_eyelets(from, inputs, target_fraction);
     }
     if (!embed(true)) {
       return;
@@ -710,8 +711,10 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
   Particles &sim = world.particles;
   Array<double3> start_positions, start_previous, start_velocities;
   Vector<SlideState> start_sliders;
+  Vector<EyeletPosition> start_eyelets;
   if (retry) {
     start_sliders = world.slide_states;
+    start_eyelets = world.eyelet_positions;
     start_positions = sim.positions;
     start_previous = sim.previous;
     start_velocities = sim.velocities;
@@ -732,6 +735,7 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
     sim.positions.as_mutable_span().copy_from(start_positions);
     sim.previous.as_mutable_span().copy_from(start_previous);
     world.slide_states = start_sliders;
+    world.eyelet_positions = start_eyelets;
     sim.velocities.as_mutable_span().copy_from(start_velocities);
   }
 }
@@ -903,6 +907,9 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
         const BodyInputs &from_body = from.bodies[b];
         const BodyInputs &to = inputs.bodies[b];
         body.cloth_fit = interpolate_cloth_fit(from_body.cloth_fit, to.cloth_fit, factor);
+        for (const int i : body.guides.index_range()) {
+          body.guides[i] = math::interpolate(from_body.guides[i], to.guides[i], factor);
+        }
         for (const int i : body.pins.index_range()) {
           body.pins[i] = math::interpolate(from_body.pins[i], to.pins[i], factor);
           body.pin_strengths[i] = std::lerp(from_body.pin_strengths[i], to.pin_strengths[i], factor);

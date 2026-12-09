@@ -20,6 +20,172 @@
 
 namespace blender::xpbd {
 
+/** Project onto the infinite edge line. The unclamped fraction tells us which neighbor to try. */
+static double eyelet_fraction(const double3 &a, const double3 &b, const double3 &guide,
+                              const double fallback)
+{
+  const double3 edge = b - a;
+  const double length_sq = math::length_squared(edge);
+  return length_sq > 1e-24 ? math::dot(guide - a, edge) / length_sq : fallback;
+}
+
+const char *World::bind_eyelet(const int b, const int guide, const double3 &origin,
+                              const Span<int> selection, const bool unrestricted,
+                              const double max_distance)
+{
+  const Body &body = bodies[b];
+  Array<bool> selected(body.points.size(), unrestricted);
+  for (const int p : selection) {
+    selected[p] = true;
+  }
+  Array<Vector<int>> neighbors(body.points.size());
+  int2 closest(-1);
+  double best = max_distance * max_distance;
+  for (const int2 edge : body.strand_edges) {
+    const int x = edge.x - body.points.start(), y = edge.y - body.points.start();
+    neighbors[x].append(y);
+    neighbors[y].append(x);
+    if (!selected[x] && !selected[y]) {
+      continue;
+    }
+    const double3 a = particles.rest[edge.x], c = particles.rest[edge.y];
+    const double t = std::clamp(eyelet_fraction(a, c, origin, 0.0), 0.0, 1.0);
+    const double d = math::distance_squared(origin, math::interpolate(a, c, t));
+    if (d < best || (closest.x == -1 && d == best)) {
+      best = d;
+      closest = int2(x, y);
+    }
+  }
+  if (closest.x == -1) {
+    return "No selected strand edge within the eyelet bind distance";
+  }
+  /* Find an open end or return to our seed on a closed loop. */
+  int start = closest.x, prev = closest.y;
+  while (neighbors[start].size() == 2) {
+    const int next = neighbors[start][neighbors[start][0] == prev ? 1 : 0];
+    prev = start;
+    start = next;
+    if (start == closest.x) {
+      break;
+    }
+  }
+  StrandEyelet eyelet{{}, b, guide, -1, 0.0};
+  int v = start;
+  prev = -1;
+  do {
+    eyelet.chain.append(int(body.points.start()) + v);
+    if (neighbors[v].size() > 2) {
+      return "Sliding Eyelet needs an unbranched strand";
+    }
+    int next = -1;
+    for (const int n : neighbors[v]) {
+      if (n != prev) {
+        next = n;
+        break;
+      }
+    }
+    if (next == -1) {
+      break;
+    }
+    if ((v == closest.x && next == closest.y) || (v == closest.y && next == closest.x)) {
+      eyelet.bind_edge = int(eyelet.chain.size()) - 1;
+    }
+    prev = v;
+    v = next;
+    if (v == start) {
+      eyelet.chain.append(eyelet.chain.first());
+      break;
+    }
+  } while (true);
+  if (eyelet.bind_edge < 0) {
+    return "Invalid eyelet strand topology";
+  }
+  eyelet.bind_fraction = std::clamp(eyelet_fraction(
+      particles.rest[eyelet.chain[eyelet.bind_edge]],
+      particles.rest[eyelet.chain[eyelet.bind_edge + 1]], origin, 0.0), 0.0, 1.0);
+  eyelet_positions.append({eyelet.bind_edge, eyelet.bind_fraction});
+  eyelets.append(std::move(eyelet));
+  return nullptr;
+}
+
+void World::solve_eyelets(const FrameInputs &from, const FrameInputs &to, const double fraction)
+{
+  for (const int i : eyelets.index_range()) {
+    const StrandEyelet &eyelet = eyelets[i];
+    const double3 guide = math::interpolate(from.bodies[eyelet.body].guides[eyelet.guide],
+                                            to.bodies[eyelet.body].guides[eyelet.guide], fraction);
+    const Span<int> chain = eyelet.chain;
+    EyeletPosition &pos = eyelet_positions[i];
+    const int edges = int(chain.size()) - 1;
+    const bool cyclic = chain.first() == chain.last();
+    const auto project = [&](const int e, const double fallback) {
+      return eyelet_fraction(particles.positions[chain[e]], particles.positions[chain[e + 1]],
+                             guide, fallback);
+    };
+    for (int step = 0; step < edges; ++step) {
+      const double t = project(pos.edge, pos.fraction);
+      pos.fraction = std::clamp(t, 0.0, 1.0);
+      if (t > 0.0 && t < 1.0) {
+        break;
+      }
+      const bool forward = t >= 1.0;
+      int next = pos.edge + (forward ? 1 : -1);
+      if (!cyclic && (next < 0 || next >= edges)) {
+        break;
+      }
+      next = (next + edges) % edges;
+      const double u = project(next, forward ? 0.0 : 1.0);
+      /* Only move away from the shared vertex if that reduces distance on its neighbor. */
+      if (forward ? u <= 0.0 : u >= 1.0) {
+        break;
+      }
+      pos.edge = next;
+      pos.fraction = std::clamp(u, 0.0, 1.0);
+    }
+    /* At a corner the closest point of both edges can be their shared vertex.
+     * A pure closest-point walk then holds that vertex until a whole edge flips.
+     * Near a crossing, estimate the threaded length from both legs: a free
+     * eyelet shares axial strain between them, even for a hairpin turn. */
+    const bool near_start = pos.fraction < 0.5;
+    const int vertex = near_start ? pos.edge : pos.edge + 1;
+    if (cyclic || (vertex > 0 && vertex < edges)) {
+      const int left = (vertex + edges - 1) % edges, right = vertex % edges;
+      const int p = chain[left], q = chain[right], r = chain[right + 1];
+      const double l = math::distance(particles.rest[p], particles.rest[q]);
+      const double h = math::distance(particles.rest[q], particles.rest[r]);
+      const double3 before = particles.positions[p] - guide;
+      const double3 after = particles.positions[r] - guide;
+      const double dl = math::length(before), dh = math::length(after);
+      if (dl > 0.0 && dh > 0.0) {
+        const double turn = std::clamp(0.5 + 0.5 * math::dot(before / dl, after / dh), 0.0, 1.0);
+        const double offset = near_start ? pos.fraction : pos.fraction - 1.0;
+        /* Compare against an unstretched chain at the same bend and coordinate.
+         * Otherwise even a resting strand would feed as the chord cuts the corner. */
+        const double3 left_leg = math::normalize(particles.positions[p] - particles.positions[q]) * l;
+        const double3 right_leg = math::normalize(particles.positions[r] - particles.positions[q]) * h;
+        const double3 rest_point = offset < 0.0 ? left_leg * -offset : right_leg * offset;
+        const double dl0 = math::distance(left_leg, rest_point);
+        const double dh0 = math::distance(right_leg, rest_point);
+        const double balance = (dl * dh0 - dh * dl0) / (dl + dh);
+        const double blend = turn * (1.0 - 2.0 * std::abs(offset));
+        const double feed = offset * (offset < 0.0 ? l : h) + balance * blend;
+        pos.edge = feed < 0.0 ? left : right;
+        pos.fraction = feed < 0.0 ? std::max(0.0, 1.0 + feed / l) : std::min(1.0, feed / h);
+      }
+    }
+    const int a = chain[pos.edge], b = chain[pos.edge + 1];
+    const double u = pos.fraction, v = 1.0 - u;
+    const double wa = particles.inverse_masses[a] * v, wb = particles.inverse_masses[b] * u;
+    const double w = wa * v + wb * u;
+    if (w > 0.0) {
+      const double3 correction = (guide - math::interpolate(
+          particles.positions[a], particles.positions[b], u)) / w;
+      particles.positions[a] += wa * correction;
+      particles.positions[b] += wb * correction;
+    }
+  }
+}
+
 void AttachmentSet::update_coloring()
 {
   Array<int> points(this->attachments.size() * 4);

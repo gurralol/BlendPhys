@@ -124,13 +124,16 @@ def attachments_ui(layout, context, modifier, *, jiggle=False):
             if attachment.use_smooth_crossings:
                 box.prop(attachment, "surface_smoothing")
             box.prop_search(attachment, "settle_group", owner, collection)
-        else:
+        elif jiggle or attachment.mode != 'SLIDING_EYELET':
             box.prop(attachment, "strength", slider=True)
         if not jiggle and modifier.type == 'TETRAHEDRAL_SOFT_BODY' and attachment.mode == 'PIVOT':
             for prop in ("bend_stiffness", "bend_damping"):
                 box.prop(attachment, prop, slider=True)
                 box.prop_search(attachment, prop + "_group", group_owner, "vertex_groups")
-        box.prop(attachment, "max_distance")
+        if not jiggle and attachment.mode == 'SLIDING_EYELET':
+            box.prop(attachment, "max_distance", text="Max Bind Distance")
+        else:
+            box.prop(attachment, "max_distance")
         if not jiggle and modifier.type == 'TETRAHEDRAL_SOFT_BODY':
             box.prop(attachment, "show_links")
     layout.operator("object.physics_attachment_add", icon='ADD')

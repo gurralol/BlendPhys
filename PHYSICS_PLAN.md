@@ -266,6 +266,10 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
 - [x] **5.9** Add per-vertex Pivot attachments for tetrahedral soft bodies. Keep the rest gap
   and paint angular stiffness and damping independently on links to mesh surfaces.
 
+- [x] **5.10** Add Sliding Eyelet attachments for strands. Bind an object origin to one edge's
+  interior and feed along the connected chain in either direction, retaining open ends.
+  Cover mesh and Curves authoring, moving guides, CUDA, replay and baked reload.
+
 ## Phase 6: Strands
 
 - [x] **6.1** A strand body type for necklaces and cords: stretch, bending and a thickness

@@ -1,0 +1,242 @@
+# SPDX-FileCopyrightText: 2026 Blender Authors
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+"""Thread a coarse strand through an animated guide. Measure the continuous edge contact."""
+
+import os
+import sys
+import tempfile
+
+import bpy
+import numpy as np
+
+
+DEVICE = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else 'CPU'
+
+
+def setup(points, edges, origin, hair=False):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.physics_device = DEVICE
+    scene.physics_substeps = 1
+    scene.use_gravity = False
+    if hair:
+        data = bpy.data.hair_curves.new("Cord")
+        data.add_curves([len(points)])
+        for p, co in zip(data.points, points):
+            p.position = co
+    else:
+        data = bpy.data.meshes.new("Cord")
+        data.from_pydata(points, edges, [])
+        data.update()
+    cord = bpy.data.objects.new("Cord", data)
+    guide = bpy.data.objects.new("Guide", None)
+    for obj in (cord, guide):
+        scene.collection.objects.link(obj)
+    guide.location = origin
+    body = cord.modifiers.new("Cord", 'STRAND')
+    body.use_collision = False
+    body.bending_compliance = 100000
+    a = body.attachments.new()
+    a.mode = 'SLIDING_EYELET'
+    a.target = guide
+    a.max_distance = 0.015
+    return scene, cord, guide, a
+
+
+def key(guide, frame, location):
+    guide.location = location
+    guide.keyframe_insert(data_path="location", frame=frame)
+
+
+def sample(cord):
+    data = cord.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    if cord.type == 'CURVES':
+        return np.array([p.position[:] for p in data.points])
+    return np.array([p.co[:] for p in data.vertices])
+
+
+def closest(points, guide):
+    ab = np.diff(points, axis=0)
+    t = np.clip(np.sum((guide - points[:-1]) * ab, axis=1) /
+                np.maximum(np.sum(ab * ab, axis=1), 1e-20), 0, 1)
+    distances = np.linalg.norm(points[:-1] + t[:, None] * ab - guide, axis=1)
+    edge = distances.argmin()
+    return distances[edge], edge + t[edge]
+
+
+xs = np.arange(9) * 0.1
+line = [(x, 0, 0) for x in xs]
+edges = [(i, i + 1) for i in range(len(xs) - 1)]
+
+
+def feed():
+    scene, cord, guide, a = setup(line, edges, (0.155, 0, 0))
+    for f, x in [(1, 0.155), (2, 0.665), (9, 0.12), (18, 0.734)]:
+        key(guide, f, (x, 0, 0))
+    # Move over several edges in a tick, reverse, then lift. A frictionless guide
+    # cannot drag a straight resting strand along its tangent.
+    key(guide, 19, (0.734, 0, 0.01))
+    for f in range(1, 20):
+        scene.frame_set(f)
+        p = sample(cord)
+        distance, coordinate = closest(p, np.array(guide.location))
+        assert distance < 2e-5, (f, distance)
+        if f < 19:
+            np.testing.assert_allclose(p, line, atol=2e-5)
+            assert abs(coordinate - 10 * guide.location.x) < 3e-4
+    assert bpy.context.evaluated_depsgraph_get().scene_eval.physics_groups[0].active_device == DEVICE
+    final = p.copy()
+    for f in range(1, 20):
+        scene.frame_set(f)
+        if f < 19:
+            scene.frame_set(f, subframe=0.37)
+    np.testing.assert_allclose(sample(cord), final, atol=2e-5)
+    scene.physics_frame_end = 19
+    scene.frame_set(1)
+    cache = scene.physics_groups[0].point_cache
+    with bpy.context.temp_override(point_cache=cache):
+        assert bpy.ops.ptcache.bake(bake=True) == {'FINISHED'}
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "eyelet.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+    cord = bpy.data.objects["Cord"]
+    assert cord.modifiers[0].attachments[0].target == bpy.data.objects["Guide"]
+    assert cord.modifiers[0].attachments[0].mode == 'SLIDING_EYELET'
+    bpy.context.scene.frame_set(19)
+    np.testing.assert_allclose(sample(cord), final, atol=2e-5)
+
+
+def capture():
+    scene, cord, guide, _ = setup(line, edges, (0.75, 0, 0))
+    for f, x in [(1, 0.75), (2, 0.85), (3, 0.74)]:
+        key(guide, f, (x, 0, 0))
+    for f in range(1, 3):
+        scene.frame_set(f)
+    np.testing.assert_allclose(sample(cord)[-1], guide.location, atol=2e-5)
+    scene.frame_set(3)
+    d, coordinate = closest(sample(cord), np.array(guide.location))
+    assert d < 2e-5 and coordinate < 7.99, (d, coordinate)
+
+
+def pull(threaded):
+    scene, cord, guide, attachment = setup(line, edges, (0.25, 0, 0))
+    body = cord.modifiers[0]
+    if not threaded:
+        body.attachments.remove(attachment)
+    ends = cord.vertex_groups.new(name="Pull")
+    ends.add([0, len(line) - 1], 1, 'REPLACE')
+    body.pin_groups[0].vertex_group = ends.name
+    body.pin_groups[0].strength = 1
+    for frame, x in [(1, 0), (12, -0.31), (24, 0.1)]:
+        cord.location.x = x
+        cord.keyframe_insert(data_path="location", frame=frame)
+    coordinates = []
+    for frame in range(1, 25):
+        scene.frame_set(frame)
+        p = sample(cord) + np.array(cord.location)
+        distance, coordinate = closest(p, np.array(guide.location))
+        assert distance < 2e-5
+        coordinates.append(coordinate)
+    assert coordinates[11] > coordinates[0] + 2
+    assert coordinates[-1] < coordinates[11] - 3
+    return coordinates
+
+
+def folded(hair=False):
+    # The guide is closer to the return leg. Bind the outgoing leg and lift across
+    # the return leg. Only the initially selected leg should be threaded.
+    points = line + [(x, 0.009, 0) for x in reversed(xs)]
+    scene, cord, guide, a = setup(points, [(i, i + 1) for i in range(len(points) - 1)],
+                                  (0.455, 0.008, 0), hair)
+    if hair:
+        attr = cord.data.attributes.new("Seed", 'FLOAT', 'POINT')
+        attr.data[4].value = 1
+        a.point_attribute = attr.name
+    else:
+        group = cord.vertex_groups.new(name="Seed")
+        group.add([4], 1, 'REPLACE')
+        a.vertex_group = group.name
+    key(guide, 1, guide.location)
+    key(guide, 8, (0.565, 0.011, 0.02))
+    for f in range(1, 9):
+        scene.frame_set(f)
+    p = sample(cord)
+    assert closest(p[:len(xs)], np.array(guide.location))[0] < 2e-5
+    assert closest(p[len(xs):], np.array(guide.location))[0] > 0.003
+
+
+def invalid(points, edges, origin):
+    scene, cord, guide, _ = setup(points, edges, origin)
+    key(guide, 1, origin)
+    key(guide, 3, (0.15, 0, 0.2))
+    for f in range(1, 4):
+        scene.frame_set(f)
+    np.testing.assert_allclose(sample(cord), points, atol=2e-5)
+
+
+def loop():
+    points = [(0, 0, 0), (0.1, 0, 0), (0.1, 0.1, 0), (0, 0.1, 0)]
+    scene, cord, guide, _ = setup(points, [(0, 1), (1, 2), (2, 3), (3, 0)], (0.03, 0, 0))
+    for f, co in enumerate([(0.03, 0, 0), (0, 0, 0), (0, 0.03, 0), (0, 0.04, 0.01)], 1):
+        key(guide, f, co)
+    for f in range(1, 5):
+        scene.frame_set(f)
+    assert closest(sample(cord)[[3, 0]], np.array(guide.location))[0] < 2e-5
+
+
+def rebind():
+    points = line + [(x, 0.1, 0) for x in xs]
+    both = edges + [(a + len(xs), b + len(xs)) for a, b in edges]
+    scene, cord, guide, _ = setup(points, both, (0.25, 0, 0.01))
+    for y, start in [(0, 0), (0.1, len(xs))]:
+        scene.frame_set(1)
+        guide.location.y = y
+        scene.frame_set(1)
+        scene.frame_set(2)
+        pos = sample(cord)
+        assert closest(pos[start:start + len(xs)], np.array(guide.location))[0] < 2e-5
+        other = len(xs) - start
+        np.testing.assert_allclose(pos[other:other + len(xs)], points[other:other + len(xs)], atol=2e-5)
+
+
+def corner_pull():
+    # Both legs point to the same side of the eyelet. Pull one and pay out
+    # the other. The central vertex must start feeding before either edge flips.
+    points = [(-0.1, 0, 0), (0, 0, 0), (-0.06, 0.08, 0)]
+    scene, cord, guide, _ = setup(points, [(0, 1), (1, 2)], (0, 0, 0))
+    cord.shape_key_add(name="Basis")
+    pull = cord.shape_key_add(name="Pull")
+    pull.data[0].co *= 1.15
+    pull.data[2].co *= 0.85
+    pull.value = 0
+    pull.keyframe_insert(data_path="value", frame=1)
+    pull.value = 1
+    pull.keyframe_insert(data_path="value", frame=12)
+    ends = cord.vertex_groups.new(name="Ends")
+    ends.add([0, 2], 1, 'REPLACE')
+    pin = cord.modifiers[0].pin_groups[0]
+    pin.vertex_group = ends.name
+    pin.strength = 1
+    coordinates = []
+    for frame in range(1, 13):
+        scene.frame_set(frame)
+        distance, coordinate = closest(sample(cord), np.array(guide.location))
+        assert distance < 2e-5
+        coordinates.append(coordinate)
+    assert coordinates[6] > 1.01, coordinates
+    assert coordinates[-1] > 1.06, coordinates
+
+
+feed()
+capture()
+np.testing.assert_allclose(pull(True), pull(False), atol=2e-4)
+folded()
+folded(hair=True)
+invalid(line, edges, (0.15, 0.1, 0))
+invalid(line + [(0.4, 0.1, 0)], edges + [(4, 9)], (0.15, 0, 0))
+loop()
+rebind()
+corner_pull()

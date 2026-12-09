@@ -489,6 +489,7 @@ struct BodyInputs {
   contact::Settings collision;
   /** Fractional reductions in the original U and V rest lengths. */
   double2 cloth_fit = double2(0);
+  Vector<double3> guides;
   bool operator==(const BodyInputs &) const = default;
 };
 
@@ -699,6 +700,18 @@ struct WorldSettings {
   bool operator==(const WorldSettings &) const = default;
 };
 
+/** Ordered world particle indices. A closed chain repeats its first vertex at the end. */
+struct StrandEyelet {
+  Vector<int> chain;
+  int body, guide, bind_edge;
+  double bind_fraction;
+};
+
+struct EyeletPosition {
+  int edge;
+  double fraction;
+};
+
 struct World {
   WorldSettings settings;
   std::unique_ptr<DeviceSolver> device_solver;
@@ -712,6 +725,11 @@ struct World {
   std::unique_ptr<RigidContents> rigid;
   /** Points held rigidly to triangles, from the attachments at full strength. */
   Vector<Embedding> embeddings;
+  Vector<StrandEyelet> eyelets;
+  Vector<EyeletPosition> eyelet_positions;
+  const char *bind_eyelet(int body, int guide, const double3 &origin, Span<int> selection,
+                          bool unrestricted, double max_distance);
+  void solve_eyelets(const FrameInputs &from, const FrameInputs &to, double fraction);
   Vector<SlideSurface> slide_surfaces;
   Vector<PivotAttachment> pivots;
   void solve_pivots(double dt, bool first_pass);
@@ -742,6 +760,10 @@ struct World {
     particles.positions.as_mutable_span().copy_from(particles.rest);
     particles.velocities.fill(double3(0));
     reset_sliders();
+    eyelet_positions.clear();
+    for (const StrandEyelet &eyelet : eyelets) {
+      eyelet_positions.append({eyelet.bind_edge, eyelet.bind_fraction});
+    }
     if (rigid) {
       reset_rigid(*rigid);
     }

@@ -867,6 +867,8 @@ static const EnumPropertyItem physics_attachment_modes[] = {
      0,
      "Surface Slide",
      "Slide over connected mesh faces while keeping the original surface gap"},
+    {PHYSICS_ATTACHMENT_SLIDING_EYELET, "SLIDING_EYELET", 0, "Sliding Eyelet",
+     "Feed one connected strand through the target object origin"},
     {PHYSICS_ATTACHMENT_PIVOT,
      "PIVOT",
      0,
@@ -1332,13 +1334,15 @@ static const EnumPropertyItem *rna_PhysicsAttachment_mode_itemf(bContext * /*C*/
                                                                 PropertyRNA * /*prop*/,
                                                                 bool *r_free)
 {
+  int extra = -1;
   if (ptr->owner_id && GS(ptr->owner_id->name) == ID_OB) {
     Object *object = reinterpret_cast<Object *>(ptr->owner_id);
     for (ModifierData &md : object->modifiers) {
-      if (md.type == eModifierType_TetrahedralSoftbody &&
+      if (ELEM(md.type, eModifierType_TetrahedralSoftbody, eModifierType_Strand) &&
           BLI_findindex(rna_physics_attachments(&md), ptr->data) >= 0)
       {
-        return physics_attachment_modes;
+        extra = md.type == eModifierType_Strand ? PHYSICS_ATTACHMENT_SLIDING_EYELET : PHYSICS_ATTACHMENT_PIVOT;
+        break;
       }
     }
   }
@@ -1347,6 +1351,9 @@ static const EnumPropertyItem *rna_PhysicsAttachment_mode_itemf(bContext * /*C*/
   RNA_enum_items_add_value(&items, &count, physics_attachment_modes, PHYSICS_ATTACHMENT_FIXED);
   RNA_enum_items_add_value(
       &items, &count, physics_attachment_modes, PHYSICS_ATTACHMENT_SURFACE_SLIDE);
+  if (extra != -1) {
+    RNA_enum_items_add_value(&items, &count, physics_attachment_modes, extra);
+  }
   RNA_enum_item_end(&items, &count);
   *r_free = true;
   return items;
@@ -1378,9 +1385,13 @@ static void rna_PhysicsAttachment_return_time_set(PointerRNA *ptr, float value)
   attachment->spring_strength = std::clamp(slide_return_time_at_one_hz / value, 0.01f, 1000.0f);
 }
 
-static bool rna_PhysicsAttachment_target_poll(PointerRNA * /*ptr*/, PointerRNA value)
+static bool rna_PhysicsAttachment_target_poll(PointerRNA *ptr, PointerRNA value)
 {
   const Object *object = static_cast<const Object *>(value.data);
+  const auto *attachment = static_cast<const PhysicsAttachment *>(ptr->data);
+  if (attachment->mode == PHYSICS_ATTACHMENT_SLIDING_EYELET) {
+    return object && &object->id != ptr->owner_id;
+  }
   return object && BKE_modifier_is_physics_attachment_target(*object);
 }
 
@@ -7591,7 +7602,7 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
                            "Spring frequency in Hz at full slide weight. Higher values resist "
                            "sideways loads and return more firmly");
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
-  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+  RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
 
   prop = RNA_def_property(srna, "return_time", PROP_FLOAT, PROP_TIME_ABSOLUTE);
   RNA_def_property_float_funcs(prop,

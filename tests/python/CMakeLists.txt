@@ -741,6 +741,11 @@ add_blender_test(
 )
 
 add_blender_test(
+  modifier_physics_sliding_eyelet
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_sliding_eyelet.py
+)
+
+add_blender_test(
   modifier_physics_body_characters
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_body_characters.py
 )
@@ -807,6 +812,8 @@ if(WITH_XPBD_CUDA)
     add_blender_test(physics_cuda_drop --python ${_physics_dir}/physics_device_cuda.py)
     add_blender_test(modifier_physics_body_attachment_pairs_cuda
       --python ${_physics_dir}/physics_body_attachment_pairs.py -- CUDA)
+    add_blender_test(modifier_physics_sliding_eyelet_cuda
+      --python ${_physics_dir}/physics_sliding_eyelet.py -- CUDA)
     add_blender_test(modifier_physics_surface_slide_cuda
       --python ${_physics_dir}/physics_surface_slide.py -- CUDA)
     get_property(_tests DIRECTORY PROPERTY TESTS)
