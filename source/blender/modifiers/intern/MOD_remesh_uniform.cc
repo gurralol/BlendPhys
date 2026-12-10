@@ -1332,14 +1332,36 @@ static OwnedMesh regularize(OwnedBMesh &bm,
   return OwnedMesh(BKE_mesh_from_bmesh_for_eval_nomain(bm.get(), nullptr, &reference));
 }
 
-static void transfer_weights(const Mesh &source, const Span<int> source_walls, Mesh &result)
+static void transfer_surface_attributes(const Mesh &source,
+                                        const Span<int> source_walls,
+                                        Mesh &result)
 {
   const Span<MDeformVert> weights = source.deform_verts();
-  if (weights.is_empty()) {
+  const VArray<int> materials = *source.attributes().lookup<int>("material_index",
+                                                                bke::AttrDomain::Face);
+  if (weights.is_empty() && !materials) {
     return;
   }
   WallProjection projection(source, source_walls);
   const VArraySpan<int> walls = *result.attributes().lookup<int>(wall_attribute);
+  if (materials) {
+    auto dst = result.attributes_for_write().lookup_or_add_for_write_span<int>(
+        "material_index", bke::AttrDomain::Face);
+    const Span<int> tri_faces = source.corner_tri_faces();
+    const OffsetIndices faces = result.faces();
+    for (const int face : faces.index_range()) {
+      /* New caps and repaired faces inherit the nearest source surface's material. */
+      const float3 center = bke::mesh::face_center_calc(
+          result.vert_positions(), result.corner_verts().slice(faces[face]));
+      const int wall = source_walls.is_empty() || walls.is_empty() ? 0 : walls[face];
+      const BVHTreeNearest hit = projection.nearest(wall, center);
+      dst.span[face] = hit.index < 0 ? 0 : materials[tri_faces[hit.index]];
+    }
+    dst.finish();
+  }
+  if (weights.is_empty()) {
+    return;
+  }
   Array<int> vertex_walls(result.verts_num, 0);
   if (!source_walls.is_empty() && !walls.is_empty()) {
     const OffsetIndices faces = result.faces();
@@ -1457,7 +1479,8 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
                                  remaining);
       }
     }
-    transfer_weights(mesh, original_walls ? source_walls.faces.as_span() : Span<int>(), *result);
+    transfer_surface_attributes(
+        mesh, original_walls ? source_walls.faces.as_span() : Span<int>(), *result);
     tetrahedralize::orient_repaired_walls(*result);
     result->attributes_for_write().remove(wall_attribute);
     result->attributes_for_write().remove(cap_id_attribute);

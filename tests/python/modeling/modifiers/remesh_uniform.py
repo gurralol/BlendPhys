@@ -346,6 +346,16 @@ box_mod.min_edge_length = 0.2
 assert sorted_points(obj) == sorted_points(box_copy)
 mod.min_edge_length = 0.0
 
+# The remeshed top keeps its source material even without vertex weights.
+painted = make_object("Painted box", cube, sides + [(4, 5, 6, 7)])
+for name in ("Sides", "Top"):
+    painted.data.materials.append(bpy.data.materials.new(name))
+painted.data.polygons[-1].material_index = 1
+remesh(painted, 0.35)
+painted_faces = evaluated(painted).polygons
+assert {p.material_index for p in painted_faces} == {0, 1}
+assert all(p.material_index == int(p.center.z > 0.99999) for p in painted_faces)
+
 # Invalid sizing must leave the input usable and reevaluate when corrected.
 for bad in (0, 1e-12):
     mod.target_edge_length = bad
