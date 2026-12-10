@@ -838,6 +838,9 @@ Tagged `physics-p9`.
   outward-facing after reflections. Test both cases and evaluate the swept-wall fixture at its
   edited start pose before advancing it.
 
+- [x] **9.9** Protect sliding tetrahedral volumes from inversion with the membrane disabled,
+  and preserve the original skin weight groups in generated fascia setups.
+
 ## Phase 10 — CUDA physics
 
 - [x] **10.1** Fix CPU benchmarks before changing the solver. Run

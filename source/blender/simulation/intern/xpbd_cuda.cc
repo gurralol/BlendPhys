@@ -1023,7 +1023,7 @@ class CudaSolver final : public DeviceSolver {
     });
     const bool orientation = std::any_of(
         world.bodies.begin(), world.bodies.end(), [](const Body &b) {
-          return b.volume && !b.volume->cells_touching_skin.is_empty();
+          return b.volume && !b.volume->orientation_cells.is_empty();
         });
     if (!floor && !orientation) {
       return true;
@@ -1032,16 +1032,16 @@ class CudaSolver final : public DeviceSolver {
     ContextScope current(context);
     CUresult status = current.active ? ensure_positions(p) : CUDA_ERROR_INVALID_CONTEXT;
     for (const Body &b : world.bodies) {
-      if (status != CUDA_SUCCESS || !b.volume || b.volume->cells_touching_skin.is_empty()) {
+      if (status != CUDA_SUCCESS || !b.volume || b.volume->orientation_cells.is_empty()) {
         continue;
       }
       auto [it, inserted] = orientations.try_emplace(b.volume);
       MaterialBuffer &buffer = it->second;
       if (inserted) {
-        const Coloring &colors = b.volume->touching_skin_coloring;
+        const Coloring &colors = b.volume->orientation_coloring;
         Array<CudaSurfaceConstraint> packed(colors.order.size());
         for (const int i : packed.index_range()) {
-          const auto &tet = b.volume->cells[b.volume->cells_touching_skin[colors.order[i]]];
+          const auto &tet = b.volume->cells[b.volume->orientation_cells[colors.order[i]]];
           packed[i] = {{tet.vertices[0], tet.vertices[1], tet.vertices[2], tet.vertices[3]},
                        {},
                        tet.inverse_rest_determinant,

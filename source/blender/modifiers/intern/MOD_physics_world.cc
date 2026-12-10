@@ -552,6 +552,14 @@ struct BodyGeometry {
 
 /** One body of a world, read from its object and its soft body modifier. */
 struct BodySource {
+  bool has_sliding_volume() const
+  {
+    return !key.cells.is_empty() &&
+           std::any_of(key.attachments.begin(), key.attachments.end(), [](const AttachmentSpec &a) {
+             return a.surface_slide;
+           });
+  }
+
   const Object *object;
   BodyKey key;
   xpbd::BodySettings settings;
@@ -2491,7 +2499,7 @@ static void simulate(const ModifierEvalContext *ctx,
         return;
       }
       if (!source.kinematic_surface) {
-        xpbd::set_skin(*cache, cache->bodies[*added], source.skin);
+        xpbd::set_skin(*cache, cache->bodies[*added], source.skin, source.has_sliding_volume());
       }
       cache->keys.append(source.key);
     }
@@ -2865,7 +2873,7 @@ static void simulate(const ModifierEvalContext *ctx,
      * trajectories. */
     for (const int b : sources.index_range()) {
       if (cache->bodies[b].skin != sources[b].skin) {
-        xpbd::set_skin(*cache, cache->bodies[b], sources[b].skin);
+        xpbd::set_skin(*cache, cache->bodies[b], sources[b].skin, sources[b].has_sliding_volume());
       }
     }
     cache->steps_per_frame = steps_per_frame;

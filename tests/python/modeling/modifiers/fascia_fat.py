@@ -4,10 +4,16 @@
 
 """Exercise the same F3 operator used on a limb. Pass -- <path.blend> to save the example."""
 
+import argparse
 import sys
 import bpy
 import numpy as np
 from mathutils.bvhtree import BVHTree
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--device", choices=("CPU", "CUDA"), default="CPU")
+parser.add_argument("example", nargs="?")
+args = parser.parse_args(sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else [])
 
 
 def ellipsoid(name, radii, xyz, subdivisions=2):
@@ -42,7 +48,7 @@ def select(body, others):
 def setup():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     s = bpy.context.scene
-    s.physics_device = 'CPU'
+    s.physics_device = args.device
     s.use_gravity = False
     s.physics_substeps = 6
     s.frame_end = 58
@@ -68,6 +74,7 @@ def setup():
             m.keyframe_insert(data_path="location", frame=frame)
         muscles.append(m)
     body = ellipsoid("Upper arm", (.075, .080, .198), (0, 0, 0), 2)
+    body.vertex_groups.new(name="Skin weights").add([0], 0.75, 'REPLACE')
     material(body, "Skin", (.78, .43, .28))
     s.frame_set(1)
     select(body, [bone, *muscles])
@@ -165,6 +172,8 @@ assert len(preview.objects) == 1 and "Envelope Issues" not in preview.objects[0]
 # The preview leaves the selection ready for generation.
 assert create(**settings) == {'FINISHED'}
 skin = bpy.context.object
+assert list(skin.vertex_groups.keys()) == list(source.vertex_groups.keys())
+assert skin.vertex_groups["Skin weights"].weight(0) == 0.75
 assert skin.modifiers[0].is_bound
 fat = skin.modifiers[0].target
 link = fat.modifiers[-1].attachments[0]
@@ -234,6 +243,8 @@ for frame in range(1, scene.frame_end + 1):
     data, ratio = sample()
     samples.append(data)
     ratios.append(ratio)
+evaluated_fat = fat.evaluated_get(bpy.context.evaluated_depsgraph_get())
+assert evaluated_fat.modifiers[-1].active_physics_device == args.device
 samples = np.array(samples)
 cross = np.minimum(-samples[0, :, 0], samples[:, :, 0].max(axis=0))
 cross[samples[0, :, 1] < .025] = -1
@@ -295,5 +306,5 @@ def save_example(path):
     bpy.ops.wm.save_as_mainfile(filepath=path)
 
 
-if "--" in sys.argv:
-    save_example(sys.argv[sys.argv.index("--") + 1])
+if args.example:
+    save_example(args.example)

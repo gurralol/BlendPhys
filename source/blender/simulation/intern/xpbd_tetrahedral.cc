@@ -155,7 +155,7 @@ static void solve_skin_bending(Particles &sim, SkinHinge &hinge, const double in
                      hinge.lambda);
 }
 
-/* A membrane can pull neighboring surface vertices across a very soft cell during contact.
+/* A membrane or sliding attachment can pull surface vertices across a very soft cell.
  * The elastic bulk constraint is compliant even at zero volume. Give severely compressed
  * cells a unilateral orientation constraint, retaining their ordinary material everywhere else. */
 static void preserve_cell_orientation(Particles &sim, const Tetrahedron &tet)
@@ -190,13 +190,13 @@ static Coloring color_by_vertices(const Span<T> constraints,
 void TetrahedronSet::update_coloring()
 {
   this->coloring = color_by_vertices(this->cells.as_span(), &Tetrahedron::vertices);
-  Array<int> points(this->cells_touching_skin.size() * 4);
-  for (const int i : this->cells_touching_skin.index_range()) {
+  Array<int> points(this->orientation_cells.size() * 4);
+  for (const int i : this->orientation_cells.index_range()) {
     for (const int j : IndexRange(4)) {
-      points[i * 4 + j] = this->cells[this->cells_touching_skin[i]].vertices[j];
+      points[i * 4 + j] = this->cells[this->orientation_cells[i]].vertices[j];
     }
   }
-  this->touching_skin_coloring = color_constraints(points, 4);
+  this->orientation_coloring = color_constraints(points, 4);
 }
 
 void TetrahedronSet::begin_substep()
@@ -215,8 +215,8 @@ void TetrahedronSet::solve(Particles &particles, const double inverse_dt_squared
 
 void TetrahedronSet::preserve_orientation(Particles &particles) const
 {
-  this->touching_skin_coloring.for_each([&](const int i) {
-    preserve_cell_orientation(particles, this->cells[this->cells_touching_skin[i]]);
+  this->orientation_coloring.for_each([&](const int i) {
+    preserve_cell_orientation(particles, this->cells[this->orientation_cells[i]]);
   });
 }
 
@@ -767,12 +767,18 @@ static void replace_skin(Body &body,
   }
 }
 
-void set_skin(World &world, Body &body, const std::optional<SkinSettings> &settings)
+void set_skin(World &world, Body &body, const std::optional<SkinSettings> &settings,
+              const bool sliding_volume)
 {
   const Particles &sim = world.particles;
   TetrahedronSet &volume = *body.volume;
   body.skin = settings;
-  volume.cells_touching_skin.clear_and_shrink();
+  volume.orientation_cells.clear_and_shrink();
+  if (sliding_volume) {
+    for (const int i : volume.cells.index_range()) {
+      volume.orientation_cells.append(i);
+    }
+  }
   if (!settings) {
     volume.update_coloring();
     replace_skin(body, nullptr, nullptr);
@@ -806,10 +812,10 @@ void set_skin(World &world, Body &body, const std::optional<SkinSettings> &setti
   }
   for (const int i : volume.cells.index_range()) {
     const auto &vertices = volume.cells[i].vertices;
-    if (std::any_of(
+    if (!sliding_volume && std::any_of(
             vertices.begin(), vertices.end(), [&](int v) { return movable_skin_vertex[v]; }))
     {
-      volume.cells_touching_skin.append(i);
+      volume.orientation_cells.append(i);
     }
   }
   auto stretch = std::make_unique<TriangleStretchSet>();

@@ -155,12 +155,12 @@ class TetrahedronSet final : public ConstraintSet {
   Kind kind() const override { return Kind::Volume; }
   Array<Tetrahedron> cells;
   Coloring coloring;
-  /** Cells with a movable skin vertex. They are kept from turning inside out. */
-  Vector<int> cells_touching_skin;
-  /** Colors #cells_touching_skin. */
-  Coloring touching_skin_coloring;
+  /** Cells protected from inversion by membrane or sliding attachment forces. */
+  Vector<int> orientation_cells;
+  /** Colors #orientation_cells. */
+  Coloring orientation_coloring;
 
-  /** Call after changing #cells or #cells_touching_skin. */
+  /** Call after changing #cells or #orientation_cells. */
   void update_coloring();
   void begin_substep() override;
   void solve(Particles &particles, double inverse_dt_squared) override;
@@ -830,7 +830,8 @@ void add_rigid_surface_attachments(World &world, int member, Span<double3> ancho
                                    const Body &target, double max_distance, double strength);
 
 /** Add or remove the membrane on the body's material boundary. */
-void set_skin(World &world, Body &body, const std::optional<SkinSettings> &settings);
+void set_skin(World &world, Body &body, const std::optional<SkinSettings> &settings,
+              const bool sliding_volume);
 
 /**
  * Give each embedded point the inverse mass of its place on its triangle, from the inverse masses

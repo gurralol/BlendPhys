@@ -298,9 +298,6 @@ def build_rig(context, collection, sheet, body, outer, bones, voxel, group):
     skin = bpy.data.objects.new("Skin - " + body.name, mesh)
     collection.objects.link(skin)
     skin.matrix_world = evaluated.matrix_world.copy()
-    # Keep vertex-group names for the evaluated display mesh's deform weights.
-    for vg in body.vertex_groups:
-        skin.vertex_groups.new(name=vg.name)
     for src, dst in zip(body.material_slots, skin.material_slots):
         if src.link == 'OBJECT':
             dst.link = 'OBJECT'
