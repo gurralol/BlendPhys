@@ -32,6 +32,35 @@ Files that use BlendPhys features lose them when opened in regular Blender.
   [build instructions](https://developer.blender.org/docs/handbook/building_blender/). The
   precompiled libraries still come from Blender's servers.
 
+### Build on Kubuntu (x86-64)
+
+For a fresh checkout, install the prerequisites, clone BlendPhys, and fetch the Linux libraries.
+
+```bash
+sudo apt update
+sudo apt install git git-lfs python3
+git lfs install
+git clone https://github.com/gurralol/BlendPhys.git
+cd BlendPhys
+python3 build_files/build_environment/install_linux_packages.py
+make update
+```
+
+Build in a directory next to the checkout, then launch BlendPhys.
+
+```bash
+make BUILD_DIR="$PWD/../build_blendphys"
+../build_blendphys/bin/blender
+```
+
+To check the build without opening a window, run this from the checkout. It prints
+`['POLYFILL', 'VERTEX_GROUPS']` when both modifiers can be created.
+
+```bash
+../build_blendphys/bin/blender --background --factory-startup --python-exit-code 1 \
+  --python-expr "import bpy; mods = bpy.context.active_object.modifiers; print([mods.new(t, t).type for t in ('POLYFILL', 'VERTEX_GROUPS')])"
+```
+
 ## License
 
 Like Blender as a whole, BlendPhys is licensed under the GNU General Public License, Version 3.
