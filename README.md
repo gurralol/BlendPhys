@@ -53,15 +53,29 @@ make BUILD_DIR="$PWD/../build_blendphys_5_3_1"
 ../build_blendphys_5_3_1/bin/blender
 ```
 
-For Cycles with OptiX, point CMake at the NVIDIA SDK headers. This release was
-integrated with the `v9.1.0` headers from NVIDIA's `optix-dev` repository.
-Cycles CUDA and OptiX are separate from the optional XPBD CUDA solver.
+For the RTX 4070 configuration, install CUDA Toolkit 13.0 Update 2 and a supported
+host compiler. Fetch the OptiX 9.1 headers and the DLSS SDK headers. The following
+builds the Cycles CUDA kernel for compute capability 8.9, the OptiX kernels and
+the BlendPhys CUDA physics solver. DLSS Ray Reconstruction also requires a
+compatible NVIDIA driver at runtime. Select the physics device in Scene settings.
 
 ```bash
 git clone --branch v9.1.0 --depth 1 https://github.com/NVIDIA/optix-dev.git ../optix-dev
-make BUILD_DIR="$PWD/../build_blendphys_5_3_1" \
-  BUILD_CMAKE_ARGS="-DWITH_CYCLES_DEVICE_CUDA=ON -DWITH_CYCLES_DEVICE_OPTIX=ON -DOPTIX_ROOT_DIR=$PWD/../optix-dev"
+GIT_LFS_SKIP_SMUDGE=1 git clone --branch v310.9.16 --depth 1 --filter=blob:none --sparse https://github.com/NVIDIA/DLSS.git ../dlss
+git -C ../dlss sparse-checkout set include
+cmake -S . -B ../build_blendphys_5_3_1 \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$PWD/../build_blendphys_5_3_1/bin" \
+  -DWITH_CYCLES=ON -DWITH_CYCLES_DEVICE_CUDA=ON -DWITH_CYCLES_DEVICE_OPTIX=ON \
+  -DWITH_CYCLES_CUDA_BINARIES=ON -DCYCLES_CUDA_BINARIES_ARCH=sm_89 \
+  -DOPTIX_ROOT_DIR="$PWD/../optix-dev" -DWITH_DLSS=ON -DDLSS_SDK_ROOT="$PWD/../dlss" \
+  -DWITH_XPBD_CUDA=ON -DCUDAToolkit_ROOT=/usr/local/cuda-13.0 \
+  -DCUDA_TOOLKIT_ROOT_DIR=/usr/local/cuda-13.0 -DCUDA_HOST_COMPILER=/usr/bin/g++-14
+cmake --build ../build_blendphys_5_3_1 --target install --parallel
 ```
+
+Adjust the toolkit and compiler paths for your installation. On distributions with
+glibc 2.44, CUDA 13.0 also needs compatible C headers for its host compiler.
+The install directory contains the executable and its supporting runtime files.
 
 To check the build without opening a window, run this from the checkout. It prints
 `['POLYFILL', 'VERTEX_GROUPS']` when both modifiers can be created.

@@ -54,11 +54,15 @@ set(LIB
 
 if(WITH_XPBD_CUDA)
   find_package(CUDAToolkit REQUIRED)
+  set(_xpbd_host_compiler "${CMAKE_CXX_COMPILER}")
+  if(CUDA_HOST_COMPILER)
+    set(_xpbd_host_compiler "${CUDA_HOST_COMPILER}")
+  endif()
   set(kernel "${CMAKE_CURRENT_BINARY_DIR}/xpbd_kernel.ptx")
   add_custom_command(
     OUTPUT "${kernel}"
     COMMAND "${CUDAToolkit_NVCC_EXECUTABLE}" --ptx --gpu-architecture=compute_89
-            --fmad=false --compiler-bindir "${CMAKE_CXX_COMPILER}"
+            --fmad=false --compiler-bindir "${_xpbd_host_compiler}"
             "${CMAKE_CURRENT_SOURCE_DIR}/intern/xpbd_kernel.cu" -o "${kernel}"
     DEPENDS intern/xpbd_kernel.cu intern/xpbd_cuda_material.hh intern/xpbd_cuda_strand.cuh
             intern/xpbd_cuda_contact_types.hh intern/xpbd_cuda_contact.cuh
