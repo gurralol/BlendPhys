@@ -76,6 +76,7 @@ def check_shell(mesh):
 def conform(obj, expected_volume, tolerance, target=0.0):
     tet = obj.modifiers.new("Volume", 'TETRAHEDRALIZE')
     tet.method = 'CONFORM'
+    tet.allow_surface_modifications = True
     tet.target_size = target
     mesh = evaluated(obj)
     assert ".blendphys_tet_ab" in mesh.attributes, obj.name

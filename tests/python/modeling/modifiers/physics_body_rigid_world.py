@@ -41,7 +41,9 @@ def soft_pad():
     bpy.ops.mesh.primitive_cube_add(size=0.04)
     pad = bpy.context.object
     pad.name = "Pad"
-    pad.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = 0.02
+    volume = pad.modifiers.new("Volume", 'TETRAHEDRALIZE')
+    volume.allow_surface_modifications = True
+    volume.target_size = 0.02
     bpy.ops.object.modifier_apply(modifier="Volume")
     pad.location = (0, 0, 0.02)
     pad.scale = (3.0, 3.0, 1.0)

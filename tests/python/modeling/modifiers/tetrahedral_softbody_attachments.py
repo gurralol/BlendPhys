@@ -97,7 +97,9 @@ def pad_lift(strength, substeps=8):
     pad = bpy.context.object
     pad.scale = (0.1, 0.1, 0.04)
     bpy.ops.object.transform_apply(location=True, scale=True)
-    pad.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = 0.02
+    volume = pad.modifiers.new("Volume", 'TETRAHEDRALIZE')
+    volume.allow_surface_modifications = True
+    volume.target_size = 0.02
     bpy.ops.object.modifier_apply(modifier="Volume")
     bpy.ops.mesh.primitive_grid_add(x_subdivisions=11, y_subdivisions=3, size=1,
                                     location=(0, 0, 0.04))
@@ -150,7 +152,9 @@ def check_collision_target():
     scene = bpy.context.scene
     bpy.ops.mesh.primitive_cube_add(size=0.04)
     obj = bpy.context.object
-    obj.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = 0.02
+    volume = obj.modifiers.new("Volume", 'TETRAHEDRALIZE')
+    volume.allow_surface_modifications = True
+    volume.target_size = 0.02
     bpy.ops.object.modifier_apply(modifier="Volume")
     top = [v.index for v in obj.data.vertices if v.co.z > 0.019]
     group = obj.vertex_groups.new(name="Top")
@@ -190,14 +194,16 @@ def check_bone_pins():
     rig = add_rig((0, 0, 0.3), (0.1, 0, 0))
     bpy.ops.mesh.primitive_cube_add(size=0.04, location=(0, 0, 0.3))
     obj = bpy.context.object
-    obj.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = 0.02
+    volume = obj.modifiers.new("Volume", 'TETRAHEDRALIZE')
+    volume.allow_surface_modifications = True
+    volume.target_size = 0.02
     bpy.ops.object.modifier_apply(modifier="Volume")
     top = [v.index for v in obj.data.vertices if v.co.z > 0.019]
     group = obj.vertex_groups.new(name="Top")
     group.add(top, 1.0, 'REPLACE')
     body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
     body.use_floor = False
-    body.pin_groups[0].vertex_group = "Top"
+    body.pin_groups.new().vertex_group = "Top"
     body.pin_groups[0].object = rig
     body.pin_groups[0].bone = "Bone"
     rest = coords(obj, 1)

@@ -119,6 +119,7 @@ uv = mesh.uv_layers.new()
 for c in mesh.loops:
     uv.data[c.index].uv = mesh.vertices[c.vertex_index].co.xy
 mod = cage.modifiers.new("Volume", 'TETRAHEDRALIZE')
+mod.allow_surface_modifications = True
 assert mod.method == 'CONFORM'
 counts = []
 for size in (0, 1.0, 0.7):
@@ -182,6 +183,7 @@ bpy.ops.mesh.primitive_cube_add()
 cube = bpy.context.object
 cube.scale = (-1.5, 0.9, 2.0)
 mod = cube.modifiers.new("Volume", 'TETRAHEDRALIZE')
+mod.allow_surface_modifications = True
 mod.target_size = 0.7
 reference = evaluated(cube)
 reference_cells = cells(reference)
@@ -215,6 +217,7 @@ child.parent = parent
 child.scale = (-1.5, 0.9, 2.0)
 child.rotation_euler = (0.15, 0.4, 0.2)
 mod = child.modifiers.new("Volume", 'TETRAHEDRALIZE')
+mod.allow_surface_modifications = True
 mod.target_size = 0.7
 
 
@@ -264,7 +267,9 @@ for seed in (2, 18, 28, 32):
     obj.parent = parent
     obj.scale = child.scale
     obj.rotation_euler = child.rotation_euler
-    obj.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = 0.7
+    volume = obj.modifiers.new("Volume", 'TETRAHEDRALIZE')
+    volume.allow_surface_modifications = True
+    volume.target_size = 0.7
     check_sheared_cube(obj)
 
 # The four equatorial vertices of this octahedron admit a Delaunay sliver.

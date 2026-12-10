@@ -65,7 +65,7 @@ def jiggle_in_flesh(hit):
     body.use_collision = True
     positions = np.array([v.co for v in flesh.data.vertices]) + np.array([0, 0, 0.15])
     group(flesh, "Base", np.flatnonzero(positions[:, 2] < 0.121))
-    body.pin_groups[0].vertex_group = "Base"
+    body.pin_groups.new().vertex_group = "Base"
     group(flesh, "Core", np.flatnonzero(np.linalg.norm(positions[:, :2], axis=1) < 0.012))
     attachment = body.attachments.new()
     attachment.vertex_group = "Core"

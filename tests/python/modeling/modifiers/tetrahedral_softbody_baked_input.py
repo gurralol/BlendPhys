@@ -44,7 +44,7 @@ bpy.ops.object.modifier_apply(modifier="Volume")
 body = pad.modifiers.new("Pad", 'TETRAHEDRAL_SOFT_BODY')
 pins = pad.vertex_groups.new(name="Held")
 pins.add(range(len(pad.data.vertices)), 1.0, 'REPLACE')
-body.pin_groups[0].vertex_group = pins.name
+body.pin_groups.new().vertex_group = pins.name
 pad.shape_key_add(name="Basis")
 lift = pad.shape_key_add(name="Lift")
 for vertex in lift.data:

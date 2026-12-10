@@ -81,7 +81,7 @@ def crush(depth):
     local = np.array([v.co for v in flesh.data.vertices])
     characters["group"](flesh, "Bottom", np.flatnonzero(local[:, 2] < -0.029))
     body.use_floor = False
-    body.pin_groups[0].vertex_group = "Bottom"
+    body.pin_groups.new().vertex_group = "Bottom"
     collider_box("Press", 0.04, [(1, 0.09), (20, depth + 0.02), (30, depth + 0.02), (40, 0.09)])
     rest = coords(flesh, 1)
     history, jumps = play(flesh, range(1, 61))

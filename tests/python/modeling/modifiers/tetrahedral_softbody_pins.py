@@ -111,6 +111,7 @@ cube = bpy.context.object
 pins = cube.vertex_groups.new(name="Underside")
 pins.add([v.index for v in cube.data.vertices if v.co.z < 0.0], 1.0, 'REPLACE')
 volume = cube.modifiers.new("Conform", 'TETRAHEDRALIZE')
+volume.allow_surface_modifications = True
 volume.target_size = 0.005
 rest = points(cube)
 mesh = cube.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
@@ -164,8 +165,8 @@ body = cube.modifiers.new('Simulation "Pins"', 'TETRAHEDRAL_SOFT_BODY')
 body.use_floor = False
 body.use_collision = False
 bpy.context.scene.physics_frame_end = 26
-assert len(body.pin_groups) == 1
-first = body.pin_groups[0]
+assert len(body.pin_groups) == 0
+first = body.pin_groups.new()
 assert first.strength == 1.0 and first.vertex_group == ""
 first.vertex_group = permanent.name
 assert body.pin_vertex_group == permanent.name
@@ -282,7 +283,7 @@ for strength in (0.0, 0.2, 0.6, 1.0):
     body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
     body.use_floor = False
     body.use_collision = False
-    body.pin_groups[0].vertex_group = group.name
+    body.pin_groups.new().vertex_group = group.name
     body.pin_groups[0].strength = strength
     samples.append((obj, body))
 full_pin_rest = points(samples[-1][0])
@@ -323,7 +324,7 @@ for x, (weight, strength) in enumerate(cases):
     body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
     body.use_floor = False
     body.use_collision = False
-    body.pin_groups[0].vertex_group = group.name
+    body.pin_groups.new().vertex_group = group.name
     body.pin_groups[0].strength = strength
     samples.append((obj, points(obj)))
 for frame in range(1, 10):
@@ -350,7 +351,7 @@ def pinned_cube(x, weight, strength, damping, body_damping=0.0):
     body.use_floor = False
     body.use_collision = False
     body.damping = body_damping
-    pin = body.pin_groups[0]
+    pin = body.pin_groups.new()
     pin.vertex_group = group.name
     pin.strength = strength
     pin.damping = damping

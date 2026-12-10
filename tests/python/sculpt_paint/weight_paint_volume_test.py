@@ -44,6 +44,7 @@ class VolumeWeightPaintTest(unittest.TestCase):
         cube = bpy.context.object
         self.assertEqual(cube.name, "Cube")
         volume = cube.modifiers.new("Volume", 'TETRAHEDRALIZE')
+        volume.allow_surface_modifications = True
         volume.target_size = 0.25
         bpy.ops.object.modifier_apply(modifier=volume.name)
         mesh = cube.data

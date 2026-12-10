@@ -33,7 +33,9 @@ def block(name, location, target_size):
     bpy.ops.mesh.primitive_cube_add(size=0.06, location=location)
     flesh = bpy.context.object
     flesh.name = name
-    flesh.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = target_size
+    volume = flesh.modifiers.new("Volume", 'TETRAHEDRALIZE')
+    volume.allow_surface_modifications = True
+    volume.target_size = target_size
     bpy.ops.object.modifier_apply(modifier="Volume")
     body = flesh.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
     body.use_collision = True
@@ -57,7 +59,7 @@ def character(name, x, direction, step=0.026, target_size=0.015):
     local = np.array([v.co for v in flesh.data.vertices])
     group(flesh, "Back", np.flatnonzero(local[:, 0] * direction < -0.029))
     body.use_floor = False
-    body.pin_groups[0].vertex_group = "Back"
+    body.pin_groups.new().vertex_group = "Back"
     body.pin_groups[0].object = rig
     body.pin_groups[0].bone = "Bone"
     middle = (local[:, 0] * direction > 0.029) & (np.abs(local[:, 1]) < 0.021) & (

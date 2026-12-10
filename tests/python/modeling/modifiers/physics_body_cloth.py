@@ -45,13 +45,15 @@ def pad(location=(0, 0, 0.02)):
     obj.name = "Pad"
     obj.scale = (0.12, 0.12, 0.04)
     bpy.ops.object.transform_apply(location=True, scale=True)
-    obj.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = 0.02
+    volume = obj.modifiers.new("Volume", 'TETRAHEDRALIZE')
+    volume.allow_surface_modifications = True
+    volume.target_size = 0.02
     bpy.ops.object.modifier_apply(modifier="Volume")
     body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
     body.edge_compliance = 0.002
     held = obj.vertex_groups.new(name="All")
     held.add(range(len(obj.data.vertices)), 1.0, 'REPLACE')
-    body.pin_groups[0].vertex_group = "All"
+    body.pin_groups.new().vertex_group = "All"
     return obj, body
 
 

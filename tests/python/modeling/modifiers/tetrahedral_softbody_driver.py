@@ -39,7 +39,7 @@ def rigged_body(location):
     body.modifiers.new("Rig", 'ARMATURE').object = rig
     softbody = body.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
     softbody.use_floor = False
-    softbody.pin_groups[0].vertex_group = "Top"
+    softbody.pin_groups.new().vertex_group = "Top"
     return rig, body, softbody
 
 
@@ -107,7 +107,7 @@ def check_cloth_member():
     host_body.use_collision = True
     held = host.vertex_groups.new(name="All")
     held.add(range(len(host.data.vertices)), 1.0, 'REPLACE')
-    host_body.pin_groups[0].vertex_group = "All"
+    host_body.pin_groups.new().vertex_group = "All"
 
     bpy.ops.object.armature_add(location=(0, 0, 0.25))
     rig = bpy.context.object

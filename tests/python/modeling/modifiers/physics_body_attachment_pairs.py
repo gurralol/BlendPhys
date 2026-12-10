@@ -88,7 +88,8 @@ def body(kind, source):
             if kind == 'TETRAHEDRAL_SOFT_BODY':
                 holder.use_floor = False
             if not source:
-                holder.pin_groups[0].vertex_group = group.name
+                pin = holder.pin_groups[0] if holder.pin_groups else holder.pin_groups.new()
+                pin.vertex_group = group.name
     return obj, holder, nearest
 
 

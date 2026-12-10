@@ -34,7 +34,9 @@ def add_body(name, location, size=0.04):
     bpy.ops.mesh.primitive_cube_add(size=size)
     obj = bpy.context.object
     obj.name = name
-    obj.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = size / 2
+    volume = obj.modifiers.new("Volume", 'TETRAHEDRALIZE')
+    volume.allow_surface_modifications = True
+    volume.target_size = size / 2
     bpy.ops.object.modifier_apply(modifier="Volume")
     obj.location = location
     body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
@@ -254,7 +256,7 @@ def check_attached_without_collisions():
     host_body.use_collision = False
     held = host.vertex_groups.new(name="All")
     held.add(range(len(host.data.vertices)), 1.0, 'REPLACE')
-    host_body.pin_groups[0].vertex_group = "All"
+    host_body.pin_groups.new().vertex_group = "All"
     host_body.use_floor = False
     # The box's top is 5 mm below the pad.
     box, box_body = add_body("Box", (0, 0, -0.02), size=0.03)
@@ -294,7 +296,7 @@ def check_member_upstream():
     with bpy.context.temp_override(object=member):
         bpy.ops.object.modifier_move_to_index(modifier="Rig", index=0)
     assert [md.type for md in member.modifiers] == ['ARMATURE', 'TETRAHEDRAL_SOFT_BODY']
-    member_body.pin_groups[0].vertex_group = "Top"
+    member_body.pin_groups.new().vertex_group = "Top"
     member_body.use_floor = False
     rest = world_coords(member, 1)
     final = play([member], 20)[0]
@@ -308,7 +310,7 @@ def three_materials(necklace_collides):
     host, host_body = pad_host()
     held = host.vertex_groups.new(name="All")
     held.add(range(len(host.data.vertices)), 1.0, 'REPLACE')
-    host_body.pin_groups[0].vertex_group = "All"
+    host_body.pin_groups.new().vertex_group = "All"
     bpy.ops.mesh.primitive_grid_add(x_subdivisions=11, y_subdivisions=11, size=0.2,
                                     location=(0, 0, 0.07))
     sheet = bpy.context.object

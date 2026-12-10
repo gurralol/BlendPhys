@@ -218,6 +218,7 @@ for method in ('CONFORM', 'RADIAL'):
     bpy.ops.mesh.primitive_cube_add()
     obj = bpy.context.object
     mod = volume(obj, 0.75)
+    mod.allow_surface_modifications = True
     mod.method = method
     apply(obj, mod)
     boundary = {i for face in obj.data.polygons for i in face.vertices}
