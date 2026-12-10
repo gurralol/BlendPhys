@@ -960,6 +960,9 @@ class CudaSolver final : public DeviceSolver {
       if (status != CUDA_SUCCESS) {
         break;
       }
+      if (set.get() == body.routed_strand) {
+        continue; /* Variable stretch gradients were solved on the host. */
+      }
       auto [it, inserted] = materials.try_emplace(set.get());
       MaterialBuffer &buffer = it->second;
       if (inserted || (set.get() == body.cloth_stretch &&

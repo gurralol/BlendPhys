@@ -7627,6 +7627,11 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
 
+  prop = RNA_def_property(srna, "use_eyelet_bend", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_ui_text(prop, "Bend at Guide", "Route one mesh strand edge through an extra evaluated vertex at the guide");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
+
   prop = RNA_def_property(srna, "eyelet_smoothness", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_float_default(prop, 0.5f);

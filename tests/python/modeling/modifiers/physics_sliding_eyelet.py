@@ -112,15 +112,16 @@ def feed():
     np.testing.assert_allclose(sample(cord), final, atol=2e-5)
 
 
-def capture():
-    scene, cord, guide, _ = setup(line, edges, (0.75, 0, 0))
+def capture(routed=False):
+    scene, cord, guide, a = setup(line, edges, (0.75, 0, 0))
+    a.use_eyelet_bend = routed
     for f, x in [(1, 0.75), (2, 0.85), (3, 0.74)]:
         key(guide, f, (x, 0, 0))
     for f in range(1, 3):
         scene.frame_set(f)
-    np.testing.assert_allclose(sample(cord)[-1], guide.location, atol=2e-5)
+    np.testing.assert_allclose(sample(cord)[len(line) - 1], guide.location, atol=2e-5)
     scene.frame_set(3)
-    d, coordinate = closest(sample(cord), np.array(guide.location))
+    d, coordinate = closest(sample(cord)[:len(line)], np.array(guide.location))
     assert d < 2e-5 and coordinate < 7.99, (d, coordinate)
 
 
@@ -205,12 +206,13 @@ def rebind():
         np.testing.assert_allclose(pos[other:other + len(xs)], points[other:other + len(xs)], atol=2e-5)
 
 
-def corner_pull(smoothness):
+def corner_pull(smoothness, routed=False):
     # Both legs point to the same side of the eyelet. Pull one and pay out
     # the other. The central vertex must start feeding before either edge flips.
     points = [(-0.1, 0, 0), (0, 0, 0), (-0.06, 0.08, 0)]
     scene, cord, guide, a = setup(points, [(0, 1), (1, 2)], (0, 0, 0))
     a.eyelet_smoothness = smoothness
+    a.use_eyelet_bend = routed
     cord.shape_key_add(name="Basis")
     pull = cord.shape_key_add(name="Pull")
     pull.data[0].co *= 1.15
@@ -229,8 +231,18 @@ def corner_pull(smoothness):
     coordinates = []
     for frame in range(1, 24):
         scene.frame_set(frame)
-        distance, coordinate = closest(sample(cord), np.array(guide.location))
-        assert distance < 2e-5
+        p = sample(cord)
+        if routed:
+            np.testing.assert_allclose(p[-1], guide.location, atol=2e-5)
+            if frame == 12:
+                np.testing.assert_allclose(p[0], (-0.115, 0, 0), atol=2e-5)
+            data = cord.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+            a, b = sorted(v for edge in data.edges if 3 in edge.vertices[:] for v in edge.vertices if v != 3)
+            left, right = np.linalg.norm(p[[a, b]] - p[3], axis=1)
+            coordinate = a + left / (left + right)
+        else:
+            distance, coordinate = closest(p, np.array(guide.location))
+            assert distance < 2e-5
         coordinates.append(coordinate)
     assert coordinates[6] > 1.01, coordinates
     assert coordinates[11] > 1.06, coordinates
@@ -238,8 +250,78 @@ def corner_pull(smoothness):
     assert abs(coordinates[-1] - 1) < 0.01, coordinates
 
 
+def routed_bend():
+    # A single authored edge hangs around a guide. Its free leg can swing
+    # downward while its other end stays nailed in place.
+    pts = [(-0.055, 0, 0), (0.045, 0, 0)]
+    scene, cord, guide, a = setup(pts, [(0, 1)], (0, 0, 0))
+    assert not a.use_eyelet_bend
+    a.use_eyelet_bend = True
+    scene.use_gravity = True
+    scene.gravity = (0, 0, -9.81)
+    scene.physics_substeps = 4
+    body = cord.modifiers[0]
+    body.stretch_compliance = 1e-8
+    fixed = cord.vertex_groups.new(name="Anchor")
+    fixed.add([0], 1, 'REPLACE')
+    body.pin_groups[0].vertex_group = fixed.name
+    body.pin_groups[0].strength = 1
+    attr = cord.data.attributes.new("material", 'FLOAT', 'POINT')
+    attr.data[0].value, attr.data[1].value = 0, 1
+    scene.physics_frame_end = 24
+    def check(obj):
+        data = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        assert len(obj.data.vertices) == 2 and len(data.vertices) == 3
+        assert {frozenset(e.vertices) for e in data.edges} == {frozenset((0, 2)), frozenset((2, 1))}
+        p = sample(obj)
+        np.testing.assert_allclose(p[0], pts[0], atol=2e-6)
+        np.testing.assert_allclose(p[2], (0, 0, 0), atol=2e-6)
+        np.testing.assert_allclose(np.linalg.norm(p[1] - p[2]), 0.045, atol=4e-4)
+        assert abs(data.attributes["material"].data[2].value - 0.55) < 0.01
+        return p
+    history = []
+    for frame in range(1, 25):
+        scene.frame_set(frame)
+        history.append(check(cord))
+    assert min(p[1, 2] for p in history) < -0.035
+    scene.frame_set(1)
+    cache = scene.physics_groups[0].point_cache
+    with bpy.context.temp_override(point_cache=cache):
+        assert bpy.ops.ptcache.bake(bake=True) == {'FINISHED'}
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "bent.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        cord = bpy.data.objects["Cord"]
+        assert cord.modifiers[0].attachments[0].use_eyelet_bend
+        for frame in (24, 7, 18, 1):
+            bpy.context.scene.frame_set(frame)
+            np.testing.assert_allclose(check(cord), history[frame - 1], atol=2e-5)
+
+
+def routed_crossings():
+    scene, cord, guide, a = setup(line, edges, (0.155, 0, 0))
+    a.use_eyelet_bend = True
+    scene.render.fps = 60
+    for f, x in [(1, 0.155), (2, 0.675), (10, 0.225)]:
+        key(guide, f, (x, 0, 0))
+    for f in range(1, 11):
+        scene.frame_set(f)
+        p = sample(cord)
+        np.testing.assert_allclose(p[:-1], line, atol=2e-5)
+        np.testing.assert_allclose(p[-1], guide.location, atol=2e-5)
+        data = cord.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        adjacent = sorted(v for edge in data.edges if len(line) in edge.vertices[:] for v in edge.vertices
+                          if v != len(line))
+        assert adjacent == [int(guide.location.x * 10), int(guide.location.x * 10) + 1], (f, adjacent)
+
+
+routed_bend()
+routed_crossings()
+corner_pull(1, routed=True)
 feed()
 capture()
+capture(routed=True)
 np.testing.assert_allclose(pull(True), pull(False), atol=2e-4)
 folded()
 folded(hair=True)

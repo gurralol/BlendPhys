@@ -252,6 +252,13 @@ static ChainRow linearize(const Particles &sim,
     row.points_num = 2;
     row.rows = 1;
     row.alpha = edge.compliance * inv_dt2;
+    if (set.routed_edge == edge.vertices || set.routed_edge == int2(b, a)) {
+      const double3 left = sim.positions[a] - set.route_guide;
+      const double3 right = sim.positions[b] - set.route_guide;
+      row.gradient[0] = {math::normalize(left), math::normalize(right), double3(0)};
+      row.value[0] = math::length(left) + math::length(right) - edge.rest_length;
+      return row;
+    }
     const double3 delta = sim.positions[a] - sim.positions[b];
     const double length = math::length(delta);
     if (length > 0.0) {
@@ -265,6 +272,10 @@ static ChainRow linearize(const Particles &sim,
   const int b0 = bend.vertices[0];
   const int b1 = bend.vertices[1];
   const int v = bend.vertices[2];
+  /* The eyelet is a free hinge. Do not straighten its two legs across the guide. */
+  if (v == set.routed_edge.x || v == set.routed_edge.y) {
+    return row;
+  }
   row.points = {v, b0, b1};
   row.points_num = 3;
   row.alpha = bend.compliance * inv_dt2;

@@ -29,6 +29,7 @@
 
 #include "BKE_action.hh"
 #include "BKE_attribute.hh"
+#include "BKE_attribute_legacy_convert.hh"
 #include "BKE_armature_jiggle.hh"
 #include "BKE_collection.hh"
 #include "BKE_collision.h"
@@ -299,6 +300,7 @@ struct AttachmentSpec {
   bool surface_slide = false;
   bool pivot = false;
   int guide = -1;
+  bool routed = false;
   double eyelet_smoothness = 0.0;
   bool unrestricted = false;
   Vector<float2> bend_weights;
@@ -442,6 +444,8 @@ struct TetSoftbodyCache : xpbd::World {
   Vector<float4x4> output_transforms;
   Vector<IndexRange> output_ranges;
   Array<float3> output;
+  /* Open chain start, second vertex and continuous material edge coordinate; local guide. */
+  Map<unsigned int, std::array<float3, 2>> routed_paths;
   std::optional<double> output_time;
 };
 
@@ -1098,6 +1102,7 @@ static const char *read_body(const Depsgraph &depsgraph,
       spec.attachment_index = index;
       if (md.type == eModifierType_Strand && attachment.mode == PHYSICS_ATTACHMENT_SLIDING_EYELET) {
         spec.guide = int(r_body.inputs.guides.size());
+        spec.routed = geometry.mesh && attachment.use_eyelet_bend;
         spec.eyelet_smoothness = attachment.eyelet_smoothness;
         spec.unrestricted = attachment.vertex_group[0] == '\0';
         const Object *guide = attachment.target ?
@@ -1510,7 +1515,12 @@ static MemberGeometry member_geometry(const ModifierEvalContext &ctx,
   const Mesh *data = DEG_get_evaluated(ctx.depsgraph, reinterpret_cast<Mesh *>(data_orig));
   VirtualModifierData virtual_data;
   bke::GeometrySet geometry_set;
-  ModifierData *md = BKE_modifiers_get_virtual_modifierlist(&member, &virtual_data);
+  /* A routed strand's evaluated mesh has an extra point and may no longer own shape keys.
+   * Evaluate virtual shape keys against their original input topology. */
+  Object shape_owner = dna::shallow_copy(member);
+  shape_owner.data = &const_cast<Mesh *>(data)->id;
+  const ModifierEvalContext shape_ctx = {ctx.depsgraph, &shape_owner, ctx.flag};
+  ModifierData *md = BKE_modifiers_get_virtual_modifierlist(&shape_owner, &virtual_data);
   const Mesh *input = data;
   if (group_input && body && body->type == eModifierType_TetrahedralSoftbody &&
       member.mode == OB_MODE_OBJECT && mode == eModifierMode_Realtime &&
@@ -1543,7 +1553,10 @@ static MemberGeometry member_geometry(const ModifierEvalContext &ctx,
     const ModifierTypeInfo *mti = BKE_modifier_get_info(ModifierType(md->type));
     Mesh *mesh = result.mesh.get();
     if (mti->type == ModifierTypeType::OnlyDeform) {
-      BKE_modifier_deform_verts(md, &member_ctx, mesh, mesh->vert_positions_for_write());
+      BKE_modifier_deform_verts(md,
+                                md->type == eModifierType_ShapeKey ? &shape_ctx : &member_ctx,
+                                mesh,
+                                mesh->vert_positions_for_write());
       mesh->tag_positions_changed();
       continue;
     }
@@ -1906,7 +1919,16 @@ static void simulate(const ModifierEvalContext *ctx,
       break;
     }
   }
-  const int64_t frame_size = transform_start + (record_transforms ? 4 * layout_objects.size() : 0);
+  const int64_t route_start = transform_start + (record_transforms ? 4 * layout_objects.size() : 0);
+  Vector<int> route_members;
+  for (const int m : members.index_range()) {
+    const ModifierData *md = find_body_modifier(*members[m]);
+    if (md && members[m]->type == OB_MESH && md->type == eModifierType_Strand &&
+        !BKE_modifier_is_only_deform(md)) {
+      route_members.append(m);
+    }
+  }
+  const int64_t frame_size = route_start + 2 * route_members.size();
   Vector<PhysicsCacheMember> frame_members;
   const auto add_frame_member = [&](Object &object, int point_count, const char *bone = "") {
     PhysicsCacheMember member;
@@ -1931,6 +1953,9 @@ static void simulate(const ModifierEvalContext *ctx,
       add_frame_member(*members[index], 4, transform_key);
     }
   }
+  for (const int m : route_members) {
+    add_frame_member(*members[m], 2, "@eyelet_path");
+  }
   /* Each optional pair range belongs to a deformable object (which has no bone entries).
    * Old caches have no such ranges. The regular point cache interpolates their endpoints. */
   const auto preview_member_name = [](int index) { return "@links_" + std::to_string(index); };
@@ -1946,6 +1971,13 @@ static void simulate(const ModifierEvalContext *ctx,
     }
   };
   const auto publish = [&](const Span<float3> frame_positions, const double frame_time) {
+    cache->routed_paths.clear();
+    for (const int r : route_members.index_range()) {
+      const int64_t k = route_start + 2 * r;
+      if (k + 1 < frame_positions.size() && frame_positions[k].x >= 0) {
+        cache->routed_paths.add(layout_objects[route_members[r]], std::array<float3, 2>{frame_positions[k], frame_positions[k + 1]});
+      }
+    }
     cache->output_objects = layout_objects;
     cache->output_transforms.clear();
     for (const int index : layout_objects.index_range()) {
@@ -2463,7 +2495,7 @@ static void simulate(const ModifierEvalContext *ctx,
         if (spec.guide >= 0) {
           const char *error = spec.target == sources[b].key.object ? "Choose an eyelet guide object" :
               cache->bind_eyelet(b, spec.guide, sources[b].inputs.guides[spec.guide],
-                                 spec.points, spec.unrestricted, spec.max_distance, spec.eyelet_smoothness);
+                                 spec.points, spec.unrestricted, spec.max_distance, spec.eyelet_smoothness, spec.routed);
           if (error) {
             report(true, "%s: %s", sources[b].object->id.name + 2, error);
           }
@@ -2885,6 +2917,23 @@ static void simulate(const ModifierEvalContext *ctx,
   Array<double3> sampled_positions;
   Vector<float4x4> rigid_output;
   const auto sample_links = [&]() {
+    for (const int r : route_members.index_range()) {
+      const int m = route_members[r];
+      const int64_t k = route_start + 2 * r;
+      world_frame[k] = float3(-1);
+      world_frame[k + 1] = float3(0);
+      for (const int i : cache->eyelets.index_range()) {
+        const auto &eyelet = cache->eyelets[i];
+        if (!eyelet.routed || eyelet.body != m) {
+          continue;
+        }
+        const int base = cache->bodies[m].points.start();
+        const auto &p = cache->eyelet_positions[i];
+        world_frame[k] = float3(eyelet.chain[0] - base, eyelet.chain[1] - base, p.edge + p.fraction);
+        world_frame[k + 1] = float3(math::transform_point(
+            double4x4(members[m]->world_to_object()), sources[m].inputs.guides[eyelet.guide] / meters_per_unit));
+      }
+    }
     const auto &positions = particles.positions;
     for (const auto &[key, range] : preview_ranges) {
       const AttachmentPreview &anchors = cache->preview_anchors.lookup(key);
@@ -3131,6 +3180,64 @@ void deform(ModifierData *md,
     return;
   }
   deform_member(md, ctx, positions);
+}
+
+/* Keep authored vertex indices, including all pins, stable. Only the evaluated
+ * loose edge at the guide is split. Cache the continuous chain coordinate so
+ * baked subframes interpolate across vertex crossings rather than between IDs. */
+Mesh *eyelet_mesh(const ModifierEvalContext &ctx, Mesh &mesh)
+{
+  const auto *world = group_runtime(*DEG_get_evaluated_scene(ctx.depsgraph), *ctx.object);
+  if (!world || mesh.faces_num != 0) {
+    return nullptr;
+  }
+  const auto *path = world->routed_paths.lookup_ptr(original_uid(*ctx.object));
+  if (!path) {
+    return nullptr;
+  }
+  const float3 state = (*path)[0];
+  const Span<int2> edges = mesh.edges();
+  Array<int2> adjacent(mesh.verts_num, int2(-1));
+  for (const int i : edges.index_range()) {
+    for (const int v : {edges[i].x, edges[i].y}) {
+      auto &slots = adjacent[v];
+      if (slots.x == -1) slots.x = i;
+      else slots.y = i;
+    }
+  }
+  int a = int(state.x), b = int(state.y), edge = -1;
+  if (a < 0 || a >= mesh.verts_num || b < 0 || b >= mesh.verts_num) {
+    return nullptr;
+  }
+  int steps = int(std::floor(state.z));
+  float u = state.z - steps;
+  for (int n = 0; n <= steps && n <= edges.size(); ++n) {
+    const int first = adjacent[a].x, second = adjacent[a].y;
+    edge = first >= 0 && (edges[first].x == b || edges[first].y == b) ? first : second;
+    if (edge < 0 || (edges[edge].x != b && edges[edge].y != b)) return nullptr;
+    if (n == steps) break;
+    const int next = adjacent[b].x == edge ? adjacent[b].y : adjacent[b].x;
+    if (next < 0) {
+      u = 1.0f;
+      break;
+    }
+    a = b;
+    b = edges[next].x == a ? edges[next].y : edges[next].x;
+  }
+  Mesh *result = BKE_mesh_new_nomain_from_template(&mesh, mesh.verts_num + 1, mesh.edges_num + 1, 0, 0);
+  bke::LegacyMeshInterpolator verts(mesh, *result, bke::AttrDomain::Point);
+  bke::LegacyMeshInterpolator lines(mesh, *result, bke::AttrDomain::Edge);
+  verts.copy(0, 0, mesh.verts_num);
+  lines.copy(0, 0, mesh.edges_num);
+  const int indices[] = {a, b};
+  const float weights[] = {1 - u, u};
+  verts.mix(Span<int>(indices, 2), Span<float>(weights, 2), mesh.verts_num);
+  lines.copy(edge, mesh.edges_num, 1);
+  result->vert_positions_for_write().last() = (*path)[1];
+  auto result_edges = result->edges_for_write();
+  result_edges[edge] = {a, mesh.verts_num};
+  result_edges.last() = {mesh.verts_num, b};
+  return result;
 }
 
 void deform_curves(ModifierData *md, const ModifierEvalContext *ctx, bke::CurvesGeometry &curves)

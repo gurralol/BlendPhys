@@ -362,6 +362,9 @@ static void advance_substep(World &world,
   Array<int> quality(world.bodies.size());
   for (const int b : world.bodies.index_range()) {
     Body &body = world.bodies[b];
+    if (world.device_solver && body.routed_strand) {
+      body.routed_strand->begin_substep();
+    }
     if (!world.device_solver) {
       for (std::unique_ptr<ConstraintSet> &set : body.constraints) {
         set->begin_substep();
@@ -445,6 +448,15 @@ static void advance_substep(World &world,
       const BodySettings &settings = body.settings;
       /* Interleave material and contact passes, and finish both on the last pass. */
       if ((i + 1) * settings.iterations / passes != i * settings.iterations / passes) {
+        if (body.routed_strand) {
+          if (world.device_solver && !world.device_solver->host_positions(world)) {
+            return;
+          }
+          world.prepare_routes(b, from, inputs, target_fraction);
+          if (world.device_solver) {
+            body.routed_strand->solve(sim, inverse_dt_squared);
+          }
+        }
         /* Let the volume respond to surface corrections before projecting contacts. */
         if (world.device_solver) {
           if (!world.device_solver->solve_materials(sim,

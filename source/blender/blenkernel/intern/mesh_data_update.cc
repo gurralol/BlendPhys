@@ -484,7 +484,7 @@ static void mesh_calc_modifiers(Depsgraph &depsgraph,
         continue;
       }
 
-      if (mti->type == ModifierTypeType::OnlyDeform && !sculpt_dyntopo) {
+      if (BKE_modifier_is_only_deform(md) && !sculpt_dyntopo) {
         ScopedModifierTimer modifier_timer{*md};
         if (!mesh) {
           ASSERT_IS_VALID_MESH_INPUT(&mesh_input);
@@ -533,7 +533,7 @@ static void mesh_calc_modifiers(Depsgraph &depsgraph,
       continue;
     }
 
-    if (mti->type == ModifierTypeType::OnlyDeform && !use_deform) {
+    if (BKE_modifier_is_only_deform(md) && !use_deform) {
       continue;
     }
 
@@ -564,7 +564,7 @@ static void mesh_calc_modifiers(Depsgraph &depsgraph,
        * that doesn't have sculpt tool-settings initialized, see #159457. */
       if (Sculpt *sculpt = scene.toolsettings->sculpt) {
         if (sculpt->flags & SCULPT_ONLY_DEFORM) {
-          unsupported |= (mti->type != ModifierTypeType::OnlyDeform);
+          unsupported |= (!BKE_modifier_is_only_deform(md));
         }
       }
 
@@ -596,7 +596,7 @@ static void mesh_calc_modifiers(Depsgraph &depsgraph,
       }
     }
 
-    if (mti->type == ModifierTypeType::OnlyDeform) {
+    if (BKE_modifier_is_only_deform(md)) {
       if (!mesh) {
         ASSERT_IS_VALID_MESH_INPUT(&mesh_input);
         mesh = BKE_mesh_copy_for_eval(mesh_input);
@@ -990,7 +990,7 @@ static void editbmesh_calc_modifiers(Depsgraph &depsgraph,
       }
     }
 
-    if (mti->type == ModifierTypeType::OnlyDeform) {
+    if (BKE_modifier_is_only_deform(md)) {
       if (mti->deform_verts_EM) {
         BKE_modifier_deform_vertsEM(
             md, &mectx, &em_input, mesh, mesh_wrapper_vert_coords_ensure_for_write(mesh));

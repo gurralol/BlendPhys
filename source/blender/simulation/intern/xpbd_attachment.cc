@@ -31,7 +31,7 @@ static double eyelet_fraction(const double3 &a, const double3 &b, const double3 
 
 const char *World::bind_eyelet(const int b, const int guide, const double3 &origin,
                               const Span<int> selection, const bool unrestricted,
-                              const double max_distance, const double smoothness)
+                              const double max_distance, const double smoothness, const bool routed)
 {
   const Body &body = bodies[b];
   Array<bool> selected(body.points.size(), unrestricted);
@@ -69,7 +69,7 @@ const char *World::bind_eyelet(const int b, const int guide, const double3 &orig
       break;
     }
   }
-  StrandEyelet eyelet{{}, b, guide, -1, 0.0, smoothness};
+  StrandEyelet eyelet{{}, b, guide, -1, 0.0, smoothness, routed};
   int v = start;
   prev = -1;
   do {
@@ -103,9 +103,75 @@ const char *World::bind_eyelet(const int b, const int guide, const double3 &orig
   eyelet.bind_fraction = std::clamp(eyelet_fraction(
       particles.rest[eyelet.chain[eyelet.bind_edge]],
       particles.rest[eyelet.chain[eyelet.bind_edge + 1]], origin, 0.0), 0.0, 1.0);
+  if (routed) {
+    if (bodies[b].routed_strand || eyelet.chain.first() == eyelet.chain.last()) {
+      return "Bend at Guide currently supports one eyelet on an open mesh strand per body";
+    }
+    for (auto &set : bodies[b].constraints) {
+      if (set->kind() == ConstraintSet::Kind::Strand) {
+        bodies[b].routed_strand = static_cast<StrandSet *>(set.get());
+      }
+    }
+  }
   eyelet_positions.append({eyelet.bind_edge, eyelet.bind_fraction});
   eyelets.append(std::move(eyelet));
   return nullptr;
+}
+
+/* Decide which material interval straddles the guide before linearizing the
+ * stretch rows. Compare the signed distance from the guide on either leg:
+ * when a point passes the guide its incoming leg changes sign. */
+void World::prepare_routes(const int body, const FrameInputs &from, const FrameInputs &to, double fraction)
+{
+  for (const int i : eyelets.index_range()) {
+    const StrandEyelet &eyelet = eyelets[i];
+    if (!eyelet.routed || eyelet.body != body) {
+      continue;
+    }
+    auto &set = *bodies[eyelet.body].routed_strand;
+    const auto &chain = eyelet.chain;
+    auto &state = eyelet_positions[i];
+    const double3 guide = math::interpolate(from.bodies[eyelet.body].guides[eyelet.guide],
+                                            to.bodies[eyelet.body].guides[eyelet.guide], fraction);
+    const int last = int(chain.size()) - 2;
+    int walked = 0;
+    for (int step = 0; step <= last; ++step) {
+      const int e = state.edge;
+      const double3 a = particles.positions[chain[e]] - guide;
+      const double3 b = particles.positions[chain[e + 1]] - guide;
+      const double l = math::distance(particles.rest[chain[e]], particles.rest[chain[e + 1]]);
+      const double da = math::length(a), db = math::length(b);
+      const double3 left = e > 0 ? particles.positions[chain[e - 1]] - guide : -b;
+      const double3 right = e < last ? particles.positions[chain[e + 2]] - guide : -a;
+      const double travel = math::distance(from.bodies[body].guides[eyelet.guide],
+                                           to.bodies[body].guides[eyelet.guide]);
+      const bool past_a = da < db &&
+                          ((e > 0 && (math::dot(a, left) < 0 ||
+                                      (travel > l && math::dot(a, left - a) < 0))) ||
+                           (db > l && (da < 0.1 * l || (e == 0 && math::dot(a, b) > 0))));
+      const bool past_b = db < da &&
+                          ((e < last && (math::dot(b, right) < 0 ||
+                                         (travel > l && math::dot(b, right - b) < 0))) ||
+                           (da > l && (db < 0.1 * l || (e == last && math::dot(a, b) > 0))));
+      if (past_a && e > 0 && walked <= 0) {
+        walked = -1;
+        state.edge--;
+        state.fraction = 1.0;
+        continue;
+      }
+      if (past_b && e < last && walked >= 0) {
+        walked = 1;
+        state.edge++;
+        state.fraction = 0.0;
+        continue;
+      }
+      state.fraction = past_a ? 0.0 : past_b ? 1.0 :
+                       da + db > 1e-14 * l ? da / (da + db) : state.fraction;
+      break;
+    }
+    set.routed_edge = int2(chain[state.edge], chain[state.edge + 1]);
+    set.route_guide = guide;
+  }
 }
 
 void World::solve_eyelets(const FrameInputs &from, const FrameInputs &to, const double fraction)
@@ -114,6 +180,17 @@ void World::solve_eyelets(const FrameInputs &from, const FrameInputs &to, const 
     const StrandEyelet &eyelet = eyelets[i];
     const double3 guide = math::interpolate(from.bodies[eyelet.body].guides[eyelet.guide],
                                             to.bodies[eyelet.body].guides[eyelet.guide], fraction);
+    if (eyelet.routed) {
+      const auto &p = eyelet_positions[i];
+      if ((p.edge == 0 && p.fraction == 0.0) ||
+          (p.edge + 2 == eyelet.chain.size() && p.fraction == 1.0)) {
+        const int tip = eyelet.chain[p.edge + int(p.fraction)];
+        if (particles.inverse_masses[tip] > 0) {
+          particles.positions[tip] = guide;
+        }
+      }
+      continue;
+    }
     const Span<int> chain = eyelet.chain;
     EyeletPosition &pos = eyelet_positions[i];
     const int edges = int(chain.size()) - 1;

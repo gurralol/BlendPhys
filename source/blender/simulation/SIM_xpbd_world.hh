@@ -362,6 +362,9 @@ struct StrandBend {
 class StrandSet final : public ConstraintSet {
  public:
   Kind kind() const override { return Kind::Strand; }
+  /* Populated for the one bend eyelet supported on a mesh body. */
+  int2 routed_edge = int2(-1);
+  double3 route_guide = double3(0);
   Vector<StrandEdge> edges;
   Vector<StrandBend> bends;
   /** The constraints of each chain in order along it: edge i as i, and bend i as -1 - i. */
@@ -447,6 +450,7 @@ struct Body {
   Vector<int3> shell_faces;
   /** Strand edges. Wind pushes on their width. */
   Vector<int2> strand_edges;
+  StrandSet *routed_strand = nullptr;
   std::optional<SkinSettings> skin;
   /** Solved in this order in each material pass, followed by the pins. */
   Vector<std::unique_ptr<ConstraintSet>> constraints;
@@ -714,6 +718,7 @@ struct StrandEyelet {
   int body, guide, bind_edge;
   double bind_fraction;
   double smoothness;
+  bool routed;
 };
 
 struct EyeletPosition {
@@ -737,7 +742,8 @@ struct World {
   Vector<StrandEyelet> eyelets;
   Vector<EyeletPosition> eyelet_positions;
   const char *bind_eyelet(int body, int guide, const double3 &origin, Span<int> selection,
-                          bool unrestricted, double max_distance, double smoothness);
+                          bool unrestricted, double max_distance, double smoothness, bool routed);
+  void prepare_routes(int body, const FrameInputs &from, const FrameInputs &to, double fraction);
   void solve_eyelets(const FrameInputs &from, const FrameInputs &to, double fraction);
   Vector<SlideSurface> slide_surfaces;
   Vector<PivotAttachment> pivots;

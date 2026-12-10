@@ -246,11 +246,23 @@ bool BKE_modifier_depends_ontime(Scene *scene, ModifierData *md)
   return mti->depends_on_time && mti->depends_on_time(scene, md);
 }
 
+bool BKE_modifier_is_only_deform(const ModifierData *md)
+{
+  if (md->type == eModifierType_Strand) {
+    for (const PhysicsAttachment &a : reinterpret_cast<const StrandModifierData *>(md)->attachments) {
+      if (a.mode == PHYSICS_ATTACHMENT_SLIDING_EYELET && a.use_eyelet_bend) {
+        return false;
+      }
+    }
+  }
+  return BKE_modifier_get_info(md->type)->type == ModifierTypeType::OnlyDeform;
+}
+
 bool BKE_modifier_supports_mapping(ModifierData *md)
 {
   const ModifierTypeInfo *mti = BKE_modifier_get_info(md->type);
 
-  return (mti->type == ModifierTypeType::OnlyDeform ||
+  return (BKE_modifier_is_only_deform(md) ||
           (mti->flags & eModifierTypeFlag_SupportsMapping));
 }
 
@@ -405,7 +417,7 @@ bool BKE_modifier_couldbe_cage(Scene *scene, ModifierData *md)
 bool BKE_modifier_is_same_topology(ModifierData *md)
 {
   const ModifierTypeInfo *mti = BKE_modifier_get_info(md->type);
-  return ELEM(mti->type, ModifierTypeType::OnlyDeform, ModifierTypeType::NonGeometrical);
+  return BKE_modifier_is_only_deform(md) || mti->type == ModifierTypeType::NonGeometrical;
 }
 
 bool BKE_modifier_is_non_geometrical(ModifierData *md)

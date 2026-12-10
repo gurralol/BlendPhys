@@ -963,7 +963,8 @@ struct PhysicsAttachment {
   /** Distance on the target over which the offset direction rounds a crease. */
   float surface_smoothing = 0.02f;
   float eyelet_smoothness = 0.0f;
-  char _pad_eyelet[4] = {};
+  char use_eyelet_bend = 0;
+  char _pad_eyelet[3] = {};
   float bend_stiffness = 0.0f;
   float bend_damping = 0.0f;
   char bend_stiffness_group[/*MAX_VGROUP_NAME*/ 64] = "";

@@ -47,6 +47,8 @@ void deform(ModifierData *md,
             Mesh *mesh,
             MutableSpan<float3> positions);
 
+Mesh *eyelet_mesh(const ModifierEvalContext &ctx, Mesh &mesh);
+
 /** Evaluate the Strand modifier on hair curves, like #deform on a mesh. */
 void deform_curves(ModifierData *md, const ModifierEvalContext *ctx, bke::CurvesGeometry &curves);
 

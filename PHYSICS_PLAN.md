@@ -290,6 +290,8 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
 - [x] **5.12b** Classify fascia containment across deep skin folds using the closed
   surface. Check the Rachel hip and thigh selection and a synthetic concave fold.
 
+- [x] **5.13 Bend a mesh strand at a sliding eyelet.** An optional point at the guide splits the evaluated edge. Its two legs share the edge's rest length as the strand slides. Preserve the authored points and record the active edge for baked playback. Cover bending, edge crossings, and replay in the sliding eyelet tests.
+
 ## Phase 6: Strands
 
 - [x] **6.1** A strand body type for necklaces and cords: stretch, bending and a thickness

@@ -123,6 +123,13 @@ static void modify_geometry_set(ModifierData *md,
                                 const ModifierEvalContext *ctx,
                                 bke::GeometrySet *geometry_set)
 {
+  if (Mesh *mesh = geometry_set->get_mesh_for_write()) {
+    physics_world::deform(md, ctx, mesh, mesh->vert_positions_for_write());
+    mesh->tag_positions_changed();
+    if (Mesh *routed = physics_world::eyelet_mesh(*ctx, *mesh)) {
+      geometry_set->replace_mesh(routed);
+    }
+  }
   if (!geometry_set->has_curves()) {
     return;
   }
