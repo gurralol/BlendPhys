@@ -43,7 +43,7 @@ git lfs install
 git clone https://github.com/gurralol/BlendPhys.git
 cd BlendPhys
 python3 build_files/build_environment/install_linux_packages.py
-make update
+git submodule update --init --checkout lib/linux_x64
 ```
 
 Build in a directory next to the checkout, then launch BlendPhys.
@@ -51,6 +51,16 @@ Build in a directory next to the checkout, then launch BlendPhys.
 ```bash
 make BUILD_DIR="$PWD/../build_blendphys_5_3_1"
 ../build_blendphys_5_3_1/bin/blender
+```
+
+For Cycles with OptiX, point CMake at the NVIDIA SDK headers. This release was
+integrated with the `v9.1.0` headers from NVIDIA's `optix-dev` repository.
+Cycles CUDA and OptiX are separate from the optional XPBD CUDA solver.
+
+```bash
+git clone --branch v9.1.0 --depth 1 https://github.com/NVIDIA/optix-dev.git ../optix-dev
+make BUILD_DIR="$PWD/../build_blendphys_5_3_1" \
+  BUILD_CMAKE_ARGS="-DWITH_CYCLES_DEVICE_CUDA=ON -DWITH_CYCLES_DEVICE_OPTIX=ON -DOPTIX_ROOT_DIR=$PWD/../optix-dev"
 ```
 
 To check the build without opening a window, run this from the checkout. It prints

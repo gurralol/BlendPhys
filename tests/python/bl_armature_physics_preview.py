@@ -3,6 +3,7 @@
 
 import math
 import runpy
+import sys
 from pathlib import Path
 
 import bpy
@@ -912,7 +913,9 @@ def check_body_balance():
 if __name__ == "__main__":
     check_body_balance()
     check_live_balance()
-    package = Path(bpy.app.binary_path).parent
+    # Packaged Windows demos live beside the executable. Other builds can test the
+    # same scenes by passing their directory after Blender's argument separator.
+    package = Path(sys.argv[sys.argv.index("--") + 1]) if "--" in sys.argv else Path(bpy.app.binary_path).parent
     check_supported_pose_anchors()
     check_keyframe_workflow()
     bpy.ops.wm.open_mainfile(filepath=str(package / "Fox Hop.blend"))
