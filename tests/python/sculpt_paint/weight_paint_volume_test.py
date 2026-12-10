@@ -68,11 +68,6 @@ class VolumeWeightPaintTest(unittest.TestCase):
         bpy.ops.ed.undo_push()
         bpy.ops.paint.weight_paint_toggle()
 
-        settings = bpy.context.tool_settings.weight_paint.unified_paint_settings
-        settings.use_unified_size = False
-        settings.use_unified_strength = False
-        settings.use_unified_weight = False
-
         # One throwaway dab measures the ball's size per pixel, to size the brush for a ball of
         # BALL_RADIUS. (The view matrices Python sees aren't updated in background mode.)
         self.brush_size = 100
@@ -83,11 +78,18 @@ class VolumeWeightPaintTest(unittest.TestCase):
         self.brush_size = round(100 * BALL_RADIUS / radius)
 
     def _brush(self, name, falloff_shape):
+        if name == "Paint" and bpy.app.version >= (5, 3, 0):
+            name = "Set Weight"
         result = bpy.ops.brush.asset_activate(
             asset_library_type='ESSENTIALS',
             relative_asset_identifier='brushes/essentials_brushes-mesh_weight.blend/Brush/{}'.format(name))
         self.assertEqual({'FINISHED'}, result)
         brush = bpy.context.tool_settings.weight_paint.brush
+        settings = (brush if hasattr(brush, "use_unified_size") else
+                    bpy.context.tool_settings.weight_paint.unified_paint_settings)
+        settings.use_unified_size = False
+        settings.use_unified_strength = False
+        settings.use_unified_weight = False
         brush.falloff_shape = falloff_shape
         # Volume ignores which way the points face, so this must not hide the inside.
         brush.use_frontface = True
