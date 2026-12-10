@@ -54,13 +54,13 @@ make BUILD_DIR="$PWD/../build_blendphys_5_3_1"
 ```
 
 For the RTX 4070 configuration, install CUDA Toolkit 13.0 Update 2 and a supported
-host compiler. Fetch the OptiX 9.1 headers and the DLSS SDK headers. The following
+host compiler. Fetch the OptiX 9.0 headers and the DLSS SDK headers. The following
 builds the Cycles CUDA kernel for compute capability 8.9, the OptiX kernels and
 the BlendPhys CUDA physics solver. DLSS Ray Reconstruction also requires a
 compatible NVIDIA driver at runtime. Select the physics device in Scene settings.
 
 ```bash
-git clone --branch v9.1.0 --depth 1 https://github.com/NVIDIA/optix-dev.git ../optix-dev
+git clone --branch v9.0.0 --depth 1 https://github.com/NVIDIA/optix-dev.git ../optix-dev
 GIT_LFS_SKIP_SMUDGE=1 git clone --branch v310.9.16 --depth 1 --filter=blob:none --sparse https://github.com/NVIDIA/DLSS.git ../dlss
 git -C ../dlss sparse-checkout set include
 cmake -S . -B ../build_blendphys_5_3_1 \
