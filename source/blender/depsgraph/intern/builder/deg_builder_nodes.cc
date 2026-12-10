@@ -170,6 +170,9 @@ IDNode *DepsgraphNodeBuilder::add_id_node(ID *id)
   const bool is_newly_created = id_node->components.is_empty();
 
   if (is_newly_created) {
+    if (id_info) {
+      id_node->jiggle_history = std::move(id_info->jiggle_history);
+    }
     if (deg_eval_copy_is_needed(id_type)) {
       ComponentNode *comp_cow = id_node->add_component(NodeType::COPY_ON_EVAL);
       OperationNode *op_cow = comp_cow->add_operation(
@@ -383,6 +386,7 @@ void DepsgraphNodeBuilder::begin_build()
     if (deg_eval_copy_is_needed(id_node->id_type) && id_node->id_orig != id_node->id_cow) {
       if (deg_eval_copy_is_expanded(id_node->id_cow)) {
         id_info.id_cow = id_node->id_cow;
+        id_info.jiggle_history = std::move(id_node->jiggle_history);
       }
       else {
         /* This ID has not been expanded yet. Don't reuse it like already expanded IDs. */

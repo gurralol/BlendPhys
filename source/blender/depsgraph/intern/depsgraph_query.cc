@@ -182,6 +182,14 @@ uint32_t DEG_get_eval_flags_for_id(const Depsgraph *graph, const ID *id)
   return id_node->eval_flags;
 }
 
+std::shared_ptr<jiggle::History> &DEG_jiggle_history(Depsgraph &graph, const Object &object)
+{
+  auto &depsgraph = reinterpret_cast<deg::Depsgraph &>(graph);
+  deg::IDNode *node = depsgraph.find_id_node(DEG_get_original(&object.id));
+  BLI_assert(node && node->id_cow == &object.id);
+  return node->jiggle_history;
+}
+
 PhysicsMeshCheckpoint *DEG_physics_mesh_checkpoint(Depsgraph &graph, Object &object, bool create)
 {
   auto &depsgraph = reinterpret_cast<deg::Depsgraph &>(graph);

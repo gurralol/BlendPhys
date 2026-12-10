@@ -17,7 +17,6 @@
 #include <iterator>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <string>
 
 #include "BLI_array.hh"
@@ -37,6 +36,7 @@
 
 #include "DEG_depsgraph.hh"
 #include "DEG_depsgraph_query.hh"
+#include "DEG_physics_mesh.hh"
 
 #include "DNA_action_types.h"
 #include "DNA_armature_types.h"
@@ -349,18 +349,10 @@ struct Setup {
 
 /** The frame history of one armature. */
 struct History {
-  std::mutex mutex;
   Setup setup;
   std::map<int, Inputs> inputs;
   std::map<int, State> states;
 };
-
-static std::mutex histories_mutex;
-static Map<unsigned int, std::unique_ptr<History>> &histories()
-{
-  static Map<unsigned int, std::unique_ptr<History>> map;
-  return map;
-}
 
 /** The center of mass of a bone of the given length, in its own frame at its head. */
 static double3 center(const double length)
@@ -893,16 +885,32 @@ void BKE_pose_jiggle_evaluate(Depsgraph *depsgraph, Scene *scene, Object *object
     write_pose(*object, moved, setup, inputs, state);
     return;
   }
-  const unsigned int key = DEG_get_original_id(&object->id)->session_uid;
-  History *history;
-  {
-    std::lock_guard lock(histories_mutex);
-    history = histories().lookup_or_add_cb(key, []() { return std::make_unique<History>(); }).get();
+  /* The pose operation is evaluated once per object in this graph. */
+  auto &history = DEG_jiggle_history(*depsgraph, *object);
+  if (!history) {
+    history = std::make_shared<History>();
   }
-  std::lock_guard lock(history->mutex);
-  const int frame = int(std::floor(DEG_get_ctime(depsgraph)));
+  const double time = DEG_get_ctime(depsgraph);
+  const int frame = int(std::floor(time));
   const Inputs *previous = history->inputs.empty() ? nullptr : &inputs_at(*history, frame - 1);
   Inputs inputs = make_inputs(depsgraph, *object, moved, obstacles, setup.use_collision, previous);
+  if (time != frame) {
+    /* Subframe samples (including motion blur) must never replace a whole-frame input.
+     * With no compatible recorded pose, the current animated pose is the only known input. */
+    State state;
+    if (history->inputs.empty() || !(history->setup == setup) || frame < setup.start_frame) {
+      state = rest_state(setup, inputs);
+    }
+    else {
+      state = solve(*history, frame);
+      const double fraction = time - frame;
+      setup.frame_seconds *= fraction;
+      setup.steps = std::max(1, int(std::ceil(setup.steps * fraction)));
+      step(setup, inputs_at(*history, frame), inputs, state);
+    }
+    write_pose(*object, moved, setup, inputs, state);
+    return;
+  }
   if (!(history->setup == setup)) {
     /* New settings re-solve the recorded frames. A new layout starts the record over. */
     if (!history->setup.same_layout(setup)) {

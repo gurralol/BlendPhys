@@ -299,6 +299,7 @@ class DepsgraphNodeBuilder : public DepsgraphBuilder {
   struct IDInfo {
     /* Copy-on-written pointer of the corresponding ID. */
     ID *id_cow = nullptr;
+    std::shared_ptr<jiggle::History> jiggle_history;
     /* Mask of visible components from previous state of the
      * dependency graph. */
     IDComponentsMask previously_visible_components_mask = 0;

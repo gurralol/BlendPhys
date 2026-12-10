@@ -240,6 +240,58 @@ def check_bone_collision():
     assert closest < 0.06, closest
 
 
+def check_subframe():
+    def sample(with_subframe):
+        obj, constraints = swinging_rig()
+        constraints[0].damping = 15
+        scene = bpy.context.scene
+        scene.render.fps = 60
+        scene.physics_substeps = 1
+        play(5)
+        if with_subframe:
+            start = matrix(obj, "Jiggle0", 5)
+            scene.frame_set(5, subframe=0.5)
+            evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+            assert not np.allclose(start, np.array(evaluated.pose.bones["Jiggle0"].matrix))
+        return matrix(obj, "Jiggle0", 6)
+
+    np.testing.assert_array_equal(sample(False), sample(True))
+
+
+def check_graph_isolation():
+    """A second scene can evaluate the same rig without changing the first scene's pose."""
+    def simulate(other_evaluates):
+        obj, _ = swinging_rig()
+        other = bpy.data.scenes.new("Other")
+        other.collection.objects.link(obj)
+        other.render.fps = 60
+        play(12)
+        if other_evaluates:
+            with bpy.context.temp_override(scene=other, view_layer=other.view_layers[0]):
+                bpy.context.evaluated_depsgraph_get()
+            for frame in range(1, 7):
+                other.frame_set(frame)
+        return matrix(obj, "Jiggle0", 13)
+
+    np.testing.assert_array_equal(simulate(False), simulate(True))
+
+
+def check_graph_rebuild():
+    def simulate(rebuild):
+        obj, _ = swinging_rig()
+        play(12)
+        if rebuild:
+            marker = bpy.data.objects.new("Unrelated object", None)
+            bpy.context.scene.collection.objects.link(marker)
+            bpy.context.view_layer.update()
+        return matrix(obj, "Jiggle0", 13)
+
+    np.testing.assert_array_equal(simulate(False), simulate(True))
+
+
+check_graph_rebuild()
+check_graph_isolation()
+check_subframe()
 check_swing_and_settle()
 check_chain()
 check_full_stiffness()

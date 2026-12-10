@@ -15,6 +15,12 @@ namespace blender {
 struct Depsgraph;
 struct Mesh;
 struct Object;
+namespace jiggle {
+struct History;
+}
+
+/** Standalone jiggle history owned by this evaluated armature's graph node. */
+std::shared_ptr<jiggle::History> &DEG_jiggle_history(Depsgraph &graph, const Object &object);
 
 /** Viewport mesh after the reusable leading modifiers of a tetrahedral body. */
 struct PhysicsMeshCheckpoint {

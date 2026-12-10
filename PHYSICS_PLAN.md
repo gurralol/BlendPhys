@@ -831,6 +831,9 @@ Tagged `physics-p9`.
   In a 279-vertex Remesh and Tetrahedralize benchmark, ten warm frames dropped from twenty
   calls per upstream modifier to zero for both live and baked playback.
 
+- [x] **9.7** Isolate standalone jiggle history by evaluated armature and preserve it across
+  relation rebuilds. Check that subframes and a second scene leave whole-frame playback unchanged.
+
 ## Phase 10 — CUDA physics
 
 - [x] **10.1** Fix CPU benchmarks before changing the solver. Run

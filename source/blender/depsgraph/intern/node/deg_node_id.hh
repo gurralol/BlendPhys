@@ -139,6 +139,8 @@ struct IDNode : public Node {
   IDComponentsMask visible_components_mask;
   IDComponentsMask previously_visible_components_mask;
 
+  std::shared_ptr<jiggle::History> jiggle_history;
+
   DEG_DEPSNODE_DECLARE;
 };
 
