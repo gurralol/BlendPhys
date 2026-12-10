@@ -10,7 +10,7 @@ VERTEX_SHADER_CREATE_INFO(overlay_outline_prepass_mesh)
 #include "draw_object_infos_lib.glsl"
 #include "draw_view_clipping_lib.glsl"
 #include "draw_view_lib.glsl"
-#include "gpu_shader_utildefines_lib.glsl"
+#include "gpu_shader_utildefines.bsl.hh"
 #include "overlay_panoramic_lib.glsl"
 
 uint outline_colorid_get()
@@ -21,14 +21,10 @@ uint outline_colorid_get()
   if (is_transform) {
     return 0u; /* theme.colors.transform */
   }
-  else if (is_active) {
+  if (is_active) {
     return 3u; /* theme.colors.active */
   }
-  else {
-    return 1u; /* theme.colors.object_select */
-  }
-
-  return 0u;
+  return 1u; /* theme.colors.object_select */
 }
 
 void main()

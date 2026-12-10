@@ -7,7 +7,7 @@ See 'release/text/readme.html' for the end user read-me.
 # BlendPhys
 
 BlendPhys is a version of Blender focused on simulating realistic muscle, fat and skin tissue.
-It's an unofficial fork of Blender 5.2, not made by or affiliated with the Blender Foundation.
+It's an unofficial fork of Blender 5.3.1 (upstream commit `6dba84d904e6`), not made by or affiliated with the Blender Foundation.
 
 ## What it adds
 
@@ -49,15 +49,15 @@ make update
 Build in a directory next to the checkout, then launch BlendPhys.
 
 ```bash
-make BUILD_DIR="$PWD/../build_blendphys"
-../build_blendphys/bin/blender
+make BUILD_DIR="$PWD/../build_blendphys_5_3_1"
+../build_blendphys_5_3_1/bin/blender
 ```
 
 To check the build without opening a window, run this from the checkout. It prints
 `['POLYFILL', 'VERTEX_GROUPS']` when both modifiers can be created.
 
 ```bash
-../build_blendphys/bin/blender --background --factory-startup --python-exit-code 1 \
+../build_blendphys_5_3_1/bin/blender --background --factory-startup --python-exit-code 1 \
   --python-expr "import bpy; mods = bpy.context.active_object.modifiers; print([mods.new(t, t).type for t in ('POLYFILL', 'VERTEX_GROUPS')])"
 ```
 

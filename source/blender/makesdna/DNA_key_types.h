@@ -129,7 +129,7 @@ struct Key {
 
   /**
    * Commonly called 'Basis', `(Key::type == KEY_RELATIVE)` only.
-   * Looks like this is _always_ 'key->block.first',
+   * Looks like this is _always_ 'key->block.first()',
    * perhaps later on it could be defined as some other KeyBlock - campbell.
    */
   KeyBlock *refkey = nullptr;

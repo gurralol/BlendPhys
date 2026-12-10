@@ -15,11 +15,11 @@
 
 #include "BKE_deform.hh"
 #include "BLI_math_vector.hh"
-#include "BLI_polyfill_2d.h"
+#include "BLI_polyfill_2d.hh"
 #include "DNA_meshdata_types.h"
 #include "MOD_util.hh"
 
-#include "BLI_utildefines.h"
+#include "BLI_utildefines.hh"
 
 #include "BLT_translation.hh"
 

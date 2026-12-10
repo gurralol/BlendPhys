@@ -865,7 +865,7 @@ uint32_t GHOST_SystemCocoa::getCursorPreferredLogicalSize() const
    *
    * Take care, for hardware cursors this is already applied on-top of the cursor bitmap,
    * there doesn't seem to be a way to express that the cursor data is pre-scaled.
-   * Therefor, a larger cursor will work but look blurry.
+   * Therefore, a larger cursor will work but look blurry.
    * Only use this for software cursors. */
   const CGFloat default_size = 21.0;
 
@@ -1906,8 +1906,10 @@ GHOST_TSuccess GHOST_SystemCocoa::handleKeyEvent(void *eventPtr)
         if ([characters length] > 0) {
           NSData *convertedCharacters = [characters dataUsingEncoding:NSUTF8StringEncoding];
 
-          for (int x = 0; x < convertedCharacters.length; x++) {
-            utf8_buf[x] = ((char *)convertedCharacters.bytes)[x];
+          /* Text with multiple characters is truncated, the first character always fits. */
+          const size_t utf8_buf_len = MIN(convertedCharacters.length, sizeof(utf8_buf));
+          if (utf8_buf_len) {
+            memcpy(utf8_buf, convertedCharacters.bytes, utf8_buf_len);
           }
         }
       }

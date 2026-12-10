@@ -11,7 +11,7 @@
 
 #include "BLI_array.hh"
 #include "BLI_index_mask.hh"
-#include "BLI_math_geom.h"
+#include "BLI_math_geom_c.hh"
 #include "BLI_math_matrix.hh"
 #include "BLI_math_vector.hh"
 #include "BLI_memory_utils.hh"
@@ -418,7 +418,9 @@ static Mesh *tetrahedralize_domain(ModifierData *md,
   const int center_index = surface_verts * divisions;
   CustomData_free_layers(&result->vert_data, CD_SHAPEKEY);
   CustomData_free_layers(&result->vert_data, CD_CLOTH_ORCO);
-  CustomData_free_layers(&result->vert_data, CD_MVERT_SKIN);
+  for (const char *name : {"skin_modifier_radius", "skin_modifier_loose", "skin_modifier_root"}) {
+    result->attributes_for_write().remove(name);
+  }
   CustomData_realloc(&result->vert_data, surface_verts, center_index + 1, CD_SET_DEFAULT);
   result->verts_num = center_index + 1;
   grow_attributes(*result, bke::AttrDomain::Point, surface_verts, result->verts_num);

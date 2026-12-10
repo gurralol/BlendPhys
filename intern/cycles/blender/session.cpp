@@ -90,7 +90,7 @@ void BlenderSession::start_viewport_capture_frame(blender::Depsgraph &depsgraph,
     sync->sync_camera(*b_render, width, height, viewname);
   }
   else {
-    sync->sync_view(b_v3d, b_rv3d, width, height);
+    sync->sync_view(&depsgraph, b_v3d, b_rv3d, width, height);
   }
   const DenoiseParams denoising = scene->integrator->get_denoise_params();
   require_denoised = denoising.use;
@@ -365,7 +365,6 @@ void BlenderSession::create_session()
       b_engine, b_userpref, *b_scene, background, pixelsize);
   const SceneParams scene_params = BlenderSync::get_scene_params(
       b_userpref, *b_data, *b_scene, background, use_developer_ui);
-  const bool session_pause = BlenderSync::get_session_pause(*b_scene, background);
 
   /* reset status/progress */
   last_status = "";
@@ -377,7 +376,7 @@ void BlenderSession::create_session()
   session = make_unique<Session>(session_params, scene_params);
   session->progress.set_update_callback([this] { tag_redraw(); });
   session->progress.set_cancel_callback([this] { test_cancel(); });
-  session->set_pause(session_pause);
+  session->set_pause(view_paused);
 
   /* create scene */
   scene = session->scene.get();
@@ -387,7 +386,7 @@ void BlenderSession::create_session()
   sync = make_unique<BlenderSync>(
       b_engine, *b_data, *b_scene, scene, !background, use_developer_ui, session->progress);
   if (b_v3d) {
-    sync->sync_view(b_v3d, b_rv3d, width, height);
+    sync->sync_view(b_depsgraph, b_v3d, b_rv3d, width, height);
   }
   else {
     sync->sync_camera(*b_render, width, height, "");
@@ -604,7 +603,7 @@ void BlenderSession::render(blender::Depsgraph &b_depsgraph_)
   /* temporary render result to find needed passes and views */
   blender::RenderResult *b_rr = RE_engine_begin_result(
       &b_engine, 0, 0, 1, 1, b_view_layer.name, nullptr);
-  blender::RenderLayer *b_rlay = static_cast<blender::RenderLayer *>(b_rr->layers.first);
+  blender::RenderLayer *b_rlay = b_rr->layers.first();
 
   {
     const thread_scoped_lock lock(draw_state_.mutex);
@@ -1024,7 +1023,6 @@ void BlenderSession::synchronize(blender::Depsgraph &b_depsgraph_)
       b_engine, b_userpref, *b_scene, background, pixelsize);
   const SceneParams scene_params = BlenderSync::get_scene_params(
       b_userpref, *b_data, *b_scene, background, use_developer_ui);
-  const bool session_pause = BlenderSync::get_session_pause(*b_scene, background);
 
   if (session->params.modified(session_params) || scene->params.modified(scene_params)) {
     free_session();
@@ -1036,14 +1034,13 @@ void BlenderSession::synchronize(blender::Depsgraph &b_depsgraph_)
   /* increase samples and render time, but never decrease */
   session->set_samples(session_params.samples);
   session->set_time_limit(session_params.time_limit);
-  session->set_pause(session_pause);
 
   /* copy recalc flags, outside of mutex so we can decide to do the real
    * synchronization at a later time to not block on running updates */
   sync->sync_recalc(b_depsgraph_, b_screen, b_v3d, b_rv3d);
 
   /* don't do synchronization if on pause */
-  if (session_pause) {
+  if (view_paused) {
     tag_update();
     return;
   }
@@ -1067,7 +1064,7 @@ void BlenderSession::synchronize(blender::Depsgraph &b_depsgraph_)
                   session_params.denoise_device);
 
   if (b_rv3d) {
-    sync->sync_view(b_v3d, b_rv3d, width, height);
+    sync->sync_view(b_depsgraph, b_v3d, b_rv3d, width, height);
   }
   else {
     sync->sync_camera(*b_render, width, height, "");
@@ -1111,6 +1108,10 @@ void BlenderSession::draw(blender::bScreen &b_screen, blender::SpaceImage &space
     blender::RenderPass *b_display_pass = RE_engine_pass_by_index_get(
         &b_engine, b_rlay_name.c_str(), pass_index);
     if (!b_display_pass) {
+      /* Fall back to displaying the first pass, like image editor drawing does too. */
+      b_display_pass = RE_engine_pass_by_index_get(&b_engine, b_rlay_name.c_str(), 0);
+    }
+    if (!b_display_pass) {
       return;
     }
 
@@ -1144,11 +1145,14 @@ void BlenderSession::draw(blender::bScreen &b_screen, blender::SpaceImage &space
   session->draw();
 }
 
+void BlenderSession::view_pause(const bool pause)
+{
+  view_paused = pause;
+  session->set_pause(pause);
+}
+
 void BlenderSession::view_draw(const int w, const int h)
 {
-  /* pause in redraw in case update is not being called due to final render */
-  session->set_pause(BlenderSync::get_session_pause(*b_scene, background));
-
   /* Update navigating state. */
   const bool dimensions_changed = (width != w || height != h || pixelsize != blender::U.pixelsize);
   const bool is_navigating = region_view3d_navigating_or_transforming(b_rv3d) ||
@@ -1188,7 +1192,7 @@ void BlenderSession::view_draw(const int w, const int h)
     else {
       /* update camera from 3d view */
 
-      sync->sync_view(b_v3d, b_rv3d, width, height);
+      sync->sync_view(b_depsgraph, b_v3d, b_rv3d, width, height);
 
       if (scene->camera->is_modified()) {
         reset = true;
@@ -1203,9 +1207,7 @@ void BlenderSession::view_draw(const int w, const int h)
           b_engine, b_userpref, *b_scene, background, pixelsize);
       const BufferParams buffer_params = BlenderSync::get_buffer_params(
           b_v3d, b_rv3d, scene->camera, width, height);
-      const bool session_pause = BlenderSync::get_session_pause(*b_scene, background);
-
-      if (session_pause == false) {
+      if (view_paused == false) {
         session->reset(session_params, buffer_params);
         start_resize_time = 0.0;
       }

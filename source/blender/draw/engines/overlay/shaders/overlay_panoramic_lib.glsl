@@ -25,8 +25,8 @@
 SHADER_LIBRARY_CREATE_INFO(draw_globals)
 
 #include "draw_view_lib.glsl"
-#include "eevee_camera_lib.bsl.hh"
-#include "gpu_shader_utildefines_lib.glsl"
+#include "workbench_projection.bsl.hh"
+#include "gpu_shader_utildefines.bsl.hh"
 
 bool overlay_is_panoramic()
 {
@@ -49,20 +49,20 @@ float4 overlay_point_view_to_homogenous(float3 vP)
   float cos_angle = -vP.z / max(distance, 1e-30f);
   bool valid = distance > 0.0f;
   switch (uniform_buf.camera.type) {
-    case CAMERA_PANO_EQUIDISTANT:
-    case CAMERA_PANO_EQUISOLID:
-    case CAMERA_PANO_FISHEYE_POLYNOMIAL:
-    case CAMERA_PANO_MIRROR:
+    case WB_CAMERA_PANO_EQUIDISTANT:
+    case WB_CAMERA_PANO_EQUISOLID:
+    case WB_CAMERA_PANO_FISHEYE_POLYNOMIAL:
+    case WB_CAMERA_PANO_MIRROR:
       /* The direction right behind the camera maps to a whole circle. */
       valid = valid && cos_angle > -0.9999f;
       break;
-    case CAMERA_PANO_CUBEMAP_FACE:
+    case WB_CAMERA_PANO_CUBEMAP_FACE:
       valid = valid && cos_angle > 1e-4f;
       break;
     default:
       break;
   }
-  float2 uv = eevee::camera::uv_from_view(uniform_buf.camera, vP);
+  float2 uv = workbench_pano::camera::uv_from_view(uniform_buf.camera, vP);
   if (!valid || any(isnan(uv)) || any(isinf(uv))) {
     /* Discards the primitive. */
     return float4(NAN_FLT);

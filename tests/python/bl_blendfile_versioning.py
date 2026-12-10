@@ -59,6 +59,10 @@ class TestBlendFileOpenLinkSaveAllTestFiles(TestHelper):
             # Allocates a lot of memory due to invalid file, causing test failures.
             # on Windows ARM64 CI.
             "invalid_pointcache_totpoint_overflow.blend",
+
+            # invalid_blendfiles/invalid_bone_collection_root_count.blend
+            # Invalid bone collection hierarchy in armature.
+            "invalid_bone_collection_root_count.blend",
         }
 
         # Directories to exclude relative to `./tests/files/`.
@@ -68,10 +72,12 @@ class TestBlendFileOpenLinkSaveAllTestFiles(TestHelper):
         self.excluded_link_append_paths = {
             # invalid_blendfiles/invalid_struct_size_boid_rule.blend
             # invalid_blendfiles/invalid_struct_size_modifier.blend
+            # invalid_blendfiles/invalid_bone_collection_root_count.blend
             # Linking from a library that fails to read leaves data-blocks with unresolved pointers
             # in the main database (crash).
             "invalid_struct_size_boid_rule.blend",
             "invalid_struct_size_modifier.blend",
+            "invalid_bone_collection_root_count.blend",
         }
 
         # Some files are known broken currently on re-saving & re-opening.
@@ -104,6 +110,7 @@ class TestBlendFileOpenLinkSaveAllTestFiles(TestHelper):
             # modeling/geometry_nodes/import/import_ply.blend
             # Error: on reload, 'read_ply_to_mesh: PLY Importer: icosphere: Invalid PLY header.'
             "import_ply.blend",
+            "import_ply_gsplat.blend",
 
             # modeling/geometry_nodes/import/import_stl.blend
             # Error: on reload,
@@ -134,6 +141,10 @@ class TestBlendFileOpenLinkSaveAllTestFiles(TestHelper):
             # Allocates a lot of memory due to invalid file, causing test failures.
             # on Windows ARM64 CI.
             "invalid_pointcache_totpoint_overflow.blend",
+
+            # invalid_blendfiles/invalid_bone_collection_root_count.blend
+            # Invalid bone collection hierarchy in armature.
+            "invalid_bone_collection_root_count.blend",
         }
 
         # Directories to exclude relative to `./tests/files/`.
@@ -465,6 +476,10 @@ class TestBlendFileOpenLinkSaveAllTestFiles(TestHelper):
                 (OSError, RuntimeError),
                 "Corrupt .blend file, unexpected data size"
             ),
+            "invalid_struct_size_view_layer.blend": (
+                (OSError, RuntimeError),
+                "Corrupt .blend file, unexpected data size"
+            ),
             # invalid_blendfiles/invalid_area_space_type.blend
             # An area space type that does not match its active space data.
             "invalid_area_space_type.blend": (
@@ -494,6 +509,18 @@ class TestBlendFileOpenLinkSaveAllTestFiles(TestHelper):
             "invalid_screen_failed_read_id_property.blend": (
                 (OSError, RuntimeError),
                 "Corrupt .blend file, failed to read a data-block"
+            ),
+            # invalid_blendfiles/invalid_bone_collection_root_count.blend
+            # Bone collection root count out of range.
+            "invalid_bone_collection_root_count.blend": (
+                (OSError, RuntimeError),
+                "Corrupt .blend file, invalid bone collection hierarchy"
+            ),
+            # invalid_blendfiles/invalid_scene_tool_settings_missing.blend
+            # Scene tool settings pointer that does not resolve.
+            "invalid_scene_tool_settings_missing.blend": (
+                (OSError, RuntimeError),
+                "Corrupt .blend file, missing scene tool settings"
             ),
         }
 

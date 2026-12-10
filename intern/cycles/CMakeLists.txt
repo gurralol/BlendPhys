@@ -278,9 +278,12 @@ endif()
 
 if(WITH_CYCLES_DEVICE_ONEAPI)
   add_definitions(-DWITH_ONEAPI)
+  if(WITH_CYCLES_ONEAPI_SOFTWARE_TEXTURING)
+    add_definitions(-DWITH_CYCLES_ONEAPI_SOFTWARE_TEXTURING)
+  endif()
 endif()
 
-if(WITH_CYCLES_EMBREE)
+if(WITH_EMBREE)
   add_definitions(-DWITH_EMBREE)
   if(WITH_CYCLES_DEVICE_ONEAPI AND EMBREE_SYCL_SUPPORT)
     # NOTE: The debug version of Embree is built without SYCL support on Windows

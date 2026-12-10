@@ -2,6 +2,10 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
+/** \file
+ * \ingroup overlay
+ */
+
 #pragma once
 
 #include "GPU_shader_shared_utils.hh"
@@ -10,10 +14,10 @@
 #  include "DNA_action_types.h"
 #  include "DNA_view3d_types.h"
 
-#  include "../eevee/eevee_camera_shared.hh"
-using blender::eevee::CameraData;
+#  include "../workbench/shaders/workbench_projection_shared.hh"
+using blender::workbench_pano::WorkbenchCameraData;
 #else
-#  include "eevee_camera_shared.hh"
+#  include "workbench_projection_shared.hh"
 #endif
 
 enum [[host_shared]] OVERLAY_BackgroundType : uint32_t {
@@ -178,8 +182,9 @@ struct [[host_shared]] OVERLAY_GridData {
 
 #  define MOTIONPATH_VERT_SEL (1u << 0)
 #  define MOTIONPATH_VERT_KEY (1u << 1)
+#endif
 
-#else
+#ifndef GPU_SHADER
 #  define CURVE_HANDLE_SELECTED blender::CURVE_HANDLE_SELECTED
 #  define CURVE_HANDLE_ALL blender::CURVE_HANDLE_ALL
 #  define MOTIONPATH_VERT_SEL blender::MOTIONPATH_VERT_SEL
@@ -347,7 +352,7 @@ struct [[host_shared]] UniformData {
    * except while selecting, where only a small rectangle of the viewport is drawn. */
   float4 panoramic_ndc_scale_bias;
   /** The film UVs of the projection cover the whole viewport. */
-  struct CameraData camera;
+  struct WorkbenchCameraData camera;
 };
 
 #ifdef GPU_SHADER

@@ -11,7 +11,7 @@
 #include <limits>
 
 #include "BLI_map.hh"
-#include "BLI_math_base.h"
+#include "BLI_math_base_c.hh"
 #include "BLI_multi_value_map.hh"
 #include "BLI_vector.hh"
 #include "BLI_math_matrix.hh"

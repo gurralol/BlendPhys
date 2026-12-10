@@ -19,12 +19,12 @@
 #include <optional>
 
 #include "BLI_array.hh"
-#include "BLI_listbase.h"
-#include "BLI_math_matrix.h"
+#include "BLI_listbase.hh"
+#include "BLI_math_matrix_c.hh"
 #include "BLI_math_matrix.hh"
-#include "BLI_math_vector.h"
+#include "BLI_math_vector_c.hh"
 #include "BLI_math_vector.hh"
-#include "BLI_rand.h"
+#include "BLI_rand_c.hh"
 #include "BLI_set.hh"
 
 #include "BKE_action.hh"
@@ -50,7 +50,7 @@
 #include "BKE_rigidbody.h"
 #include "BKE_scene.hh"
 #include "BKE_scene_runtime.hh"
-#include "BLI_string.h"
+#include "BLI_string.hh"
 #include "BKE_unit.hh"
 #include "DEG_depsgraph_build.hh"
 #include "DEG_depsgraph_physics.hh"
@@ -1403,7 +1403,7 @@ static Vector<Object *> world_of(const Span<Object *> bodies,
                                  Object &object,
                                  const int mode)
 {
-  if (!scene || !scene->physics_groups.first) {
+  if (!scene || !scene->physics_groups.first()) {
     return legacy_world_of(bodies, scene, object, mode);
   }
   const PhysicsGroup *group = BKE_scene_physics_group_for_object(*scene, object);
@@ -1500,7 +1500,7 @@ static MemberGeometry member_geometry(const ModifierEvalContext &ctx,
   if (member.type == OB_CURVES) {
     const Curves *data = DEG_get_evaluated(ctx.depsgraph, reinterpret_cast<Curves *>(data_orig));
     result.curves = bke::GeometrySet::from_curves(BKE_curves_copy_for_eval(data));
-    for (ModifierData *md = static_cast<ModifierData *>(member.modifiers.first); md && md != body;
+    for (ModifierData *md = static_cast<ModifierData *>(member.modifiers.first()); md && md != body;
          md = md->next)
     {
       const ModifierTypeInfo *mti = BKE_modifier_get_info(ModifierType(md->type));
@@ -1525,7 +1525,7 @@ static MemberGeometry member_geometry(const ModifierEvalContext &ctx,
   const Mesh *input = data;
   if (group_input && body && body->type == eModifierType_TetrahedralSoftbody &&
       member.mode == OB_MODE_OBJECT && mode == eModifierMode_Realtime &&
-      md == member.modifiers.first && !data->runtime->edit_mesh)
+      md == member.modifiers.first() && !data->runtime->edit_mesh)
   {
     const PhysicsMeshCheckpoint *cache = DEG_physics_mesh_checkpoint(
         *ctx.depsgraph, member, false);
@@ -1561,10 +1561,9 @@ static MemberGeometry member_geometry(const ModifierEvalContext &ctx,
       mesh->tag_positions_changed();
       continue;
     }
-    Mesh *modified = bke::modifier_modify_mesh_and_geometry_set(md, member_ctx, mesh, geometry_set);
-    if (modified && modified != mesh) {
-      result.mesh.reset(modified);
-    }
+    geometry_set.replace_mesh(result.mesh.release());
+    bke::modifier_modify_mesh_and_geometry_set(md, member_ctx, *input, geometry_set);
+    result.mesh.reset(geometry_set.get_component_for_write<bke::MeshComponent>().release());
   }
   return result;
 }
@@ -2046,7 +2045,7 @@ static void simulate(const ModifierEvalContext *ctx,
      * rest mesh or collider sampling is needed, even on the first evaluation after loading. */
     Vector<IndexRange> ranges;
     int64_t stored_size = 0;
-    if (point_cache.physics_members.first) {
+    if (point_cache.physics_members.first()) {
       Map<std::pair<Object *, std::string>, IndexRange> stored;
       for (const PhysicsCacheMember &member : point_cache.physics_members) {
         if (member.point_count < 0 || stored_size + member.point_count > INT_MAX) {
@@ -3466,7 +3465,7 @@ void BKE_modifier_eval_physics_group(Depsgraph *graph, Scene *scene, int group_i
 int BKE_modifier_version_physics_groups(Scene &scene)
 {
   using namespace physics_world;
-  if (scene.physics_groups.first) {
+  if (scene.physics_groups.first()) {
     return 0;
   }
   const PhysicsSettings defaults;

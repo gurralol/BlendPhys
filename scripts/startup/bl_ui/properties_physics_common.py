@@ -222,7 +222,7 @@ class PHYSICS_UL_group_cache_slots(UIList):
 
 def point_cache_bake_button(layout, cache):
     if cache.id_data.override_library and not cache.use_disk_cache:
-        layout.operator("ptcache.bake", icon='ERROR', text="Bake (Disk Cache mandatory)")
+        layout.operator("ptcache.bake", icon='STATUS_ERROR', text="Bake (Disk Cache mandatory)")
     elif cache.is_baked:
         layout.operator("ptcache.free_bake", text="Delete Bake")
     else:

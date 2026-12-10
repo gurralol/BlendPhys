@@ -115,14 +115,23 @@ static bool cap_cut(BMesh *bm, const Span<BMEdge *> boundary, const int axis, co
       e = edges[0] == e ? edges[1] : edges[0];
     } while (e != first);
   }
-  input.face = Array<Vector<int>>(loops.as_span());
-  input.vert.reinitialize(verts.size());
+  Vector<int> offsets;
+  Vector<int> indices;
+  for (const Vector<int> &loop : loops) {
+    offsets.append(indices.size());
+    indices.extend(loop);
+  }
+  offsets.append(indices.size());
+  input.face_offsets = OffsetIndices<int>(offsets.as_span());
+  input.face_vert_indices = indices;
+  Array<double2> coordinates(verts.size());
+  input.vert = coordinates;
   for (const int i : verts.index_range()) {
-    input.vert[i] = double2(verts[i]->co[u], verts[i]->co[w]);
+    coordinates[i] = double2(verts[i]->co[u], verts[i]->co[w]);
   }
   /* Only points that are really the same may merge. */
   input.epsilon = std::max(1e-9 * double(extent), 1e-30);
-  input.need_ids = true;
+  input.needed_ids = CDT_ORIG_VERTS;
   const meshintersect::CDT_result<double> cdt = meshintersect::delaunay_2d_calc(
       input, CDT_INSIDE_WITH_HOLES);
   /* Any merged or added point means the loops touch or cross each other. */

@@ -9,7 +9,7 @@
  * The shared physics world in `MOD_physics_world.cc` reads and simulates it.
  */
 
-#include "BLI_listbase.h"
+#include "BLI_listbase.hh"
 
 #include "BKE_curves.hh"
 #include "BKE_geometry_set.hh"
@@ -92,7 +92,7 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
   auto *data = reinterpret_cast<StrandModifierData *>(md);
   BLO_read_struct_list(reader, PhysicsPinGroup, &data->pin_groups);
   BLO_read_struct_list(reader, PhysicsAttachment, &data->attachments);
-  if (data->ptcaches.first) {
+  if (data->ptcaches.first()) {
     BKE_ptcache_blend_read_data(reader, &data->ptcaches, &data->point_cache, false);
   }
   else {

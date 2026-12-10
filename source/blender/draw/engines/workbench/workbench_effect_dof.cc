@@ -148,7 +148,7 @@ void DofPass::init(const SceneState &scene_state,
      * `dof_calculate_coc`, in pixels at the center of a cube face. */
     aperture_size_ = aperture / max_ff(focus_dist, 1e-5f);
     distance_ = -focus_dist;
-    invsensor_size_ = 0.5f * float(extent_.x) / eevee::panoramic_face_side;
+    invsensor_size_ = 0.5f * float(extent_.x) / workbench_pano::panoramic_face_side;
   }
   else {
     aperture_size_ = aperture * fabsf(focal_len_scaled / (focus_dist - focal_len_scaled));

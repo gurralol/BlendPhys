@@ -2,7 +2,12 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
+/** \file
+ * \ingroup draw_engine
+ */
+
 #include "BKE_context.hh"
+#include "BKE_image_gpu.hh"
 
 #include "DNA_camera_types.h"
 #include "DNA_material_types.h"
@@ -15,9 +20,11 @@
 #include "workbench_enums.hh"
 #include "workbench_shader_shared.hh"
 
-#include "../eevee/eevee_camera.hh"
+#include "workbench_projection.hh"
 
 #include "GPU_capabilities.hh"
+#include "GPU_ray_tracing.hh"
+#include <string>
 
 namespace blender::workbench {
 
@@ -110,6 +117,7 @@ class ShaderCache {
   /* Panoramic cameras */
   StaticShader panoramic_accumulate = {"workbench_panoramic_accumulate"};
   StaticShader panoramic_resolve = {"workbench_panoramic_resolve"};
+  StaticShader shadow_raytrace = {"workbench_shadow_rt_raytrace"};
 };
 
 struct Material {
@@ -155,6 +163,7 @@ struct SceneState {
   Object *camera_object = nullptr;
   Camera *camera = nullptr;
   float4x4 view_projection_matrix = float4x4::identity();
+  float3 view_forward{0};
   int2 resolution = int2(0);
 
   /** The camera is panoramic and is rendered as cube faces (see #PanoramicPass). */
@@ -183,10 +192,14 @@ struct SceneState {
 
   bool draw_object_id = false;
 
+  bool shadows_use_rt = false;
+
   int sample = 0;
   int samples_len = 0;
   bool reset_taa_next_sample = false;
   bool render_finished = false;
+
+  bool updated = false;
 
   /* Used when material_type == eMaterialType::SINGLE */
   Material material_override = Material(float3(1.0f));
@@ -206,8 +219,8 @@ struct MaterialTexture {
   bool alpha_cutoff = false;
 
   MaterialTexture() = default;
-  MaterialTexture(Object *ob, int material_index);
-  MaterialTexture(blender::Image *image, ImageUser *user = nullptr);
+  MaterialTexture(Manager &manager, Object *ob, int material_index);
+  MaterialTexture(Manager &manager, blender::Image *image, ImageUser *user = nullptr);
 };
 
 struct SceneResources;
@@ -223,7 +236,8 @@ struct ObjectState {
   ObjectState(const DRWContext *draw_ctx,
               const SceneState &scene_state,
               const SceneResources &resources,
-              Object *ob);
+              Object *ob,
+              Manager &manager);
 };
 
 class CavityEffect {
@@ -251,6 +265,7 @@ struct SceneResources {
   static const int jitter_tx_size = 64;
 
   StringRefNull current_matcap = {};
+  std::string current_matcap_working_space = {};
   Texture matcap_tx = "matcap_tx";
 
   TextureFromPool object_id_tx = "wb_object_id_tx";
@@ -271,7 +286,6 @@ struct SceneResources {
 
   CavityEffect cavity = {};
 
-  Texture missing_tx = "missing_tx";
   MaterialTexture missing_texture;
 
   Texture dummy_texture_tx = {"dummy_texture"};
@@ -284,6 +298,9 @@ struct SceneResources {
   {
     /* TODO(fclem): Auto destruction. */
     GPU_BATCH_DISCARD_SAFE(volume_cube_batch);
+    if (missing_texture.gpu.texture) {
+      GPU_texture_free(missing_texture.gpu.texture);
+    }
   }
 
   void init(const SceneState &scene_state, const DRWContext *ctx);
@@ -427,6 +444,8 @@ class ShadowPass {
   } view_ = {};
 
   bool enabled_;
+  bool use_raytracing_;
+  bool needs_rt_update_;
 
   UniformBuffer<ShadowPassData> pass_data_ = {};
 
@@ -436,6 +455,10 @@ class ShadowPass {
 
   /* In some cases, we know beforehand that we need to use the fail technique */
   PassMain forced_fail_ps_ = {"Shadow.ForcedFail"};
+
+  PassSimple raytrace_ps_ = {"Shadow.RayQuery"};
+  gpu::TopLevelASPtr shadow_as_;
+  gpu::Texture *gbuffer_normal_ref;
 
   /* [PassType][Is Manifold][Is Cap] */
   PassMain::Sub *passes_[PassType::MAX][2][2] = {{{nullptr}}};
@@ -447,15 +470,18 @@ class ShadowPass {
  public:
   void init(const SceneState &scene_state, SceneResources &resources);
   void update();
-  void sync();
+  void sync(SceneResources &resources);
   void object_sync(SceneState &scene_state,
                    ObjectRef &ob_ref,
                    ResourceHandleRange handle,
                    const bool has_transp_mat);
+  void end_sync();
   void draw(Manager &manager,
             View &view,
             SceneResources &resources,
             gpu::Texture &depth_stencil_tx,
+            gpu::Texture &normal_tx,
+            int2 resolution,
             /* Needed when there are opaque "In Front" objects in the scene */
             bool force_fail_method);
 
@@ -465,7 +491,7 @@ class ShadowPass {
 class VolumePass {
   bool active_ = true;
 
-  PassMain ps_ = {"Volume"};
+  PassSortable ps_ = {"Volume"};
   Framebuffer fb_ = {"Volume"};
 
   Texture dummy_shadow_tx_ = {"Volume.Dummy Shadow Tx"};
@@ -645,8 +671,8 @@ class PanoramicPass {
  private:
   bool enabled_ = false;
 
-  UniformBuffer<eevee::CameraData> camera_buf_ = {};
-  eevee::PanoramicFaces faces_;
+  UniformBuffer<workbench_pano::WorkbenchCameraData> camera_buf_ = {};
+  workbench_pano::PanoramicFaces faces_;
   int2 face_extent_ = int2(0);
   int2 film_extent_ = int2(0);
 

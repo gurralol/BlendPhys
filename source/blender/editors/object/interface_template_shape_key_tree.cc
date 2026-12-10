@@ -13,7 +13,7 @@
 #include "BKE_library.hh"
 #include "BKE_object.hh"
 
-#include "BLI_listbase.h"
+#include "BLI_listbase.hh"
 #include "BLI_map.hh"
 #include "BLT_translation.hh"
 
@@ -150,7 +150,7 @@ class ShapeKeyDropTarget : public ui::TreeViewItemDropTarget {
         BLI_assert_unreachable();
         break;
       case ui::DropLocation::Before:
-        if (drop_kb_ == key_.block.first) {
+        if (drop_kb_ == key_.block.first()) {
           return TIP_("Cannot move above basis shape key");
         }
         return fmt::format(fmt::runtime(TIP_("Move {} above {}")), drag_name, drop_name);
@@ -437,7 +437,7 @@ void ShapeKeyTreeView::build_tree()
 
   is_flat_ = key->folders.is_empty();
   /* Keep the reference key at the top, then folders, then the remaining ungrouped keys. */
-  if (KeyBlock *basis = static_cast<KeyBlock *>(key->block.first)) {
+  if (KeyBlock *basis = static_cast<KeyBlock *>(key->block.first())) {
     add_tree_item<ShapeKeyItem>(&object_, key, basis, 0, nullptr);
   }
   Map<int, ShapeKeyFolderItem *> folders;
@@ -463,7 +463,7 @@ void ShapeKeyTreeView::build_tree()
 
 void template_tree(ui::Layout *layout, bContext *C)
 {
-  Object *ob = context_active_object(C);
+  Object *ob = ed::object::context_active_object(C);
   if (ob == nullptr) {
     return;
   }

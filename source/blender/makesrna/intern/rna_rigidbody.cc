@@ -10,7 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "BLI_math_base.h"
+#include "BLI_math_base_c.hh"
 
 #include "RNA_define.hh"
 #include "RNA_enum_types.hh"
@@ -138,8 +138,8 @@ static const EnumPropertyItem rigidbody_mesh_source_items[] = {
 #    include "RBI_api.h"
 #  endif
 
-#  include "BLI_listbase.h"
-#  include "BLI_string_utf8.h"
+#  include "BLI_listbase.hh"
+#  include "BLI_string_utf8.hh"
 #  include "BLI_string_utils.hh"
 
 #  include "BKE_report.hh"

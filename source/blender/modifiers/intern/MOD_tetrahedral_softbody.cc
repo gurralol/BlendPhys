@@ -11,7 +11,7 @@
 
 #include <algorithm>
 
-#include "BLI_listbase.h"
+#include "BLI_listbase.hh"
 
 #include "BKE_lib_id.hh"
 #include "BKE_lib_query.hh"
@@ -90,7 +90,7 @@ static void blend_read(BlendDataReader *reader, ModifierData *md)
   auto *data = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
   BLO_read_struct_list(reader, PhysicsPinGroup, &data->pin_groups);
   BLO_read_struct_list(reader, PhysicsAttachment, &data->attachments);
-  if (data->ptcaches.first) {
+  if (data->ptcaches.first()) {
     BKE_ptcache_blend_read_data(reader, &data->ptcaches, &data->point_cache, false);
   }
   else {

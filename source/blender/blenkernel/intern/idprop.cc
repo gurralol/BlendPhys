@@ -17,12 +17,12 @@
 
 #include <fmt/format.h>
 
-#include "BLI_listbase.h"
-#include "BLI_math_base.h"
+#include "BLI_listbase.hh"
+#include "BLI_math_base_c.hh"
 #include "BLI_set.hh"
-#include "BLI_string.h"
-#include "BLI_string_utf8.h"
-#include "BLI_utildefines.h"
+#include "BLI_string.hh"
+#include "BLI_string_utf8.hh"
+#include "BLI_utildefines.hh"
 
 #include "BKE_idprop.hh"
 #include "BKE_idprop_hash.hh"
@@ -34,7 +34,7 @@
 
 #include "BLO_read_write.hh"
 
-#include "BLI_strict_flags.h" /* IWYU pragma: keep. Keep last. */
+#include "BLI_strict_flags.hh" /* IWYU pragma: keep. Keep last. */
 
 namespace blender {
 
@@ -68,21 +68,24 @@ static size_t idp_size_table[] = {
  * Maximum amount of supported depth in IDProperties (when putting e.g. groups inside groups
  * inside groups etc.).
  *
- * Too many levels will lead to running out of stack memory and crashes. */
+ * Too many levels will lead to running out of stack memory and crashes.
+ */
 constexpr int MAX_IDPROP_DEPTH_LEVEL = 1026;
 /**
  * Write code uses one level less than runtime processing code, because it still has to write
  * something when it detects the issue, to ensure references to the 'limit properties' remain
  * valid.
  * Limits overly noisy continuous error messages in the console due to runtime processing and
- * undo/redo. */
+ * undo/redo.
+ */
 constexpr int MAX_IDPROP_DEPTH_LEVEL_FOR_WRITE = MAX_IDPROP_DEPTH_LEVEL - 1;
 /**
  * Read code uses two level less than runtime processing code, because it still has to read
  * something when it detects the issue, to ensure references to the 'limit properties' remain
  * valid.
  * Limits overly noisy continuous error messages in the console due to runtime processing and
- * undo/redo. */
+ * undo/redo.
+ */
 constexpr int MAX_IDPROP_DEPTH_LEVEL_FOR_READ = MAX_IDPROP_DEPTH_LEVEL - 2;
 
 static void idp_free_property_content_recurse(IDProperty *prop,
@@ -520,15 +523,21 @@ void IDP_FreeString(IDProperty *prop)
 /** \name Enum Type (IDProperty Enum API)
  * \{ */
 
-static void IDP_int_ui_data_free_enum_items(IDPropertyUIDataInt *ui_data)
+void IDP_EnumItemsFree(IDPropertyUIDataEnumItem *items, const int items_num)
 {
-  for (const int64_t i : IndexRange(ui_data->enum_items_num)) {
-    IDPropertyUIDataEnumItem &item = ui_data->enum_items[i];
+  for (const int64_t i : IndexRange(items_num)) {
+    IDPropertyUIDataEnumItem &item = items[i];
     MEM_SAFE_DELETE(item.identifier);
     MEM_SAFE_DELETE(item.name);
     MEM_SAFE_DELETE(item.description);
   }
-  MEM_SAFE_DELETE(ui_data->enum_items);
+  MEM_SAFE_DELETE(items);
+}
+
+static void IDP_int_ui_data_free_enum_items(IDPropertyUIDataInt *ui_data)
+{
+  IDP_EnumItemsFree(ui_data->enum_items, ui_data->enum_items_num);
+  ui_data->enum_items = nullptr;
 }
 
 const IDPropertyUIDataEnumItem *IDP_EnumItemFind(const IDProperty *prop)
@@ -1070,6 +1079,19 @@ bool IDP_EqualsProperties_ex(const IDProperty *prop1,
     }
     case IDP_ARRAY:
       if (prop1->len == prop2->len && prop1->subtype == prop2->subtype) {
+        if (prop1->subtype == IDP_GROUP) {
+          /* Arrays of group pointers, compare the items. */
+          const IDProperty *const *array1 = static_cast<const IDProperty *const *>(
+              IDP_array_voidp_get(prop1));
+          const IDProperty *const *array2 = static_cast<const IDProperty *const *>(
+              IDP_array_voidp_get(prop2));
+          for (int i = 0; i < prop1->len; i++) {
+            if (!IDP_EqualsProperties_ex(array1[i], array2[i], is_strict)) {
+              return false;
+            }
+          }
+          return true;
+        }
         return (memcmp(IDP_array_voidp_get(prop1),
                        IDP_array_voidp_get(prop2),
                        idp_size_table[int(prop1->subtype)] * size_t(prop1->len)) == 0);
@@ -1452,6 +1474,15 @@ static void idp_foreach_property_recurse(IDProperty *id_property_root,
       }
       break;
     }
+    case IDP_ARRAY: {
+      if (id_property_root->subtype == IDP_GROUP && id_property_root->data.pointer) {
+        IDProperty **array = static_cast<IDProperty **>(id_property_root->data.pointer);
+        for (int i = 0; i < id_property_root->len; i++) {
+          idp_foreach_property_recurse(array[i], type_filter, recursion_depth + 1, callback);
+        }
+      }
+      break;
+    }
     default:
       break; /* Nothing to do here with other types of IDProperties... */
   }
@@ -1581,7 +1612,7 @@ static void IDP_WriteIDPArray(const IDProperty *prop,
       CLOG_ERROR(&LOG,
                  "Too deep level of IDProperties embedding detected (over %d levels), this is "
                  "likely caused by a buggy script or add-on. The data in property '%s' will not "
-                 "be written in the blendfile or memfile undo step",
+                 "be written in the blend-file or memfile undo step",
                  MAX_IDPROP_DEPTH_LEVEL_FOR_WRITE,
                  prop->name);
       IDProperty *empty_prop_idparray = IDP_NewIDPArray(prop->name);
@@ -1665,7 +1696,7 @@ static void idp_blend_write_recurse(BlendWriter *writer,
     CLOG_ERROR(&LOG,
                "Too deep level of IDProperties embedding detected (over %d levels), this is "
                "likely caused by a buggy script or add-on. The data in property '%s' will not "
-               "be written in the blendfile or memfile undo step",
+               "be written in the blend-file or memfile undo step",
                MAX_IDPROP_DEPTH_LEVEL_FOR_WRITE,
                prop->name);
     IDProperty empty_prop = {};
@@ -1678,7 +1709,9 @@ static void idp_blend_write_recurse(BlendWriter *writer,
     return;
   }
 
-  writer->write_struct(prop);
+  writer->write_struct(prop, [](BlendStructWriter<IDProperty> &struct_writer) {
+    struct_writer.shallow_data.data.children_map = nullptr;
+  });
   IDP_WriteProperty_OnlyData(prop, writer, recursion_depth);
 }
 
@@ -1806,6 +1839,14 @@ static void IDP_DirectLinkArray(IDProperty *prop,
       BLO_read_pointer_array_and_validate_size(reader, &prop->data.pointer, &prop->len);
       IDProperty **array = static_cast<IDProperty **>(prop->data.pointer);
       for (int i = 0; i < prop->len; i++) {
+        BLO_read_struct(reader, IDProperty, &array[i]);
+        if (array[i] == nullptr) {
+          BLO_read_data_invalidate(reader, "Corrupt .blend file, missing IDProperty array item");
+          /* Only keep the items read so far, so freeing does not access unresolved ones. */
+          prop->len = i;
+          prop->totallen = i;
+          break;
+        }
         IDP_DirectLinkProperty(array[i], reader, recursion_depth + 1);
       }
       break;
@@ -1830,8 +1871,20 @@ static void IDP_DirectLinkArray(IDProperty *prop,
     case IDP_ARRAY:
     case IDP_ID:
     case IDP_IDPARRAY:
-      BLI_assert_unreachable();
-      break;
+      /* Never written as array type. */
+      BLO_read_data_invalidate(reader, "Corrupt .blend file, invalid IDProperty array type");
+      ATTR_FALLTHROUGH;
+    default:
+      /* Unknown array type, reset like unknown property types in #IDP_DirectLinkProperty. */
+      CLOG_WARN(&LOG,
+                "Found unknown IDProperty array type %d, reset to Integer one with null value",
+                prop->subtype);
+      prop->type = IDP_INT;
+      prop->subtype = 0;
+      IDP_int_set(prop, 0);
+      prop->ui_data = nullptr;
+      prop->data.pointer = nullptr;
+      return;
   }
 
   if (prop->data.pointer == nullptr) {
@@ -1885,7 +1938,7 @@ static void IDP_DirectLinkProperty(IDProperty *prop,
     CLOG_ERROR(&LOG,
                "Too deep level of IDProperties embedding detected (over %d levels), this is "
                "likely caused by a buggy script or add-on. The data in property '%s' will not "
-               "be read from the blendfile",
+               "be read from the blend-file",
                MAX_IDPROP_DEPTH_LEVEL_FOR_READ,
                prop->name);
     /* NOTE: No attempt to free the property, as it may lead to further recursion. */
@@ -2264,6 +2317,10 @@ void hash(const IDProperty &base_prop, XXH3_state_t *hash_state)
       case IDP_ARRAY: {
         if (prop->data.pointer) {
           XXH3_64bits_update(hash_state, &prop->subtype, sizeof(prop->subtype));
+          if (prop->subtype == IDP_GROUP) {
+            /* Group items are handled by the recursion in #IDP_foreach_property. */
+            break;
+          }
           const size_t elem_size = idp_size_table[int(prop->subtype)];
           XXH3_64bits_update(hash_state, prop->data.pointer, elem_size * size_t(prop->len));
         }

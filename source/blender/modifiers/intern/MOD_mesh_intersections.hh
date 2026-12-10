@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <array>
 
-#include "BLI_math_geom.h"
+#include "BLI_math_geom_c.hh"
 #include "BLI_math_vector.hh"
 
 namespace blender::modifier {

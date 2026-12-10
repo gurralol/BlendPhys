@@ -78,19 +78,11 @@ static void extract_weights_mesh(const MeshRenderData &mr,
     return;
   }
 
-  Array<float> weights(dverts.size());
-  threading::parallel_for(weights.index_range(), 1024, [&](const IndexRange range) {
+  threading::parallel_for(vbo_data.index_range(), 1024, [&](const IndexRange range) {
     for (const int vert : range) {
-      weights[vert] = evaluate_vertex_weight(&dverts[vert], &weight_state);
+      vbo_data[vert] = evaluate_vertex_weight(&dverts[vert], &weight_state);
     }
   });
-  array_utils::gather(weights.as_span(), mr.corner_verts, vbo_data.take_front(mr.corners_num));
-  extract_mesh_loose_edge_data(weights.as_span(),
-                               mr.edges,
-                               mr.loose_edges,
-                               vbo_data.slice(mr.corners_num, mr.loose_edges.size() * 2));
-  array_utils::gather(
-      weights.as_span(), mr.loose_verts, vbo_data.take_back(mr.loose_verts.size()));
 }
 
 static void extract_weights_bm(const MeshRenderData &mr,
@@ -104,70 +96,67 @@ static void extract_weights_bm(const MeshRenderData &mr,
     return;
   }
 
-  threading::parallel_for(IndexRange(bm.totface), 2048, [&](const IndexRange range) {
-    for (const int face_index : range) {
-      const BMFace &face = *BM_face_at_index(&const_cast<BMesh &>(bm), face_index);
-      const BMLoop *loop = BM_FACE_FIRST_LOOP(&face);
-      for ([[maybe_unused]] const int i : IndexRange(face.len)) {
-        const int index = BM_elem_index_get(loop);
-        vbo_data[index] = evaluate_vertex_weight(
-            static_cast<const MDeformVert *>(BM_ELEM_CD_GET_VOID_P(loop->v, offset)),
-            &weight_state);
-        loop = loop->next;
-      }
+  threading::parallel_for(IndexRange(bm.totvert), 2048, [&](const IndexRange range) {
+    for (const int vert_index : range) {
+      const BMVert &vert = *BM_vert_at_index(&const_cast<BMesh &>(bm), vert_index);
+      vbo_data[vert_index] = evaluate_vertex_weight(
+          static_cast<const MDeformVert *>(BM_ELEM_CD_GET_VOID_P(&vert, offset)), &weight_state);
     }
   });
-
-  auto vert_weight = [&](const BMVert *vert) {
-    return evaluate_vertex_weight(
-        static_cast<const MDeformVert *>(BM_ELEM_CD_GET_VOID_P(vert, offset)), &weight_state);
-  };
-  MutableSpan loose_edge_data = vbo_data.slice(mr.corners_num, mr.loose_edges.size() * 2);
-  MutableSpan loose_vert_data = vbo_data.take_back(mr.loose_verts.size());
-  mr.loose_edges.foreach_index(
-      [&](const int i, const int pos) {
-        const BMEdge &edge = *BM_edge_at_index(&const_cast<BMesh &>(bm), i);
-        loose_edge_data[pos * 2 + 0] = vert_weight(edge.v1);
-        loose_edge_data[pos * 2 + 1] = vert_weight(edge.v2);
-      },
-      exec_mode::grain_size(4096));
-  mr.loose_verts.foreach_index(
-      [&](const int i, const int pos) {
-        loose_vert_data[pos] = vert_weight(BM_vert_at_index(&const_cast<BMesh &>(bm), i));
-      },
-      exec_mode::grain_size(2048));
 }
 
-gpu::VertBufPtr extract_weights(const MeshRenderData &mr, const MeshBatchCache &cache)
+gpu::VertBufPtr extract_weights(const MeshRenderData &mr,
+                                const MeshBatchCache &batch_cache,
+                                MeshBufferCache &cache)
 {
   static GPUVertFormat format = GPU_vertformat_from_attribute("weight",
                                                               gpu::VertAttrType::SFLOAT_32);
 
-  gpu::VertBufPtr vbo = gpu::VertBufPtr(GPU_vertbuf_create_with_format(format));
-  /* The same layout as the positions: corners, then both ends of each loose edge, then the loose
-   * vertices. So loose geometry can be drawn with its weights too, like the inside of
-   * tetrahedral meshes. */
-  GPU_vertbuf_data_alloc(*vbo, mr.corners_num + mr.loose_indices_num);
-  MutableSpan<float> vbo_data = vbo->data<float>();
+  gpu::VertBufPtr vert_vbo = gpu::VertBufPtr(GPU_vertbuf_create_with_format(format));
+  GPU_vertbuf_data_alloc(*vert_vbo, mr.verts_num);
+  MutableSpan<float> vbo_data = vert_vbo->data<float>();
 
-  const DRW_MeshWeightState &weight_state = cache.weight_state;
+  const DRW_MeshWeightState &weight_state = batch_cache.weight_state;
   if (weight_state.defgroup_active == -1) {
     vbo_data.fill(weight_state.alert_mode == OB_DRAW_GROUPUSER_NONE ? 0.0f : -1.0f);
-    return vbo;
-  }
-
-  if (mr.extract_type == MeshExtractType::Mesh) {
-    extract_weights_mesh(mr, weight_state, vbo_data);
   }
   else {
-    extract_weights_bm(mr, weight_state, vbo_data);
+    if (mr.extract_type == MeshExtractType::Mesh) {
+      extract_weights_mesh(mr, weight_state, vbo_data);
+    }
+    else {
+      extract_weights_bm(mr, weight_state, vbo_data);
+    }
   }
+
+  gpu::VertBufPtr vbo = gpu::VertBufPtr(GPU_vertbuf_create_on_device(format, mr.corners_num + mr.loose_indices_num));
+
+  Array<float> loose(mr.loose_indices_num);
+  if (!loose.is_empty()) {
+    MutableSpan<float> edges = loose.as_mutable_span().take_front(mr.loose_edges.size() * 2);
+    MutableSpan<float> verts = loose.as_mutable_span().take_back(mr.loose_verts.size());
+    if (mr.extract_type == MeshExtractType::Mesh) {
+      extract_mesh_loose_edge_data(vbo_data.as_span(), mr.edges, mr.loose_edges, edges);
+    }
+    else {
+      mr.loose_edges.foreach_index([&](const int i, const int pos) {
+        const BMEdge &edge = *BM_edge_at_index(&const_cast<BMesh &>(*mr.bm), i);
+        edges[pos * 2] = vbo_data[BM_elem_index_get(edge.v1)];
+        edges[pos * 2 + 1] = vbo_data[BM_elem_index_get(edge.v2)];
+      });
+    }
+    array_utils::gather(vbo_data.as_span(), mr.loose_verts, verts);
+  }
+  gather_vert_to_corner_gpu(mr, cache, *vert_vbo, *vbo);
+  loose_data_upload(mr, loose.as_span(), *vbo);
+
   return vbo;
 }
 
 gpu::VertBufPtr extract_weights_subdiv(const MeshRenderData &mr,
                                        const DRWSubdivCache &subdiv_cache,
-                                       const MeshBatchCache &cache)
+                                       const MeshBatchCache &batch_cache,
+                                       MeshBufferCache &cache)
 {
   static GPUVertFormat format = GPU_vertformat_from_attribute("weight",
                                                               gpu::VertAttrType::SFLOAT_32);
@@ -175,7 +164,7 @@ gpu::VertBufPtr extract_weights_subdiv(const MeshRenderData &mr,
   gpu::VertBufPtr vbo = gpu::VertBufPtr(
       GPU_vertbuf_create_on_device(format, subdiv_cache.num_subdiv_loops));
 
-  gpu::VertBufPtr coarse_weights = extract_weights(mr, cache);
+  gpu::VertBufPtr coarse_weights = extract_weights(mr, batch_cache, cache);
   draw_subdiv_interp_custom_data(subdiv_cache, *coarse_weights, *vbo, GPU_COMP_F32, 1, 0);
   return vbo;
 }

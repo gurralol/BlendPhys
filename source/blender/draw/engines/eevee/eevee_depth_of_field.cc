@@ -153,7 +153,6 @@ void DepthOfField::sync()
     return;
   }
 
-  /* TODO(fclem): Once we render into multiple view, we will need to use the maximum resolution. */
   int2 max_render_res = inst_.film.render_extent_get();
   int2 half_render_res = math::divide_ceil(max_render_res, int2(2));
   int2 reduce_size = math::ceil_to_multiple(half_render_res, int2(DOF_REDUCE_GROUP_SIZE));
@@ -511,6 +510,7 @@ void DepthOfField::render(View &view,
   {
     const CameraData &cam_data = inst_.camera.data_get();
     data_.camera_type = cam_data.type;
+    const float panoramic_face_side = 1.0f / fabsf(view.winmat()[0][0]);
     /* OPTI(fclem) Could be optimized. */
     float3 jitter = float3(fx_radius_, 0.0f, -focus_distance_);
     float3 center = float3(0.0f, 0.0f, -focus_distance_);
@@ -559,7 +559,6 @@ void DepthOfField::render(View &view,
 
   /* Acquire reduce texture mip chains, and views for each mip level. */
   {
-    /* TODO(fclem): Once we render into multiple view, we'll need to use the maximum resolution. */
     int2 max_render_res = inst_.film.render_extent_get();
     int2 half_render_res = math::divide_ceil(max_render_res, int2(2));
     int2 reduce_size = math::ceil_to_multiple(half_render_res, int2(DOF_REDUCE_GROUP_SIZE));

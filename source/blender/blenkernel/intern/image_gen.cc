@@ -10,9 +10,9 @@
 #include <cmath>
 #include <cstdlib>
 
-#include "BLI_math_base.h"
-#include "BLI_math_color.h"
-#include "BLI_math_vector.h"
+#include "BLI_math_base_c.hh"
+#include "BLI_math_color_c.hh"
+#include "BLI_math_vector_c.hh"
 #include "BLI_task.hh"
 
 #include "BKE_image.hh"
@@ -294,6 +294,7 @@ static void checker_board_grid_fill(
 static void checker_board_text(
     uchar *rect, float *rect_float, int width, int height, int step, int outline)
 {
+  std::lock_guard lock(blf_mono_font_render_mutex);
   int x, y;
   int pen_x, pen_y;
   char text[3] = {'A', '1', '\0'};

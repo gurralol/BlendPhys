@@ -15,7 +15,7 @@
 #include "BLI_kdopbvh.hh"
 #include "BLI_math_vector.hh"
 #include "BLI_set.hh"
-#include "BLI_utildefines.h"
+#include "BLI_utildefines.hh"
 
 #include "SIM_xpbd_rigid_world.hh"
 

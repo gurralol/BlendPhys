@@ -13,8 +13,8 @@
 
 #pragma once
 
-#include "eevee_camera_lib.bsl.hh"
-#include "gpu_shader_fullscreen_lib.glsl"
+#include "workbench_projection.bsl.hh"
+#include "gpu_shader_fullscreen.bsl.hh"
 
 /** Distance written for the background and outside of the projection. */
 #define PANORAMIC_DISTANCE_BACKGROUND 1e10f
@@ -27,7 +27,7 @@ namespace workbench::panoramic {
 }
 
 struct Accumulate {
-  [[uniform(0)]] const CameraData &camera;
+  [[uniform(0)]] const WorkbenchCameraData &camera;
   [[sampler(0)]] sampler2D face_color_tx;
   [[sampler(1)]] sampler2DDepth face_depth_tx;
 
@@ -55,7 +55,7 @@ struct AccumulateOut {
                                   [[out]] AccumulateOut &frag_out)
 {
   float2 uv = (frag_co.xy - srt.film_offset) / srt.film_extent;
-  float3 vV = eevee::camera::view_from_uv(srt.camera, uv);
+  float3 vV = workbench_pano::camera::view_from_uv(srt.camera, uv);
   if (all(equal(vV, float3(0.0f))) || any(isnan(vV))) {
     /* Outside of the projection. */
     gpu_discard_fragment();
@@ -98,7 +98,6 @@ struct AccumulateOut {
   frag_out.weight_distance = float2(weight, distance * weight);
 }
 
-PipelineGraphic accumulate(vert, accumulate_frag);
 
 struct Resolve {
   [[sampler(0)]] sampler2D accum_color_tx;
@@ -142,6 +141,9 @@ struct ResolveOut {
   }
 }
 
-PipelineGraphic resolve(vert, resolve_frag);
 
 }  // namespace workbench::panoramic
+
+PipelineGraphic workbench_panoramic_accumulate(workbench::panoramic::vert, workbench::panoramic::accumulate_frag);
+
+PipelineGraphic workbench_panoramic_resolve(workbench::panoramic::vert, workbench::panoramic::resolve_frag);

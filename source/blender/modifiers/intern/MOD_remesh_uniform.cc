@@ -15,11 +15,11 @@
 #include <string>
 
 #include "BLI_disjoint_set.hh"
-#include "BLI_hash.h"
+#include "BLI_hash_c.hh"
 #include "BLI_index_mask.hh"
 #include "BLI_kdtree.hh"
 #include "BLI_map.hh"
-#include "BLI_math_geom.h"
+#include "BLI_math_geom_c.hh"
 #include "BLI_math_vector.hh"
 #include "BLI_set.hh"
 
@@ -1001,7 +1001,8 @@ class WallProjection {
     IndexMask::from_groups<int>(
         IndexMask(mesh.faces_num), memory, [&](const int i) { return groups[i]; }, masks);
     for (const IndexMask &mask : masks) {
-      trees_.append(bke::bvhtree_from_mesh_tris_init(mesh, mask));
+      trees_.append(bke::bvhtree_from_mesh_corner_tris_ex(
+          mesh.vert_positions(), mesh.faces(), mesh.corner_verts(), mesh.corner_tris(), mask));
     }
   }
 

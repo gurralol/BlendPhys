@@ -399,7 +399,7 @@ ccl_device float3 ensure_valid_specular_reflection(const float3 Ng, const float3
 ccl_device float3 maybe_ensure_valid_specular_reflection(ccl_private ShaderData *sd,
                                                          const float3 N)
 {
-  if ((sd->flag & SD_USE_BUMP_MAP_CORRECTION) == 0) {
+  if ((sd->shader_flag & SD_USE_BUMP_MAP_CORRECTION) == 0) {
     return N;
   }
   if ((sd->type & PRIMITIVE_CURVE) || isequal(sd->Ng, N)) {
@@ -440,7 +440,7 @@ ccl_device_inline Spectrum bsdf_principled_hair_sigma_from_concentration(const f
 ccl_device_inline Spectrum closure_layering_weight(const Spectrum layer_albedo,
                                                    const Spectrum weight)
 {
-  return weight * saturatef(1.0f - reduce_max(safe_divide_color(layer_albedo, weight)));
+  return clamp(weight - layer_albedo, zero_spectrum(), weight);
 }
 
 /* ******** Thin-film iridescence implementation ********
@@ -495,16 +495,23 @@ ccl_device_inline float iridescence_airy_summation_channel(KernelGlobals kg,
   return R;
 }
 
+/* This is a temporary (local) fix for some compile time increases on Metal that can be backported
+ * to 5.3. An upcoming change will enable noinline globally on Metal. */
 template<bool conductive>
+#if defined(__KERNEL_METAL_APPLE__)
+ccl_device
+    __attribute__((noinline)) float fresnel_iridescence_channel(KernelGlobals kg,
+#else
 ccl_device float fresnel_iridescence_channel(KernelGlobals kg,
-                                             const int channel,
-                                             const float ambient_ior,
-                                             const FresnelThinFilm thin_film,
-                                             const float substrate_n,
-                                             const float substrate_k,
-                                             const float F82,
-                                             const float cos_theta_1,
-                                             ccl_private float *r_cos_theta_3)
+#endif
+                                                                const int channel,
+                                                                const float ambient_ior,
+                                                                const FresnelThinFilm thin_film,
+                                                                const float substrate_n,
+                                                                const float substrate_k,
+                                                                const float F82,
+                                                                const float cos_theta_1,
+                                                                ccl_private float *r_cos_theta_3)
 {
   /* For films below 1nm, the wave-optic-based Airy summation approach no longer applies,
    * so blend towards the case without coating. */

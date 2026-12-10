@@ -7,7 +7,7 @@
  */
 
 #include "BLI_math_matrix_types.hh"
-#include "BLI_math_vector.h"
+#include "BLI_math_vector_c.hh"
 
 #include "BKE_nla.hh"
 
@@ -34,7 +34,7 @@ static bool use_playhead_interval_for_keyframe_move(const TransInfo &t)
     return t.mode == TFM_TIME_TRANSLATE;
   }
   return t.spacetype == SPACE_GRAPH && t.mode == TFM_TRANSLATION &&
-         static_cast<const SpaceGraph *>(t.area->spacedata.first)->mode == SIPO_MODE_ANIMATION;
+         reinterpret_cast<const SpaceGraph *>(t.area->spacedata.first())->mode == SIPO_MODE_ANIMATION;
 }
 
 void snapFrameTransform(TransInfo *t,

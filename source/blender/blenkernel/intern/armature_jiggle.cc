@@ -24,9 +24,9 @@
 #include "BLI_kdopbvh.hh"
 #include "BLI_listbase_iterator.hh"
 #include "BLI_map.hh"
-#include "BLI_math_matrix.h"
+#include "BLI_math_matrix_c.hh"
 #include "BLI_math_matrix.hh"
-#include "BLI_math_vector.h"
+#include "BLI_math_vector_c.hh"
 #include "BLI_math_vector.hh"
 
 #include "BKE_action.hh"

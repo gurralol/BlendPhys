@@ -19,8 +19,8 @@ struct RenderEngineType;
 struct Scene;
 struct View3D;
 
-namespace eevee {
-struct CameraData;
+namespace workbench_pano {
+struct WorkbenchCameraData;
 }
 
 extern RenderEngineType DRW_engine_viewport_workbench_type;
@@ -48,7 +48,7 @@ const Camera *viewport_panoramic_camera_get(const Scene *scene,
  * Fill the projection of a panoramic camera. `uv_scale_bias` maps film UVs to camera frame UVs
  * (`xy` scale, `zw` bias), like `RegionView3D::viewcamtexcofac` does for the viewport.
  */
-void panoramic_camera_data_set(eevee::CameraData &data,
+void panoramic_camera_data_set(workbench_pano::WorkbenchCameraData &data,
                                const Camera &cam,
                                const RenderData &r,
                                const float4x4 &viewmat,

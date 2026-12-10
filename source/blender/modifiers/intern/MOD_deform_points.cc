@@ -14,8 +14,8 @@
 #include "BLI_array.hh"
 #include "BLI_index_mask.hh"
 #include "BLI_kdopbvh.hh"
-#include "BLI_math_geom.h"
-#include "BLI_math_matrix.h"
+#include "BLI_math_geom_c.hh"
+#include "BLI_math_matrix_c.hh"
 #include "BLI_math_matrix.hh"
 #include "BLI_math_vector.hh"
 #include "BLI_task.hh"
@@ -621,7 +621,7 @@ static void panel_draw(const bContext * /*C*/, Panel *panel)
   modifier_vgroup_ui(layout, ptr, &ob_ptr, "vertex_group", std::nullopt, std::nullopt);
   layout.prop(ptr, "strength", ui::ITEM_R_SLIDER, std::nullopt, ICON_NONE);
   ui::Layout &bind_row = layout.row(false);
-  bind_row.enabled_set(bound || !RNA_pointer_is_null(&target));
+  bind_row.enabled_set(bound || target.data != nullptr);
   bind_row.op("OBJECT_OT_deform_points_bind", bound ? IFACE_("Unbind") : IFACE_("Bind"), ICON_NONE);
   modifier_error_message_draw(layout, ptr);
 }
