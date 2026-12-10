@@ -61,14 +61,15 @@ struct Collider {
    */
   std::shared_ptr<const Array<int3>> outward;
   double thickness, friction;
+  bool closed = false;
   Tree tree;
 };
 
-/**
- * \a faces wound so that their normals point out of the volume they close, or null when they
- * don't close one: every edge must join two faces that run along it in opposite directions.
- */
-std::shared_ptr<const Array<int3>> closed_outward(Span<int3> faces, Span<double3> positions);
+/** Whether every oriented edge has exactly one reverse edge. */
+bool is_closed_surface(Span<int3> faces);
+/** Orient a closed sample at these positions, sharing the faces when already outward. */
+std::shared_ptr<const Array<int3>> orient_sample(const std::shared_ptr<const Array<int3>> &faces,
+                                                 Span<double3> positions);
 /** Keyed by a stable collider ID. An unchanged collider keeps sharing one sample. */
 using Colliders = std::map<unsigned int, std::shared_ptr<const Collider>>;
 
@@ -124,6 +125,7 @@ void solve_between_bodies(Span<BodyFaces> bodies,
 class Frame {
  public:
   struct Motion {
+    std::shared_ptr<const Array<int3>> outward;
     const Collider *from, *to;
     Tree swept;
     Array<double3> previous, current;

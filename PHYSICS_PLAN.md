@@ -834,6 +834,10 @@ Tagged `physics-p9`.
 - [x] **9.7** Isolate standalone jiggle history by evaluated armature and preserve it across
   relation rebuilds. Check that subframes and a second scene leave whole-frame playback unchanged.
 
+- [x] **9.8** Rebuild rigid mesh shapes after connectivity edits and keep closed colliders
+  outward-facing after reflections. Test both cases and evaluate the swept-wall fixture at its
+  edited start pose before advancing it.
+
 ## Phase 10 — CUDA physics
 
 - [x] **10.1** Fix CPU benchmarks before changing the solver. Run

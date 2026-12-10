@@ -39,40 +39,49 @@ Tree surface_tree(const Span<int3> faces,
   return tree;
 }
 
-std::shared_ptr<const Array<int3>> closed_outward(const Span<int3> faces,
-                                                  const Span<double3> positions)
+/** Reuse the known topology, checking its orientation at the sampled positions. */
+std::shared_ptr<const Array<int3>> orient_sample(
+    const std::shared_ptr<const Array<int3>> &faces, const Span<double3> positions)
+{
+  if (!faces) {
+    return nullptr;
+  }
+  const double3 origin = positions[(*faces)[0].x];
+  double volume = 0.0;
+  for (const int3 &face : *faces) {
+    volume += math::dot(positions[face.x] - origin,
+                        math::cross(positions[face.y] - origin, positions[face.z] - origin));
+  }
+  if (volume >= 0.0) {
+    return volume > 0.0 ? faces : nullptr;
+  }
+  auto flipped = std::make_shared<Array<int3>>(*faces);
+  for (int3 &face : *flipped) {
+    std::swap(face.y, face.z);
+  }
+  return flipped;
+}
+
+bool is_closed_surface(const Span<int3> faces)
 {
   if (faces.is_empty()) {
-    return nullptr;
+    return false;
   }
   Set<int2> edges;
   for (const int3 &face : faces) {
     for (const int i : IndexRange(3)) {
       const int2 edge(face[i], face[(i + 1) % 3]);
       if (edge.x == edge.y || !edges.add(edge)) {
-        return nullptr;
+        return false;
       }
     }
   }
   for (const int2 &edge : edges) {
     if (!edges.contains(int2(edge.y, edge.x))) {
-      return nullptr;
+      return false;
     }
   }
-  double volume = 0.0;
-  for (const int3 &face : faces) {
-    volume += math::dot(positions[face.x], math::cross(positions[face.y], positions[face.z]));
-  }
-  if (volume == 0.0) {
-    return nullptr;
-  }
-  auto result = std::make_shared<Array<int3>>(faces);
-  if (volume < 0.0) {
-    for (int3 &face : *result) {
-      std::swap(face.y, face.z);
-    }
-  }
-  return result;
+  return true;
 }
 
 /** The outward normals of the points of faces wound outward, weighted by the faces' areas. */
@@ -119,11 +128,14 @@ Colliders interpolate(const Colliders &from, const Colliders &to, const double f
     }
     auto mid = std::make_shared<Collider>();
     mid->faces = sample->faces;
-    mid->outward = sample->outward;
     mid->friction = sample->friction;
     mid->thickness = sample->thickness;
     mid->positions.reinitialize(sample->positions.size());
     interpolate_positions(mid->positions, *sample, *end->second, factor);
+    mid->closed = sample->closed;
+    if (mid->closed) {
+      mid->outward = orient_sample(sample->outward ? sample->outward : mid->faces, mid->positions);
+    }
     mid->tree = surface_tree(*mid->faces, mid->positions, {}, mid->thickness);
     sample = std::move(mid);
   }
@@ -136,6 +148,7 @@ Frame::Frame(const Colliders &from, const Colliders &to)
     const auto start = from.find(id);
     Motion motion{};
     motion.to = end.get();
+    motion.outward = end->outward;
     if (start != from.end() && start->second != end && start->second->faces == end->faces) {
       motion.from = start->second.get();
       motion.swept = surface_tree(
@@ -153,6 +166,12 @@ void Frame::set_substep(const double start, const double end)
     if (motion.from) {
       interpolate_positions(motion.previous, *motion.from, *motion.to, start);
       interpolate_positions(motion.current, *motion.from, *motion.to, end);
+      if (motion.to->closed) {
+        motion.outward = end == 1.0 ? motion.to->outward :
+                                      orient_sample(motion.to->outward ? motion.to->outward :
+                                                                         motion.to->faces,
+                                                    motion.current);
+      }
     }
   }
 }
@@ -786,14 +805,14 @@ void Frame::solve(const Surface &surface,
                                                             collider.positions.as_span();
       const Span<double3> collider_positions = motion.from ? motion.current.as_span() :
                                                              collider.positions.as_span();
-      const bool collider_closed = collider.outward != nullptr;
+      const bool collider_closed = motion.outward != nullptr;
       const Array<double3> collider_normals = collider_closed ?
-                                                  point_normals(*collider.outward,
+                                                  point_normals(*motion.outward,
                                                                 collider_positions,
                                                                 int(collider_positions.size())) :
                                                   Array<double3>();
       const ContactMesh other{collider_previous, collider_positions, {}, collider_normals};
-      const Span<int3> collider_faces = collider_closed ? collider.outward->as_span() :
+      const Span<int3> collider_faces = collider_closed ? motion.outward->as_span() :
                                                           collider.faces->as_span();
       pass.distance = settings.distance + collider.thickness;
       pass.friction = collider.friction;

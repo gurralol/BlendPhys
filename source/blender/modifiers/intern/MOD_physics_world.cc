@@ -333,6 +333,7 @@ struct RigidKey {
   RigidBodyOb settings;
   /** The mesh that the shape is made of and the object's bounds and scale. */
   Array<float3> positions;
+  Array<int3> triangles;
   float3 bounds_min, bounds_max;
   float3 scale;
   /** In the vertices of the object's own mesh. */
@@ -343,6 +344,7 @@ struct RigidKey {
     return this->object == other.object &&
            std::memcmp(&this->settings, &other.settings, sizeof(RigidBodyOb)) == 0 &&
            this->positions.as_span() == other.positions.as_span() &&
+           this->triangles.as_span() == other.triangles.as_span() &&
            this->bounds_min == other.bounds_min && this->bounds_max == other.bounds_max &&
            /* Extracting scale from an animated rotation introduces float roundoff.
             * Rebuilding here would bind the attachments again on the moving frame. */
@@ -1653,6 +1655,9 @@ static RigidKey rigid_key(const Object &object)
   key.settings.attachments = {nullptr, nullptr};
   if (const Mesh *mesh = rigid_shape_mesh(object)) {
     key.positions = mesh->vert_positions();
+    if (key.settings.shape == RB_SHAPE_TRIMESH) {
+      key.triangles = mesh_triangles(*mesh);
+    }
   }
   const Mesh *data = reinterpret_cast<const Mesh *>(object.runtime->data_orig);
   for (const PhysicsAttachment &attachment : object.rigidbody_object->attachments) {

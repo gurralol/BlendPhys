@@ -234,10 +234,33 @@ def check_swept_wall():
     assert points(cube)[surface, 0].mean() > one_pass + 0.0003
     scene.frame_set(1)
     cube.location.y = 0.3
+    bpy.context.view_layer.update()  # Record the new start pose before stepping the world.
     scene.frame_set(2)
     np.testing.assert_allclose(points(cube)[:, 0], rest[:, 0], atol=1e-7)
 
 
+def check_reflected_platform():
+    scene = reset()
+    bpy.ops.mesh.primitive_cube_add(size=0.2, location=(0, 0, -0.1))
+    platform = bpy.context.object
+    platform.modifiers.new("Contact", 'COLLISION')
+    platform.collision.thickness_outer = 0.001
+    platform.keyframe_insert(data_path="scale", frame=1)
+    platform.scale.x = -1
+    platform.keyframe_insert(data_path="scale", frame=2)
+    bpy.ops.mesh.primitive_cube_add(size=0.01, location=(0.02, 0.01, 0.08))
+    cube = bpy.context.object
+    cube.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = 0.005
+    body = cube.modifiers.new("Soft body", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_floor = False
+    body.distance_min = 0.001
+    for frame in range(1, 31):
+        scene.frame_set(frame)
+    bottom = points(cube)[:, 2].min()
+    assert abs(bottom - 0.002) < 0.0002, bottom
+
+
+check_reflected_platform()
 check_object_contacts()
 check_self_contacts()
 check_rest_clearance()

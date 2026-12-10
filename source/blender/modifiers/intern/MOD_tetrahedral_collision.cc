@@ -136,8 +136,12 @@ Colliders sample_colliders(const ModifierEvalContext &ctx,
     for (const int i : sample->positions.index_range()) {
       sample->positions[i] = point(i);
     }
-    sample->outward = same_topology ? prior->outward :
-                                      closed_outward(faces, sample->positions);
+    /* Reflections and deformations can reverse the winding with identical indices. */
+    sample->closed = same_topology ? prior->closed : is_closed_surface(faces);
+    if (sample->closed) {
+      sample->outward = orient_sample(
+          same_topology && prior->outward ? prior->outward : sample->faces, sample->positions);
+    }
     sample->friction = friction;
     sample->thickness = thickness;
     sample->tree = surface_tree(faces, sample->positions, {}, thickness);

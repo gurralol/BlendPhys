@@ -219,6 +219,34 @@ def check_separate_world_unchanged():
     np.testing.assert_array_equal(results[0], results[1])
 
 
+def check_mesh_shape_edit():
+    """Changing only the platform's face indices must rebuild the cached rigid shape."""
+    reset()
+    vertices = [(x, y, z) for z in (0.0, 0.04)
+                for x, y in ((-0.1, -0.1), (0.1, -0.1), (0.1, 0.1), (-0.1, 0.1))]
+    mesh = bpy.data.meshes.new("Platforms")
+    obj = bpy.data.objects.new("Platform", mesh)
+    bpy.context.collection.objects.link(obj)
+    bpy.context.view_layer.objects.active = obj
+
+    def platform(start):
+        mesh.clear_geometry()
+        mesh.from_pydata(vertices, [], [tuple(range(start, start + 4))])
+        mesh.update()
+
+    platform(0)
+    bpy.ops.rigidbody.object_add(type='PASSIVE')
+    obj.rigid_body.collision_shape = 'MESH'
+    obj.rigid_body.mesh_source = 'BASE'
+    fabric, _ = sheet((0, 0, 0.065), size=0.08, cuts=5)
+    play(20)
+    low = coords(fabric, 20)[:, 2].mean()
+    platform(4)
+    high = coords(fabric, 20)[:, 2].mean()
+    assert abs(high - low - 0.04) < 0.002, (low, high)
+
+
+check_mesh_shape_edit()
 check_box_on_pad()
 check_collisions_off()
 check_cloth_on_rigid_box()

@@ -568,9 +568,10 @@ class Contacts final : public CudaContacts {
           closed ? surface.outward_faces.as_span() : surface.object_faces.as_span(), closed);
       for (const auto &motion : frame.motions()) {
         const auto &c = *motion.to;
-        const IndexRange b = batch.add_faces(c.outward ? c.outward->as_span() : c.faces->as_span(),
-                                             bool(c.outward),
-                                             int(batch.meta.size()));
+        const IndexRange b = batch.add_faces(
+            motion.outward ? motion.outward->as_span() : c.faces->as_span(),
+            bool(motion.outward),
+            int(batch.meta.size()));
         batch.external.extend(motion.from ? motion.current.as_span() : c.positions.as_span());
         batch.external_previous.extend(motion.from ? motion.previous.as_span() :
                                                      c.positions.as_span());
