@@ -473,8 +473,10 @@ static void versioning_replace_legacy_compositor_switch_node(bNodeTree *node_tre
 void do_versions_after_linking_502(FileData *fd, Main *bmain)
 {
   if (!DNA_struct_member_exists_with_alias(fd->filesdna.get(), "Scene", "ListBase", "physics_groups")) {
+    const bool has_xpbd_cloth = DNA_struct_member_exists_with_alias(
+        fd->filesdna.get(), "ClothSimSettings", "float", "surface_density");
     for (Scene &scene : bmain->scenes) {
-      const int invalid = BKE_modifier_version_physics_groups(scene);
+      const int invalid = BKE_modifier_version_physics_groups(scene, has_xpbd_cloth);
       if (invalid) {
         BLO_reportf_wrap(fd->reports, RPT_WARNING,
                          "Scene '%s': %d physics group(s) need rebaking because their legacy "

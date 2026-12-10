@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 """Cross-version check. Run with the previous Blender using -- write DIRECTORY,
-then with the upgraded Blender using -- read DIRECTORY. Both runs use factory startup.
+then with the upgraded Blender using -- read DIRECTORY. Use write-classic and read-classic for stock Blender cloth caches. All runs use factory startup.
 """
 
 import sys
@@ -58,7 +58,23 @@ def check_scene(path):
 if __name__ == "__main__":
     action, path = sys.argv[sys.argv.index("--") + 1:]
     directory = Path(path).resolve()
-    if action == "write":
+    if action == "write-classic":
+        directory.mkdir(parents=True, exist_ok=True)
+        bpy.ops.mesh.primitive_grid_add(location=(3, 4, 2))
+        cache = bpy.context.object.modifiers.new("Classic", 'CLOTH').point_cache
+        cache.frame_end = 4
+        with bpy.context.temp_override(point_cache=cache):
+            assert bpy.ops.ptcache.bake(bake=True) == {'FINISHED'}
+        assert cache.is_baked
+        bpy.ops.wm.save_as_mainfile(filepath=str(directory / "classic.blend"))
+    elif action == "read-classic":
+        bpy.ops.wm.open_mainfile(filepath=str(directory / "classic.blend"))
+        cache = bpy.context.scene.physics_groups["Grid"].point_cache
+        assert not cache.is_baked and cache.frame_end == 4
+        with bpy.context.temp_override(point_cache=cache):
+            assert bpy.ops.ptcache.bake(bake=True) == {'FINISHED'}
+        assert cache.is_baked
+    elif action == "write":
         directory.mkdir(parents=True, exist_ok=True)
         write_fixture(directory)
         np.save(directory / "points.npy", check_scene(directory / "legacy.blend"))

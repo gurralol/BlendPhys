@@ -430,7 +430,7 @@ struct ModifierTypeInfo {
 /** Initialize modifier's global data (type info and some common global storage). */
 void BKE_modifier_init();
 /** Convert the implicit worlds of files saved before scene simulation groups. */
-int BKE_modifier_version_physics_groups(Scene &scene);
+int BKE_modifier_version_physics_groups(Scene &scene, const bool has_xpbd_cloth);
 /** Whether the object can supply an attachment surface, including a passive Collision mesh. */
 bool BKE_modifier_is_physics_attachment_target(const Object &object);
 /** Rigid or bone attachments can activate a scene group without any deformable modifier. */

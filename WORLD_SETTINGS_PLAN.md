@@ -82,6 +82,9 @@ ctest --test-dir build -C Release -R "^(modifier_(tetrahedral|physics)|physics_c
   live simulation, baked playback, recorded inputs and baking. Preserve saved bakes
   and each group's choice when toggling the scene switch.
 
+- [x] **1.10** Preserve stock cloth cache settings during migration and require a fresh bake.
+  Verify with a baked cloth file from stock Blender 5.3 and a saved BlendPhys 5.2 scene.
+
 ## Pre-change measurements
 
 Release binary in this checkout, reporting build hash `29a4e46ef371`, RTX 4070.

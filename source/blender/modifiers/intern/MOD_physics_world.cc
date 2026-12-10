@@ -3462,7 +3462,7 @@ void BKE_modifier_eval_physics_group(Depsgraph *graph, Scene *scene, int group_i
                                                                       MOD_APPLY_USECACHE};
   simulate(&ctx, world, *runtime);
 }
-int BKE_modifier_version_physics_groups(Scene &scene)
+int BKE_modifier_version_physics_groups(Scene &scene, const bool has_xpbd_cloth)
 {
   using namespace physics_world;
   if (scene.physics_groups.first()) {
@@ -3496,7 +3496,8 @@ int BKE_modifier_version_physics_groups(Scene &scene)
       continue;
     }
     PhysicsGroup &group = *BKE_scene_physics_group_add(scene, world.first()->id.name + 2);
-    const ModifierSettings host = modifier_settings(*find_body_modifier(*world.first()));
+    const ModifierData *host_modifier = find_body_modifier(*world.first());
+    const ModifierSettings host = modifier_settings(*host_modifier);
     group.overrides = PHYS_GROUP_SUBSTEPS | PHYS_GROUP_RANGE | PHYS_GROUP_COLLIDERS;
     group.substeps = host.substeps;
     group.colliders = world_collision(world).collection;
@@ -3511,9 +3512,10 @@ int BKE_modifier_version_physics_groups(Scene &scene)
       }
     }
     PTCacheID old;
-    BKE_ptcache_id_from_physics_body(&old, world.first(),
-                                     const_cast<ModifierData *>(find_body_modifier(*world.first())));
-    const bool readable = world.size() == 1;
+    BKE_ptcache_id_from_physics_body(&old, world.first(), const_cast<ModifierData *>(host_modifier));
+    /* Classic cloth cached world-space coordinates, unified cloth caches local positions. */
+    const bool classic_cloth = !has_xpbd_cloth && host_modifier->type == eModifierType_Cloth;
+    const bool readable = world.size() == 1 && !classic_cloth;
     BKE_ptcache_free_list(&group.cache->slots);
     BKE_ptcache_copy_list(&group.cache->slots, old.ptcaches, readable ? LIB_ID_COPY_CACHES : 0);
     group.cache->active = static_cast<PointCache *>(BLI_findlink(
