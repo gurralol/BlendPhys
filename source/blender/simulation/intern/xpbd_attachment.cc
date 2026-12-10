@@ -104,17 +104,36 @@ const char *World::bind_eyelet(const int b, const int guide, const double3 &orig
       particles.rest[eyelet.chain[eyelet.bind_edge]],
       particles.rest[eyelet.chain[eyelet.bind_edge + 1]], origin, 0.0), 0.0, 1.0);
   if (routed) {
-    if (bodies[b].routed_strand || eyelet.chain.first() == eyelet.chain.last()) {
-      return "Bend at Guide currently supports one eyelet on an open mesh strand per body";
+    if (eyelet.chain.first() == eyelet.chain.last()) {
+      return "Bend at Guide needs an open mesh strand";
+    }
+    /* Rest mesh edge orientation and attachment list order do not define threading order. */
+    if (eyelet.chain.first() > eyelet.chain.last()) {
+      std::reverse(eyelet.chain.begin(), eyelet.chain.end());
+      eyelet.bind_edge = int(eyelet.chain.size()) - 2 - eyelet.bind_edge;
+      eyelet.bind_fraction = 1.0 - eyelet.bind_fraction;
     }
     for (auto &set : bodies[b].constraints) {
       if (set->kind() == ConstraintSet::Kind::Strand) {
         bodies[b].routed_strand = static_cast<StrandSet *>(set.get());
+        break;
       }
+    }
+    if (!bodies[b].routed_strand) {
+      return "Bend at Guide needs a strand stretch constraint";
     }
   }
   eyelet_positions.append({eyelet.bind_edge, eyelet.bind_fraction});
   eyelets.append(std::move(eyelet));
+  if (routed) {
+    auto &order = bodies[b].routed_strand->routed_eyelets;
+    order.append(int(eyelets.size()) - 1);
+    std::stable_sort(order.begin(), order.end(), [&](const int i, const int j) {
+      const auto &a = eyelets[i], &b = eyelets[j];
+      return std::pair(a.chain.first(), a.bind_edge + a.bind_fraction) <
+             std::pair(b.chain.first(), b.bind_edge + b.bind_fraction);
+    });
+  }
   return nullptr;
 }
 
@@ -123,12 +142,15 @@ const char *World::bind_eyelet(const int b, const int guide, const double3 &orig
  * when a point passes the guide its incoming leg changes sign. */
 void World::prepare_routes(const int body, const FrameInputs &from, const FrameInputs &to, double fraction)
 {
-  for (const int i : eyelets.index_range()) {
+  auto &set = *bodies[body].routed_strand;
+  set.routes.clear();
+  const auto guide_at = [&](const int i) {
+    const int g = eyelets[i].guide;
+    return math::interpolate(from.bodies[body].guides[g], to.bodies[body].guides[g], fraction);
+  };
+  int previous = -1;
+  for (const int i : set.routed_eyelets) {
     const StrandEyelet &eyelet = eyelets[i];
-    if (!eyelet.routed || eyelet.body != body) {
-      continue;
-    }
-    auto &set = *bodies[eyelet.body].routed_strand;
     const auto &chain = eyelet.chain;
     auto &state = eyelet_positions[i];
     const double3 guide = math::interpolate(from.bodies[eyelet.body].guides[eyelet.guide],
@@ -169,8 +191,52 @@ void World::prepare_routes(const int body, const FrameInputs &from, const FrameI
                        da + db > 1e-14 * l ? da / (da + db) : state.fraction;
       break;
     }
-    set.routed_edge = int2(chain[state.edge], chain[state.edge + 1]);
-    set.route_guide = guide;
+    if (previous >= 0 && chain.first() == eyelets[previous].chain.first()) {
+      state.edge = std::max(state.edge, eyelet_positions[previous].edge);
+    }
+    previous = i;
+    const int2 edge(chain[state.edge], chain[state.edge + 1]);
+    if (set.routes.is_empty() || set.routes.last().edge != edge) {
+      set.routes.append({edge, guide, guide, 0.0});
+    }
+    else {
+      auto &route = set.routes.last();
+      route.interior_length += math::distance(route.last, guide);
+      route.last = guide;
+    }
+  }
+
+  /* Fractions on a shared edge measure distance along its complete polyline. */
+  int start = 0;
+  for (const auto &route : set.routes) {
+    int end = start + 1;
+    while (end < set.routed_eyelets.size()) {
+      const int i = set.routed_eyelets[end];
+      const int e = eyelet_positions[i].edge;
+      if (eyelets[i].chain[e] != route.edge.x || eyelets[i].chain[e + 1] != route.edge.y) {
+        break;
+      }
+      ++end;
+    }
+    if (end > start + 1) {
+      double length = math::distance(particles.positions[route.edge.x], route.first);
+      const double total = length + route.interior_length +
+                           math::distance(route.last, particles.positions[route.edge.y]);
+      for (int n = start; n < end; ++n) {
+        const int i = set.routed_eyelets[n];
+        if (n > start) {
+          length += math::distance(guide_at(set.routed_eyelets[n - 1]), guide_at(i));
+        }
+        auto &state = eyelet_positions[i];
+        const bool captured_start = n == start && state.edge == 0 && state.fraction == 0.0;
+        const bool captured_end = n + 1 == end && state.edge + 2 == eyelets[i].chain.size() &&
+                                  state.fraction == 1.0;
+        if (total > 1e-14 && !captured_start && !captured_end) {
+          state.fraction = std::clamp(length / total, 0.0, 1.0);
+        }
+      }
+    }
+    start = end;
   }
 }
 

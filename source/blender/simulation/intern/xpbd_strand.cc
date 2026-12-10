@@ -252,11 +252,15 @@ static ChainRow linearize(const Particles &sim,
     row.points_num = 2;
     row.rows = 1;
     row.alpha = edge.compliance * inv_dt2;
-    if (set.routed_edge == edge.vertices || set.routed_edge == int2(b, a)) {
-      const double3 left = sim.positions[a] - set.route_guide;
-      const double3 right = sim.positions[b] - set.route_guide;
+    for (const StrandSet::Route &route : set.routes) {
+      const bool forward = route.edge == edge.vertices;
+      if (!forward && route.edge != int2(b, a)) {
+        continue;
+      }
+      const double3 left = sim.positions[a] - (forward ? route.first : route.last);
+      const double3 right = sim.positions[b] - (forward ? route.last : route.first);
       row.gradient[0] = {math::normalize(left), math::normalize(right), double3(0)};
-      row.value[0] = math::length(left) + math::length(right) - edge.rest_length;
+      row.value[0] = math::length(left) + route.interior_length + math::length(right) - edge.rest_length;
       return row;
     }
     const double3 delta = sim.positions[a] - sim.positions[b];
@@ -273,8 +277,10 @@ static ChainRow linearize(const Particles &sim,
   const int b1 = bend.vertices[1];
   const int v = bend.vertices[2];
   /* The eyelet is a free hinge. Do not straighten its two legs across the guide. */
-  if (v == set.routed_edge.x || v == set.routed_edge.y) {
-    return row;
+  for (const StrandSet::Route &route : set.routes) {
+    if (v == route.edge.x || v == route.edge.y) {
+      return row;
+    }
   }
   row.points = {v, b0, b1};
   row.points_num = 3;

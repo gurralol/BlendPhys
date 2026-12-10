@@ -362,9 +362,13 @@ struct StrandBend {
 class StrandSet final : public ConstraintSet {
  public:
   Kind kind() const override { return Kind::Strand; }
-  /* Populated for the one bend eyelet supported on a mesh body. */
-  int2 routed_edge = int2(-1);
-  double3 route_guide = double3(0);
+  struct Route {
+    int2 edge;
+    double3 first, last;
+    double interior_length;
+  };
+  Vector<int> routed_eyelets; /* Sorted by component and rest material coordinate. */
+  Vector<Route> routes; /* One stretch row per occupied material edge. */
   Vector<StrandEdge> edges;
   Vector<StrandBend> bends;
   /** The constraints of each chain in order along it: edge i as i, and bend i as -1 - i. */

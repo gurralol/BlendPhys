@@ -316,6 +316,87 @@ def routed_crossings():
         assert adjacent == [int(guide.location.x * 10), int(guide.location.x * 10) + 1], (f, adjacent)
 
 
+def several_eyelets(shared):
+    # Add rings out of material order, with some source edges stored backwards.
+    points = [(0, 0, 0), (0.4, 0, 0)] if shared else line
+    segments = [(i + 1, i) if i % 2 == 0 else (i, i + 1) for i in range(len(points) - 1)]
+    xs = (0.18, 0.12, 0.24) if shared else (0.345, 0.325, 0.515)
+    scene, cord, first, a = setup(points, segments, (xs[0], 0, 0))
+    body = cord.modifiers[0]
+    guides = [first]
+    a.use_eyelet_bend = True
+    for x in xs[1:]:
+        g = bpy.data.objects.new("Other guide", None)
+        scene.collection.objects.link(g)
+        g.location.x = x
+        a = body.attachments.new()
+        a.mode = 'SLIDING_EYELET'
+        a.target = g
+        a.max_distance = 0.015
+        a.use_eyelet_bend = True
+        guides.append(g)
+    attr = cord.data.attributes.new("material", 'FLOAT', 'POINT')
+    for i, v in enumerate(points):
+        attr.data[i].value = v[0]
+    scene.physics_substeps = 4
+    scene.physics_frame_end = 17
+    if shared:
+        # Lift the middle guide off the chord. The free tip must pay out the
+        # material consumed by both interior spans.
+        fixed = cord.vertex_groups.new(name="Anchor")
+        fixed.add([0], 1, 'REPLACE')
+        body.pin_groups[0].vertex_group = fixed.name
+        body.pin_groups[0].strength = 1
+        body.stretch_compliance = 1e-8
+        for f, z in ((1, 0), (9, 0.03), (17, 0)):
+            key(first, f, (xs[0], 0, z))
+    else:
+        for x, g in zip(xs, guides):
+            for f, dx in ((1, 0), (9, 0.24), (17, -0.12)):
+                key(g, f, (x + dx, 0, 0))
+
+    def checked():
+        data = cord.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        p = sample(cord)
+        n = len(points)
+        assert len(p) == n + 3 and len(data.edges) == n + 2
+        np.testing.assert_allclose(p[n:], [g.location[:] for g in guides], atol=2e-6)
+        material = [v.value for v in data.attributes["material"].data]
+        order = sorted(range(len(p)), key=lambda i: material[i])
+        actual = {frozenset(e.vertices) for e in data.edges}
+        assert actual == {frozenset(edge) for edge in zip(order, order[1:])}
+        assert [i - n for i in order if i >= n] == [1, 0, 2]
+        if shared:
+            length = np.linalg.norm(np.diff(p[order], axis=0), axis=1).sum()
+            assert abs(length - 0.4) < 3e-4, length
+        else:
+            np.testing.assert_allclose(material[n:], [g.location.x for g in guides], atol=2e-4)
+        return p
+
+    history = []
+    for frame in range(1, 18):
+        scene.frame_set(frame)
+        history.append(checked())
+    if shared:
+        assert history[8][1, 0] < 0.39
+    scene.frame_set(1)
+    cache = scene.physics_groups[0].point_cache
+    with bpy.context.temp_override(point_cache=cache):
+        assert bpy.ops.ptcache.bake(bake=True) == {'FINISHED'}
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "three_eyelets.blend")
+        names = [g.name for g in guides]
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        scene, cord = bpy.context.scene, bpy.data.objects["Cord"]
+        guides = [bpy.data.objects[name] for name in names]
+        for frame in (17, 3, 9):
+            scene.frame_set(frame)
+            np.testing.assert_allclose(checked(), history[frame - 1], atol=2e-5)
+
+
+several_eyelets(True)
+several_eyelets(False)
 routed_bend()
 routed_crossings()
 corner_pull(1, routed=True)

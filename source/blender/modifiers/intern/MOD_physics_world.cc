@@ -445,7 +445,7 @@ struct TetSoftbodyCache : xpbd::World {
   Vector<IndexRange> output_ranges;
   Array<float3> output;
   /* Open chain start, second vertex and continuous material edge coordinate; local guide. */
-  Map<unsigned int, std::array<float3, 2>> routed_paths;
+  Map<unsigned int, Vector<std::array<float3, 2>>> routed_paths;
   std::optional<double> output_time;
 };
 
@@ -1920,12 +1920,20 @@ static void simulate(const ModifierEvalContext *ctx,
     }
   }
   const int64_t route_start = transform_start + (record_transforms ? 4 * layout_objects.size() : 0);
-  Vector<int> route_members;
+  Vector<int2> route_members; /* Body and guide indices, in attachment order. */
   for (const int m : members.index_range()) {
     const ModifierData *md = find_body_modifier(*members[m]);
     if (md && members[m]->type == OB_MESH && md->type == eModifierType_Strand &&
         !BKE_modifier_is_only_deform(md)) {
-      route_members.append(m);
+      int guide = 0;
+      for (const PhysicsAttachment &a : reinterpret_cast<const StrandModifierData *>(md)->attachments) {
+        if (a.mode == PHYSICS_ATTACHMENT_SLIDING_EYELET) {
+          if (a.use_eyelet_bend) {
+            route_members.append({m, guide});
+          }
+          ++guide;
+        }
+      }
     }
   }
   const int64_t frame_size = route_start + 2 * route_members.size();
@@ -1953,8 +1961,12 @@ static void simulate(const ModifierEvalContext *ctx,
       add_frame_member(*members[index], 4, transform_key);
     }
   }
-  for (const int m : route_members) {
-    add_frame_member(*members[m], 2, "@eyelet_path");
+  for (const int r : route_members.index_range()) {
+    const int m = route_members[r].x;
+    const bool first = r == 0 || route_members[r - 1].x != m;
+    const std::string name = first ? "@eyelet_path" :
+                                     "@eyelet_path_" + std::to_string(route_members[r].y);
+    add_frame_member(*members[m], 2, name.c_str());
   }
   /* Each optional pair range belongs to a deformable object (which has no bone entries).
    * Old caches have no such ranges. The regular point cache interpolates their endpoints. */
@@ -1975,7 +1987,8 @@ static void simulate(const ModifierEvalContext *ctx,
     for (const int r : route_members.index_range()) {
       const int64_t k = route_start + 2 * r;
       if (k + 1 < frame_positions.size() && frame_positions[k].x >= 0) {
-        cache->routed_paths.add(layout_objects[route_members[r]], std::array<float3, 2>{frame_positions[k], frame_positions[k + 1]});
+        cache->routed_paths.lookup_or_add_default(layout_objects[route_members[r].x])
+            .append({frame_positions[k], frame_positions[k + 1]});
       }
     }
     cache->output_objects = layout_objects;
@@ -2918,13 +2931,13 @@ static void simulate(const ModifierEvalContext *ctx,
   Vector<float4x4> rigid_output;
   const auto sample_links = [&]() {
     for (const int r : route_members.index_range()) {
-      const int m = route_members[r];
+      const int m = route_members[r].x;
       const int64_t k = route_start + 2 * r;
       world_frame[k] = float3(-1);
       world_frame[k + 1] = float3(0);
       for (const int i : cache->eyelets.index_range()) {
         const auto &eyelet = cache->eyelets[i];
-        if (!eyelet.routed || eyelet.body != m) {
+        if (!eyelet.routed || eyelet.body != m || eyelet.guide != route_members[r].y) {
           continue;
         }
         const int base = cache->bodies[m].points.start();
@@ -3195,7 +3208,11 @@ Mesh *eyelet_mesh(const ModifierEvalContext &ctx, Mesh &mesh)
   if (!path) {
     return nullptr;
   }
-  const float3 state = (*path)[0];
+  struct Cut {
+    int edge, vertex;
+    float fraction;
+  };
+  Vector<Cut> cuts;
   const Span<int2> edges = mesh.edges();
   Array<int2> adjacent(mesh.verts_num, int2(-1));
   for (const int i : edges.index_range()) {
@@ -3205,38 +3222,55 @@ Mesh *eyelet_mesh(const ModifierEvalContext &ctx, Mesh &mesh)
       else slots.y = i;
     }
   }
-  int a = int(state.x), b = int(state.y), edge = -1;
-  if (a < 0 || a >= mesh.verts_num || b < 0 || b >= mesh.verts_num) {
-    return nullptr;
-  }
-  int steps = int(std::floor(state.z));
-  float u = state.z - steps;
-  for (int n = 0; n <= steps && n <= edges.size(); ++n) {
-    const int first = adjacent[a].x, second = adjacent[a].y;
-    edge = first >= 0 && (edges[first].x == b || edges[first].y == b) ? first : second;
-    if (edge < 0 || (edges[edge].x != b && edges[edge].y != b)) return nullptr;
-    if (n == steps) break;
-    const int next = adjacent[b].x == edge ? adjacent[b].y : adjacent[b].x;
-    if (next < 0) {
-      u = 1.0f;
-      break;
+  for (const int r : path->index_range()) {
+    const float3 state = (*path)[r][0];
+    int a = int(state.x), b = int(state.y), edge = -1;
+    if (a < 0 || a >= mesh.verts_num || b < 0 || b >= mesh.verts_num) {
+      return nullptr;
     }
-    a = b;
-    b = edges[next].x == a ? edges[next].y : edges[next].x;
+    int steps = int(std::floor(state.z));
+    float u = state.z - steps;
+    for (int n = 0; n <= steps && n <= edges.size(); ++n) {
+      const int first = adjacent[a].x, second = adjacent[a].y;
+      edge = first >= 0 && (edges[first].x == b || edges[first].y == b) ? first : second;
+      if (edge < 0 || (edges[edge].x != b && edges[edge].y != b)) return nullptr;
+      if (n == steps) break;
+      const int next = adjacent[b].x == edge ? adjacent[b].y : adjacent[b].x;
+      if (next < 0) {
+        u = 1.0f;
+        break;
+      }
+      a = b;
+      b = edges[next].x == a ? edges[next].y : edges[next].x;
+    }
+    cuts.append({edge, r, edges[edge].x == a ? u : 1.0f - u});
   }
-  Mesh *result = BKE_mesh_new_nomain_from_template(&mesh, mesh.verts_num + 1, mesh.edges_num + 1, 0, 0);
+  std::stable_sort(cuts.begin(), cuts.end(), [](const Cut &a, const Cut &b) {
+    return std::pair(a.edge, a.fraction) < std::pair(b.edge, b.fraction);
+  });
+  Mesh *result = BKE_mesh_new_nomain_from_template(
+      &mesh, mesh.verts_num + cuts.size(), mesh.edges_num + cuts.size(), 0, 0);
   bke::LegacyMeshInterpolator verts(mesh, *result, bke::AttrDomain::Point);
   bke::LegacyMeshInterpolator lines(mesh, *result, bke::AttrDomain::Edge);
   verts.copy(0, 0, mesh.verts_num);
   lines.copy(0, 0, mesh.edges_num);
-  const int indices[] = {a, b};
-  const float weights[] = {1 - u, u};
-  verts.mix(Span<int>(indices, 2), Span<float>(weights, 2), mesh.verts_num);
-  lines.copy(edge, mesh.edges_num, 1);
-  result->vert_positions_for_write().last() = (*path)[1];
-  auto result_edges = result->edges_for_write();
-  result_edges[edge] = {a, mesh.verts_num};
-  result_edges.last() = {mesh.verts_num, b};
+  int previous_edge = -1, tail = -1;
+  for (const Cut &cut : cuts) {
+    const int2 endpoints = edges[cut.edge];
+    const int indices[] = {endpoints.x, endpoints.y};
+    const float weights[] = {1 - cut.fraction, cut.fraction};
+    const int v = mesh.verts_num + cut.vertex, e = mesh.edges_num + cut.vertex;
+    verts.mix(Span<int>(indices, 2), Span<float>(weights, 2), v);
+    lines.copy(cut.edge, e, 1);
+    result->vert_positions_for_write()[v] = (*path)[cut.vertex][1];
+    if (previous_edge != cut.edge) {
+      tail = cut.edge;
+    }
+    result->edges_for_write()[tail].y = v;
+    result->edges_for_write()[e] = {v, endpoints.y};
+    tail = e;
+    previous_edge = cut.edge;
+  }
   return result;
 }
 
