@@ -73,6 +73,7 @@ void snap_sequencer_apply_seqslide(TransInfo *t, float *vec);
 void snap_sequencer_image_apply_translate(TransInfo *t, float vec[2]);
 
 /* `transform_snap_animation.cc` */
+eSnapMode transform_snap_anim_mode_with_invert(const TransInfo &t);
 void snapFrameTransform(
     TransInfo *t, eSnapMode snap_mode, float val_initial, float val_final, float *r_val_final);
 /**

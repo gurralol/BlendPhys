@@ -14,6 +14,7 @@
 #include "DNA_space_types.h"
 
 #include "ED_markers.hh"
+#include "ED_time_scrub_ui.hh"
 
 #include "transform.hh"
 #include "transform_snap.hh"
@@ -23,6 +24,18 @@ namespace blender::ed::transform {
 /* -------------------------------------------------------------------- */
 /** \name Snapping in Anim Editors
  * \{ */
+
+static bool use_playhead_interval_for_keyframe_move(const TransInfo &t)
+{
+  if (!transform_snap_is_active(&t) || !ED_time_snap_frame_is_enabled(*t.scene)) {
+    return false;
+  }
+  if (t.spacetype == SPACE_ACTION) {
+    return t.mode == TFM_TIME_TRANSLATE;
+  }
+  return t.spacetype == SPACE_GRAPH && t.mode == TFM_TRANSLATION &&
+         static_cast<const SpaceGraph *>(t.area->spacedata.first)->mode == SIPO_MODE_ANIMATION;
+}
 
 void snapFrameTransform(TransInfo *t,
                         const eSnapMode snap_mode,
@@ -37,7 +50,14 @@ void snapFrameTransform(TransInfo *t,
 
   switch (snap_mode) {
     case SCE_SNAP_TO_FRAME: {
-      if (snap_flag & SCE_SNAP_ABS_TIME_STEP) {
+      if (use_playhead_interval_for_keyframe_move(*t)) {
+        /* A value-only edit in the Graph Editor must keep the original key time. */
+        *r_val_final = val_final == val_initial ?
+                           val_initial :
+                           float(ED_time_snap_frame(
+                               *scene, val_final, PlayheadSnapDirection::Nearest));
+      }
+      else if (snap_flag & SCE_SNAP_ABS_TIME_STEP) {
         *r_val_final = floorf(val_final + 0.5f);
       }
       else {
@@ -87,15 +107,22 @@ static void transform_snap_anim_flush_data_ex(
     adt = static_cast<AnimData *>(td->extra);
   }
 
-  /* Convert frame to nla-action time (if needed). */
+  /* Convert from action time to scene time for snapping. */
   if (adt) {
-    val = BKE_nla_tweakedit_remap(adt, val, NLATIME_CONVERT_MAP);
-    ival = BKE_nla_tweakedit_remap(adt, ival, NLATIME_CONVERT_MAP);
+    const float scene_initial = BKE_nla_tweakedit_remap(adt, ival, NLATIME_CONVERT_MAP);
+    if (snap_mode == SCE_SNAP_TO_FRAME && use_playhead_interval_for_keyframe_move(*t)) {
+      /* Time Translate adds the mouse delta in scene frames to the action-local key. */
+      val = scene_initial + (val - ival);
+    }
+    else {
+      val = BKE_nla_tweakedit_remap(adt, val, NLATIME_CONVERT_MAP);
+    }
+    ival = scene_initial;
   }
 
   snapFrameTransform(t, snap_mode, ival, val, &val);
 
-  /* Convert frame out of nla-action time. */
+  /* Store the result in action time. */
   if (adt) {
     val = BKE_nla_tweakedit_remap(adt, val, NLATIME_CONVERT_UNMAP);
   }
@@ -111,16 +138,21 @@ void transform_snap_anim_flush_data(TransInfo *t,
   transform_snap_anim_flush_data_ex(t, td, td->loc[0], snap_mode, r_val_final);
 }
 
-static void invert_snap(eSnapMode &snap_mode)
+eSnapMode transform_snap_anim_mode_with_invert(const TransInfo &t)
 {
-  if (snap_mode & SCE_SNAP_TO_FRAME) {
-    snap_mode &= ~SCE_SNAP_TO_FRAME;
-    snap_mode |= SCE_SNAP_TO_SECOND;
+  eSnapMode snap_mode = t.tsnap.mode;
+  if (t.modifiers & MOD_SNAP_INVERT) {
+    /* Ctrl swaps frame and second targets during Dope Sheet and NLA transforms. */
+    if (snap_mode & SCE_SNAP_TO_FRAME) {
+      snap_mode &= ~SCE_SNAP_TO_FRAME;
+      snap_mode |= SCE_SNAP_TO_SECOND;
+    }
+    else if (snap_mode & SCE_SNAP_TO_SECOND) {
+      snap_mode &= ~SCE_SNAP_TO_SECOND;
+      snap_mode |= SCE_SNAP_TO_FRAME;
+    }
   }
-  else if (snap_mode & SCE_SNAP_TO_SECOND) {
-    snap_mode &= ~SCE_SNAP_TO_SECOND;
-    snap_mode |= SCE_SNAP_TO_FRAME;
-  }
+  return snap_mode;
 }
 
 /* WORKAROUND: The source position is based on the transformed elements.
@@ -148,10 +180,7 @@ bool transform_snap_nla_calc(TransInfo *t, float *vec)
 {
   TransDataContainer *tc = TRANS_DATA_CONTAINER_FIRST_SINGLE(t);
 
-  eSnapMode snap_mode = t->tsnap.mode;
-  if (t->modifiers & MOD_SNAP_INVERT) {
-    invert_snap(snap_mode);
-  }
+  const eSnapMode snap_mode = transform_snap_anim_mode_with_invert(*t);
 
   float best_dist = FLT_MAX;
   float2 best_source = float2(0);

@@ -1021,6 +1021,25 @@ void rna_object_vgroup_name_set(PointerRNA *ptr,
   }
 
   bDeformGroup *dg = BKE_object_defgroup_find_name(ob, value);
+  if (!dg && value[0] && ob->type == OB_MESH) {
+    for (const ModifierData &md : ob->modifiers) {
+      if (md.type == eModifierType_VertexGroups) {
+        const auto &groups = reinterpret_cast<const VertexGroupsModifierData &>(md);
+        if (groups.noise_pattern != MOD_VERTEX_GROUPS_NOISE_NONE &&
+            STREQ(groups.noise_group, value))
+        {
+          BLI_strncpy(result, value, result_maxncpy);
+          return;
+        }
+        if (groups.binding && groups.binding->type == OB_MESH) {
+          dg = BKE_object_defgroup_find_name(groups.binding, value);
+          if (dg) {
+            break;
+          }
+        }
+      }
+    }
+  }
   if (dg) {
     /* No need for BLI_strncpy_utf8, since this matches an existing group. */
     BLI_strncpy(result, value, result_maxncpy);

@@ -894,12 +894,27 @@ static int collapse_short_edges(BMesh *bm,
   return collapsed;
 }
 
+/* Sine squared of the smallest angle: the two longest sides enclose it. */
+static double minimum_angle_quality(const BMVert *a, const BMVert *b, const BMVert *c)
+{
+  const double ab = math::distance_squared(double3(a->co), double3(b->co));
+  const double bc = math::distance_squared(double3(b->co), double3(c->co));
+  const double ca = math::distance_squared(double3(c->co), double3(a->co));
+  const double product = std::max({ab * bc, bc * ca, ca * ab});
+  return product > 0 ? math::length_squared(area_vector(a, b, c)) / product : 0;
+}
+
 static int improve_diagonals(BMesh *bm,
                              const double max_length,
                              const double min_size_sq = 0.0,
                              LocalSurface *surface = nullptr,
-                             const CapSizing &sizing = {})
+                             const CapSizing &sizing = {},
+                             const bool improve_angles = false)
 {
+  /* Repaired caps use their own rim-derived spacing and diagonal objective. */
+  const bool uniform_surface = improve_angles && CustomData_get_offset_named(&bm->pdata,
+                                                                             CD_PROP_INT32,
+                                                                             cap_id_attribute) < 0;
   BMIter iter;
   BMEdge *e;
   Vector<BMEdge *> edges;
@@ -943,7 +958,17 @@ static int improve_diagonals(BMesh *bm,
       }
       const int balance = BM_vert_edge_count(edge->v1) + BM_vert_edge_count(edge->v2) -
                           BM_vert_edge_count(c) - BM_vert_edge_count(d);
-      if (!(balance > 2 || (balance >= 0 && new_sq < 0.9 * old_sq))) {
+      bool improve = balance > 2 || (balance >= 0 && new_sq < 0.9 * old_sq);
+      if (uniform_surface) {
+        const double before = std::min(minimum_angle_quality(edge->v1, edge->v2, c),
+                                       minimum_angle_quality(edge->v1, edge->v2, d));
+        const double after = std::min(minimum_angle_quality(c, d, edge->v1),
+                                      minimum_angle_quality(c, d, edge->v2));
+        /* Below 30 degrees favor a substantial improvement in the worst angle. */
+        improve = after >= std::min(0.25, before) &&
+                  (improve || (before < 0.25 && after > 1.25 * before));
+      }
+      if (!improve) {
         continue;
       }
     }
@@ -1261,7 +1286,12 @@ static OwnedMesh regularize(OwnedBMesh &bm,
       LocalSurface *nearby = local ? &*local : nullptr;
       const int collapsed = collapse_short_edges(
           bm.get(), 0.8 * target, double(target) * 4 / 3, nearby, sizing, false);
-      improve_diagonals(bm.get(), double(target) * 4 / 3, 0.0, nearby, sizing);
+      improve_diagonals(bm.get(),
+                        double(target) * 4 / 3,
+                        0.0,
+                        nearby,
+                        sizing,
+                        preserve_reference && minimum == 0.0f && retry == 0);
       relax_vertices(bm.get(), projection, nearby);
       if (pass == 4) {
         sizing = measure_cap_spacing(bm.get(), target, minimum);

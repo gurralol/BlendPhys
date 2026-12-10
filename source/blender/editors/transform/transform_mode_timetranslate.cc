@@ -42,11 +42,16 @@ static void headerTimeTranslate(TransInfo *t, char str[UI_MAX_DRAW_STR])
     outputNumInput(&(t->num), tvec, t->scene->unit);
   }
   else {
-    eSnapMode snap_mode = t->tsnap.mode;
-    float ival = TRANS_DATA_CONTAINER_FIRST_OK(t)->data->ival;
+    const bool is_action = t->spacetype == SPACE_ACTION;
+    const eSnapMode snap_mode = is_action ? transform_snap_anim_mode_with_invert(*t) :
+                                            t->tsnap.mode;
+    const TransData &td = *TRANS_DATA_CONTAINER_FIRST_OK(t)->data;
+    const float ival = is_action ? td.center[0] : td.ival;
     float val = ival + t->values_final[0];
 
-    snapFrameTransform(t, snap_mode, ival, val, &val);
+    if (transform_snap_is_active(t)) {
+      snapFrameTransform(t, snap_mode, ival, val, &val);
+    }
     float delta_x = val - ival;
 
     if (snap_mode == SCE_SNAP_TO_SECOND) {

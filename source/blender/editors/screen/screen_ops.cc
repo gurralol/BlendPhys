@@ -72,6 +72,7 @@
 #include "ED_screen_types.hh"
 #include "ED_sequencer.hh"
 #include "ED_space_graph.hh"
+#include "ED_time_scrub_ui.hh"
 #include "ED_undo.hh"
 #include "ED_view3d.hh"
 
@@ -3871,12 +3872,20 @@ static wmOperatorStatus frame_offset_exec(bContext *C, wmOperator *op)
 
   int delta = RNA_int_get(op->ptr, "delta");
 
-  /* In order to jump from e.g. 1.5 to 1 the delta needs to be incremented by 1 since the sub-frame
-   * is always zeroed. Otherwise it would jump to 0. */
-  if (delta < 0 && scene->r.subframe > 0) {
-    delta += 1;
+  if (RNA_boolean_get(op->ptr, "use_frame_snap") && ELEM(delta, -1, 1) &&
+      ED_time_snap_frame_is_enabled(*scene))
+  {
+    const double frame = double(scene->r.cfra) + scene->r.subframe;
+    scene->r.cfra = ED_time_snap_frame(
+        *scene, frame, delta > 0 ? PlayheadSnapDirection::Next : PlayheadSnapDirection::Previous);
   }
-  scene->r.cfra += delta;
+  else {
+    /* Step from e.g. 1.5 back to 1 when clearing the subframe. */
+    if (delta < 0 && scene->r.subframe > 0) {
+      delta += 1;
+    }
+    scene->r.cfra += delta;
+  }
   FRAMENUMBER_MIN_CLAMP(scene->r.cfra);
   scene->r.subframe = 0.0f;
 
@@ -3905,6 +3914,13 @@ static void SCREEN_OT_frame_offset(wmOperatorType *ot)
 
   /* rna */
   RNA_def_int(ot->srna, "delta", 0, INT_MIN, INT_MAX, "Delta", "", INT_MIN, INT_MAX);
+  PropertyRNA *prop = RNA_def_boolean(
+      ot->srna,
+      "use_frame_snap",
+      false,
+      "Use Frame Snapping",
+      "Follow the playhead's frame snap interval for single steps");
+  RNA_def_property_flag(prop, PROP_SKIP_SAVE);
 }
 
 /** \} */

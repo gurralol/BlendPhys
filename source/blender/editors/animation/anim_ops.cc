@@ -7,6 +7,7 @@
  */
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 
@@ -272,15 +273,43 @@ static void append_second_snap_target(Scene *scene,
   r_targets.append({snap_frame, false});
 }
 
-static void append_frame_snap_target(const Scene *scene,
+bool ED_time_snap_frame_is_enabled(const Scene &scene)
+{
+  const ToolSettings &settings = *scene.toolsettings;
+  return (settings.snap_flag_playhead & SCE_SNAP) &&
+         (settings.snap_playhead_mode & SCE_SNAP_TO_FRAME);
+}
+
+int ED_time_snap_frame(const Scene &scene,
+                       const double frame,
+                       const PlayheadSnapDirection direction)
+{
+  const ToolSettings &settings = *scene.toolsettings;
+  const int start_frame = settings.use_snap_playhead_custom_start ?
+                              settings.snap_playhead_start_frame :
+                              scene.r.sfra;
+  const int step = std::max(1, std::abs(int(settings.snap_step_frames)));
+  double interval = (frame - start_frame) / step;
+  switch (direction) {
+    case PlayheadSnapDirection::Nearest:
+      interval = std::round(interval);
+      break;
+    case PlayheadSnapDirection::Previous:
+      interval = std::ceil(interval) - 1;
+      break;
+    case PlayheadSnapDirection::Next:
+      interval = std::floor(interval) + 1;
+      break;
+  }
+  return int(std::clamp(start_frame + interval * step, double(INT_MIN), double(INT_MAX)));
+}
+
+static void append_frame_snap_target(const Scene &scene,
                                      const float timeline_frame,
-                                     const int step,
                                      Vector<SnapTarget> &r_targets)
 {
-  const int start_frame = scene->r.sfra;
-  const float snap_frame = (round((timeline_frame - start_frame) / float(step)) * step) +
-                           start_frame;
-  r_targets.append({snap_frame, false});
+  const int frame = ED_time_snap_frame(scene, timeline_frame, PlayheadSnapDirection::Nearest);
+  r_targets.append({float(frame), false});
 }
 
 static void seq_frame_snap_update_best(const float position,
@@ -395,7 +424,7 @@ static Vector<SnapTarget> seq_get_snap_targets(bContext *C,
   }
 
   if (tool_settings->snap_playhead_mode & SCE_SNAP_TO_FRAME) {
-    append_frame_snap_target(scene, timeline_frame, tool_settings->snap_step_frames, targets);
+    append_frame_snap_target(*scene, timeline_frame, targets);
   }
 
   return targets;
@@ -421,7 +450,7 @@ static Vector<SnapTarget> nla_get_snap_targets(bContext *C, const float timeline
   }
 
   if (tool_settings->snap_playhead_mode & SCE_SNAP_TO_FRAME) {
-    append_frame_snap_target(scene, timeline_frame, tool_settings->snap_step_frames, targets);
+    append_frame_snap_target(*scene, timeline_frame, targets);
   }
 
   return targets;
@@ -449,7 +478,7 @@ static Vector<SnapTarget> action_get_snap_targets(bContext *C,
   }
 
   if (tool_settings->snap_playhead_mode & SCE_SNAP_TO_FRAME) {
-    append_frame_snap_target(scene, timeline_frame, tool_settings->snap_step_frames, targets);
+    append_frame_snap_target(*scene, timeline_frame, targets);
   }
 
   return targets;
@@ -477,7 +506,7 @@ static Vector<SnapTarget> graph_get_snap_targets(bContext *C,
   }
 
   if (tool_settings->snap_playhead_mode & SCE_SNAP_TO_FRAME) {
-    append_frame_snap_target(scene, timeline_frame, tool_settings->snap_step_frames, targets);
+    append_frame_snap_target(*scene, timeline_frame, targets);
   }
 
   return targets;

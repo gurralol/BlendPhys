@@ -524,6 +524,7 @@ set(SRC
   BKE_subdiv_mesh.hh
   BKE_subdiv_modifier.hh
   BKE_subdiv_topology.hh
+  BKE_tetrahedralize_diagnostics.hh
   BKE_text.h
   BKE_text_suggestions.h
   BKE_texture.h

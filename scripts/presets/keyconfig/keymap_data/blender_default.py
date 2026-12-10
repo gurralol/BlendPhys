@@ -3777,9 +3777,9 @@ def km_frames(params):
     items.extend([
         # Frame offsets
         ("screen.frame_offset", {"type": 'LEFT_ARROW', "value": 'PRESS', "repeat": True},
-         {"properties": [("delta", -1)]}),
+         {"properties": [("delta", -1), ("use_frame_snap", True)]}),
         ("screen.frame_offset", {"type": 'RIGHT_ARROW', "value": 'PRESS', "repeat": True},
-         {"properties": [("delta", 1)]}),
+         {"properties": [("delta", 1), ("use_frame_snap", True)]}),
         ("screen.frame_jump", {"type": 'RIGHT_ARROW', "value": 'PRESS', "shift": True, "repeat": True},
          {"properties": [("end", True)]}),
         ("screen.frame_jump", {"type": 'LEFT_ARROW', "value": 'PRESS', "shift": True, "repeat": True},

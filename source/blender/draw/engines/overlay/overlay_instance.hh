@@ -45,6 +45,7 @@
 #include "overlay_relation.hh"
 #include "overlay_sculpt.hh"
 #include "overlay_speaker.hh"
+#include "overlay_tetrahedralize.hh"
 #include "overlay_text.hh"
 #include "overlay_wireframe.hh"
 #include "overlay_xray_fade.hh"
@@ -78,6 +79,7 @@ class Instance : public DrawEngine {
   ImagePrepass image_prepass;
   Origins origins = {selection_type_};
   Outline outline;
+  TetrahedralizeIssues tetrahedralize_issues;
   MotionPath motion_paths;
   Cursor cursor;
 

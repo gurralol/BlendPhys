@@ -32,6 +32,7 @@ set(SRC
   intern/MOD_datatransfer.cc
   intern/MOD_decimate.cc
   intern/MOD_deform_points.cc
+  intern/MOD_vertex_groups.cc
   intern/MOD_displace.cc
   intern/MOD_dynamicpaint.cc
   intern/MOD_edgesplit.cc
@@ -112,6 +113,7 @@ set(SRC
   intern/MOD_tetrahedralize_shells.cc
   intern/MOD_tetrahedralize_symmetry.cc
   intern/MOD_tetrahedralize.hh
+  intern/MOD_polyfill.cc
   intern/MOD_triangulate.cc
   intern/MOD_ui_common.cc
   intern/MOD_util.cc

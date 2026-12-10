@@ -7,16 +7,19 @@
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <numbers>
 
 #include "BLI_array.hh"
 #include "BLI_index_mask.hh"
 #include "BLI_math_matrix.hh"
 #include "BLI_math_vector.hh"
 #include "BLI_ordered_edge.hh"
+#include "BLI_rand.hh"
 #include "BLI_set.hh"
 #include "BLI_vector_set.hh"
 
 #include "BKE_attribute.hh"
+#include "BKE_bvhutils.hh"
 #include "BKE_mesh.h"
 #include "BKE_mesh.hh"
 #include "BKE_mesh_sample.hh"
@@ -33,6 +36,8 @@ namespace blender::tetrahedralize {
 static std::mutex mesher_mutex;
 static constexpr char constraint_failure[] =
     "Could not recover the surface constraints. Check for intersecting or degenerate faces";
+static constexpr char fixed_boundary_failure[] =
+    "Could not fill the fixed boundary. Remesh or enable Allow Surface Modifications";
 static constexpr char sliver_failure[] =
     "Could not remove nearly flat tetrahedra while preserving the surface. "
     "Check for very thin features or remesh the surface";
@@ -55,11 +60,22 @@ static void set_facets(tetgenio &input, const Span<int3> triangles, const Span<i
   }
 }
 
-static const char *generate(tetgenio &input, tetgenio &output, const double max_volume)
+static const char *generate(tetgenio &input,
+                            tetgenio &output,
+                            const double max_volume,
+                            const bool fixed_surface,
+                            MeshIssues *issues,
+                            const double3x3 &inverse,
+                            const double3 &origin,
+                            const double point_scale)
 {
+  const auto local_position = [&](const double *point) {
+    return float3(inverse * (point_scale * double3(point)) + origin);
+  };
   tetgenbehavior options;
   options.plc = 1;
-  options.cdt = 1; /* -pD explicitly selects TetGen's constraineddelaunay() path. */
+  options.cdt = !fixed_surface;
+  options.nobisect = fixed_surface ? 1 : 0;
   options.quality = max_volume > 0.0;
   options.fixedvolume = max_volume > 0.0;
   options.maxvolume = max_volume;
@@ -83,12 +99,15 @@ static const char *generate(tetgenio &input, tetgenio &output, const double max_
   }
   if (output.numberoftetrahedra <= 0 || output.numberofcorners != 4 || !output.tetrahedronlist ||
       !output.neighborlist || !output.trifacemarkerlist || output.numberoftrifaces <= 0 ||
-      !output.pointlist)
+      !output.pointlist || !output.trifacelist)
   {
     return "Constrained Delaunay meshing returned an incomplete volume";
   }
   if (output.numberoftetrahedra > max_cells) {
     return "More than one million tetrahedra requested. Increase Target Size or simplify the mesh";
+  }
+  if (fixed_surface && output.numberoftrifaces != input.numberoffacets) {
+    return fixed_boundary_failure;
   }
   if (!output.face2tetlist ||
       std::count(output.neighborlist, output.neighborlist + 4 * output.numberoftetrahedra, -1) !=
@@ -98,12 +117,27 @@ static const char *generate(tetgenio &input, tetgenio &output, const double max_
   }
   for (int i = 0; i < output.numberoftrifaces; i++) {
     if ((output.face2tetlist[2 * i] == -1) == (output.face2tetlist[2 * i + 1] == -1)) {
+      if (issues) {
+        const int *verts = output.trifacelist + 3 * i;
+        for (const int j : IndexRange(3)) {
+          issues->lines.append({local_position(output.pointlist + 3 * verts[j]),
+                                local_position(output.pointlist + 3 * verts[(j + 1) % 3])});
+        }
+      }
       return "A constrained facet does not bound the inside of the solid";
     }
   }
   if (output.numberofpoints < input.numberofpoints ||
       !std::equal(input.pointlist, input.pointlist + 3 * input.numberofpoints, output.pointlist))
   {
+    if (issues) {
+      for (const int i : IndexRange(input.numberofpoints)) {
+        const double *point = input.pointlist + 3 * i;
+        if (i >= output.numberofpoints || !std::equal(point, point + 3, output.pointlist + 3 * i)) {
+          issues->points.append(local_position(point));
+        }
+      }
+    }
     return "Delaunay meshing changed a constrained input vertex";
   }
   return nullptr;
@@ -112,7 +146,10 @@ static const char *generate(tetgenio &input, tetgenio &output, const double max_
 /* TetGen preserves the input order, including optional recovery samples that coincide or
  * end up outside the domain. Keep only vertices belonging to the volume, while preserving
  * the original surface vertex IDs and every marked boundary triangle. */
-static const char *compact_points(tetgenio &out, Array<float3> &local, const int surface_verts)
+static const char *compact_points(tetgenio &out,
+                                  Array<float3> &local,
+                                  const int surface_verts,
+                                  MeshIssues *issues)
 {
   MutableSpan<int> cells(out.tetrahedronlist, 4 * out.numberoftetrahedra);
   MutableSpan<int> faces(out.trifacelist, 3 * out.numberoftrifaces);
@@ -124,7 +161,22 @@ static const char *compact_points(tetgenio &out, Array<float3> &local, const int
     return nullptr;
   }
   if (used.as_span().take_front(surface_verts).contains(false)) {
+    if (issues) {
+      for (const int vert : IndexRange(surface_verts)) {
+        if (!used[vert]) {
+          issues->points.append(local[vert]);
+        }
+      }
+    }
     return "Could not recover a constrained surface vertex";
+  }
+  for (const int vert : faces) {
+    if (!used[vert]) {
+      if (issues) {
+        issues->points.append(local[vert]);
+      }
+      return "A constrained boundary vertex lies outside the recovered volume";
+    }
   }
   Array<int> remap(out.numberofpoints, -1);
   int count = 0;
@@ -139,9 +191,6 @@ static const char *compact_points(tetgenio &out, Array<float3> &local, const int
     }
   }
   for (int &index : faces) {
-    if (remap[index] == -1) {
-      return "A constrained boundary vertex lies outside the recovered volume";
-    }
     index = remap[index];
   }
   for (int &index : cells) {
@@ -186,8 +235,120 @@ static bool find_sliver_neighbor(const Span<double3> points,
 /* An interior point to insert for the next rebuild, and the cell it is meant to split. */
 struct RecoverySample {
   int cell;
+  int sliver;
   float3 position;
 };
+
+/* Gather the tetrahedra incident to one vertex of the sliver. Try coning their boundary
+ * triangles to a different boundary vertex. Strict visibility from the apex partitions the
+ * same cavity without crossings. Only try small stars, to bound the candidate search. */
+static bool reconnect_vertex_star(const tetgenio &out,
+                                  const MutableSpan<double3> points,
+                                  const int sliver,
+                                  const int pivot,
+                                  MutableSpan<bool> replaced,
+                                  Vector<Cell> &replacements)
+{
+  VectorSet<int> star;
+  star.add(sliver);
+  Vector<Cell> boundary; /* Three face vertices and the original opposite vertex. */
+  VectorSet<int> vertices;
+  for (int i = 0; i < star.size(); i++) {
+    const int id = star[i];
+    if (replaced[id] || star.size() > 64) {
+      return false;
+    }
+    const int *cell = out.tetrahedronlist + 4 * id;
+    for (int k = 0; k < 4; k++) {
+      const int neighbor = out.neighborlist[4 * id + k];
+      if (cell[k] != pivot && neighbor >= 0) {
+        star.add(neighbor);
+        continue;
+      }
+      Cell face = {cell[(k + 1) % 4], cell[(k + 2) % 4], cell[(k + 3) % 4], cell[k]};
+      boundary.append(face);
+      for (const int j : IndexRange(3)) {
+        vertices.add(face[j]);
+      }
+    }
+  }
+  /* Preserve every input vertex, including interior seeds. An interior pivot would vanish. */
+  if (!vertices.contains(pivot)) {
+    return false;
+  }
+  Vector<Cell> fill;
+  for (const int apex : vertices) {
+    if (apex == pivot) {
+      continue;
+    }
+    fill.clear();
+    bool visible = true;
+    for (const Cell &face : boundary) {
+      if (ELEM(apex, face[0], face[1], face[2])) {
+        continue;
+      }
+      double *a = points[face[0]], *b = points[face[1]], *c = points[face[2]];
+      const double side = orient3d(a, b, c, points[apex]);
+      const double inside = orient3d(a, b, c, points[face[3]]);
+      const Cell cell = {face[0], face[1], face[2], apex};
+      int unused;
+      if (side == 0.0 || (side > 0) != (inside > 0) ||
+          find_sliver_neighbor(
+              points, cell, std::array<int, 4>{-1, -1, -1, -1}, std::abs(side), unused))
+      {
+        visible = false;
+        break;
+      }
+      fill.append(cell);
+    }
+    if (visible && !fill.is_empty() && fill.size() <= star.size()) {
+      for (const int id : star) {
+        replaced[id] = true;
+      }
+      replacements.extend(fill);
+      return true;
+    }
+  }
+  return false;
+}
+
+/* Commit only a complete repair. Otherwise recovery still has the original cells and
+ * neighbor indices for sample insertion. The successful result only needs volume cells
+ * and the unchanged exterior facets from this point on. */
+static bool reconnect_slivers(tetgenio &out,
+                              MutableSpan<double3> points,
+                              Span<RecoverySample> samples)
+{
+  Array<bool> replaced(out.numberoftetrahedra, false);
+  Vector<Cell> replacements;
+  for (const RecoverySample &sample : samples) {
+    if (replaced[sample.sliver]) {
+      continue;
+    }
+    for (const int pivot : Span<int>(out.tetrahedronlist + 4 * sample.sliver, 4)) {
+      if (reconnect_vertex_star(out, points, sample.sliver, pivot, replaced, replacements)) {
+        break;
+      }
+    }
+    if (!replaced[sample.sliver]) {
+      return false;
+    }
+  }
+  int count = 0;
+  for (const int i : replaced.index_range()) {
+    if (!replaced[i]) {
+      if (count != i) {
+        std::copy_n(out.tetrahedronlist + 4 * i, 4, out.tetrahedronlist + 4 * count);
+      }
+      count++;
+    }
+  }
+  for (const Cell &cell : replacements) {
+    std::copy_n(cell.begin(), 4, out.tetrahedronlist + 4 * count++);
+  }
+  out.numberoftetrahedra = count;
+  return true;
+}
 
 /* Certify the local empty-sphere condition across every unconstrained interior face, on
  * the coordinates that Blender will actually store, measured in the world-space metric.
@@ -196,8 +357,10 @@ static const char *find_cells_to_recover(const tetgenio &out,
                                          MutableSpan<double3> points,
                                          const Span<float3> local,
                                          const double max_volume,
+                                         const bool fixed_surface,
                                          Vector<int> &bad_cells,
-                                         Vector<RecoverySample> &sliver_samples)
+                                         Vector<RecoverySample> &sliver_samples,
+                                         MeshIssues *issues)
 {
   /* The stored world coordinates and TetGen's construction coordinates can use different
    * scales. Use adaptive predicates here without TetGen's construction-space filter bound. */
@@ -230,6 +393,9 @@ static const char *find_cells_to_recover(const tetgenio &out,
     {
       if (neighbor < 0) {
         /* All four faces are constrained. There is no neighboring volume to retriangulate. */
+        if (issues) {
+          issues->add_cell(local, cell);
+        }
         return sliver_failure;
       }
       /* A sample inside the sliver would produce even thinner cells. Insert just across
@@ -238,11 +404,15 @@ static const char *find_cells_to_recover(const tetgenio &out,
       for (const int vert : indices.slice(4 * neighbor, 4)) {
         sample += double3(local[vert]) * (cell.contains(vert) ? 2.0 : 1.0);
       }
-      sliver_samples.append({neighbor, float3(sample / 7.0)});
+      sliver_samples.append({neighbor, i, float3(sample / 7.0)});
       continue;
     }
-    if (max_volume > 0.0 && six_volume > 6.0 * max_volume * (1.0 + 1e-5)) {
+    if (!fixed_surface && max_volume > 0.0 && six_volume > 6.0 * max_volume * (1.0 + 1e-5)) {
       bad_cells.append(i);
+      continue;
+    }
+    /* With immutable facets, boundary recovery may require non-Delaunay cells. */
+    if (fixed_surface) {
       continue;
     }
     for (const int neighbor : Span<int>(out.neighborlist + 4 * i, 4)) {
@@ -339,7 +509,8 @@ static void copy_surface_attributes(const Mesh &src,
 static Mesh *build_mesh(const Mesh &src,
                         const tetgenio &out,
                         const Span<float3> positions,
-                        const char *&error)
+                        const char *&error,
+                        MeshIssues *issues)
 {
   VectorSet<OrderedEdge> edges;
   Array<Cell> cells(out.numberoftetrahedra);
@@ -351,6 +522,9 @@ static Mesh *build_mesh(const Mesh &src,
         double3(positions[cell[1]]) - p,
         math::cross(double3(positions[cell[2]]) - p, double3(positions[cell[3]]) - p));
     if (!std::isfinite(det) || det == 0.0) {
+      if (issues) {
+        issues->add_cell(positions, cell);
+      }
       error = "A Delaunay cell collapsed in mesh coordinates";
       return nullptr;
     }
@@ -378,6 +552,9 @@ static Mesh *build_mesh(const Mesh &src,
   for (const int i : faces.index_range()) {
     const int source = out.trifacemarkerlist[i] - 1;
     if (!src_tris.index_range().contains(source)) {
+      if (issues) {
+        issues->add_face(positions, Span<int>(out.trifacelist + 3 * i, 3));
+      }
       error = "Delaunay output contains an unconstrained boundary face";
       return nullptr;
     }
@@ -420,6 +597,9 @@ static Mesh *build_mesh(const Mesh &src,
               math::dot(math::abs(normal), roundoff) +
                   1e-5 * std::sqrt(nn) * std::max(math::length(u), math::length(v)))
       {
+        if (issues) {
+          issues->add_face(positions, Span<int>(&tri.x, 3));
+        }
         error = "A boundary triangle could not be represented on its input facet";
         return nullptr;
       }
@@ -432,6 +612,9 @@ static Mesh *build_mesh(const Mesh &src,
       }
       const double sum = math::reduce_add(bary[k]);
       if (!(sum > 0.0)) {
+        if (issues) {
+          issues->add_face(positions, Span<int>(&tri.x, 3));
+        }
         error = "A boundary triangle is too thin to resolve at Blender coordinate precision";
         return nullptr;
       }
@@ -443,6 +626,9 @@ static Mesh *build_mesh(const Mesh &src,
       const int next = (k + 1) % 3;
       const int edge = edges.index_of_try(OrderedEdge(tri[k], tri[next]));
       if (edge < 0) {
+        if (issues) {
+          issues->add_face(positions, Span<int>(&tri.x, 3));
+        }
         error = "Delaunay boundary is disconnected from the volume";
         return nullptr;
       }
@@ -453,11 +639,24 @@ static Mesh *build_mesh(const Mesh &src,
       }
     }
   }
-  for (const double fraction : covered) {
-    if (!(std::abs(fraction - 1.0) < 1e-5)) {
-      error = "Could not recover all surface facets";
-      return nullptr;
+  bool missing_facets = false;
+  for (const int i : covered.index_range()) {
+    if (!(std::abs(covered[i] - 1.0) < 1e-5)) {
+      if (issues) {
+        const int3 tri = src_tris[i];
+        const std::array<int, 3> verts = {src_verts[tri.x], src_verts[tri.y], src_verts[tri.z]};
+        issues->add_face(src_pos, verts);
+      }
+      missing_facets = true;
+      if (!issues) {
+        break;
+      }
     }
+  }
+
+  if (missing_facets) {
+    error = "Could not recover all surface facets";
+    return nullptr;
   }
 
   Mesh *mesh = BKE_mesh_new_nomain(positions.size(), edges.size(), faces.size(), faces.size() * 3);
@@ -485,6 +684,135 @@ static Mesh *build_mesh(const Mesh &src,
   return mesh;
 }
 
+/* A strictly visible boundary can be filled directly when TetGen cannot recover its
+ * diagonals. Homothetic interior shells partition the star into triangular prisms.
+ * Sorting by original vertex ID makes adjacent prisms agree on every diagonal. */
+static Mesh *fill_star(const Mesh &surface,
+                       const Span<int3> facets,
+                       const double3x3 &linear,
+                       const double target,
+                       const char *&error,
+                       MeshIssues *issues)
+{
+  const Span<float3> original = surface.vert_positions();
+  double3 center(0);
+  for (const float3 &point : original) {
+    center += double3(point);
+  }
+  center = double3(float3(center / double(original.size())));
+  double radius = 0, longest_edge = 0, solid_angle = 0;
+  for (const int3 tri : facets) {
+    const double3 a = double3(original[tri.x]) - center;
+    const double3 b = double3(original[tri.y]) - center;
+    const double3 c = double3(original[tri.z]) - center;
+    if (!(math::dot(a, math::cross(b - a, c - a)) > 0)) {
+      return nullptr;
+    }
+    const double3 u = math::normalize(a), v = math::normalize(b), w = math::normalize(c);
+    solid_angle += 2.0 * std::atan2(math::dot(u, math::cross(v, w)),
+                                    1.0 + math::dot(u, v) + math::dot(v, w) + math::dot(w, u));
+    radius = std::max(
+        {radius, math::length(linear * a), math::length(linear * b), math::length(linear * c)});
+    longest_edge = std::max({longest_edge,
+                             math::length(linear * (b - a)),
+                             math::length(linear * (c - b)),
+                             math::length(linear * (a - c))});
+  }
+  /* Positive radial projections must cover the sphere exactly once. */
+  if (std::abs(solid_angle - 4.0 * std::numbers::pi) > 1e-6) {
+    return nullptr;
+  }
+  /* From here on, the fallback supplies its own result or error. */
+  if (issues) {
+    *issues = {};
+  }
+  Vector<double> scales = {1.0};
+  while (target > 0 && radius * scales.last() > 1.5 * target) {
+    const double spacing = std::max(target, 0.5 * longest_edge * scales.last());
+    const double next = scales.last() - spacing / radius;
+    if (next <= 0.5 * target / radius) {
+      break;
+    }
+    scales.append(next);
+    if ((3 * scales.size() - 2) * facets.size() > max_cells) {
+      error = "Too many tetrahedra for the fixed surface. Increase Target Size";
+      return nullptr;
+    }
+  }
+  const int64_t count = (3 * scales.size() - 2) * facets.size();
+  if (count > max_cells) {
+    error = "Too many fixed boundary triangles. Simplify the surface";
+    return nullptr;
+  }
+  Array<float3> positions(scales.size() * original.size() + 1);
+  positions.as_mutable_span().take_front(original.size()).copy_from(original);
+  for (int layer = 1; layer < scales.size(); layer++) {
+    for (const int i : original.index_range()) {
+      positions[layer * original.size() + i] = float3(
+          center + scales[layer] * (double3(original[i]) - center));
+    }
+  }
+  positions.last() = float3(center);
+  Array<double3> world(positions.size());
+  for (const int i : positions.index_range()) {
+    world[i] = linear * (double3(positions[i]) - center);
+  }
+  tetgenio out;
+  out.numberoftetrahedra = int(count);
+  out.tetrahedronlist = new int[4 * count];
+  out.numberoftrifaces = int(facets.size());
+  out.trifacelist = new int[3 * facets.size()];
+  out.trifacemarkerlist = new int[facets.size()];
+  int cursor = 0;
+  const std::array<int, 4> no_neighbors = {-1, -1, -1, -1};
+  const bool reflected = math::determinant(linear) < 0;
+  auto append = [&](const Cell &cell, const bool positive) {
+    const double3 p = world[cell[0]];
+    const double det = math::dot(world[cell[1]] - p,
+                                 math::cross(world[cell[2]] - p, world[cell[3]] - p));
+    int neighbor;
+    if (!std::isfinite(det) || det == 0 || (det > 0) != (positive != reflected) ||
+        find_sliver_neighbor(world, cell, no_neighbors, std::abs(det), neighbor))
+    {
+      if (issues) {
+        issues->add_cell(positions, cell);
+      }
+      error = sliver_failure;
+      return false;
+    }
+    std::copy(cell.begin(), cell.end(), out.tetrahedronlist + 4 * cursor++);
+    return true;
+  };
+  const int stride = int(original.size());
+  for (const int i : facets.index_range()) {
+    const int3 tri = facets[i];
+    std::copy_n(&tri.x, 3, out.trifacelist + 3 * i);
+    out.trifacemarkerlist[i] = i + 1;
+    std::array<int, 3> ids = {tri.x, tri.y, tri.z};
+    std::sort(ids.begin(), ids.end());
+    /* With outward winding the inward apex has negative orientation. Each swap
+     * needed to sort the face reverses it. */
+    const bool positive = (tri.x > tri.y) ^ (tri.x > tri.z) ^ (tri.y > tri.z);
+    auto [a, b, c] = ids;
+    for (int layer = 1; layer < scales.size(); layer++) {
+      if (!append({a, b, c, c + stride}, positive) ||
+          !append({a, b, b + stride, c + stride}, !positive) ||
+          !append({a, a + stride, b + stride, c + stride}, positive))
+      {
+        return nullptr;
+      }
+      a += stride;
+      b += stride;
+      c += stride;
+    }
+    if (!append({a, b, c, int(positions.size() - 1)}, positive)) {
+      return nullptr;
+    }
+  }
+  error = nullptr;
+  return build_mesh(surface, out, positions, error, issues);
+}
+
 /* Express the world metric in a frame aligned with the object's first axis and XY plane.
  * The upper triangular factor retains shear as well as scale. Rigid rotations/reflections
  * do not affect any length, volume magnitude, or empty-sphere test. */
@@ -510,11 +838,100 @@ static double3x3 meshing_frame(const Object &object)
   return metric;
 }
 
+/* Distribute interior samples in the world metric. The nearest fixed triangle sets the
+ * transition spacing: large triangles need deeper incident cells, while well inside the
+ * material the spacing approaches Target Size. TetGen carves the exact PLC and cavities. */
+static bool seed_interior(const Mesh &surface,
+                          const Span<int3> facets,
+                          const double3x3 &frame,
+                          const double3 &origin,
+                          const double target,
+                          tetgenio &input)
+{
+  Array<float3> points(surface.verts_num);
+  double3 lo(0), hi(0);
+  for (const int i : points.index_range()) {
+    const double3 p = frame * (double3(surface.vert_positions()[i]) - origin);
+    points[i] = float3(p);
+    lo = math::min(lo, p);
+    hi = math::max(hi, p);
+  }
+  bke::BVHTreeFromMesh tree = bke::bvhtree_from_mesh_corner_tris_ex(
+      points,
+      surface.faces(),
+      surface.corner_verts(),
+      surface.corner_tris(),
+      IndexMask(IndexRange(surface.faces_num)));
+  struct Box {
+    double3 center;
+    double width;
+  };
+  Vector<Box> pending;
+  pending.append({(lo + hi) * 0.5, math::reduce_max(hi - lo)});
+  Vector<double3> seeds;
+  RandomNumberGenerator rng(0);
+  const bool reflected = math::determinant(frame) < 0;
+  while (!pending.is_empty()) {
+    const Box box = pending.pop_last();
+    BVHTreeNearest hit{};
+    hit.index = -1;
+    hit.dist_sq = FLT_MAX;
+    BLI_bvhtree_find_nearest(tree.tree, float3(box.center), &hit, tree.nearest_callback, &tree);
+    if (hit.index < 0) {
+      continue;
+    }
+    const double distance = std::sqrt(hit.dist_sq);
+    const int3 tri = facets[hit.index];
+    const double3 a(points[tri.x]), b(points[tri.y]), c(points[tri.z]);
+    const bool inside = (math::dot(box.center - double3(hit.co), math::cross(b - a, c - a)) < 0) !=
+                        reflected;
+    if (!inside && distance > 0.867 * box.width) {
+      continue;
+    }
+    const double edge = std::max(
+        {math::distance(a, b), math::distance(b, c), math::distance(c, a)});
+    const double size = std::max(target, 0.32 * edge - distance);
+    if (box.width > 1.4 * size) {
+      for (int child = 0; child < 8; child++) {
+        const double3 sign(child & 1 ? 1 : -1, child & 2 ? 1 : -1, child & 4 ? 1 : -1);
+        pending.append({box.center + (0.25 * box.width) * sign, 0.5 * box.width});
+      }
+    }
+    else if (inside && distance >= 0.4 * size && box.width >= 0.5 * target) {
+      /* Stratify the samples by leaf, keeping a margin on each side so adjacent leaves
+       * cannot place nearly coincident points. Bound the displacement by the distance
+       * to the surface as well, including concavities and cavity walls. */
+      const double half_range = std::min(0.3 * box.width,
+                                         (distance - 0.3 * size) / std::sqrt(3.0));
+      double3 sample = box.center;
+      for (int axis = 0; axis < 3; axis++) {
+        sample[axis] += half_range * (2.0 * rng.get_double() - 1.0);
+      }
+      seeds.append(sample);
+      if (seeds.size() > max_cells / 5) {
+        return false;
+      }
+    }
+  }
+  if (!seeds.is_empty()) {
+    double *all = new double[3 * (input.numberofpoints + seeds.size())];
+    std::copy_n(input.pointlist, 3 * input.numberofpoints, all);
+    for (const double3 &seed : seeds) {
+      std::copy_n(&seed.x, 3, all + 3 * input.numberofpoints++);
+    }
+    delete[] input.pointlist;
+    input.pointlist = all;
+  }
+  return true;
+}
+
 Mesh *conform_mesh(const Mesh &surface,
                    const Object &object,
                    const float target_size,
+                   const bool fixed_surface,
                    const Span<double3> holes,
-                   const char *&error)
+                   const char *&error,
+                   MeshIssues *issues)
 {
   const double3x3 linear = meshing_frame(object);
   /* Use a shared binary exponent for the construction coordinates in a sheared frame.
@@ -554,18 +971,27 @@ Mesh *conform_mesh(const Mesh &surface,
   input.numberofpoints = surface.verts_num;
   input.pointlist = new double[3 * positions.size()];
   Set<float3> unique_positions;
+  bool duplicate = false;
   double extent = 0.0;
   double construction_extent = 0.0;
   for (const int i : positions.index_range()) {
     if (!unique_positions.add(positions[i])) {
-      error = "Conform requires distinct surface vertices. Merge coincident vertices first";
-      return nullptr;
+      duplicate = true;
+      if (!issues) {
+        break;
+      }
+      issues->points.append(positions[i]);
+      continue;
     }
     const double3 delta = double3(positions[i]) - origin;
     extent = std::max(extent, math::reduce_max(math::abs(delta)));
     const double3 p = construction * delta;
     construction_extent = std::max(construction_extent, math::reduce_max(math::abs(p)));
     std::copy_n(&p.x, 3, input.pointlist + 3 * i);
+  }
+  if (duplicate) {
+    error = "Conform requires distinct surface vertices. Merge coincident vertices first";
+    return nullptr;
   }
   Array<int3> facets(corner_tris.size());
   double signed_volume = 0.0;
@@ -578,6 +1004,9 @@ Mesh *conform_mesh(const Mesh &surface,
     const double3 b = double3(positions[verts.y]) - origin;
     const double3 c = double3(positions[verts.z]) - origin;
     if (!(math::length_squared(math::cross(b - a, c - a)) > 0.0)) {
+      if (issues) {
+        issues->add_face(positions, Span<int>(&verts.x, 3));
+      }
       error = "The input surface contains a degenerate triangle";
       return nullptr;
     }
@@ -588,11 +1017,17 @@ Mesh *conform_mesh(const Mesh &surface,
     return nullptr;
   }
   const double max_volume = std::pow(double(target_size), 3) / (6.0 * std::sqrt(2.0));
-  if (max_volume > 0.0 &&
+  if (!fixed_surface && max_volume > 0.0 &&
       signed_volume * std::abs(math::determinant(linear)) > max_cells * max_volume)
   {
     error =
         "More than one million tetrahedra requested. Increase Target Size or simplify the mesh";
+    return nullptr;
+  }
+  if (fixed_surface && target_size > 0 &&
+      !seed_interior(surface, facets, construction, origin, target_size, input))
+  {
+    error = "Too many interior samples. Increase Target Size";
     return nullptr;
   }
   set_facets(input, facets, {});
@@ -631,8 +1066,18 @@ Mesh *conform_mesh(const Mesh &surface,
   set_holes(input, construction_extent);
   const double relative_volume = max_volume / std::pow(construction_extent, 3);
   auto recover_volume = [&](const double initial_volume) {
+    if (issues) {
+      *issues = {};
+    }
     result = std::make_unique<tetgenio>();
-    error = generate(input, *result, initial_volume);
+    error = generate(input,
+                     *result,
+                     initial_volume,
+                     fixed_surface,
+                     issues,
+                     inverse,
+                     origin,
+                     construction_extent);
     if (error) {
       return false;
     }
@@ -649,7 +1094,7 @@ Mesh *conform_mesh(const Mesh &surface,
         local[i] = i < fixed_positions.size() ? fixed_positions[i] :
                                                 float3(inverse * (point_scale * p) + origin);
       }
-      error = compact_points(*result, local, surface.verts_num);
+      error = compact_points(*result, local, surface.verts_num, issues);
       if (error) {
         return false;
       }
@@ -659,14 +1104,18 @@ Mesh *conform_mesh(const Mesh &surface,
       }
       Vector<RecoverySample> sliver_samples;
       Vector<int> bad_cells;
-      error = find_cells_to_recover(*result, world, local, max_volume, bad_cells, sliver_samples);
+      error = find_cells_to_recover(
+          *result, world, local, max_volume, fixed_surface, bad_cells, sliver_samples, issues);
       if (error) {
         return false;
       }
-      if (bad_cells.is_empty() && sliver_samples.is_empty()) {
+      if (bad_cells.is_empty() &&
+          (sliver_samples.is_empty() ||
+           (fixed_surface && reconnect_slivers(*result, world, sliver_samples))))
+      {
         return true;
       }
-      if (attempt >= 6 ||
+      if (attempt >= (fixed_surface ? 16 : 6) ||
           result->numberoftetrahedra + 3 * (bad_cells.size() + sliver_samples.size()) > max_cells)
       {
         error =
@@ -674,6 +1123,16 @@ Mesh *conform_mesh(const Mesh &surface,
                 "Could not satisfy the size and constrained Delaunay checks at Blender coordinate "
                 "precision" :
                 sliver_failure;
+        if (issues) {
+          for (const RecoverySample &sample : sliver_samples) {
+            issues->add_cell(local, Span<int>(result->tetrahedronlist + 4 * sample.sliver, 4));
+          }
+          if (sliver_samples.is_empty()) {
+            for (const int cell : bad_cells) {
+              issues->add_cell(local, Span<int>(result->tetrahedronlist + 4 * cell, 4));
+            }
+          }
+        }
         return false;
       }
       recovered_input_positions = Vector<float3>(local.as_span());
@@ -734,7 +1193,7 @@ Mesh *conform_mesh(const Mesh &surface,
       set_facets(rounded, subfaces, Span<int>(result->trifacemarkerlist, subfaces.size()));
       set_holes(rounded, 1.0);
       result = std::make_unique<tetgenio>();
-      error = generate(rounded, *result, 0.0);
+      error = generate(rounded, *result, 0.0, fixed_surface, issues, inverse, origin, 1.0);
       if (error) {
         return false;
       }
@@ -742,17 +1201,47 @@ Mesh *conform_mesh(const Mesh &surface,
   };
   {
     std::lock_guard lock(mesher_mutex);
-    if (!recover_volume(relative_volume)) {
+    if (!recover_volume(fixed_surface ? 0.0 : relative_volume)) {
       /* Quality refinement can fail on a thin feature even when a valid CDT of the original
        * facets exists. Start from that CDT and refine oversized cells with the same size and
        * empty-sphere checks. Keep the original failure for memory and budget limits. */
-      if (relative_volume == 0.0 || (error != constraint_failure && error != sliver_failure) ||
-          !recover_volume(0.0)) {
+      if (fixed_surface) {
+        if (holes.is_empty() && (error == fixed_boundary_failure || error == constraint_failure ||
+                                 error == sliver_failure))
+        {
+          return fill_star(surface, facets, linear, target_size, error, issues);
+        }
+        return nullptr;
+      }
+      else if (relative_volume == 0.0 ||
+               (error != constraint_failure && error != sliver_failure) || !recover_volume(0.0))
+      {
         return nullptr;
       }
     }
   }
-  return build_mesh(surface, *result, local, error);
+  if (fixed_surface) {
+    if (result->numberoftrifaces != facets.size()) {
+      error = "Could not preserve all input boundary triangles";
+      return nullptr;
+    }
+    Array<bool> seen(facets.size(), false);
+    for (int i = 0; i < result->numberoftrifaces; i++) {
+      const int index = result->trifacemarkerlist[i] - 1;
+      const Span<int> tri(result->trifacelist + 3 * i, 3);
+      if (!facets.index_range().contains(index) || seen[index] || !tri.contains(facets[index].x) ||
+          !tri.contains(facets[index].y) || !tri.contains(facets[index].z))
+      {
+        if (issues) {
+          issues->add_face(local, tri);
+        }
+        error = "Could not preserve an input boundary triangle";
+        return nullptr;
+      }
+      seen[index] = true;
+    }
+  }
+  return build_mesh(surface, *result, local, error, issues);
 }
 
 }  // namespace blender::tetrahedralize

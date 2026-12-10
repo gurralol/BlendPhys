@@ -558,7 +558,7 @@ struct BodySource {
   Array<double3> input;
   /** Pin strength per vertex, or -1 for vertices that no pin group holds. */
   Array<double> strengths;
-  bool has_target_group = false;
+  bool has_animated_input = false;
   bool kinematic_surface = false;
   /** Fully pinned points follow a driver or a bone. Otherwise they keep their input. */
   bool has_driver = false;
@@ -937,6 +937,7 @@ static const char *read_body(const Depsgraph &depsgraph,
     error = "Only the Strand modifier simulates curves";
   }
   else if (md.type == eModifierType_TetrahedralSoftbody) {
+    r_body.has_animated_input = true;
     error = read_flesh(*geometry.mesh,
                        reinterpret_cast<const TetrahedralSoftbodyModifierData &>(md),
                        meters_per_unit,
@@ -963,7 +964,7 @@ static const char *read_body(const Depsgraph &depsgraph,
   Vector<int> &pins = r_body.key.pins;
   if (baked_transform) {
     /* A recorded body participates only as a moving contact and attachment target. */
-    r_body.has_target_group = true;
+    r_body.has_animated_input = true;
     r_body.settings.use_floor = false;
     r_body.skin.reset();
     for (const int index : positions.index_range()) {
@@ -994,7 +995,7 @@ static const char *read_body(const Depsgraph &depsgraph,
     if (group < 0) {
       continue;
     }
-    r_body.has_target_group = true;
+    r_body.has_animated_input = true;
     const double strength = std::clamp(pin.strength, 0.0f, 1.0f);
     const double ratio = std::clamp(pin.damping, 0.0f, 1.0f);
     if (ratio > 0.0 && damping.is_empty()) {
@@ -1019,7 +1020,7 @@ static const char *read_body(const Depsgraph &depsgraph,
   }
   if (settings.weighted_pin_group > 0) {
     const int group = settings.weighted_pin_group - 1;
-    r_body.has_target_group = true;
+    r_body.has_animated_input = true;
     for (const int i : weights.index_range()) {
       const float weight = BKE_defvert_find_weight(&weights[i], group);
       if (weight > 0.0f) {
@@ -1029,7 +1030,7 @@ static const char *read_body(const Depsgraph &depsgraph,
   }
   for (const int point : r_body.held) {
     strengths[point] = 1.0;
-    r_body.has_target_group = true;
+    r_body.has_animated_input = true;
   }
   for (const int i : strengths.index_range()) {
     if (strengths[i] >= 0.0) {
@@ -2285,7 +2286,7 @@ static void simulate(const ModifierEvalContext *ctx,
              target->id.name + 2);
       input.key.triangles = {};
     }
-    input.has_target_group = true;
+    input.has_animated_input = true;
     input.kinematic_surface = true;
     input.settings.iterations = 1;
     const double4x4 to_world(target->object_to_world());
@@ -2402,7 +2403,7 @@ static void simulate(const ModifierEvalContext *ctx,
            "Surface, Every Point, Texture, Fluid Flow and particle force fields "
            "are ignored");
   }
-  /* With a target group the upstream pose is animated input. Capture the material reference
+  /* An upstream modifier can animate even a completely free soft body. Capture its rest pose
    * at the start of the run and allow editing that pose at the start frame. */
   const auto world_matches = [&]() {
     if (!has_history || cache->baked_input_identifier != input_identifier ||
@@ -2429,7 +2430,7 @@ static void simulate(const ModifierEvalContext *ctx,
       {
         return false;
       }
-      if ((!source.has_target_group || time == world_settings.start_frame) &&
+      if ((!source.has_animated_input || time == world_settings.start_frame) &&
           cache->particles.rest.as_span().slice(body.points) != source.input.as_span())
       {
         return false;

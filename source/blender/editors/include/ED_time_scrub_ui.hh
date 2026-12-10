@@ -19,6 +19,11 @@ struct rcti;
 struct wmEvent;
 struct wmWindow;
 
+enum class PlayheadSnapDirection { Nearest, Previous, Next };
+bool ED_time_snap_frame_is_enabled(const Scene &scene);
+/** Previous and Next select a point strictly before or after the given frame. */
+int ED_time_snap_frame(const Scene &scene, double frame, PlayheadSnapDirection direction);
+
 void ED_time_scrub_draw_current_frame(const ARegion *region,
                                       const Scene *scene,
                                       bool display_seconds,

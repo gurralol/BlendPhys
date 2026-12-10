@@ -190,13 +190,19 @@ static std::optional<double3> cavity_seed(const Surface &surface, const Wall &wa
 const char *group_shells(Mesh &mesh,
                          MutableSpan<int> face_groups,
                          const int islands_num,
-                         Vector<Vector<double3>> &holes)
+                         Vector<Vector<double3>> &holes,
+                         MeshIssues *issues)
 {
   Surface surface{mesh.vert_positions(),
                   mesh.corner_verts(),
                   mesh.corner_tris(),
                   mesh.corner_tri_faces(),
                   face_groups};
+  auto mark_triangle = [&](const int i) {
+    const int3 tri = surface.tris[i];
+    const std::array<int, 3> verts = {surface.corners[tri.x], surface.corners[tri.y], surface.corners[tri.z]};
+    issues->add_face(surface.positions, verts);
+  };
   Array<Wall> walls(islands_num);
   for (const int face : surface.tris.index_range()) {
     Wall &wall = walls[face_groups[surface.tri_faces[face]]];
@@ -212,6 +218,9 @@ const char *group_shells(Mesh &mesh,
     wall.volume6 += math::dot(tri[0] - origin, normal);
     const double area_squared = math::length_squared(normal);
     if (area_squared == 0) {
+      if (issues) {
+        mark_triangle(face);
+      }
       return "The input surface contains a degenerate triangle";
     }
     if (area_squared > wall.max_area_squared) {
@@ -221,19 +230,32 @@ const char *group_shells(Mesh &mesh,
   }
   const bke::BVHTreeFromMesh tree = mesh.bvh_corner_tris();
   unsigned int count = 0;
-  MEM_delete(BLI_bvhtree_overlap_ex(tree.tree,
-                                    tree.tree,
-                                    &count,
-                                    walls_touch,
-                                    &surface,
-                                    1,
-                                    BVH_OVERLAP_RETURN_PAIRS | BVH_OVERLAP_USE_THREADING));
+  BVHTreeOverlap *overlaps = BLI_bvhtree_overlap_ex(tree.tree,
+                                                    tree.tree,
+                                                    &count,
+                                                    walls_touch,
+                                                    &surface,
+                                                    1,
+                                                    BVH_OVERLAP_RETURN_PAIRS |
+                                                        BVH_OVERLAP_USE_THREADING);
+  if (issues) {
+    for (const BVHTreeOverlap &pair : Span(overlaps, count)) {
+      mark_triangle(pair.indexA);
+      mark_triangle(pair.indexB);
+    }
+  }
+  MEM_delete(overlaps);
   if (count) {
     return "Closed surfaces touch or intersect. Separate the walls before tetrahedralizing";
   }
 
   for (const Wall &wall : walls) {
     if (wall.volume6 == 0) {
+      if (issues) {
+        for (const int face : wall.faces) {
+          mark_triangle(face);
+        }
+      }
       return "A closed surface encloses zero volume";
     }
   }
@@ -247,6 +269,11 @@ const char *group_shells(Mesh &mesh,
     if (wall.depth % 2 == 1) {
       const std::optional<double3> seed = cavity_seed(surface, wall);
       if (!seed) {
+        if (issues) {
+          for (const int face : wall.faces) {
+            mark_triangle(face);
+          }
+        }
         return "Could not locate a point strictly inside a cavity";
       }
       wall.domain = walls[wall.parent].domain;

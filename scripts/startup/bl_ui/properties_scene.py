@@ -334,23 +334,16 @@ class SCENE_PT_simulation(SceneButtonsPanel, Panel):
         layout.use_property_split = True
 
         scene = context.scene
+        layout.label(text="Scene Settings")
         layout.prop(scene, "physics_enabled")
         layout.prop(scene, "physics_device")
         layout.prop(scene, "physics_substeps", text="Substeps")
-        physics_frame_range_ui(layout, scene, "physics_frame_start", "physics_frame_end")
-
-        header, body = layout.panel("physics_scene_defaults", default_closed=True)
-        header.label(text="Scene Defaults")
-        if body:
-            body.prop(scene, "physics_colliders", text="Collider Collection")
-
-        header, body = layout.panel("geometry_nodes_simulation", default_closed=True)
-        header.label(text="Geometry Nodes")
-        if body:
-            body.prop(scene, "use_custom_simulation_range", text="Custom Simulation Range")
-            col = body.column()
-            col.active = scene.use_custom_simulation_range
-            physics_frame_range_ui(col, scene, "simulation_frame_start", "simulation_frame_end")
+        split = layout.split(factor=0.4)
+        split.label(text="Frame Range")
+        frames = split.row(align=True)
+        frames.use_property_split = False
+        frames.prop(scene, "physics_frame_start", text="Start")
+        frames.prop(scene, "physics_frame_end", text="End")
 
 
 class SCENE_OT_physics_group_add(Operator):
@@ -421,13 +414,11 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
 
     @classmethod
     def register(cls):
-        # Layout panel headers span the whole region. A disclosure button can share
-        # a row with the group list without intercepting clicks in that list.
         bpy.types.WindowManager.show_physics_group_settings = bpy.props.BoolProperty(
             name="Group Settings", options={'SKIP_SAVE'},
         )
         bpy.types.WindowManager.show_physics_group_members = bpy.props.BoolProperty(
-            name="Assigned Objects", default=True, options={'SKIP_SAVE'},
+            name="Assigned Objects", options={'SKIP_SAVE'},
         )
 
     @classmethod
@@ -472,12 +463,7 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
     def draw(self, context):
         layout = self.layout
         scene = context.scene
-        region = context.region
-        width = region.view2d.region_to_view(region.width, 0)[0] - region.view2d.region_to_view(0, 0)[0]
-        wide = width / context.preferences.system.ui_scale >= 520
-        sections = layout.split(factor=0.40) if wide else layout.column()
-        selection = sections.column()
-        row = selection.row()
+        row = layout.row()
         row.template_list("SCENE_UL_physics_groups", "physics_groups", scene, "physics_groups",
                           scene, "active_physics_group_index", rows=2)
         buttons = row.column(align=True)
@@ -487,8 +473,9 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
         if not 0 <= index < len(scene.physics_groups):
             return
         group = scene.physics_groups[index]
-        selection.operator("scene.physics_group_assign")
-        members = sections.column().box()
+        layout.label(text=iface_("Group · %s") % group.name, translate=False)
+        layout.operator("scene.physics_group_assign")
+        members = layout.box()
         objects = [member.object for member in group.members if member.object is not None]
         heading = iface_("Explicitly Assigned Objects (%d)") if index == 0 else iface_("Assigned Objects (%d)")
         expanded = context.window_manager.show_physics_group_members
@@ -500,7 +487,7 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
         self.draw_group_settings(layout, context, group, index)
 
         layout.separator()
-        layout.label(text=iface_("Bakes for %s") % group.name, translate=False)
+        layout.label(text="Bake")
         if group.needs_rebake:
             layout.label(text="This group needs a new bake.", icon='ERROR')
         cache = group.point_cache

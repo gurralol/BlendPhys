@@ -75,6 +75,16 @@ def physics_group_ui(layout, context):
     layout.label(text="Simulation Group: " + group.name)
 
 
+def physics_vertex_group_source(context, modifier):
+    obj = context.object
+    for md in obj.modifiers:
+        if md == modifier:
+            break
+        if md.type == 'VERTEX_GROUPS' and md.show_viewport:
+            return obj.evaluated_get(context.evaluated_depsgraph_get())
+    return obj
+
+
 def pin_groups_ui(layout, obj, modifier):
     """The pin groups of a physics body modifier, each following its animation or a bone."""
     for index, pin in enumerate(modifier.pin_groups):
@@ -111,13 +121,14 @@ def attachments_ui(layout, context, modifier, *, jiggle=False):
         elif obj.type == 'CURVES':
             box.prop_search(attachment, "point_attribute", obj.data, "attributes")
         else:
-            group_owner = obj
+            group_owner = physics_vertex_group_source(context, modifier)
             box.prop_search(attachment, "vertex_group", group_owner, "vertex_groups")
         box.prop(attachment, "target")
         if not jiggle:
             box.prop(attachment, "mode")
         if not jiggle and attachment.mode == 'SURFACE_SLIDE':
-            owner, collection = (obj.data, "attributes") if obj.type == 'CURVES' else (obj, "vertex_groups")
+            owner, collection = ((obj.data, "attributes") if obj.type == 'CURVES' else
+                                 (physics_vertex_group_source(context, modifier), "vertex_groups"))
             box.prop_search(attachment, "slide_group", owner, collection)
             box.prop(attachment, "return_time")
             box.prop(attachment, "use_smooth_crossings")
@@ -551,7 +562,7 @@ class PHYSICS_PT_tetrahedral_soft_body_property_weights(TetrahedralSoftBodyPanel
                 ("vertex_group_damping", "damping_max"),
         ):
             col = flow.column()
-            col.prop_search(modifier, group, context.object, "vertex_groups")
+            col.prop_search(modifier, group, physics_vertex_group_source(context, modifier), "vertex_groups")
             row = col.row()
             row.active = bool(getattr(modifier, group))
             row.prop(modifier, value, text="At Weight 1")
@@ -573,7 +584,7 @@ class PHYSICS_PT_tetrahedral_soft_body_shape(TetrahedralSoftBodyPanel, Panel):
         row.prop(modifier, "driver_object")
         if modifier.driver_object is None:
             row.operator("object.tetrahedral_softbody_driver_add", text="", icon='ARMATURE_DATA')
-        pin_groups_ui(layout, context.object, modifier)
+        pin_groups_ui(layout, physics_vertex_group_source(context, modifier), modifier)
 
 
 class PHYSICS_PT_tetrahedral_soft_body_attachments(TetrahedralSoftBodyPanel, Panel):
@@ -617,7 +628,7 @@ class PHYSICS_PT_tetrahedral_soft_body_object_collision(TetrahedralSoftBodyPanel
         # Contacts with other physics bodies use the self collision friction.
         layout.prop(modifier, "self_friction", text="Body Friction")
         layout.prop(modifier, "impulse_clamp")
-        layout.prop_search(modifier, "vertex_group_object_collisions", context.object, "vertex_groups")
+        layout.prop_search(modifier, "vertex_group_object_collisions", physics_vertex_group_source(context, modifier), "vertex_groups")
 
 
 class PHYSICS_PT_tetrahedral_soft_body_self_collision(TetrahedralSoftBodyPanel, Panel):
@@ -637,7 +648,7 @@ class PHYSICS_PT_tetrahedral_soft_body_self_collision(TetrahedralSoftBodyPanel, 
         layout.prop(modifier, "self_friction")
         layout.prop(modifier, "self_distance_min")
         layout.prop(modifier, "self_impulse_clamp")
-        layout.prop_search(modifier, "vertex_group_self_collisions", context.object, "vertex_groups")
+        layout.prop_search(modifier, "vertex_group_self_collisions", physics_vertex_group_source(context, modifier), "vertex_groups")
 
 
 class PHYSICS_PT_tetrahedral_soft_body_floor(TetrahedralSoftBodyPanel, Panel):

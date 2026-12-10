@@ -561,6 +561,20 @@ static void version_solid_color_width_height_defaults(Main &bmain)
 void blo_do_versions_520(FileData *fd, Library * /*lib*/, Main *bmain)
 {
   if (!DNA_struct_member_exists_with_alias(
+          fd->filesdna, "VertexGroupsModifierData", "float", "noise_scale"))
+  {
+    const VertexGroupsModifierData defaults{};
+    for (Object &object : bmain->objects) {
+      for (ModifierData &md : object.modifiers) {
+        if (md.type == eModifierType_VertexGroups) {
+          auto &groups = reinterpret_cast<VertexGroupsModifierData &>(md);
+          STRNCPY(groups.noise_group, defaults.noise_group);
+          groups.noise_scale = defaults.noise_scale;
+        }
+      }
+    }
+  }
+  if (!DNA_struct_member_exists_with_alias(
           fd->filesdna, "TetrahedralSoftbodyModifierData", "ListBase", "pin_groups"))
   {
     for (Object &object : bmain->objects) {

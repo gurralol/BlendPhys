@@ -231,6 +231,11 @@ class DATA_PT_vertex_groups(MeshButtonsPanel, Panel):
         ob = context.object
         group = ob.vertex_groups.active
 
+        if "_vertex_groups_snapshot" in ob:
+            row = layout.row(align=True)
+            row.operator("object.evaluated_groups_finish", text="Save Groups", icon='CHECKMARK')
+            row.operator("object.evaluated_groups_finish", text="Cancel").cancel = True
+
         rows = 3
         if group:
             rows = 5

@@ -6,6 +6,7 @@
 #include <string>
 
 #include "BLI_math_vector_types.hh"
+#include "BKE_tetrahedralize_diagnostics.hh"
 #include "GEO_mesh_tetrahedra.hh"
 
 namespace blender {
@@ -25,7 +26,8 @@ void orient_repaired_walls(Mesh &mesh);
 const char *group_shells(Mesh &mesh,
                          MutableSpan<int> face_groups,
                          int islands_num,
-                         Vector<Vector<double3>> &holes);
+                         Vector<Vector<double3>> &holes,
+                         MeshIssues *issues = nullptr);
 
 /** Add full-weight vertex groups for the finished volume's exterior and enclosed cavity walls. */
 void add_shell_vertex_groups(Mesh &mesh, bool detect_cavities);
@@ -33,8 +35,10 @@ void add_shell_vertex_groups(Mesh &mesh, bool detect_cavities);
 Mesh *conform_mesh(const Mesh &surface,
                    const Object &object,
                    float target_size,
+                   bool fixed_surface,
                    Span<double3> holes,
-                   const char *&error);
+                   const char *&error,
+                   MeshIssues *issues);
 
 /**
  * Mirror a mesh across the plane where the object-space \a axis is zero, like the Mirror
@@ -52,13 +56,18 @@ bool is_symmetric(const Mesh &mesh, int axis, float tolerance);
  * flat cap that faces the negative side. Points within \a tolerance of the plane are put on it.
  * Returns null with an error message when no closed surface is left.
  */
-Mesh *cut_half(const Mesh &mesh, int axis, float tolerance, bool conform, std::string &r_error);
+Mesh *cut_half(const Mesh &mesh,
+               int axis,
+               float tolerance,
+               bool conform,
+               std::string &r_error,
+               MeshIssues *issues = nullptr);
 
 /**
  * Put the vertices of surface faces lying within \a tolerance of a plane where one of \a axes
  * is zero exactly on that plane. Returns false if a cell no longer has a positive volume.
  */
-bool snap_to_planes(Mesh &mesh, Span<int> axes, float tolerance);
+bool snap_to_planes(Mesh &mesh, Span<int> axes, float tolerance, MeshIssues *issues = nullptr);
 
 /** The first part of #snap_to_planes, for a surface without cells. */
 void snap_faces_to_planes(Mesh &mesh, Span<int> axes, float tolerance);
@@ -83,6 +92,6 @@ void set_mirror_seam_sharpness(Mesh &mesh, Span<int> axes, float feature_angle);
 void clear_cap_points(Mesh &mesh, Span<int> axes);
 
 /** An error message if the cells aren't a valid volume bounded by exactly the mesh's faces. */
-const char *check_volume(const Mesh &mesh);
+const char *check_volume(const Mesh &mesh, MeshIssues *issues = nullptr);
 
 }  // namespace blender::tetrahedralize

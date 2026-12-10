@@ -129,6 +129,8 @@ enum ModifierType : int {
   eModifierType_TetrahedralSoftbody = 88,
   eModifierType_DeformPoints = 89,
   eModifierType_Strand = 90,
+  eModifierType_VertexGroups = 91,
+  eModifierType_Polyfill = 92,
   NUM_MODIFIER_TYPES,
 };
 
@@ -2095,6 +2097,23 @@ struct StrandModifierData {
   struct ListBaseT<PhysicsAttachment> attachments = {nullptr, nullptr};
 };
 
+enum VertexGroupsNoisePattern : int {
+  MOD_VERTEX_GROUPS_NOISE_NONE = 0,
+  MOD_VERTEX_GROUPS_NOISE_SMOOTH = 1,
+  MOD_VERTEX_GROUPS_NOISE_RANDOM = 2,
+};
+
+struct VertexGroupsModifierData {
+  ModifierData modifier;
+  /** Private mesh object holding group weights and the topology they were authored on. */
+  struct Object *binding = nullptr;
+  char noise_group[64] = "Noise";
+  VertexGroupsNoisePattern noise_pattern = MOD_VERTEX_GROUPS_NOISE_NONE;
+  int noise_seed = 0;
+  float noise_scale = 1.0f;
+  char _pad[4] = {};
+};
+
 struct DeformPointsBinding {
   int vertices[4];
   float weights[4];
@@ -2117,6 +2136,7 @@ struct DeformPointsModifierData {
 enum TetrahedralizeMethod : int {
   MOD_TETRAHEDRALIZE_RADIAL = 0,
   MOD_TETRAHEDRALIZE_CONFORM = 1,
+  MOD_TETRAHEDRALIZE_EMBED = 2,
 };
 
 /** #TetrahedralizeModifierData.symmetry_axes */
@@ -2131,6 +2151,9 @@ ENUM_OPERATORS(TetrahedralizeSymmetryAxis);
 enum TetrahedralizeFlag : char {
   /** Rebuild the surface from even triangles before filling it. */
   MOD_TETRAHEDRALIZE_REMESH = (1 << 0),
+  /** Older files have this bit clear and retain their surface refinement behavior. */
+  MOD_TETRAHEDRALIZE_FIXED_SURFACE = (1 << 1),
+  MOD_TETRAHEDRALIZE_SHOW_ISSUES = (1 << 2),
 };
 ENUM_OPERATORS(TetrahedralizeFlag);
 
@@ -2143,11 +2166,24 @@ struct TetrahedralizeModifierData {
   TetrahedralizeMethod method = MOD_TETRAHEDRALIZE_CONFORM;
   /** Build the positive side only and mirror it across these object axes. */
   TetrahedralizeSymmetryAxis symmetry_axes = TetrahedralizeSymmetryAxis(0);
-  TetrahedralizeFlag flag = TetrahedralizeFlag(0);
+  TetrahedralizeFlag flag = MOD_TETRAHEDRALIZE_FIXED_SURFACE;
   char _pad[2] = {};
   /** World-space length of the smallest remeshed triangles on thin parts. */
   float min_size = 0.0f;
   char _pad1[4] = {};
+};
+
+enum PolyfillMode : int {
+  MOD_POLYFILL_QUADS = 0,
+  MOD_POLYFILL_TRIANGLES = 1,
+  MOD_POLYFILL_FAN = 2,
+};
+
+struct PolyfillModifierData {
+  ModifierData modifier;
+  PolyfillMode fill_mode = MOD_POLYFILL_QUADS;
+  char defgrp_name[/*MAX_VGROUP_NAME*/ 64] = "";
+  char _pad[4] = {};
 };
 
 struct TriangulateModifierData {

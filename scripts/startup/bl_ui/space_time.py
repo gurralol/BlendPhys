@@ -33,6 +33,9 @@ class TIME_PT_playhead_snapping(Panel):
 
         if 'FRAME' in tool_settings.snap_playhead_element:
             col.prop(tool_settings, "snap_playhead_frame_step")
+            col.prop(tool_settings, "use_snap_playhead_custom_start")
+            if tool_settings.use_snap_playhead_custom_start:
+                col.prop(tool_settings, "snap_playhead_start_frame")
         if 'SECOND' in tool_settings.snap_playhead_element:
             col.prop(tool_settings, "snap_playhead_second_step")
 

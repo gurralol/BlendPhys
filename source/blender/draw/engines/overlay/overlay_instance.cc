@@ -504,6 +504,7 @@ void Instance::begin_sync()
   cursor.begin_sync(resources, state);
   image_prepass.begin_sync(resources, state);
   motion_paths.begin_sync(resources, state);
+  tetrahedralize_issues.begin_sync(resources, state);
   origins.begin_sync(resources, state);
   outline.begin_sync(resources, state);
 
@@ -659,6 +660,7 @@ void Instance::object_sync(ObjectRef &ob_ref, Manager &manager)
     switch (ob_ref.object->type) {
       case OB_MESH:
         attachment_links.object_sync(manager, ob_ref, resources, state);
+        tetrahedralize_issues.object_sync(manager, ob_ref, resources, state);
         break;
       case OB_EMPTY:
         layer.empties.object_sync(manager, ob_ref, resources, state);
@@ -719,6 +721,7 @@ void Instance::object_sync(ObjectRef &ob_ref, Manager &manager)
 
 void Instance::end_sync()
 {
+  tetrahedralize_issues.end_sync(resources, state);
   attachment_links.end_sync(resources, state);
   origins.end_sync(resources, state);
   resources.end_sync();
@@ -1025,6 +1028,7 @@ void Instance::draw_v3d(Manager &manager, View &view)
     regular.cameras.draw_in_front(resources.overlay_color_only_fb, manager, view);
     infront.cameras.draw_in_front(resources.overlay_color_only_fb, manager, view);
 
+    tetrahedralize_issues.draw_line(resources.overlay_line_fb, manager, view);
     attachment_links.draw_line(resources.overlay_line_fb, manager, view);
     origins.draw_color_only(resources.overlay_color_only_fb, manager, view);
   }

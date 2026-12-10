@@ -159,7 +159,8 @@ Mesh *cut_half(const Mesh &mesh,
                const int axis,
                const float tolerance,
                const bool conform,
-               std::string &r_error)
+               std::string &r_error,
+               MeshIssues *issues)
 {
   BMeshCreateParams create{};
   BMeshFromMeshParams convert{};
@@ -241,6 +242,9 @@ Mesh *cut_half(const Mesh &mesh,
   BM_ITER_MESH (e, &iter, bm, BM_EDGES_OF_MESH) {
     if (BM_edge_is_boundary(e)) {
       if (e->v1->co[axis] != 0.0f || e->v2->co[axis] != 0.0f) {
+        if (issues) {
+          issues->lines.append({float3(e->v1->co), float3(e->v2->co)});
+        }
         return fail("The cut at the " + axis_name(axis) +
                     " symmetry plane left an opening off the plane");
       }
@@ -251,12 +255,20 @@ Mesh *cut_half(const Mesh &mesh,
     const std::optional<Bounds<float3>> bounds = mesh.bounds_min_max();
     const float extent = bounds ? math::reduce_max(bounds->max - bounds->min) : 1.0f;
     if (!cap_cut(bm, boundary, axis, extent)) {
+      if (issues) {
+        for (const BMEdge *edge : boundary) {
+          issues->lines.append({float3(edge->v1->co), float3(edge->v2->co)});
+        }
+      }
       return fail("Could not close the cut at the " + axis_name(axis) +
                   " symmetry plane. Check for parts that touch or overlap there");
     }
   }
   BM_ITER_MESH (e, &iter, bm, BM_EDGES_OF_MESH) {
     if (!BM_edge_is_manifold(e)) {
+      if (issues) {
+        issues->lines.append({float3(e->v1->co), float3(e->v2->co)});
+      }
       return fail("The cut at the " + axis_name(axis) +
                   " symmetry plane didn't leave a closed surface");
     }
@@ -417,7 +429,7 @@ void clear_cap_points(Mesh &mesh, const Span<int> axes)
   }
 }
 
-bool snap_to_planes(Mesh &mesh, const Span<int> axes, const float tolerance)
+bool snap_to_planes(Mesh &mesh, const Span<int> axes, const float tolerance, MeshIssues *issues)
 {
   snap_faces_to_planes(mesh, axes, tolerance);
   const Span<float3> positions = mesh.vert_positions();
@@ -431,6 +443,9 @@ bool snap_to_planes(Mesh &mesh, const Span<int> axes, const float tolerance)
         double3(positions[cell[1]]) - origin,
         math::cross(double3(positions[cell[2]]) - origin, double3(positions[cell[3]]) - origin));
     if (!(volume > 0.0)) {
+      if (issues) {
+        issues->add_cell(positions, cell);
+      }
       return false;
     }
   }
@@ -451,7 +466,7 @@ static int3 sorted_triangle(int a, int b, int c)
   return int3(a, b, c);
 }
 
-const char *check_volume(const Mesh &mesh)
+const char *check_volume(const Mesh &mesh, MeshIssues *issues)
 {
   const std::optional<Vector<Cell>> cells = read_cells(mesh);
   if (!cells || cells->is_empty()) {
@@ -465,6 +480,9 @@ const char *check_volume(const Mesh &mesh)
         double3(positions[cell[1]]) - origin,
         math::cross(double3(positions[cell[2]]) - origin, double3(positions[cell[3]]) - origin));
     if (!(volume > 0.0)) {
+      if (issues) {
+        issues->add_cell(positions, cell);
+      }
       return "Mirroring produced an inverted tetrahedron";
     }
     for (const int skip : IndexRange(4)) {
@@ -475,8 +493,12 @@ const char *check_volume(const Mesh &mesh)
     }
   }
   int64_t boundary = 0;
-  for (const int count : cells_per_face.values()) {
+  for (const auto item : cells_per_face.items()) {
+    const int count = item.value;
     if (count > 2) {
+      if (issues) {
+        issues->add_face(positions, Span<int>(&item.key.x, 3));
+      }
       return "Mirroring produced overlapping tetrahedra";
     }
     boundary += count == 1;
@@ -487,14 +509,27 @@ const char *check_volume(const Mesh &mesh)
   for (const int face : faces.index_range()) {
     const Span<int> verts = corner_verts.slice(faces[face]);
     if (verts.size() != 3) {
+      if (issues) {
+        issues->add_face(positions, verts);
+      }
       return "The mirrored surface doesn't match its tetrahedra";
     }
     const int3 key = sorted_triangle(verts[0], verts[1], verts[2]);
     if (cells_per_face.lookup_default(key, 0) != 1 || !surface.add(key)) {
+      if (issues) {
+        issues->add_face(positions, verts);
+      }
       return "The mirrored surface doesn't match its tetrahedra";
     }
   }
   if (surface.size() != boundary) {
+    if (issues) {
+      for (const auto item : cells_per_face.items()) {
+        if (item.value == 1 && !surface.contains(item.key)) {
+          issues->add_face(positions, Span<int>(&item.key.x, 3));
+        }
+      }
+    }
     return "The mirrored surface doesn't cover its tetrahedra";
   }
   return nullptr;

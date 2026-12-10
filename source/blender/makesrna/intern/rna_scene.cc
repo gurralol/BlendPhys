@@ -4129,7 +4129,10 @@ static void rna_def_tool_settings(BlenderRNA *brna)
   RNA_def_property_boolean_sdna(prop, nullptr, "snap_flag_playhead", SCE_SNAP);
   RNA_def_property_ui_icon(prop, ICON_PLAYHEAD_SNAP_OFF, 1);
   RNA_def_property_flag(prop, PROP_DEG_SYNC_ONLY);
-  RNA_def_property_ui_text(prop, "Use Snapping", "Snap playhead when scrubbing");
+  RNA_def_property_ui_text(prop,
+                           "Use Snapping",
+                           "Snap the playhead when scrubbing. With Frames enabled, use the same "
+                           "interval for arrow keys and frame-snapped keyframe moves");
   RNA_def_property_boolean_default(prop, false);
   RNA_def_property_update(prop, NC_SCENE | ND_TOOLSETTINGS, nullptr);
 
@@ -4146,6 +4149,18 @@ static void rna_def_tool_settings(BlenderRNA *brna)
   RNA_def_property_int_sdna(prop, nullptr, "snap_step_frames");
   RNA_def_property_range(prop, 1, 32768);
   RNA_def_property_ui_text(prop, "Frame Step", "At which interval to snap to frames");
+  RNA_def_property_update(prop, NC_SCENE | ND_TOOLSETTINGS, nullptr);
+
+  prop = RNA_def_property(srna, "use_snap_playhead_custom_start", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "use_snap_playhead_custom_start", 1);
+  RNA_def_property_ui_text(
+      prop, "Custom Start Frame", "Use a custom frame as the origin of the snapping interval");
+  RNA_def_property_update(prop, NC_SCENE | ND_TOOLSETTINGS, nullptr);
+
+  prop = RNA_def_property(srna, "snap_playhead_start_frame", PROP_INT, PROP_NONE);
+  RNA_def_property_range(prop, MINAFRAME, MAXFRAME);
+  RNA_def_property_ui_text(
+      prop, "Start Frame", "Frame from which the snapping interval repeats in both directions");
   RNA_def_property_update(prop, NC_SCENE | ND_TOOLSETTINGS, nullptr);
 
   prop = RNA_def_property(srna, "snap_playhead_second_step", PROP_INT, PROP_NONE);

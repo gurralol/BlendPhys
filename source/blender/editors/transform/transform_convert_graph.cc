@@ -708,7 +708,8 @@ static void flushTransGraphData(TransInfo *t)
     const bool do_snap = may_snap && !(td->flag & TD_NOTIMESNAP);
     const float presnap_loc = td2d->loc[0];
     if (do_snap) {
-      transform_snap_anim_flush_data(t, td, snap_mode, td->loc);
+      /* Both positions are already in scene time, including in NLA tweak mode. */
+      snapFrameTransform(t, snap_mode, td->iloc[0], presnap_loc, td->loc);
     }
 
     /* We need to unapply the nla-mapping from the time in some situations. */

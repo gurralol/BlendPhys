@@ -42,6 +42,7 @@ _modules = [
     "uvcalc_follow_active",
     "uvcalc_lightmap",
     "uvcalc_transform",
+    "vertex_groups_modifier",
     "vertexpaint_dirt",
     "view3d",
     "world",

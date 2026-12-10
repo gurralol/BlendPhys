@@ -24,7 +24,6 @@
 #include "DNA_object_force_types.h"
 #include "DNA_object_types.h"
 #include "DNA_screen_types.h"
-#include "MEM_guardedalloc.h"
 #include "MOD_physics_world.hh"
 #include "MOD_ui_common.hh"
 #include "RNA_prototypes.hh"
@@ -56,7 +55,6 @@ static void init_data(ModifierData *md)
 {
   auto *data = reinterpret_cast<TetrahedralSoftbodyModifierData *>(md);
   INIT_DEFAULT_STRUCT_AFTER(data, modifier);
-  BLI_addtail(&data->pin_groups, MEM_new<PhysicsPinGroup>(__func__));
   data->point_cache = BKE_ptcache_add(&data->ptcaches);
 }
 

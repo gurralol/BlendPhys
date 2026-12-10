@@ -1,0 +1,211 @@
+<bpy>
+  <Theme>
+    <user_interface>
+      <ThemeUserInterface editor_border="#0b0b0b" panel_header="#222222ff" panel_back="#222222ff">
+        <wcol_regular>
+          <ThemeWidgetColors outline="#242424ff" outline_sel="#242424ff" inner="#303030ff"/>
+        </wcol_regular>
+        <wcol_tool>
+          <ThemeWidgetColors outline="#242424ff" outline_sel="#242424ff" inner="#303030ff"/>
+        </wcol_tool>
+        <wcol_toolbar_item>
+          <ThemeWidgetColors outline="#303030ff" outline_sel="#303030ff" inner="#222222ff"/>
+        </wcol_toolbar_item>
+        <wcol_radio>
+          <ThemeWidgetColors outline="#242424ff" outline_sel="#242424ff" inner="#303030ff"/>
+        </wcol_radio>
+        <wcol_text>
+          <ThemeWidgetColors outline="#303030ff" inner="#151515ff" inner_sel="#101010ff"/>
+        </wcol_text>
+        <wcol_option>
+          <ThemeWidgetColors outline="#242424ff" outline_sel="#242424ff" inner="#303030ff"/>
+        </wcol_option>
+        <wcol_toggle>
+          <ThemeWidgetColors outline="#242424ff" outline_sel="#242424ff" inner="#303030ff"/>
+        </wcol_toggle>
+        <wcol_num>
+          <ThemeWidgetColors outline="#242424ff" outline_sel="#242424ff" inner="#303030ff" inner_sel="#191919ff"/>
+        </wcol_num>
+        <wcol_numslider>
+          <ThemeWidgetColors outline="#242424ff" outline_sel="#242424ff" inner="#303030ff" inner_sel="#191919ff"/>
+        </wcol_numslider>
+        <wcol_box>
+          <ThemeWidgetColors outline="#303030ff" outline_sel="#303030ff" inner="#17171780" inner_sel="#303030ff"/>
+        </wcol_box>
+        <wcol_curve>
+          <ThemeWidgetColors inner="#303030ff"/>
+        </wcol_curve>
+        <wcol_menu>
+          <ThemeWidgetColors outline="#303030ff" outline_sel="#303030ff" inner="#222222ff"/>
+        </wcol_menu>
+        <wcol_menu_back>
+          <ThemeWidgetColors outline="#383838ff" inner="#222222ff"/>
+        </wcol_menu_back>
+        <wcol_pie_menu>
+          <ThemeWidgetColors outline="#383838ff" inner="#222222ff"/>
+        </wcol_pie_menu>
+        <wcol_tooltip>
+          <ThemeWidgetColors outline="#383838ff" inner="#191919ff"/>
+        </wcol_tooltip>
+        <wcol_tab>
+          <ThemeWidgetColors outline="#101010ff" outline_sel="#101010ff" inner="#101010ff" inner_sel="#222222ff"/>
+        </wcol_tab>
+      </ThemeUserInterface>
+    </user_interface>
+    <regions>
+      <ThemeRegions>
+        <asset_shelf>
+          <ThemeRegionsAssetShelf back="#191919e6" header_back="#131313ff"/>
+        </asset_shelf>
+        <channels>
+          <ThemeRegionsChannels back="#191919"/>
+        </channels>
+        <scrubbing>
+          <ThemeRegionsScrubbing back="#191919ff"/>
+        </scrubbing>
+        <sidebars>
+          <ThemeRegionsSidebars back="#19191900" tab_back="#10101000"/>
+        </sidebars>
+      </ThemeRegions>
+    </regions>
+    <view_3d>
+      <ThemeView3D
+        grid="#44444480"
+        grid_major="#444444ff"
+        wire="#686868"
+        camera="#686868"
+        empty="#686868"
+        light="#aaaaaa50"
+        speaker="#686868"
+        >
+        <space>
+          <ThemeSpaceGradient header="#191919b3">
+            <gradients>
+              <ThemeGradientColors high_gradient="#1c1c1c" gradient="#151515"/>
+            </gradients>
+          </ThemeSpaceGradient>
+        </space>
+      </ThemeView3D>
+    </view_3d>
+    <graph_editor>
+      <ThemeGraphEditor grid="#292929">
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemeGraphEditor>
+    </graph_editor>
+    <file_browser>
+      <ThemeFileBrowser>
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemeFileBrowser>
+    </file_browser>
+    <nla_editor>
+      <ThemeNLAEditor grid="#292929">
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemeNLAEditor>
+    </nla_editor>
+    <dopesheet_editor>
+      <ThemeDopeSheet grid="#292929">
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemeDopeSheet>
+    </dopesheet_editor>
+    <image_editor>
+      <ThemeImageEditor grid="#292929ff">
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemeImageEditor>
+    </image_editor>
+    <sequence_editor>
+      <ThemeSequenceEditor grid="#292929">
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemeSequenceEditor>
+    </sequence_editor>
+    <properties>
+      <ThemeProperties>
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemeProperties>
+    </properties>
+    <text_editor>
+      <ThemeTextEditor line_numbers_background="#191919">
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemeTextEditor>
+    </text_editor>
+    <node_editor>
+      <ThemeNodeEditor grid="#292929" node_backdrop="#222222ff">
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemeNodeEditor>
+    </node_editor>
+    <outliner>
+      <ThemeOutliner>
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemeOutliner>
+    </outliner>
+    <info>
+      <ThemeInfo>
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemeInfo>
+    </info>
+    <preferences>
+      <ThemePreferences>
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemePreferences>
+    </preferences>
+    <console>
+      <ThemeConsole>
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemeConsole>
+    </console>
+    <clip_editor>
+      <ThemeClipEditor grid="#292929ff">
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemeClipEditor>
+    </clip_editor>
+    <topbar>
+      <ThemeTopBar>
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#131313b3"/>
+        </space>
+      </ThemeTopBar>
+    </topbar>
+    <statusbar>
+      <ThemeStatusBar>
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#131313b3"/>
+        </space>
+      </ThemeStatusBar>
+    </statusbar>
+    <spreadsheet>
+      <ThemeSpreadsheet>
+        <space>
+          <ThemeSpaceGeneric back="#101010" header="#191919b3"/>
+        </space>
+      </ThemeSpreadsheet>
+    </spreadsheet>
+  </Theme>
+  <ThemeStyle/>
+</bpy>

@@ -2428,6 +2428,9 @@ struct ToolSettings {
 
   int16_t snap_step_seconds = 1;
   int16_t snap_step_frames = 2;
+  int snap_playhead_start_frame = 0;
+  char use_snap_playhead_custom_start = 0;
+  char _pad9[3] = {};
   /* Pixel threshold that needs to be crossed before the playhead is snapped to a point. */
   int playhead_snap_distance = 20;
 
