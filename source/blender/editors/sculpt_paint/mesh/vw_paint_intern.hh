@@ -15,6 +15,7 @@
 
 #include "BKE_paint.hh"
 
+#include "../paint_intern.hh"
 #include "sculpt_intern.hh"
 
 namespace blender::ed::sculpt_paint {
