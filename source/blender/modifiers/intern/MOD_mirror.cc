@@ -242,18 +242,17 @@ static Mesh *mirror_apply_on_axis(MirrorModifierData *mmd,
      * Therefore the duplicate face test can be skipped. */
     if (vert_merge_map_len) {
       if (src_cells) {
-        /* The merge keeps the order of the other vertices. It changes the map, so read it
-         * first. */
+        /* Surviving vertices point to themselves and retain their relative order. */
         const Span<int> map(vert_merge_map, result->verts_num);
         vert_final_map.reinitialize(map.size());
         int kept = 0;
         for (const int i : map.index_range()) {
-          if (map[i] == -1) {
+          if (map[i] == i) {
             vert_final_map[i] = kept++;
           }
         }
         for (const int i : map.index_range()) {
-          if (map[i] != -1) {
+          if (map[i] != i) {
             vert_final_map[i] = vert_final_map[map[i]];
           }
         }
