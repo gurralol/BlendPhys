@@ -351,6 +351,34 @@ class AttachmentSet final : public ConstraintSet {
   void solve(Particles &particles, double inverse_dt_squared) override;
 };
 
+/** A material frame on a chain of edges. Angle is the spin about the
+ * tangent relative to a rotation-minimizing frame starting at the root. */
+struct RodSegment {
+  int edge;
+  double length, fraction;
+  double inv_inertia, twist_compliance;
+  double2 rest_bend = double2(0);
+  double2 bend_compliance = double2(0);
+  double2 bend_lambda = double2(0);
+  double twist_lambda = 0.0;
+  double start_angle = 0.0;
+};
+
+struct RodChain {
+  Vector<int> points;
+  Vector<RodSegment> segments;
+  double3 tangent, normal;
+  int spin_start;
+};
+
+struct GuideLink {
+  int a, b;
+  double target;
+  double lambda = 0.0;
+};
+
+struct Body;
+
 struct StrandEdge {
   int2 vertices;
   double rest_length;
@@ -392,6 +420,15 @@ class StrandSet final : public ConstraintSet {
   Vector<Route> routes; /* One stretch row per occupied material edge. */
   Vector<StrandEdge> edges;
   Vector<StrandBend> bends;
+  bool oriented = false;
+  double rest_twist = 0.0;
+  Vector<RodChain> rods;
+  Vector<GuideLink> clumps;
+  Vector<double2> spin;
+  void build_rods(Particles &sim, const Body &body);
+  void predict_spin(double dt, double roll, double twist);
+  void finish_spin(double dt, double damping);
+  void solve_rods(Particles &sim, double inv_dt2);
   /** The constraints of each chain in order along it: edge i as i, and bend i as -1 - i. */
   Vector<int> chain_constraints;
   /** Where each chain starts in #chain_constraints, followed by the end. */
@@ -419,6 +456,10 @@ struct StrandSettings {
   /** For wind. Contacts add it to the body's distances. */
   double radius;
 
+  bool oriented = false;
+  double tip_ratio = 1.0, root_scale = 1.0, cross_scale = 1.0, torsion = 1000.0;
+  double clumping = 0.0;
+  int clump_size = 4;
   bool operator==(const StrandSettings &) const = default;
 };
 
@@ -495,6 +536,7 @@ struct Body {
   /** Strand edges. Wind pushes on their width. */
   Vector<int2> strand_edges;
   StrandSet *routed_strand = nullptr;
+  StrandSet *rod_set = nullptr;
   std::optional<SkinSettings> skin;
   /** Solved in this order in each material pass, followed by the pins. */
   Vector<std::unique_ptr<ConstraintSet>> constraints;
@@ -545,6 +587,7 @@ struct BodyInputs {
   contact::Settings collision;
   /** Fractional reductions in the original U and V rest lengths. */
   double2 cloth_fit = double2(0);
+  double root_roll = 0.0, rest_twist = 0.0;
   double tightness = 0.0;
   double pressure = 0.0;
   double contraction = 0.0;
@@ -831,6 +874,29 @@ struct World {
     return (sample_frame - settings.start_frame) * steps_per_frame;
   }
 
+  using SpinSnapshot = Vector<Vector<double2>>;
+
+  SpinSnapshot save_spin() const
+  {
+    SpinSnapshot result;
+    for (const Body &body : bodies) {
+      if (body.rod_set) {
+        result.append(body.rod_set->spin);
+      }
+    }
+    return result;
+  }
+
+  void restore_spin(const SpinSnapshot &snapshot)
+  {
+    int i = 0;
+    for (Body &body : bodies) {
+      if (body.rod_set) {
+        body.rod_set->spin = snapshot[i++];
+      }
+    }
+  }
+
   using PlasticSnapshot = Vector<Array<PlasticStrain>>;
 
   PlasticSnapshot save_plasticity() const
@@ -866,6 +932,9 @@ struct World {
     for (Body &body : bodies) {
       if (body.volume) {
         body.volume->plastic.fill(PlasticStrain{});
+      }
+      if (body.rod_set) {
+        body.rod_set->spin.as_mutable_span().fill(double2(0));
       }
     }
     reset_sliders();

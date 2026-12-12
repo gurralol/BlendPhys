@@ -471,3 +471,24 @@ On CPU, an isolated material solve can end before the iteration limit after
 two complete sweeps each change every point's velocity by at most 1e-10 m/s.
 The full pass schedule stays in effect with contacts, floors, mixed iteration
 counts, rigid bodies, attachments or device execution.
+
+### Curls, ribbons and hair clumps
+
+Enable **Oriented Rods** in Strand physical properties for open chains.
+The solver stores the original curl and tracks rotation along each segment.
+Pin the first two points to hold the root direction. A single pinned end
+defines the root, otherwise the first endpoint in point order does.
+Closed loops continue to use ordinary bending.
+
+- Animate **Root Roll** to rotate the curl or **Twist** to distribute a
+  turn along the strand. Raise **Twist Compliance** for softer torsion.
+- For a ribbon, raise **Cross Stiffness** to resist bending along the second
+  axis. The first transverse axis starts along projected world X, using Y
+  when the root tangent nearly follows X.
+- **Root Stiffness** fades toward the tip. **Tip Radius Ratio** scales mass
+  and stiffness along the strand. Collision and wind use the original radius.
+- **Clumping** draws tips toward the first guide in each consecutive group
+  of **Guides per Clump**. Order nearby guides together. Correspondence
+  uses the fraction of points along each guide.
+
+Rod constraints run on the CPU even with CUDA contacts enabled.

@@ -756,6 +756,19 @@ class PHYSICS_PT_strand_physical_properties(StrandPanel, Panel):
         layout.prop(modifier, "bending_compliance")
         layout.prop(modifier, "radius")
         layout.prop(modifier, "damping")
+        layout.prop(modifier, "use_rods")
+        if modifier.use_rods:
+            layout.prop(modifier, "tip_radius_ratio")
+            layout.prop(modifier, "root_stiffness")
+            layout.prop(modifier, "cross_stiffness")
+            layout.prop(modifier, "twist_compliance")
+            row = layout.column()
+            row.use_property_decorate = True
+            row.prop(modifier, "root_roll")
+            row.prop(modifier, "rest_twist")
+            layout.prop(modifier, "clump_strength")
+            if modifier.clump_strength:
+                layout.prop(modifier, "clump_size")
 
 
 class PHYSICS_PT_strand_shape(StrandPanel, Panel):

@@ -229,6 +229,54 @@ def check_wind():
     assert final[-1, 0] > 0.02, final[-1]
 
 
+def rod_pose(*, curved=False, roll=0, twist=0, cross=1, tip=1, root=1, sample=False):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps = 60
+    scene.use_gravity = not curved
+    points = [(0.025 * i, 0.0015 * i * (i - 1) if curved else 0, 0) for i in range(9)]
+    obj = polyline_object("Rod", points)
+    body = obj.modifiers.new("Rod", 'STRAND')
+    pin(obj, [0, 1], body)
+    body.use_rods = True
+    body.use_collision = False
+    body.damping = 8
+    body.bending_compliance = 500
+    body.twist_compliance = 100
+    body.tip_radius_ratio = tip
+    body.root_stiffness = root
+    body.cross_stiffness = cross
+    for frame, t in ((1, 0), (25, 1), (60, 1)):
+        body.root_roll = roll * t
+        body.rest_twist = twist * t
+        body.keyframe_insert('root_roll', frame=frame)
+        body.keyframe_insert('rest_twist', frame=frame)
+    for frame in range(1, 61):
+        scene.frame_set(frame)
+        if sample and frame in (2, 10, 25, 30):
+            scene.frame_set(frame, subframe=0.5)
+            obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    final = coords(obj, 60)
+    scene.frame_set(1)
+    np.testing.assert_allclose(coords(obj, 60), final, atol=1e-6)
+    return final
+
+
+def check_rods():
+    rest = rod_pose(curved=True)
+    np.testing.assert_allclose(rest, [(0.025 * i, 0.0015 * i * (i - 1), 0) for i in range(9)], atol=1e-6)
+    rolled = rod_pose(curved=True, roll=1)
+    np.testing.assert_allclose(rolled[-1], [0.2, 0.084 * math.cos(1), 0.084 * math.sin(1)], atol=0.001)
+    twisted = rod_pose(curved=True, twist=1)
+    assert 0.01 < twisted[-1, 2] < rolled[-1, 2], twisted
+    np.testing.assert_allclose(lengths(twisted), lengths(rest), rtol=0.001)
+    np.testing.assert_allclose(rod_pose(curved=True, twist=1, sample=True), twisted, atol=1e-6)
+    drop = -rod_pose()[-1, 2]
+    for pose in (rod_pose(cross=5), rod_pose(root=10), rod_pose(tip=0.2)):
+        assert 0 < -pose[-1, 2] < 0.8 * drop, (pose, drop)
+
+
+check_rods()
 check_hanging()
 check_bending()
 check_necklace()

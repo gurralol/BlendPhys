@@ -871,7 +871,12 @@ static void add_strands(Particles &sim, Body &body, const Span<int2> edges)
                        rest_height,
                        settings.bending_compliance * length * length * length});
   }
+  set->oriented = settings.oriented;
   set->update_chains();
+  if (!set->rods.is_empty()) {
+    set->build_rods(sim, body);
+    body.rod_set = set.get();
+  }
   body.constraints.append(std::move(set));
 }
 

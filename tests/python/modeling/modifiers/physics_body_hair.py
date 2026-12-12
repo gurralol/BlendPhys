@@ -164,6 +164,38 @@ def check_tip_attachment(mask):
         assert abs(heights[1] - 0.025) < 0.0001, heights
 
 
+def rod_guides(compliance):
+    """Two clumps of tapered guides follow their roots without linking across groups."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    roots = [(0, y, 0) for y in (0, 0.04, 0.12, 0.16)]
+    obj, count = hair("Clumps", roots, count=9)
+    strand = obj.modifiers.new("Strand", 'STRAND')
+    strand.use_rods = True
+    strand.use_collision = False
+    strand.clump_size = 2
+    strand.clump_strength = 0.8
+    strand.tip_radius_ratio = 0.4
+    strand.damping = 8
+    strand.bending_compliance = compliance
+    rest = curve_points(obj, 1)
+    play(25)
+    final = curve_points(obj, 25)
+    np.testing.assert_allclose(final[::count], rest[::count], atol=1e-6)
+    tips = final[count - 1::count]
+    np.testing.assert_allclose(final[1::count], rest[1::count], atol=1e-6)
+    assert (np.linalg.norm(tips[::2] - tips[1::2], axis=1) < 0.02).all(), tips
+    np.testing.assert_allclose(tips[2:] - tips[:2], [[0, 0.12, 0]] * 2, atol=1e-4)
+    return -tips[:, 2]
+
+
+def check_rod_guides():
+    stiff = rod_guides(5000)
+    soft = rod_guides(100000)
+    assert (stiff > 0).all() and (soft > 2 * stiff).all(), (stiff, soft)
+    assert (soft > 0.02).all(), soft
+
+
+check_rod_guides()
 check_supported()
 for point_mask in (None, 'BOOLEAN', 'FLOAT'):
     check_tip_attachment(point_mask)

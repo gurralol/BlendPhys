@@ -8268,6 +8268,39 @@ static void rna_def_modifier_strand(BlenderRNA *brna)
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
+  prop = RNA_def_property(srna, "use_rods", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_ui_text(prop, "Oriented Rods", "Preserve directional curls on open chains");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  const auto rod_setting = [&](const char *id,
+                               const char *label,
+                               const char *description,
+                               const float low,
+                               const float high,
+                               const PropertySubType subtype = PROP_NONE) {
+    PropertyRNA *item = RNA_def_property(srna, id, PROP_FLOAT, subtype);
+    RNA_def_property_range(item, low, high);
+    RNA_def_property_ui_text(item, label, description);
+    if (subtype != PROP_ANGLE) {
+      RNA_def_property_clear_flag(item, PROP_ANIMATABLE);
+    }
+    RNA_def_property_update(item, 0, "rna_Modifier_update");
+  };
+  rod_setting("tip_radius_ratio", "Tip Radius Ratio", "Tip to root radius for mass and rigidity", 0.05f, 2.0f);
+  rod_setting("root_stiffness", "Root Stiffness", "Bending multiplier fading from root to tip", 0.01f, 100.0f);
+  rod_setting("cross_stiffness", "Cross Stiffness", "Relative bending stiffness across the second axis", 0.01f, 100.0f);
+  rod_setting("twist_compliance", "Twist Compliance", "Inverse torsional rigidity in 1/(N m²)", 0.0f, 1e9f);
+  rod_setting("rest_twist", "Twist", "Rest rotation distributed along the chain", -100.0f, 100.0f, PROP_ANGLE);
+  rod_setting("root_roll", "Root Roll", "Rotation of the root material frame", -100.0f, 100.0f, PROP_ANGLE);
+  rod_setting("clump_strength", "Clumping", "Pull neighboring guide tips together", 0.0f, 1.0f, PROP_FACTOR);
+
+  prop = RNA_def_property(srna, "clump_size", PROP_INT, PROP_NONE);
+  RNA_def_property_range(prop, 2, 128);
+  RNA_def_property_ui_text(prop, "Guides per Clump", "Group consecutive open chains in point order");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
   prop = RNA_def_property(srna, "bending_compliance", PROP_FLOAT, PROP_NONE);
   RNA_def_property_range(prop, 0.0, FLT_MAX);
   RNA_def_property_ui_range(prop, 0.0, 1000000.0, 100.0, 3);

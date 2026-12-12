@@ -1008,8 +1008,17 @@ static const char *read_strand(const BodyGeometry &geometry,
       std::clamp(data.iterations, 1, 32),
       {0.2, 0.001, 100000.0},
       {data.density, data.stretch_compliance, data.bending_compliance,
-       data.radius * meters_per_unit},
+       data.radius * meters_per_unit,
+       data.use_rods != 0,
+       data.tip_radius_ratio,
+       data.root_stiffness,
+       data.cross_stiffness,
+       data.twist_compliance,
+       data.clump_strength,
+       std::max(data.clump_size, 2)},
   };
+  r_body.inputs.root_roll = data.root_roll;
+  r_body.inputs.rest_twist = data.rest_twist;
   if (geometry.mesh) {
     const Mesh &mesh = *geometry.mesh;
     if (mesh.faces_num > 0) {
@@ -3071,7 +3080,8 @@ static void simulate(const ModifierEvalContext *ctx,
           [](const xpbd::BodyInputs &a, const xpbd::BodyInputs &b) {
             return a.collision == b.collision && a.pin_strengths == b.pin_strengths &&
                    a.cloth_fit == b.cloth_fit && a.contraction == b.contraction &&
-                   a.tightness == b.tightness && a.pressure == b.pressure;
+                   a.tightness == b.tightness && a.pressure == b.pressure &&
+                   a.root_roll == b.root_roll && a.rest_twist == b.rest_twist;
           });
       if (body_edit || saved.colliders != inputs.colliders || saved.fields != inputs.fields) {
         BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
@@ -3144,6 +3154,7 @@ static void simulate(const ModifierEvalContext *ctx,
      * positions for output and restore the solver to its last completed tick. */
     sampled_positions = particles.positions;
     Array<double3> saved_velocities = particles.velocities;
+    const auto saved_spin = cache->save_spin();
     const auto saved_plastic = cache->save_plasticity();
     Array<int> saved_faces = cache->sticking_faces;
     const Vector<RigidSnapshot> saved_rigid = save_rigid(*cache);
@@ -3159,6 +3170,7 @@ static void simulate(const ModifierEvalContext *ctx,
     sample_links();
     std::swap(particles.positions, sampled_positions);
     particles.velocities = std::move(saved_velocities);
+    cache->restore_spin(saved_spin);
     cache->restore_plasticity(saved_plastic);
     cache->sticking_faces = std::move(saved_faces);
     rigid_output = rigid_transforms(*cache, meters_per_unit);

@@ -481,12 +481,19 @@ static void advance_substep(World &world,
   Array<int> quality(world.bodies.size());
   for (const int b : world.bodies.index_range()) {
     Body &body = world.bodies[b];
+    if (body.rod_set) {
+      const auto &a = from.bodies[b];
+      const auto &z = inputs.bodies[b];
+      body.rod_set->predict_spin(dt,
+                                 std::lerp(a.root_roll, z.root_roll, target_fraction),
+                                 std::lerp(a.rest_twist, z.rest_twist, target_fraction));
+    }
     body.seam_lambda.fill(0.0);
     body.pressure_lambda = 0.0;
-    if (world.device_solver && body.routed_strand) {
+    if (world.device_solver && body.routed_strand && !body.rod_set) {
       body.routed_strand->begin_substep();
     }
-    if (!world.device_solver || (!embedded_bodies.is_empty() && embedded_bodies[b]) ||
+    if (!world.device_solver || body.rod_set || (!embedded_bodies.is_empty() && embedded_bodies[b]) ||
         (body.volume && !body.volume->plastic.is_empty()))
     {
       for (std::unique_ptr<ConstraintSet> &set : body.constraints) {
@@ -599,7 +606,7 @@ static void advance_substep(World &world,
       world.embeddings.is_empty() &&
       std::all_of(quality.begin(), quality.end(), [](const int q) { return q == 0; }) &&
       std::all_of(world.bodies.begin(), world.bodies.end(), [&](const Body &body) {
-        return body.settings.iterations == passes && !body.attachments && !body.routed_strand &&
+        return body.settings.iterations == passes && !body.attachments && !body.routed_strand && !body.rod_set &&
                !body.settings.use_floor;
       });
   if (check_residual && previous_sweep.size() != sim.positions.size()) {
@@ -621,7 +628,7 @@ static void advance_substep(World &world,
             return;
           }
           world.prepare_routes(b, from, inputs, target_fraction);
-          if (world.device_solver) {
+          if (world.device_solver && !body.rod_set) {
             body.routed_strand->solve(sim, inverse_dt_squared);
           }
         }
@@ -629,7 +636,7 @@ static void advance_substep(World &world,
         /* Active plastic strain is stored on the host. Share the synchronized
          * path with embedded membranes so retries have a single history. */
         const bool plastic = body.volume && !body.volume->plastic.is_empty();
-        if (world.device_solver && !coupled && !plastic) {
+        if (world.device_solver && !coupled && !plastic && !body.rod_set) {
           if (!world.device_solver->solve_materials(sim,
                                                     body,
                                                     inverse_dt_squared,
@@ -845,6 +852,9 @@ static void advance_substep(World &world,
   }
 
   for (Body &body : world.bodies) {
+    if (body.rod_set) {
+      body.rod_set->finish_spin(dt, body.settings.damping.base);
+    }
     if (body.volume && !body.volume->plastic.is_empty()) {
       if (world.device_solver && !world.device_solver->host_positions(world)) {
         return;
@@ -966,10 +976,12 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
   const bool retry = !world.rigid;
   Particles &sim = world.particles;
   Array<double3> start_positions, start_previous, start_velocities;
+  World::SpinSnapshot start_spin;
   World::PlasticSnapshot start_plastic;
   Vector<SlideState> start_sliders;
   Vector<EyeletPosition> start_eyelets;
   if (retry) {
+    start_spin = world.save_spin();
     start_plastic = world.save_plasticity();
     start_sliders = world.slide_states;
     start_eyelets = world.eyelet_positions;
@@ -992,6 +1004,7 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
     }
     sim.positions.as_mutable_span().copy_from(start_positions);
     sim.previous.as_mutable_span().copy_from(start_previous);
+    world.restore_spin(start_spin);
     world.restore_plasticity(start_plastic);
     world.slide_states = start_sliders;
     world.eyelet_positions = start_eyelets;
@@ -1054,7 +1067,12 @@ static void update_static_body_inputs(World &world,
   const contact::Settings previous = world.inputs_at(whole_frame).bodies[b].collision;
   const Array<double> previous_strengths = world.inputs_at(whole_frame).bodies[b].pin_strengths;
   const double2 previous_fit = world.inputs_at(whole_frame).bodies[b].cloth_fit;
-  for (const auto member : {&BodyInputs::contraction, &BodyInputs::pressure, &BodyInputs::tightness}) {
+  for (const auto member : {&BodyInputs::contraction,
+                            &BodyInputs::pressure,
+                            &BodyInputs::tightness,
+                            &BodyInputs::root_roll,
+                            &BodyInputs::rest_twist})
+  {
     const double value = world.inputs_at(whole_frame).bodies[b].*member;
     if (value == edited.*member) {
       continue;
@@ -1185,6 +1203,8 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
         const BodyInputs &to = inputs.bodies[b];
         body.contraction = std::lerp(from_body.contraction, to.contraction, factor);
         body.pressure = std::lerp(from_body.pressure, to.pressure, factor);
+        body.root_roll = std::lerp(from_body.root_roll, to.root_roll, factor);
+        body.rest_twist = std::lerp(from_body.rest_twist, to.rest_twist, factor);
         body.tightness = std::lerp(from_body.tightness, to.tightness, factor);
         body.cloth_fit = interpolate_cloth_fit(from_body.cloth_fit, to.cloth_fit, factor);
         for (const int i : body.guides.index_range()) {

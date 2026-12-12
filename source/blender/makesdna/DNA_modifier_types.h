@@ -2117,6 +2117,16 @@ struct StrandModifierData {
   float stretch_compliance = 0.0001f;
   float bending_compliance = 1000.0f;
   float radius = 0.002f;
+  float tip_radius_ratio = 1.0f;
+  float root_stiffness = 1.0f;
+  float cross_stiffness = 1.0f;
+  float twist_compliance = 1000.0f;
+  float rest_twist = 0.0f;
+  float root_roll = 0.0f;
+  float clump_strength = 0.0f;
+  int clump_size = 4;
+  char use_rods = 0;
+  char _pad_rods[7] = {};
   /** Velocity lost per second. */
   float damping = 0.5f;
   int substeps = 8;

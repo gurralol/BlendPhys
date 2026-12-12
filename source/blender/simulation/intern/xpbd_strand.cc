@@ -10,8 +10,10 @@
  */
 
 #include <algorithm>
+#include <numbers>
 
 #include "BLI_map.hh"
+#include "BLI_set.hh"
 #include "BLI_math_vector.hh"
 
 #include "SIM_xpbd_world.hh"
@@ -48,6 +50,7 @@ void StrandSet::update_chains()
   /* Visit points in order for a stable result. */
   std::sort(points.begin(), points.end());
 
+  this->rods.clear();
   this->chain_constraints.clear();
   this->chain_offsets = {0};
   this->loop_closures.clear();
@@ -97,9 +100,20 @@ void StrandSet::update_chains()
         continue;
       }
       walk(point, edge, chain_points, chain_edges);
+      const bool rod = oriented && chain_points.first() != chain_points.last();
+      if (rod) {
+        RodChain chain{};
+        chain.points = chain_points;
+        for (const int index : chain_edges) {
+          RodSegment segment{};
+          segment.edge = index;
+          chain.segments.append(segment);
+        }
+        rods.append(std::move(chain));
+      }
       for (const int i : chain_edges.index_range()) {
         this->chain_constraints.append(chain_edges[i]);
-        if (i + 1 < chain_edges.size()) {
+        if (!rod && i + 1 < chain_edges.size()) {
           add_bend(this->chain_constraints, chain_points[i + 1]);
         }
       }
@@ -473,6 +487,197 @@ static void solve_chain(Particles &sim,
   }
 }
 
+/* Minimal rotation taking one tangent onto the next. At an exact reversal
+ * choose the first director as the axis of the half turn. */
+static double3 transport_axis(const double3 &x, const double3 &a, const double3 &b)
+{
+  const double denominator = 1.0 + math::dot(a, b);
+  const double3 y = denominator > 1e-10 ? x - (a + b) * (math::dot(x, b) / denominator) : x;
+  return math::normalize(y - b * math::dot(y, b));
+}
+
+static double3 initial_axis(const double3 &t)
+{
+  const double3 seed = std::abs(t.x) < 0.95 ? double3(1, 0, 0) : double3(0, 1, 0);
+  return math::normalize(seed - t * math::dot(seed, t));
+}
+
+void StrandSet::build_rods(Particles &sim, const Body &body)
+{
+  const StrandSettings &s = body.settings.strand;
+  const Set<int> pinned(body.pins.as_span());
+  for (RodChain &chain : rods) {
+    Vector<int> &p = chain.points;
+    if (!pinned.contains(p.first()) && pinned.contains(p.last())) {
+      std::reverse(p.begin(), p.end());
+      std::reverse(chain.segments.begin(), chain.segments.end());
+    }
+    const double3 first = sim.rest[p[1]] - sim.rest[p[0]];
+    chain.tangent = math::normalize(first);
+    chain.normal = initial_axis(chain.tangent);
+    chain.spin_start = spin.size();
+    double length = 0.0;
+    for (RodSegment &seg : chain.segments) {
+      seg.length = edges[seg.edge].rest_length;
+      length += seg.length;
+      spin.append(double2(0));
+    }
+    double3 t = chain.tangent, n = chain.normal;
+    double arc = 0.0;
+    for (const int j : chain.segments.index_range()) {
+      RodSegment &seg = chain.segments[j];
+      const double u = (arc + 0.5 * seg.length) / length;
+      arc += seg.length;
+      const double r = std::lerp(1.0, s.tip_ratio, u);
+      const double area = r * r;
+      const double inertia = area * area;
+      const double mass = s.density * seg.length;
+      const double change = 0.5 * mass * (area - 1.0);
+      sim.inverse_masses[p[j]] += change;
+      sim.inverse_masses[p[j + 1]] += change;
+      edges[seg.edge].compliance /= area;
+      const double radius = std::max(s.radius, 1e-5) * r;
+      seg.inv_inertia = j ? 2.0 / (mass * area * radius * radius) : 0.0;
+      if (!j) {
+        continue;
+      }
+      const double3 next = math::normalize(sim.rest[p[j + 1]] - sim.rest[p[j]]);
+      const double3 mid = math::normalize(t + next);
+      const double3 x = transport_axis(n, t, mid);
+      seg.rest_bend = double2(math::dot(next - t, x), math::dot(next - t, math::cross(mid, x)));
+      n = transport_axis(n, t, next);
+      t = next;
+      const double l = 0.5 * (seg.length + chain.segments[j - 1].length);
+      const double ends = chain.segments.first().length + chain.segments.last().length;
+      seg.fraction = l / (length - 0.5 * ends);
+      seg.twist_compliance = s.torsion * l / inertia;
+      const double root = std::lerp(1.0, s.root_scale, (1.0 - u) * (1.0 - u));
+      const double bend = s.bending_compliance * l / (root * inertia);
+      seg.bend_compliance = double2(bend, bend / s.cross_scale);
+    }
+  }
+  if (s.clumping > 0) {
+    for (const int i : rods.index_range()) {
+      const int leader = i - i % s.clump_size;
+      if (leader == i) {
+        continue;
+      }
+      const auto &guide = rods[leader].points;
+      const auto &follower = rods[i].points;
+      for (int j = 1; j < follower.size(); j++) {
+        const double u = double(j) / (follower.size() - 1);
+        const int a = follower[j], b = guide[int(std::round(u * (guide.size() - 1)))];
+        const double distance = math::distance(sim.rest[a], sim.rest[b]);
+        clumps.append({a, b, distance * (1.0 - s.clumping * u * u)});
+      }
+    }
+  }
+}
+
+void StrandSet::predict_spin(const double dt, const double roll, const double twist)
+{
+  rest_twist = twist;
+  for (RodChain &chain : rods) {
+    for (const int j : chain.segments.index_range()) {
+      RodSegment &seg = chain.segments[j];
+      double2 &state = spin[chain.spin_start + j];
+      seg.start_angle = state.x;
+      state.x = j == 0 ? roll : state.x + dt * state.y;
+      seg.twist_lambda = 0.0;
+      seg.bend_lambda = double2(0);
+    }
+  }
+  for (GuideLink &link : clumps) {
+    link.lambda = 0.0;
+  }
+}
+
+void StrandSet::finish_spin(const double dt, const double damping)
+{
+  const double decay = std::exp(-dt * damping);
+  for (const RodChain &chain : rods) {
+    for (const int j : chain.segments.index_range()) {
+      double2 &state = spin[chain.spin_start + j];
+      state.y = decay * (state.x - chain.segments[j].start_angle) / dt;
+    }
+  }
+}
+
+void StrandSet::solve_rods(Particles &sim, const double inv_dt2)
+{
+  for (RodChain &chain : rods) {
+    const auto &p = chain.points;
+    double3 t = math::normalize(sim.positions[p[1]] - sim.positions[p[0]]);
+    double3 n = transport_axis(chain.normal, chain.tangent, t);
+    for (int j = 1; j < chain.segments.size(); j++) {
+      RodSegment &seg = chain.segments[j];
+      const RodSegment &prev = chain.segments[j - 1];
+      double &left = spin[chain.spin_start + j - 1].x;
+      double &right = spin[chain.spin_start + j].x;
+      const double alpha = seg.twist_compliance * inv_dt2;
+      const double twist = right - left - rest_twist * seg.fraction;
+      const double delta = -(twist + alpha * seg.twist_lambda) /
+                           (prev.inv_inertia + seg.inv_inertia + alpha);
+      seg.twist_lambda += delta;
+      left -= prev.inv_inertia * delta;
+      right += seg.inv_inertia * delta;
+
+      const int a = p[j - 1], b = p[j], c = p[j + 1];
+      const double3 e = sim.positions[b] - sim.positions[a];
+      const double3 f = sim.positions[c] - sim.positions[b];
+      const double le = math::length(e), lf = math::length(f);
+      if (le <= 1e-12 || lf <= 1e-12) {
+        continue;
+      }
+      const double3 u = e / le, v = f / lf;
+      const double3 mid = math::normalize(u + v);
+      const double3 x = transport_axis(n, t, mid);
+      const double3 y = math::cross(mid, x);
+      n = transport_axis(n, t, v);
+      t = v;
+      for (const int k : IndexRange(2)) {
+        const double phi = 0.5 * (left + right) + k * std::numbers::pi / 2.0;
+        const double3 d = x * std::cos(phi) + y * std::sin(phi);
+        const double angular = 0.5 * math::dot(v - u, math::cross(mid, d));
+        const double strain = math::dot(v - u, d) - seg.rest_bend[k];
+        const double3 ga = (d - u * math::dot(u, d)) / le;
+        const double3 gc = (d - v * math::dot(v, d)) / lf;
+        const double3 gb = -ga - gc;
+        const auto w = sim.inverse_masses.as_span();
+        const double weight = w[a] * math::length_squared(ga) + w[b] * math::length_squared(gb) +
+                              w[c] * math::length_squared(gc) +
+                              (prev.inv_inertia + seg.inv_inertia) * angular * angular;
+        const double compliance = seg.bend_compliance[k] * inv_dt2;
+        if (weight + compliance <= 0.0) {
+          continue;
+        }
+        const double dl = -(strain + compliance * seg.bend_lambda[k]) / (weight + compliance);
+        seg.bend_lambda[k] += dl;
+        sim.positions[a] += ga * (w[a] * dl);
+        sim.positions[b] += gb * (w[b] * dl);
+        sim.positions[c] += gc * (w[c] * dl);
+        left += prev.inv_inertia * angular * dl;
+        right += seg.inv_inertia * angular * dl;
+      }
+    }
+  }
+  for (GuideLink &link : clumps) {
+    const double3 line = sim.positions[link.a] - sim.positions[link.b];
+    const double length = math::length(line);
+    if (length <= 1e-12) {
+      continue;
+    }
+    const double wa = sim.inverse_masses[link.a], wb = sim.inverse_masses[link.b];
+    const double alpha = 0.001 * inv_dt2;
+    const double dl = -(length - link.target + alpha * link.lambda) / (wa + wb + alpha);
+    const double next = std::min(0.0, link.lambda + dl);
+    const double3 change = line * ((next - link.lambda) / length);
+    link.lambda = next;
+    sim.positions[link.a] += wa * change;
+    sim.positions[link.b] -= wb * change;
+  }
+}
+
 void StrandSet::solve(Particles &particles, const double inverse_dt_squared)
 {
   this->chain_coloring.for_each([&](const int chain) {
@@ -480,6 +685,9 @@ void StrandSet::solve(Particles &particles, const double inverse_dt_squared)
                                                         this->chain_offsets[chain + 1]);
     solve_chain(particles, *this, this->chain_constraints.as_span().slice(range), inverse_dt_squared);
   });
+  if (!rods.is_empty()) {
+    solve_rods(particles, inverse_dt_squared);
+  }
   this->closure_coloring.for_each([&](const int i) {
     const int constraint = this->loop_closures[i];
     if (is_edge(constraint)) {
