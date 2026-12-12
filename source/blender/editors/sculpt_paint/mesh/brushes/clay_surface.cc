@@ -201,12 +201,18 @@ CursorSampleResult sample_surface(const Depsgraph &depsgraph,
                         memory);
   };
   if (stroke_is_main_symmetry_pass(cache)) {
+    /* Ray casting the same pixel after deposition can produce a different hit. This
+     * is motion of the surface, not additional pen travel. */
+    if (state.valid && cache.mouse == state.mouse) {
+      state.travel = 0.0f;
+      return {};
+    }
     const float3 delta = cache.location - state.location;
     const bool reset = !state.valid || math::length_squared(delta) > math::square(radius * 2);
-    const float3 reference = !reset ? state.normal :
-                             !math::is_zero(cache.initial_normal) && cache.first_time ?
-                                 cache.initial_normal :
-                                 cache.view_normal;
+    const float3 seed = cache.first_time && !math::is_zero(cache.initial_normal) ?
+                            cache.initial_normal :
+                            cache.view_normal;
+    const float3 reference = reset ? seed : state.normal;
     const float nr = std::max(brush.normal_radius_factor, 0.05f);
     const float cr = std::max(brush.area_radius_factor, 0.05f);
     const IndexMask nodes = gather(std::max(nr, cr));
@@ -225,19 +231,39 @@ CursorSampleResult sample_surface(const Depsgraph &depsgraph,
       state.valid = false;
       return {};
     }
+    switch (brush.sculpt_plane) {
+      case SCULPT_DISP_DIR_VIEW:
+        normal = cache.view_normal;
+        break;
+      case SCULPT_DISP_DIR_X:
+        normal = float3(1, 0, 0);
+        break;
+      case SCULPT_DISP_DIR_Y:
+        normal = float3(0, 1, 0);
+        break;
+      case SCULPT_DISP_DIR_Z:
+        normal = float3(0, 0, 1);
+        break;
+      case SCULPT_DISP_DIR_AREA:
+        break;
+    }
     const bool restart = reset || math::dot(normal, state.normal) < 0.35f;
-    const float travel = restart ? 0.06f :
-                                   math::length(delta - state.normal * math::dot(delta, state.normal)) /
-                                       radius;
+    /* A tap deposits the equivalent of one step at 3% diameter spacing. */
+    const float3 tangent = delta - state.normal * math::dot(delta, state.normal);
+    const float travel = restart ? 0.06f : math::length(tangent) / radius;
     if (!restart) {
-      const float keep = retention(brush.stabilize_normal, travel);
+      const float keep = brush.flag & BRUSH_ORIGINAL_NORMAL ?
+                             1.0f :
+                             retention(brush.stabilize_normal, travel);
       normal = math::normalize(math::interpolate(normal, state.normal, keep));
     }
     float height = sample.weight > 0 ? math::dot(sample.offset / sample.weight, normal) : 0.0f;
     if (!restart) {
       height = math::interpolate(height,
                                  math::dot(state.center - cache.location, normal),
-                                 retention(brush.stabilize_plane, travel));
+                                 brush.flag & BRUSH_ORIGINAL_PLANE ?
+                                     1.0f :
+                                     retention(brush.stabilize_plane, travel));
     }
     /* A rectangular tip has no preferred sign. Keep its axis continuous through reversals. */
     if (restart) {
@@ -258,24 +284,38 @@ CursorSampleResult sample_surface(const Depsgraph &depsgraph,
                            std::exp(-travel / length);
     state.strength = math::interpolate(strength, state.strength, keep);
     state.valid = true;
+    state.mouse = cache.mouse;
     state.location = cache.location;
     state.center = cache.location + normal * height;
     state.normal = normal;
     state.travel = travel;
   }
-  if (!state.valid) {
+  if (!state.valid || state.travel == 0.0f || state.strength == 0.0f) {
     return {};
   }
   const auto transform = [&](const float3 &v) {
     return math::transform_direction(cache.symm_rot_mat, symmetry_flip(v, cache.mirror_symmetry_pass));
   };
   state.direction_symm = transform(state.direction);
-  const float3 normal = tilt_apply_to_normal(transform(state.normal), cache, brush.tilt_strength_factor);
+  const float3 normal = tilt_apply_to_normal(
+      transform(state.normal), cache, brush.tilt_strength_factor);
   const float sign = cache.bstrength < 0.0f ? -1.0f : 1.0f;
   const float offset = std::abs(brush_plane_offset_get(brush, *object.runtime->sculpt_session));
   const float3 center = transform(state.center) + cache.plane_offset +
                         normal * cache.scale * (radius * offset * sign);
-  return {gather(brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY ? 1.5f : 2.0f), center, normal};
+  const bool projected = brush.falloff_shape == PAINT_FALLOFF_SHAPE_TUBE;
+  const float4x4 mat = clay_strips::calc_local_matrix(
+      brush, cache, projected ? cache.view_normal_symm : normal, center, sign < 0);
+  const IndexMask affected = bke::pbvh::search_nodes(
+      tree, memory, [&](const bke::pbvh::Node &node) {
+        if (node_fully_masked_or_hidden(node)) {
+          return false;
+        }
+        return projected ?
+                   node_in_box(mat, node.bounds(), float3(0), float3(1), false) :
+                   node_in_box_positive_z(mat, node.bounds());
+      });
+  return {affected, center, normal};
 }
 
 }  // namespace blender::ed::sculpt_paint::brushes::clay

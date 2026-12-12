@@ -56,6 +56,29 @@ class AssetSaveAsTest(unittest.TestCase):
             asset_library_type='ESSENTIALS',
             relative_asset_identifier='brushes/essentials_brushes-mesh_sculpt.blend/Brush/Smooth')
 
+    def test_clay_deposition_round_trip(self):
+        import os
+        import tempfile
+
+        for name in ("Clay", "Clay Strips", "Soft Clay", "Clay Buildup"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                bpy.ops.brush.asset_activate(
+                    asset_library_type='ESSENTIALS',
+                    relative_asset_identifier="brushes/essentials_brushes-mesh_sculpt.blend/Brush/" + name)
+                brush = bpy.context.tool_settings.sculpt.brush
+                enabled = name in {"Soft Clay", "Clay Buildup"}
+                self.assertEqual(brush.use_clay_deposition, enabled)
+                copy = brush.copy()
+                filename = os.path.join(directory, "clay.blend")
+                bpy.data.libraries.write(filename, {copy}, fake_user=True)
+                with bpy.data.libraries.load(filename) as (source, dest):
+                    dest.brushes = [copy.name]
+                restored = dest.brushes[0]
+                self.assertEqual(restored.use_clay_deposition, enabled)
+                self.assertEqual(restored.clay_normal_limit, brush.clay_normal_limit)
+                self.assertEqual(restored.clay_pressure_smoothing, brush.clay_pressure_smoothing)
+                self.assertEqual(restored.stabilize_plane, brush.stabilize_plane)
+
     def test_saves_asset_locally(self):
         """Test that saving an asset to the local creates a copy correctly"""
         result = bpy.ops.brush.asset_save_as(name="Local Copy", asset_library_reference="LOCAL", catalog_path="")

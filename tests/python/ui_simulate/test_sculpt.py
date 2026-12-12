@@ -355,3 +355,35 @@ def primitive_tool_add():
     mesh = bpy.context.object.data
     num_faces = mesh.attributes.domain_size('FACE')
     t.assertEqual(num_faces, 12)                                          # There should be 6 + 6 faces
+
+
+def clay_deposition_strokes():
+    """Exercise the modal spacing path, release, and undo for each new asset."""
+    import bpy
+    import numpy as np
+
+    e, t, window = ui.test_window()
+    yield from _view3d_startup_area_maximized(e)
+    yield from _create_test_monkey(e)
+    x, y = ui.get_area_center_from_spacetype(window, 'VIEW_3D')
+
+    def positions():
+        mesh = bpy.context.object.data
+        coords = np.empty(3 * len(mesh.vertices), dtype=np.float32)
+        mesh.vertices.foreach_get("co", coords)
+        return coords
+
+    for name in ("Soft Clay", "Clay Buildup"):
+        bpy.ops.brush.asset_activate(
+            asset_library_type='ESSENTIALS',
+            relative_asset_identifier="brushes/essentials_brushes-mesh_sculpt.blend/Brush/" + name)
+        yield
+        t.assertEqual(bpy.context.tool_settings.sculpt.brush.name, name)
+        before = positions()
+        path = [(x + dx, y) for dx in range(-60, 61, 4)]
+        path.extend([(x + dx, y + 8) for dx in range(60, -61, -12)])
+        yield from e.leftmouse.cursor_motion(path)
+        t.assertTrue(np.isfinite(positions()).all())
+        t.assertFalse(np.array_equal(before, positions()))
+        yield e.ctrl.z()
+        t.assertTrue(np.allclose(before, positions(), atol=1e-6))

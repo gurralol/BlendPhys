@@ -90,6 +90,23 @@ static void apply_plane_trim_factors(const Brush &brush,
   }
 }
 
+static void tip_distances(const Brush &brush,
+                          const StrokeCache &cache,
+                          const Span<float2> positions,
+                          const MutableSpan<float> distances)
+{
+  /* Until the pen moves, a rectangular stamp would leave arbitrarily oriented corners. */
+  if (brush.use_clay_deposition &&
+      (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY || math::is_zero(cache.clay.direction)))
+  {
+    for (const int i : positions.index_range()) {
+      distances[i] = math::length(positions[i]);
+    }
+    return;
+  }
+  calc_brush_cube_distances<float2>(brush, positions, distances);
+}
+
 /* The matrix expresses signed distance to the target in radii, positive on the
  * depositing side for either stroke direction. Apply the exponential after mask,
  * texture and falloff so subdividing a step preserves the convergence rate. */
@@ -98,7 +115,7 @@ static void deposit(const Brush &brush,
                     const Span<float> depths,
                     const MutableSpan<float> factors)
 {
-  const float rate = brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY ? 5.0f : 7.0f;
+  const float rate = brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY ? 5.0f : 2.1f;
   const float step = rate * cache.clay.strength * cache.clay.travel;
   for (const int i : factors.index_range()) {
     const float z = depths[i];
@@ -143,10 +160,11 @@ static void calc_faces(const Depsgraph &depsgraph,
                        mat,
                        cache.location_symm,
                        cache.view_normal_symm,
-                       eBrushFalloffShape(brush.falloff_shape),
+                       brush.use_clay_deposition ? PAINT_FALLOFF_SHAPE_SPHERE :
+                                                   eBrushFalloffShape(brush.falloff_shape),
                        xy_positions,
                        z_positions);
-  if (eBrushFalloffShape(brush.falloff_shape) == PAINT_FALLOFF_SHAPE_TUBE) {
+  if (!brush.use_clay_deposition && brush.falloff_shape == PAINT_FALLOFF_SHAPE_TUBE) {
     z_positions.as_mutable_span().fill(brush.plane_offset);
   }
   if (!brush.use_clay_deposition) {
@@ -155,7 +173,7 @@ static void calc_faces(const Depsgraph &depsgraph,
   apply_plane_trim_factors(brush, z_positions, factors);
 
   Array<float, bke::pbvh::MESH_LEAF_LIMIT> distances(verts.size());
-  calc_brush_cube_distances<float2>(brush, xy_positions, distances);
+  tip_distances(brush, cache, xy_positions, distances);
   filter_distances_with_radius(1.0f, distances, factors);
   apply_hardness_to_distances(1.0f, cache.hardness, distances);
   BKE_brush_calc_curve_factors(eBrushCurvePreset(brush.curve_distance_falloff_preset),
@@ -211,10 +229,11 @@ static void calc_grids(const Depsgraph &depsgraph,
                        mat,
                        cache.location_symm,
                        cache.view_normal_symm,
-                       eBrushFalloffShape(brush.falloff_shape),
+                       brush.use_clay_deposition ? PAINT_FALLOFF_SHAPE_SPHERE :
+                                                   eBrushFalloffShape(brush.falloff_shape),
                        xy_positions,
                        z_positions);
-  if (eBrushFalloffShape(brush.falloff_shape) == PAINT_FALLOFF_SHAPE_TUBE) {
+  if (!brush.use_clay_deposition && brush.falloff_shape == PAINT_FALLOFF_SHAPE_TUBE) {
     z_positions.fill(brush.plane_offset);
   }
   if (!brush.use_clay_deposition) {
@@ -224,7 +243,7 @@ static void calc_grids(const Depsgraph &depsgraph,
 
   tls.distances.resize(positions.size());
   const MutableSpan<float> distances = tls.distances;
-  calc_brush_cube_distances<float2>(brush, xy_positions, distances);
+  tip_distances(brush, cache, xy_positions, distances);
   filter_distances_with_radius(1.0f, distances, factors);
   apply_hardness_to_distances(1.0f, cache.hardness, distances);
   BKE_brush_calc_curve_factors(eBrushCurvePreset(brush.curve_distance_falloff_preset),
@@ -279,10 +298,11 @@ static void calc_bmesh(const Depsgraph &depsgraph,
                        mat,
                        cache.location_symm,
                        cache.view_normal_symm,
-                       eBrushFalloffShape(brush.falloff_shape),
+                       brush.use_clay_deposition ? PAINT_FALLOFF_SHAPE_SPHERE :
+                                                   eBrushFalloffShape(brush.falloff_shape),
                        xy_positions,
                        z_positions);
-  if (eBrushFalloffShape(brush.falloff_shape) == PAINT_FALLOFF_SHAPE_TUBE) {
+  if (!brush.use_clay_deposition && brush.falloff_shape == PAINT_FALLOFF_SHAPE_TUBE) {
     z_positions.fill(brush.plane_offset);
   }
   if (!brush.use_clay_deposition) {
@@ -292,7 +312,7 @@ static void calc_bmesh(const Depsgraph &depsgraph,
 
   tls.distances.resize(positions.size());
   const MutableSpan<float> distances = tls.distances;
-  calc_brush_cube_distances<float2>(brush, xy_positions, distances);
+  tip_distances(brush, cache, xy_positions, distances);
   filter_distances_with_radius(1.0f, distances, factors);
   apply_hardness_to_distances(1.0f, cache.hardness, distances);
   BKE_brush_calc_curve_factors(eBrushCurvePreset(brush.curve_distance_falloff_preset),
@@ -340,8 +360,17 @@ void do_clay_strips_brush(const Depsgraph &depsgraph,
                                      PAINT_FALLOFF_SHAPE_SPHERE ?
                                  plane_normal :
                                  ss.cache->view_normal_symm;
-  const float4x4 mat = clay_strips::calc_local_matrix(
+  float4x4 mat = clay_strips::calc_local_matrix(
       brush, *ss.cache, tip_normal, plane_center, flip);
+  if (brush.use_clay_deposition && brush.falloff_shape == PAINT_FALLOFF_SHAPE_TUBE) {
+    /* The view-aligned matrix already projects XY. Keep the unprojected positions and
+     * evaluate signed depth along the actual surface normal, even on a tilted plane. */
+    const float3 depth = plane_normal * ((flip ? 1.0f : -1.0f) / ss.cache->radius);
+    mat[0][2] = depth.x;
+    mat[1][2] = depth.y;
+    mat[2][2] = depth.z;
+    mat[3][2] = -math::dot(depth, plane_center);
+  }
 
   const float strength = brush.use_clay_deposition ? (flip ? -1.0f : 1.0f) : ss.cache->bstrength;
   const float3 offset = plane_normal * strength * ss.cache->radius;

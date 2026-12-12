@@ -117,6 +117,83 @@ class MeshBrushTests(unittest.TestCase):
                 self._activate_brush("Clay Strips")
                 self._check_stroke(backend, AttributeType.POSITION)
 
+    def test_surface_clay_backends(self):
+        for name in ("Soft Clay", "Clay Buildup"):
+            for backend in BackendType:
+                with self.subTest(name=name, backend=backend):
+                    self._initialize(backend)
+                    self._activate_brush(name)
+                    self.assertTrue(bpy.context.tool_settings.sculpt.brush.use_clay_deposition)
+                    self._check_stroke(backend, AttributeType.POSITION)
+
+    def test_surface_clay_remesh(self):
+        import numpy as np
+        for name in ("Soft Clay", "Clay Buildup"):
+            for dynamic in (False, True):
+                with self.subTest(name=name, dynamic=dynamic):
+                    bpy.ops.wm.read_factory_settings(use_empty=True)
+                    bpy.ops.ed.undo_push()
+                    bpy.ops.mesh.primitive_uv_sphere_add()
+                    obj = bpy.context.object
+                    obj.data.remesh_voxel_size = .055
+                    bpy.ops.object.voxel_remesh()
+                    bpy.ops.sculpt.sculptmode_toggle()
+                    self._activate_brush(name)
+                    if dynamic:
+                        bpy.ops.sculpt.dynamic_topology_toggle()
+                        self.assertTrue(obj.use_dynamic_topology_sculpting)
+                    ctx = bpy.context.copy()
+                    set_view3d_context_override(ctx)
+                    with bpy.context.temp_override(**ctx):
+                        bpy.ops.sculpt.brush_stroke(stroke=generate_stroke(ctx), override_location=True)
+                    if dynamic:
+                        bpy.ops.sculpt.dynamic_topology_toggle()
+                    positions = get_attribute_data(BackendType.MESH, AttributeType.POSITION).reshape(-1, 3)
+                    self.assertTrue(np.isfinite(positions).all())
+                    self.assertGreater(np.linalg.norm(positions, axis=1).max(), 1.005)
+
+    def test_surface_clay_response(self):
+        import clay_compare
+        for name in ("Soft Clay", "Clay Buildup"):
+            with self.subTest(name=name):
+                volumes = [clay_compare.run(name, spacing=s)[0]["volume"] for s in (2, 4, 8)]
+                self.assertGreater(min(volumes), 0)
+                self.assertLess(max(volumes) / min(volumes), 1.10)
+                subtract, _ = clay_compare.run(name, invert=True)
+                self.assertLess(subtract["volume"], 0)
+                self.assertLessEqual(subtract["peak"], 1e-6)
+                ramp, _ = clay_compare.run(name, path='ramp')
+                self.assertGreater(ramp["valley"], ramp["ridge"])
+                relief, _ = clay_compare.run(name, surface='relief', path='single')
+                self.assertGreater(relief["valley"], relief["ridge"])
+                projected, _ = clay_compare.run(name, surface='relief', path='single', projected=True)
+                self.assertGreater(projected["valley"], projected["ridge"])
+                repeated, _ = clay_compare.run(name, path='repeat')
+                single, _ = clay_compare.run(name, path='single')
+                self.assertGreater(repeated["volume"], single["volume"])
+
+    def test_surface_clay_constraints(self):
+        import clay_compare
+        import numpy as np
+        for name in ("Soft Clay", "Clay Buildup"):
+            with self.subTest(name=name):
+                _, masked = clay_compare.run(name, surface='masked', path='single')
+                self.assertFalse(masked[:, :masked.shape[1] // 2].any())
+                _, mirrored = clay_compare.run(name, path='mirror')
+                np.testing.assert_allclose(mirrored, mirrored[:, ::-1], atol=1e-5)
+                _, tap = clay_compare.run(name, path='tap')
+                _, held = clay_compare.run(name, path='hold')
+                np.testing.assert_allclose(tap, held, atol=1e-5)
+
+    def test_surface_clay_overlap(self):
+        import clay_compare
+        for path in ('cross', 'parallel'):
+            with self.subTest(path=path):
+                stock, _ = clay_compare.run("Clay", path=path, strength=.24)
+                soft, _ = clay_compare.run("Soft Clay", path=path)
+                self.assertAlmostEqual(soft["volume"] / stock["volume"], 1, delta=.06)
+                self.assertLess(soft["roughness"], .75 * stock["roughness"])
+
     def test_clay_thumb_brush_creates_valid_data(self):
         for backend in BackendType:
             with self.subTest(backend):

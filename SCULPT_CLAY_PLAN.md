@@ -7,8 +7,35 @@ Keep stock brushes and old files on their original code path. Each step is a sep
 - [x] 3. Add bounded, travel-normalized deposition for round and directional tips.
 - [x] 4. Filter pen strength and tip direction independently of pointer smoothing.
 - [x] 5. Expose brush controls and add Soft Clay and Clay Buildup to Essentials.
-- [ ] 6. Exercise geometry, backends, asset persistence and interactive strokes. Record tuning results.
+- [x] 6. Exercise geometry, backends, asset persistence and interactive strokes. Record tuning results.
 
 Goals are 40% less high-frequency roughness at matched volume for Soft Clay, less than
 10% volume change with spacing, and at most 20% additional median stroke time on dense meshes.
 Review broad forms and layered edges with a pen before treating these as final artistic defaults.
+
+## Verification
+
+Run the sculpt brush, strength curve and brush asset Python suites and the UI simulation
+`test_sculpt.clay_deposition_strokes`. For shaded displacement maps, profiles and median
+stroke timings, run from the checkout with a build containing the current Essentials library.
+
+```sh
+blender -b -t 6 --factory-startup -P tests/python/sculpt_paint/clay_compare.py -- /tmp/clay-comparisons
+```
+
+Measured locally with the release build on a 193 × 193 grid. For the overlap test, setting
+stock Clay strength to 0.24 brought the integrated displacement within 4% of Soft Clay.
+The roughness measure is the RMS discrete Laplacian of the vertical displacement field.
+It captures sharp shoulders as well as local bumps, so compare only similar tip styles.
+
+| Measurement | Soft Clay | Clay Buildup |
+| --- | ---: | ---: |
+| Roughness reduction vs Clay, crossing / parallel | 40% / 51% | Different tip |
+| Volume range relative to minimum, 2–8% spacing | 1.61% | 1.54% |
+| Median crossing replay on 513 × 513 grid, 4% spacing | 59 ms | 63 ms |
+| Corresponding stock Clay / Clay Strips | 86 ms | 53 ms |
+
+Five interleaved timing runs per brush. These are replay times, not end-to-end tablet
+latency. The UI test exercises modal pointer events and undo. Physical pen evaluation remains open.
+The Soft Clay asset uses an editable falloff sampled from `(1 - r^1.15)^1.35`. The directional
+brush uses a lower convergence rate to keep repeated passes controllable.

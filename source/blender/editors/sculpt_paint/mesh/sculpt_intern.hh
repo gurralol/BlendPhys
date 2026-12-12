@@ -220,6 +220,7 @@ struct StrokeCache {
   float3 location = float3(0);
   struct {
     bool valid = false;
+    float2 mouse = float2(0);
     float3 location = float3(0);
     float3 normal = float3(0);
     float3 center = float3(0);
