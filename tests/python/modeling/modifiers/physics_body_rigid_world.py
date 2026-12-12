@@ -49,6 +49,7 @@ def soft_pad():
     pad.scale = (3.0, 3.0, 1.0)
     bpy.ops.object.transform_apply(location=False, scale=True)
     body = pad.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_floor = True
     body.edge_compliance = 0.002
     body.use_collision = True
     return pad, body

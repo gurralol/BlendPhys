@@ -656,24 +656,32 @@ class PHYSICS_PT_tetrahedral_soft_body_self_collision(TetrahedralSoftBodyPanel, 
         layout.prop_search(modifier, "vertex_group_self_collisions", physics_vertex_group_source(context, modifier), "vertex_groups")
 
 
-class PHYSICS_PT_tetrahedral_soft_body_floor(TetrahedralSoftBodyPanel, Panel):
+class BuiltInFloorPanel:
     bl_label = "Built-in Floor"
-    bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body_collisions"
     bl_options = {'DEFAULT_CLOSED'}
 
+    def floor_cache(self, context):
+        return physics_group(context.scene, context.object).point_cache
+
     def draw_header(self, context):
-        modifier = tetrahedral_soft_body_modifier(context.object)
-        self.layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
-        self.layout.prop(modifier, "use_floor", text="")
+        self.layout.active = not self.floor_cache(context).is_baked
+        self.layout.prop(self.floor_modifier(context), "use_floor", text="")
 
     def draw(self, context):
-        modifier = tetrahedral_soft_body_modifier(context.object)
+        modifier = self.floor_modifier(context)
         layout = self.layout
         layout.use_property_split = True
         layout.use_property_decorate = False
-        layout.active = not physics_group(context.scene, context.object).point_cache.is_baked and modifier.use_floor
+        layout.active = not self.floor_cache(context).is_baked and modifier.use_floor
         layout.prop(modifier, "floor_height")
         layout.prop(modifier, "floor_friction")
+
+
+class PHYSICS_PT_tetrahedral_soft_body_floor(BuiltInFloorPanel, TetrahedralSoftBodyPanel, Panel):
+    bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body_collisions"
+
+    def floor_modifier(self, context):
+        return tetrahedral_soft_body_modifier(context.object)
 
 
 class StrandPanel(PhysicButtonsPanel):
@@ -779,6 +787,13 @@ class PHYSICS_PT_strand_object_collision(StrandPanel, Panel):
             layout.prop_search(modifier, "vertex_group_object_collisions", context.object, "vertex_groups")
 
 
+class PHYSICS_PT_strand_floor(BuiltInFloorPanel, StrandPanel, Panel):
+    bl_parent_id = "PHYSICS_PT_strand_collisions"
+
+    def floor_modifier(self, context):
+        return strand_modifier(context.object)
+
+
 class PHYSICS_PT_strand_self_collision(StrandPanel, Panel):
     bl_label = "Self Collisions"
     bl_parent_id = "PHYSICS_PT_strand_collisions"
@@ -821,6 +836,7 @@ classes = (
     PHYSICS_PT_strand_collisions,
     PHYSICS_PT_strand_object_collision,
     PHYSICS_PT_strand_self_collision,
+    PHYSICS_PT_strand_floor,
 )
 
 

@@ -22,7 +22,7 @@ def drop(device):
     obj = bpy.context.object
     obj.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = 0.012
     bpy.ops.object.modifier_apply(modifier="Volume")
-    obj.modifiers.new("Physics", 'TETRAHEDRAL_SOFT_BODY')
+    obj.modifiers.new("Physics", 'TETRAHEDRAL_SOFT_BODY').use_floor = True
 
     def sample(frame, subframe=0.0):
         scene.frame_set(frame, subframe=subframe)

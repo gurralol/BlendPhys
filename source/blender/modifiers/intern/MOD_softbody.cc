@@ -8,9 +8,11 @@
 
 #include "BLT_translation.hh"
 
+#include "DNA_modifier_types.h"
 #include "DNA_object_force_types.h"
 #include "DNA_screen_types.h"
 
+#include "BKE_modifier.hh"
 #include "BKE_softbody.h"
 
 #include "UI_interface_layout.hh"
@@ -27,6 +29,12 @@
 #include "MOD_ui_common.hh"
 
 namespace blender {
+
+static void init_data(ModifierData *md)
+{
+  auto *data = reinterpret_cast<SoftbodyModifierData *>(md);
+  INIT_DEFAULT_STRUCT_AFTER(data, modifier);
+}
 
 static void deform_verts(ModifierData * /*md*/,
                          const ModifierEvalContext *ctx,
@@ -92,7 +100,7 @@ ModifierTypeInfo modifierType_Softbody = {
         eModifierTypeFlag_UsesPointCache,
     /*icon*/ ICON_MOD_SOFT,
 
-    /*copy_data*/ nullptr,
+    /*copy_data*/ BKE_modifier_copydata_generic,
 
     /*deform_verts*/ deform_verts,
     /*deform_matrices*/ nullptr,
@@ -101,7 +109,7 @@ ModifierTypeInfo modifierType_Softbody = {
     /*modify_mesh*/ nullptr,
     /*modify_geometry_set*/ nullptr,
 
-    /*init_data*/ nullptr,
+    /*init_data*/ init_data,
     /*required_data_mask*/ nullptr,
     /*free_data*/ nullptr,
     /*is_disabled*/ nullptr,

@@ -118,6 +118,7 @@ def pad_lift(strength, substeps=8, *, size=0.02, high_quality=True, fps=24, samp
     bone_group.add([v.index for v in strip.data.vertices if abs(v.co.x) > 0.069], 1.0, 'REPLACE')
     strip.modifiers.new("Rig", 'ARMATURE').object = rig
     body = pad.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_floor = True
     body.edge_compliance = 0.002
     bpy.context.scene.physics_substeps = substeps
     cloth = strip.modifiers.new("Cloth", 'CLOTH')

@@ -49,6 +49,20 @@ group with body attachments can also simulate rigid bodies and jiggle bones on t
   animated parts of a character that should push but not be pushed.
 - A Jiggle constraint joins the world when its World checkbox is on.
 
+## Built-in floor
+
+New Cloth, Strand (including hair) and Tetrahedral Soft Body modifiers start
+with the floor off. In Physics Properties, open **Collisions** and check
+**Built-in Floor**. For classic Soft Body the checkbox is directly under
+**Soft Body**. Expand the panel to set the world Z height and friction.
+Height defaults to 0 and friction to 0.3. Zero friction allows free sliding.
+
+Each floor affects only its own modifier, even within a shared group.
+It works with object collisions turned off. Fully pinned points follow their
+targets through the plane. After changing classic Soft Body settings, replay
+from the start to refresh the point cache. For a common ground surface, use a Collision object
+and turn off the individual floors.
+
 ## Setting up a character
 
 1. **Rig.** Animate the armature as usual.

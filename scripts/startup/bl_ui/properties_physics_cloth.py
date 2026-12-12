@@ -8,6 +8,7 @@ from bpy.types import (
 from bl_ui.utils import PresetPanel
 
 from bl_ui.properties_physics_common import (
+    BuiltInFloorPanel,
     attachments_ui,
     physics_group,
     physics_group_ui,
@@ -275,6 +276,14 @@ class PHYSICS_PT_cloth_attachments(PhysicButtonsPanel, Panel):
         attachments_ui(self.layout, context, context.cloth)
 
 
+class PHYSICS_PT_cloth_floor(BuiltInFloorPanel, PhysicButtonsPanel, Panel):
+    bl_parent_id = "PHYSICS_PT_cloth_collision"
+    COMPAT_ENGINES = PHYSICS_PT_cloth.COMPAT_ENGINES
+
+    def floor_modifier(self, context):
+        return context.cloth
+
+
 classes = (
     CLOTH_PT_presets,
     PHYSICS_PT_cloth,
@@ -285,6 +294,7 @@ classes = (
     PHYSICS_PT_cloth_collision,
     PHYSICS_PT_cloth_object_collision,
     PHYSICS_PT_cloth_self_collision,
+    PHYSICS_PT_cloth_floor,
     PHYSICS_PT_cloth_attachments,
 )
 

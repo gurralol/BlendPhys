@@ -853,7 +853,10 @@ static void read_cloth_fit(const Mesh &mesh, const ClothSimSettings &settings, B
 }
 
 /** Map Blender's cloth stiffness scale to the unified solver's shell compliances. */
-static const char *read_cloth(const Mesh &mesh, const ClothModifierData &cloth, BodySource &r_body)
+static const char *read_cloth(const Mesh &mesh,
+                              const ClothModifierData &cloth,
+                              const double meters_per_unit,
+                              BodySource &r_body)
 {
   const ClothSimSettings &sim = *cloth.sim_parms;
   r_body.key.triangles = mesh_triangles(mesh);
@@ -867,9 +870,9 @@ static const char *read_cloth(const Mesh &mesh, const ClothModifierData &cloth, 
       {0.0, {}},
       /* Air viscosity damps the cloth's motion, per second. */
       {std::max(double(sim.Cvi), 0.0), {}},
-      0.0,
-      0.0,
-      false,
+      cloth.floor_height * meters_per_unit,
+      cloth.floor_friction,
+      cloth.use_floor != 0,
       8,
       {density,
        cloth_stretch_scale / std::max(double(sim.tension), 1e-6),
@@ -900,9 +903,9 @@ static const char *read_strand(const BodyGeometry &geometry,
       {0.0, {}},
       {0.0, {}},
       {std::max(double(data.damping), 0.0), {}},
-      0.0,
-      0.0,
-      false,
+      data.floor_height * meters_per_unit,
+      data.floor_friction,
+      data.use_floor != 0,
       std::clamp(data.iterations, 1, 32),
       {0.2, 0.001, 100000.0},
       {data.density, data.stretch_compliance, data.bending_compliance,
@@ -979,7 +982,7 @@ static const char *read_body(const Depsgraph &depsgraph,
   }
   else if (md.type == eModifierType_Cloth) {
     const auto &cloth = reinterpret_cast<const ClothModifierData &>(md);
-    error = read_cloth(*geometry.mesh, cloth, r_body);
+    error = read_cloth(*geometry.mesh, cloth, meters_per_unit, r_body);
     if (!error && !baked_transform) {
       read_cloth_fit(*geometry.mesh, *cloth.sim_parms, r_body);
     }

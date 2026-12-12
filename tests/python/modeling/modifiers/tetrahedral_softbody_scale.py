@@ -49,6 +49,7 @@ def drop(side, divisions, *, meters_per_unit=1.0, density=None, shear_compliance
     floor = 0.0 if live_stack else 0.01
     obj.location.z = (floor + 1.5 * side) / meters_per_unit
     body = obj.modifiers.new("Soft Body", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_floor = True
     body.floor_height = floor / meters_per_unit
     if density is not None:
         body.density = density
@@ -129,7 +130,8 @@ def check_floor_controls():
     volume = obj.modifiers.new("Conform", 'TETRAHEDRALIZE')
     volume.target_size = 0.005
     body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
-    assert body.use_floor and abs(body.floor_friction - 0.3) < 1e-6 and body.density == 1000.0
+    assert not body.use_floor and abs(body.floor_friction - 0.3) < 1e-6 and body.density == 1000.0
+    body.use_floor = True
     scene.frame_set(20)
     gripping = world_points(obj, 1.0)
 

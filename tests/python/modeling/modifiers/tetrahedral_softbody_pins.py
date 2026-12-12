@@ -83,6 +83,7 @@ assert np.max(abs(points(cube)[bottom] - states[13][bottom])) > 1e-5
 # Even when the floor is above the entire mesh, target positions take precedence.
 scene.frame_set(1)
 pins.add(list(range(len(rest))), 1.0, 'REPLACE')
+body.use_floor = True
 body.floor_height = 0.06
 scene.frame_set(8)
 np.testing.assert_array_equal(points(cube), points(reference))
@@ -124,6 +125,7 @@ partial = mask & ~full
 assert 4 < full.sum() and partial.sum() > 0 and mask.sum() < len(rest)
 body = cube.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
 body.pin_vertex_group = pins.name
+body.use_floor = True
 body.floor_height = rest[~mask, 2].min() + 0.0005
 scene.frame_set(1)
 scene.frame_set(2)

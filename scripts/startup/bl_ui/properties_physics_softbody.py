@@ -6,6 +6,7 @@ from bpy.types import (
     Panel,
 )
 from bl_ui.properties_physics_common import (
+    BuiltInFloorPanel,
     point_cache_ui,
     effector_weights_ui,
 )
@@ -446,6 +447,17 @@ class PHYSICS_PT_softbody_field_weights(PhysicButtonsPanel, Panel):
         effector_weights_ui(self, softbody.effector_weights, 'SOFTBODY')
 
 
+class PHYSICS_PT_softbody_floor(BuiltInFloorPanel, PhysicButtonsPanel, Panel):
+    bl_parent_id = "PHYSICS_PT_softbody"
+    COMPAT_ENGINES = PHYSICS_PT_softbody.COMPAT_ENGINES
+
+    def floor_modifier(self, context):
+        return context.soft_body
+
+    def floor_cache(self, context):
+        return context.soft_body.point_cache
+
+
 classes = (
     PHYSICS_PT_softbody,
     PHYSICS_PT_softbody_object,
@@ -458,6 +470,7 @@ classes = (
     PHYSICS_PT_softbody_edge_aerodynamics,
     PHYSICS_PT_softbody_edge_stiffness,
     PHYSICS_PT_softbody_collision,
+    PHYSICS_PT_softbody_floor,
     PHYSICS_PT_softbody_solver,
     PHYSICS_PT_softbody_solver_diagnostics,
     PHYSICS_PT_softbody_solver_helpers,

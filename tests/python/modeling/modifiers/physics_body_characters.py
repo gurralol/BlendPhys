@@ -120,6 +120,7 @@ def check_stacked_bodies_rest():
     """A finely meshed block dropped onto another one comes to rest on top of it."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     lower, lower_body = block("Lower", (0, 0, 0.03), 0.015)
+    lower_body.use_floor = True
     upper, upper_body = block("Upper", (0, 0, 0.12), 0.015)
     upper.rotation_euler.z = 0.5236
     for body in (lower_body, upper_body):

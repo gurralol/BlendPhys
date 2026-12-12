@@ -40,6 +40,7 @@ def add_body(name, location, size=0.04):
     bpy.ops.object.modifier_apply(modifier="Volume")
     obj.location = location
     body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_floor = True
     return obj, body
 
 

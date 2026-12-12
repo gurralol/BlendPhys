@@ -147,6 +147,9 @@ static void copy_data(const ModifierData *md, ModifierData *target, const int fl
         MEM_dupalloc(clmd->sim_parms->effector_weights));
   }
   tclmd->coll_parms = MEM_dupalloc(clmd->coll_parms);
+  tclmd->use_floor = clmd->use_floor;
+  tclmd->floor_height = clmd->floor_height;
+  tclmd->floor_friction = clmd->floor_friction;
   tclmd->attachments.free_no_destruct();
   BLI_duplicatelist(&tclmd->attachments, &clmd->attachments);
   tclmd->clothObject = nullptr;

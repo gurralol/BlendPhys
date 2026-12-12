@@ -916,6 +916,10 @@ struct HookModifierData {
 
 struct SoftbodyModifierData {
   ModifierData modifier;
+  float floor_height = 0.0f;
+  float floor_friction = 0.3f;
+  char use_floor = 0;
+  char _pad_floor[7] = {};
 };
 
 /** Independently animated attachment to the evaluated upstream mesh. */
@@ -1004,6 +1008,10 @@ struct ClothModifierData {
   struct ClothSolverResult *solver_result = nullptr;
   /** Vertex groups held to other physics bodies or to this cloth's other pieces. */
   struct ListBaseT<PhysicsAttachment> attachments = {nullptr, nullptr};
+  float floor_height = 0.0f;
+  float floor_friction = 0.3f;
+  char use_floor = 0;
+  char _pad_floor[7] = {};
 };
 
 struct CollisionModifierData {
@@ -2020,7 +2028,7 @@ struct TetrahedralSoftbodyModifierData {
   char pin_vertex_group[/*MAX_VGROUP_NAME*/ 64] = "";
   float density = 1000.0f;
   float floor_friction = 0.3f;
-  char use_floor = 1;
+  char use_floor = 0;
   char use_collision = 1;
   char use_self_collision = 0;
   char use_skin = 0;
@@ -2106,6 +2114,10 @@ struct StrandModifierData {
   struct ListBaseT<PointCache> ptcaches = {nullptr, nullptr};
   struct ListBaseT<PhysicsPinGroup> pin_groups = {nullptr, nullptr};
   struct ListBaseT<PhysicsAttachment> attachments = {nullptr, nullptr};
+  float floor_height = 0.0f;
+  float floor_friction = 0.3f;
+  char use_floor = 0;
+  char _pad_floor[7] = {};
 };
 
 enum VertexGroupsNoisePattern : int {

@@ -38,6 +38,7 @@
 #include "DNA_lattice_types.h"
 #include "DNA_mesh_types.h"
 #include "DNA_meshdata_types.h"
+#include "DNA_modifier_types.h"
 #include "DNA_object_force_types.h"
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
@@ -3350,6 +3351,33 @@ static void softbody_reset(Object *ob, SoftBody *sb, float (*vertexCos)[3], int 
   }
 }
 
+/* Apply the world-space floor only to accepted Heun steps. Fully animated goals
+ * can cross the plane. Limit sliding by both penetration and normal impulse. */
+static void softbody_apply_floor(Object *ob, const SoftbodyModifierData &floor)
+{
+  SoftBody &sb = *ob->soft;
+  for (int i = 0; i < sb.totpoint; i++) {
+    BodyPoint &bp = sb.bpoint[i];
+    const float depth = floor.floor_height - bp.pos[2];
+    if (depth <= 0.0f || _final_goal(ob, &bp) >= SOFTGOALSNAP) {
+      continue;
+    }
+    bp.pos[2] = floor.floor_height;
+    const float normal_speed = std::max(-bp.vec[2], 0.0f);
+    bp.vec[2] += normal_speed;
+    const float speed = len_v2(bp.vec);
+    if (speed > 0.0f) {
+      mul_v2_fl(bp.vec, std::max(0.0f, 1.0f - floor.floor_friction * normal_speed / speed));
+    }
+    float slip[2];
+    sub_v2_v2v2(slip, bp.pos, bp.prevpos);
+    const float distance = len_v2(slip);
+    if (distance > 0.0f) {
+      madd_v2_v2fl(bp.pos, slip, -std::min(1.0f, floor.floor_friction * depth / distance));
+    }
+  }
+}
+
 static void softbody_step(
     Depsgraph *depsgraph, Scene *scene, Object *ob, SoftBody *sb, float dtime)
 {
@@ -3399,6 +3427,8 @@ static void softbody_step(
       mid_flags |= MID_PRESERVE;
     }
 
+    const auto *floor = reinterpret_cast<const SoftbodyModifierData *>(
+        BKE_modifiers_findby_type(ob, eModifierType_Softbody));
     forcetime = forcetimemax; /* hope for integrating in one step */
     while ((fabsf(timedone) < fabsf(dtime)) && (loops < 2000)) {
       /* set goals in time */
@@ -3416,6 +3446,9 @@ static void softbody_step(
       softbody_apply_forces(ob, forcetime, 2, &err, mid_flags);
       softbody_apply_goalsnap(ob);
 
+      if (floor && floor->use_floor && (err <= SoftHeunTol || forcetime <= forcetimemin)) {
+        softbody_apply_floor(ob, *floor);
+      }
       if (err > SoftHeunTol) { /* error needs to be scaled to some quantity */
 
         if (forcetime > forcetimemin) {

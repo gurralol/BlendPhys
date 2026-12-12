@@ -30,6 +30,7 @@ def drop(fps, fps_base, substeps):
     obj.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = 0.02
     bpy.ops.object.modifier_apply(modifier="Volume")
     body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_floor = True
     bpy.context.scene.physics_substeps = substeps
     start = 3
     bpy.context.scene.physics_frame_start = start
