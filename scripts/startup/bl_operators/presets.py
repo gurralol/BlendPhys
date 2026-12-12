@@ -470,6 +470,9 @@ class AddPresetTetrahedralSoftBody(AddPresetBase, Operator):
         "modifier.density",
         "modifier.edge_compliance",
         "modifier.volume_compliance",
+        "modifier.fiber_direction",
+        "modifier.fiber_modulus",
+        "modifier.fiber_contraction",
         "modifier.damping",
         "modifier.self_friction",
     ]

@@ -94,6 +94,7 @@ __device__ void solve_cell(Vec *world,
                            const Vec *previous,
                            const double *inverse_masses,
                            CudaTetrahedron &tet,
+                           double contraction,
                            double inv_dt2,
                            bool reset)
 {
@@ -104,7 +105,7 @@ __device__ void solve_cell(Vec *world,
     masses[i] = inverse_masses[tet.vertices[i]];
   }
   if (reset) {
-    tet.shear_lambda = tet.volume_lambda = 0.0;
+    tet.shear_lambda = tet.volume_lambda = tet.fiber_lambda = 0.0;
   }
   const Vec rest_edges[3] = {p[1] - p[0], p[2] - p[0], p[3] - p[0]};
   Vec deformation[3];
@@ -137,6 +138,23 @@ __device__ void solve_cell(Vec *world,
           (2.0 * response.slope / shear);
     }
     project(p, masses, gradient, response.value, tet.shear_compliance * inv_dt2, tet.shear_lambda);
+  }
+  if (tet.fiber_compliance > 0.0) {
+    const Vec edges[3] = {p[1] - p[0], p[2] - p[0], p[3] - p[0]};
+    const Vec axis = combine(edges, tet.fiber[0], tet.fiber[1], tet.fiber[2]);
+    const double length = sqrt(dot(axis, axis));
+    if (length > 1e-12) {
+      const Vec n = axis * (1.0 / length);
+      for (int j = 0; j < 3; j++) {
+        gradient[j] = n * tet.fiber[j];
+      }
+      project(p,
+              masses,
+              gradient,
+              length - (1.0 - contraction),
+              tet.fiber_compliance * inv_dt2,
+              tet.fiber_lambda);
+    }
   }
   const Vec e[3] = {p[1] - p[0], p[2] - p[0], p[3] - p[0]};
   for (int j = 0; j < 3; j++) {
@@ -414,7 +432,8 @@ __device__ void solve_groups(Vec *positions,
                              int serial_group,
                              int kind,
                              double inv_dt2,
-                             int reset)
+                             int reset,
+                             double contraction)
 {
   for (int group = start_group; group < end_group; group++) {
     const bool serial = group == serial_group;
@@ -433,7 +452,13 @@ __device__ void solve_groups(Vec *positions,
           }
         }
         else if (kind == 0) {
-          solve_cell(positions, previous, masses, static_cast<CudaTetrahedron *>(data)[i], inv_dt2, reset);
+          solve_cell(positions,
+                     previous,
+                     masses,
+                     static_cast<CudaTetrahedron *>(data)[i],
+                     contraction,
+                     inv_dt2,
+                     reset);
         }
         else {
           solve_surface(positions,
@@ -460,9 +485,11 @@ extern "C" __global__ void xpbd_material_groups(Vec *p,
                                                 int kind,
                                                 double inv_dt2,
                                                 int reset,
-                                                const Vec *previous)
+                                                const Vec *previous,
+                                                double contraction)
 {
-  solve_groups<false>(p, previous, m, data, offsets, start, end, serial, kind, inv_dt2, reset);
+  solve_groups<false>(
+      p, previous, m, data, offsets, start, end, serial, kind, inv_dt2, reset, contraction);
 }
 
 extern "C" __global__ void xpbd_strand_groups(Vec *p,
@@ -475,7 +502,9 @@ extern "C" __global__ void xpbd_strand_groups(Vec *p,
                                               int kind,
                                               double inv_dt2,
                                               int reset,
-                                              const Vec *previous)
+                                              const Vec *previous,
+                                              double contraction)
 {
-  solve_groups<true>(p, previous, m, data, offsets, start, end, serial, kind, inv_dt2, reset);
+  solve_groups<true>(
+      p, previous, m, data, offsets, start, end, serial, kind, inv_dt2, reset, contraction);
 }

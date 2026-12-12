@@ -280,6 +280,10 @@ static void advance_substep(World &world,
     const Body &body = world.bodies[b];
     const BodyInputs &from_body = from.bodies[b];
     const BodyInputs &body_inputs = inputs.bodies[b];
+    if (body.volume) {
+      body.volume->contraction = std::lerp(
+          from_body.contraction, body_inputs.contraction, target_fraction);
+    }
     if (body.cloth_stretch) {
       body.cloth_stretch->set_fit(sim.rest, interpolate_cloth_fit(from_body.cloth_fit,
                                                                   body_inputs.cloth_fit,
@@ -951,6 +955,19 @@ static void update_static_body_inputs(World &world,
   const contact::Settings previous = world.inputs_at(whole_frame).bodies[b].collision;
   const Array<double> previous_strengths = world.inputs_at(whole_frame).bodies[b].pin_strengths;
   const double2 previous_fit = world.inputs_at(whole_frame).bodies[b].cloth_fit;
+  const double contraction = world.inputs_at(whole_frame).bodies[b].contraction;
+  if (contraction != edited.contraction) {
+    const auto end = world.history.upper_bound(whole_frame);
+    if (std::all_of(world.history.begin(), end, [&](const auto &entry) {
+          return entry.second.bodies[b].contraction == contraction;
+        }))
+    {
+      for (auto it = world.history.begin(); it != end; ++it) {
+        it->second.bodies[b].contraction = edited.contraction;
+      }
+    }
+    world.reset();
+  }
   if (previous_fit != edited.cloth_fit) {
     const auto end = world.history.upper_bound(whole_frame);
     for (const int axis : IndexRange(2)) {
@@ -1064,6 +1081,7 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
         BodyInputs &body = next.bodies[b];
         const BodyInputs &from_body = from.bodies[b];
         const BodyInputs &to = inputs.bodies[b];
+        body.contraction = std::lerp(from_body.contraction, to.contraction, factor);
         body.cloth_fit = interpolate_cloth_fit(from_body.cloth_fit, to.cloth_fit, factor);
         for (const int i : body.guides.index_range()) {
           body.guides[i] = math::interpolate(from_body.guides[i], to.guides[i], factor);

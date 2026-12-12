@@ -13,6 +13,8 @@ struct CudaTetrahedron {
   double rest_inverse[3][3];
   double shear_lambda;
   double volume_lambda;
+  double fiber[3];
+  double fiber_compliance, fiber_lambda;
 };
 
 struct CudaSurfaceConstraint {

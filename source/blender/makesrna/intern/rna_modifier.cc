@@ -8027,6 +8027,26 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
+  prop = RNA_def_property(srna, "fiber_direction", PROP_FLOAT, PROP_DIRECTION);
+  RNA_def_property_array(prop, 3);
+  RNA_def_property_range(prop, -1.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Fiber Direction", "Fiber axis in the object's local rest pose");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "fiber_modulus", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 1.0e9f);
+  RNA_def_property_ui_range(prop, 0.0f, 200000.0f, 100.0f, 1);
+  RNA_def_property_ui_text(
+      prop, "Fiber Stiffness (Pa)", "Additional axial modulus along the fibers, zero disables fibers");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "fiber_contraction", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 0.8f);
+  RNA_def_property_ui_text(prop, "Contraction", "Fraction to shorten the fibers' target length");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
   prop = RNA_def_property(srna, "skin_stretch_compliance", PROP_FLOAT, PROP_NONE);
   RNA_def_property_range(prop, 0.0f, FLT_MAX);
   RNA_def_property_ui_range(prop, 0.0f, 1.0f, 0.01f, 5);

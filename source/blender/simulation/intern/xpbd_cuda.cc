@@ -778,6 +778,11 @@ class CudaSolver final : public DeviceSolver {
       out.inverse_rest_determinant = tet.inverse_rest_determinant;
       out.shear_compliance = tet.shear_compliance;
       out.volume_compliance = tet.volume_compliance;
+      out.fiber_compliance = tet.fiber_compliance;
+      out.fiber_lambda = 0.0;
+      for (int j = 0; j < 3; j++) {
+        out.fiber[j] = tet.fiber[j];
+      }
       for (int j = 0; j < 3; j++) {
         for (int k = 0; k < 3; k++) {
           out.rest_inverse[j][k] = tet.rest_inverse[j][k];
@@ -914,8 +919,12 @@ class CudaSolver final : public DeviceSolver {
     return upload(packed.as_span(), attachments.coloring, buffer);
   }
 
-  CUresult solve_set(
-      MaterialBuffer &buffer, CUdeviceptr masses, int kind, double inv_dt2, int reset)
+  CUresult solve_set(MaterialBuffer &buffer,
+                     CUdeviceptr masses,
+                     int kind,
+                     double inv_dt2,
+                     int reset,
+                     double contraction = 0.0)
   {
     const Coloring &colors = *buffer.colors;
     const int groups = int(colors.offsets.size()) - 1;
@@ -942,7 +951,8 @@ class CudaSolver final : public DeviceSolver {
                kind,
                inv_dt2,
                reset,
-               previous);
+               previous,
+               contraction);
       }
       group = end;
     }
@@ -980,7 +990,12 @@ class CudaSolver final : public DeviceSolver {
       }
       status = ensure_positions(particles);
       if (status == CUDA_SUCCESS && buffer.elements) {
-        status = solve_set(buffer, masses, strand ? 5 : int(set->kind()), inv_dt2, first_pass);
+        status = solve_set(buffer,
+                           masses,
+                           strand ? 5 : int(set->kind()),
+                           inv_dt2,
+                           first_pass,
+                           set.get() == body.volume ? body.volume->contraction : 0.0);
       }
       if (status == CUDA_SUCCESS && strand) {
         MaterialBuffer &loop = closures.at(static_cast<const StrandSet *>(set.get()));

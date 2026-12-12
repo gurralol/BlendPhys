@@ -115,7 +115,8 @@ static std::array<double3, 4> tet_gradients(const double3x3 &gradient)
 
 static void solve_material(Particles &sim,
                            Tetrahedron &tet,
-                           const double inverse_dt_squared)
+                           const double inverse_dt_squared,
+                           const double contraction)
 {
   /* Green strain E = (F^T F - I)/2. The small-strain shear energy is G V0 ||dev(E)||^2.
    * With C = ||dev(F^T F)|| this gives an XPBD compliance of 2 / (G V0). */
@@ -139,6 +140,22 @@ static void solve_material(Particles &sim,
                        response.value,
                        tet.shear_compliance * inverse_dt_squared,
                        tet.shear_lambda);
+  }
+
+  if (tet.fiber_compliance > 0.0) {
+    /* The fiber stretch is |F a| for the unit rest direction a. */
+    const double3 axis = edge_matrix(sim.positions, tet.vertices) * tet.fiber;
+    const double length = math::length(axis);
+    if (length > 1e-12) {
+      const double3 n = axis / length;
+      const double3x3 gradient(n * tet.fiber.x, n * tet.fiber.y, n * tet.fiber.z);
+      project_constraint(sim,
+                         tet.vertices,
+                         tet_gradients(gradient),
+                         length - (1.0 - contraction),
+                         tet.fiber_compliance * inverse_dt_squared,
+                         tet.fiber_lambda);
+    }
   }
 
   /* Re-evaluate after the shear projection. det(F) is the signed volume ratio, including
@@ -302,13 +319,15 @@ void TetrahedronSet::begin_substep()
   for (Tetrahedron &tet : this->cells) {
     tet.shear_lambda = 0.0;
     tet.volume_lambda = 0.0;
+    tet.fiber_lambda = 0.0;
   }
 }
 
 void TetrahedronSet::solve(Particles &particles, const double inverse_dt_squared)
 {
-  this->coloring.for_each(
-      [&](const int i) { solve_material(particles, this->cells[i], inverse_dt_squared); });
+  this->coloring.for_each([&](const int i) {
+    solve_material(particles, this->cells[i], inverse_dt_squared, this->contraction);
+  });
 }
 
 void TetrahedronSet::preserve_orientation(Particles &particles) const

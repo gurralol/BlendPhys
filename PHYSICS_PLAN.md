@@ -1182,8 +1182,11 @@ solver settings. Preview is explicit and has its own disposable cache.
   The pinned cell kept at least 9% volume through the compression pulse.
   After unloading from compression and stretch it returned to within 0.5%
   of rest volume on CPU. All 33 CPU and 19 CUDA tests passed.
-- [ ] **14.2** Add fiber direction and contraction, skin shear, painted plasticity,
-  yield and recovery. Calibrate fat, flesh, muscle, gelatin, foam, silicone and rubber.
+- [x] **14.2a** Add rest-space fiber direction and animated contraction.
+  Check the fat, flesh, muscle, gelatin, foam, silicone and rubber presets
+  against axial loading. All nine presets matched to within 0.1% on CPU.
+  The rotation, replay and load checks also passed on CUDA.
+- [ ] **14.2b** Add skin shear, painted plasticity, yield and recovery.
 
 ### Phase 15 — Fabric
 

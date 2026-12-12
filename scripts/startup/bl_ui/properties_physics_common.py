@@ -525,6 +525,15 @@ class PHYSICS_PT_tetrahedral_soft_body_physical_properties(TetrahedralSoftBodyPa
         if advanced:
             advanced.prop(modifier, "edge_compliance")
             advanced.prop(modifier, "volume_compliance")
+        header, fibers = layout.panel("tetrahedral_fibers", default_closed=True)
+        header.label(text="Muscle Fibers")
+        if fibers:
+            fibers.prop(modifier, "fiber_modulus")
+            column = fibers.column()
+            column.active = modifier.fiber_modulus > 0
+            column.prop(modifier, "fiber_direction")
+            column.use_property_decorate = True
+            column.prop(modifier, "fiber_contraction")
 
 
 class PHYSICS_PT_tetrahedral_soft_body_skin(TetrahedralSoftBodyPanel, Panel):

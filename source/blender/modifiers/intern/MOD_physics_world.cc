@@ -586,6 +586,7 @@ struct BodySource {
 
   const Object *object;
   BodyKey key;
+  double3 rest_fiber = double3(0);
   xpbd::BodySettings settings;
   std::optional<xpbd::SkinSettings> skin;
   /** World-space positions in meters at this time. */
@@ -768,6 +769,9 @@ static const char *read_flesh(const Mesh &mesh,
       {0.2, 0.001, 100000.0},
       {0.01, 0.0001, 1000.0, 0.0},
   };
+  r_body.settings.fiber_modulus = data.fiber_modulus;
+  r_body.settings.fiber_direction = double3(float3(data.fiber_direction));
+  r_body.inputs.contraction = data.fiber_contraction;
   auto cells = read_cells(mesh);
   if (!cells) {
     return "Invalid tetrahedral connectivity";
@@ -1006,6 +1010,13 @@ static const char *read_body(const Depsgraph &depsgraph,
                        reinterpret_cast<const TetrahedralSoftbodyModifierData &>(md),
                        meters_per_unit,
                        r_body);
+    if (r_body.settings.fiber_modulus > 0.0) {
+      r_body.rest_fiber = math::normalize(
+          math::transform_direction(local_to_world, r_body.settings.fiber_direction));
+      if (math::is_zero(r_body.rest_fiber)) {
+        return "Choose a nonzero fiber direction";
+      }
+    }
   }
   else if (md.type == eModifierType_Cloth) {
     const auto &cloth = reinterpret_cast<const ClothModifierData &>(md);
@@ -2560,6 +2571,14 @@ static void simulate(const ModifierEvalContext *ctx,
         runtime.reset();
         return;
       }
+      if (source.settings.fiber_modulus > 0.0 && cache->bodies[*added].volume) {
+        /* Use the same initial world transform as the tetrahedral rest positions. */
+        for (xpbd::Tetrahedron &tet : cache->bodies[*added].volume->cells) {
+          tet.fiber = tet.rest_inverse * source.rest_fiber;
+          tet.fiber_compliance = 6.0 * std::abs(tet.inverse_rest_determinant) /
+                                 source.settings.fiber_modulus;
+        }
+      }
       if (!source.kinematic_surface) {
         xpbd::set_skin(*cache, cache->bodies[*added], source.skin, source.has_sliding_volume());
       }
@@ -2982,7 +3001,7 @@ static void simulate(const ModifierEvalContext *ctx,
           inputs.bodies.end(),
           [](const xpbd::BodyInputs &a, const xpbd::BodyInputs &b) {
             return a.collision == b.collision && a.pin_strengths == b.pin_strengths &&
-                   a.cloth_fit == b.cloth_fit;
+                   a.cloth_fit == b.cloth_fit && a.contraction == b.contraction;
           });
       if (body_edit || saved.colliders != inputs.colliders || saved.fields != inputs.fields) {
         BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);

@@ -159,3 +159,63 @@ assert np.max(abs(uniform - painted)) > 0.001
 live.modifiers["Simulation"].vertex_group_damping = "Upper Half"
 live.vertex_groups.remove(live.vertex_groups["Upper Half"])
 np.testing.assert_allclose(positions(live), uniform, atol=1e-7)
+
+
+def fiber_motion(axis, rotation, modulus):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.use_gravity = False
+    scene.render.fps = 60
+    obj, body, _ = make_body()
+    assert body.fiber_modulus == 0.0 and body.fiber_contraction == 0.0
+    obj.rotation_euler.y = rotation
+    body.volume_compliance = 0.0001
+    body.fiber_direction = axis
+    body.fiber_modulus = modulus
+    for frame, value in ((1, 0), (12, 0.25), (24, 0.25), (36, 0), (48, 0)):
+        body.fiber_contraction = value
+        body.keyframe_insert('fiber_contraction', frame=frame)
+    samples = []
+    for frame in range(1, 49):
+        scene.frame_set(frame)
+        samples.append(-positions(obj)[3, 2] / 0.125)
+    for frame in (1, 6, 12, 24, 36, 48):
+        scene.frame_set(frame)
+        np.testing.assert_allclose(-positions(obj)[3, 2] / 0.125, samples[frame - 1], atol=2e-6)
+    return np.array(samples)
+
+
+# The three fixed vertices lie in the XY plane. Only a fiber with an axial
+# component along Z can pull the fourth vertex toward them.
+shortened = fiber_motion((0, 0, 1), 0, 100000)
+assert 0.75 < shortened[23] < 0.85
+assert abs(shortened[-1] - 1.0) < 0.01
+np.testing.assert_allclose(fiber_motion((0, 0, 1), 1.2, 100000), shortened, atol=2e-6)
+np.testing.assert_allclose(fiber_motion((1, 0, 0), 0, 100000), 1.0, atol=2e-6)
+np.testing.assert_allclose(fiber_motion((0, 0, 1), 0, 0), 1.0, atol=2e-6)
+
+
+def preset_load(name):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps = 60
+    scene.gravity = (0, 0, 9.81)
+    obj, body, _ = make_body()
+    bpy.context.view_layer.objects.active = obj
+    path = Path(__file__).resolve().parents[4] / "scripts/presets/tetrahedral_soft_body" / (name + ".py")
+    exec(compile(path.read_text(), str(path), "exec"), {"bpy": bpy})
+    scene.frame_set(1)
+    scene.frame_set(121)
+    ratio = -positions(obj)[3, 2] / 0.125
+    # The free corner carries one quarter of the cell mass. For axial
+    # deformation F = diag(1, 1, ratio), differentiate the three rest-volume
+    # energies with respect to the height ratio to get the opposing stress.
+    pressure = body.density * 0.125 * 9.81 / 4
+    predicted = ((1 - ratio) / body.volume_compliance +
+                 2 / 3 * ratio * (1 - ratio ** 2) / body.edge_compliance +
+                 (1 - body.fiber_contraction - ratio) * body.fiber_modulus)
+    np.testing.assert_allclose(predicted, pressure, rtol=0.005, err_msg=name)
+
+
+for name in ("Fat", "Flesh", "Muscle", "Relaxed_Muscle", "Contracted_Muscle", "Gelatin", "Foam", "Silicone", "Rubber"):
+    preset_load(name)

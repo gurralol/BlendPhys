@@ -340,8 +340,16 @@ continues with a finite slope so inverted cells can recover. Severe loads
 can still invert cells. Internal volume damping (25 Pa·s) acts on changes in
 compression, independently of the Damping control for particle motion.
 
-The presets are artistic starting points. Contracted Muscle is stiffer than
-Relaxed Muscle. It does not shorten fibers or drive an animation.
+Open **Muscle Fibers** under Physical Properties. Set **Fiber Direction** along
+the muscle in the object's local rest pose. The axis follows the deforming
+cells. **Fiber Stiffness** adds resistance along that axis in Pa. Zero turns
+the effect off. Keyframe **Contraction** from 0 to 0.25 to shorten each
+fiber's target length by a quarter. The actual shortening depends on the
+other elastic forces and constraints.
+
+The muscle presets use an axial stiffness of 80 kPa. Contracted Muscle starts
+at 25% contraction. Relaxed Muscle and Muscle start at zero. Built-in presets
+keep the direction you chose. Other materials turn fibers off.
 
 ## Inspecting a live solve
 

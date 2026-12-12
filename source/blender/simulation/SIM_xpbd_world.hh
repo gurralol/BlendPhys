@@ -147,6 +147,10 @@ struct Tetrahedron {
   double3x3 rest_inverse;
   double shear_lambda = 0.0;
   double volume_lambda = 0.0;
+  /** Rest-space barycentric vector of a unit fiber, and inverse axial rigidity. */
+  double3 fiber = double3(0);
+  double fiber_compliance = 0.0;
+  double fiber_lambda = 0.0;
 };
 
 /** The volume of a tetrahedral body: shear and volume constraints for each cell. */
@@ -154,6 +158,7 @@ class TetrahedronSet final : public ConstraintSet {
  public:
   Kind kind() const override { return Kind::Volume; }
   Array<Tetrahedron> cells;
+  double contraction = 0.0;
   Coloring coloring;
   /** Cells protected from inversion by membrane or sliding attachment forces. */
   Vector<int> orientation_cells;
@@ -433,6 +438,8 @@ struct BodySettings {
    * undamped, and one damps it critically. Empty when no pin is damped.
    */
   Array<double> pin_damping;
+  double3 fiber_direction = double3(0, 0, 1);
+  double fiber_modulus = 0.0;
 
   bool operator==(const BodySettings &) const = default;
 };
@@ -508,6 +515,7 @@ struct BodyInputs {
   contact::Settings collision;
   /** Fractional reductions in the original U and V rest lengths. */
   double2 cloth_fit = double2(0);
+  double contraction = 0.0;
   Vector<double3> guides;
   bool operator==(const BodyInputs &) const = default;
 };
