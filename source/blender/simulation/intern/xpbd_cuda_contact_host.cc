@@ -590,6 +590,9 @@ class Contacts final : public CudaContacts {
             continue;
           }
           const auto &ca = inputs.bodies[a].collision, &cb = inputs.bodies[b].collision;
+          if (!contact::accepts(ca.filter, cb.filter)) {
+            continue;
+          }
           batch.pair(ranges[a],
                      ranges[b],
                      a,

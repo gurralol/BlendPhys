@@ -149,6 +149,10 @@ static void copy_data(const ModifierData *md, ModifierData *target, const int fl
   tclmd->coll_parms = MEM_dupalloc(clmd->coll_parms);
   tclmd->use_custom_static_friction = clmd->use_custom_static_friction;
   tclmd->static_friction = clmd->static_friction;
+  tclmd->collision_layers = clmd->collision_layers;
+  tclmd->collision_exclusion_group = clmd->collision_exclusion_group;
+  tclmd->collision_pair_object = clmd->collision_pair_object;
+  tclmd->collision_pair_enabled = clmd->collision_pair_enabled;
   tclmd->use_floor = clmd->use_floor;
   tclmd->floor_height = clmd->floor_height;
   tclmd->floor_friction = clmd->floor_friction;
@@ -226,6 +230,7 @@ static void foreach_ID_link(ModifierData *md, Object *ob, IDWalkFunc walk, void 
          reinterpret_cast<ID **>(&clmd->sim_parms->effector_weights->group),
          IDWALK_CB_USER);
   }
+  walk(user_data, ob, reinterpret_cast<ID **>(&clmd->collision_pair_object), IDWALK_CB_NOP);
   for (PhysicsAttachment &attachment : clmd->attachments) {
     walk(user_data, ob, reinterpret_cast<ID **>(&attachment.target), IDWALK_CB_NOP);
   }

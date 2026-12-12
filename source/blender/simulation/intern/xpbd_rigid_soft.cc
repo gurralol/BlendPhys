@@ -258,7 +258,10 @@ Vector<SoftRigidContact> find_soft_rigid_contacts(World &world,
         continue;
       }
       rigid::RigidBody &body_r = rigid.body(m);
-      if (!body_r.geometry) {
+      if (!body_r.geometry ||
+          (rigid.members[m].object &&
+           !contact::accepts(settings.filter, {rigid.members[m].object, body_r.collision_groups})))
+      {
         continue;
       }
       const double friction = body_r.friction;

@@ -167,6 +167,7 @@ static void foreach_ID_link(ModifierData *md, Object *object, IDWalkFunc walk, v
   for (PhysicsPinGroup &pin : data->pin_groups) {
     walk(user_data, object, reinterpret_cast<ID **>(&pin.object), IDWALK_CB_NOP);
   }
+  walk(user_data, object, reinterpret_cast<ID **>(&data->collision_pair_object), IDWALK_CB_NOP);
   for (PhysicsAttachment &attachment : data->attachments) {
     walk(user_data, object, reinterpret_cast<ID **>(&attachment.target), IDWALK_CB_NOP);
   }

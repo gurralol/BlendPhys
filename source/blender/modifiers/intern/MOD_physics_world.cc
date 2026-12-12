@@ -637,6 +637,7 @@ struct ModifierSettings {
   double self_distance_min = 0.0;
   double self_friction = 0.0;
   double static_friction = 0.0;
+  contact::Filter filter;
   double self_impulse_clamp = 0.0;
   int substeps = 8;
   /** A copy of this body deformed by its rig. Pins follow it instead of the body's mesh. */
@@ -656,6 +657,16 @@ static double sticking_threshold(const Modifier &data, const double sliding)
                                            1.25 * sliding;
 }
 
+template<typename Modifier>
+static contact::Filter body_filter(const Modifier &data)
+{
+  return {0,
+          data.collision_layers,
+          data.collision_exclusion_group,
+          data.collision_pair_object ? original_uid(*data.collision_pair_object) : 0,
+          data.collision_pair_enabled != 0};
+}
+
 static ModifierSettings modifier_settings(const ModifierData &md)
 {
   ModifierSettings result;
@@ -671,6 +682,7 @@ static ModifierSettings modifier_settings(const ModifierData &md)
     result.impulse_clamp = data.impulse_clamp;
     result.self_distance_min = data.self_distance_min;
     result.self_friction = data.self_friction;
+    result.filter = body_filter(data);
     result.static_friction = sticking_threshold(data, result.self_friction);
     result.self_impulse_clamp = data.self_impulse_clamp;
     result.substeps = data.substeps;
@@ -691,6 +703,7 @@ static ModifierSettings modifier_settings(const ModifierData &md)
     result.impulse_clamp = data.impulse_clamp;
     result.self_distance_min = data.self_distance_min;
     result.self_friction = data.self_friction;
+    result.filter = body_filter(data);
     result.static_friction = sticking_threshold(data, result.self_friction);
     result.self_impulse_clamp = data.self_impulse_clamp;
     result.substeps = data.substeps;
@@ -709,6 +722,7 @@ static ModifierSettings modifier_settings(const ModifierData &md)
     result.impulse_clamp = collision.clamp;
     result.self_distance_min = collision.selfepsilon;
     result.self_friction = collision.self_friction;
+    result.filter = body_filter(cloth);
     result.static_friction = sticking_threshold(cloth, result.self_friction);
     result.self_impulse_clamp = collision.self_clamp;
     result.substeps = cloth.sim_parms->stepsPerFrame;
@@ -970,6 +984,7 @@ static const char *read_body(const Depsgraph &depsgraph,
   ModifierSettings settings = modifier_settings(md);
   r_body.object = &object;
   r_body.key.object = original_uid(object);
+  settings.filter.object = r_body.key.object;
   r_body.has_driver = settings.driver_object != nullptr;
   const double4x4 local_to_world(baked_transform ? *baked_transform : object.object_to_world());
   r_body.input.reinitialize(positions.size());
@@ -1031,7 +1046,8 @@ static const char *read_body(const Depsgraph &depsgraph,
                                0,
                                settings.self_friction * 0.01,
                                0,
-                               settings.static_friction * 0.01};
+                               settings.static_friction * 0.01,
+                               settings.filter};
     return nullptr;
   }
   Array<double> &strengths = r_body.strengths;
@@ -1259,7 +1275,8 @@ static const char *read_body(const Depsgraph &depsgraph,
                              settings.self_distance_min * meters_per_unit + radius,
                              settings.self_friction * 0.01,
                              settings.self_impulse_clamp,
-                             settings.static_friction * 0.01};
+                             settings.static_friction * 0.01,
+                             settings.filter};
   return nullptr;
 }
 
@@ -2638,6 +2655,7 @@ static void simulate(const ModifierEvalContext *ctx,
         solver_body.scale = double3(rigid_keys[r].scale) * meters_per_unit;
         solver_body.collision_groups = BKE_rigidbody_collision_groups(member.rigidbody_object);
         xpbd::RigidMember entry;
+        entry.object = original_uid(member);
         entry.shape = shape;
         entry.body = body;
         entry.rest_position = solver_body.state.position;

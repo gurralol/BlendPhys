@@ -10,6 +10,7 @@ from bl_ui.utils import PresetPanel
 from bl_ui.properties_physics_common import (
     BuiltInFloorPanel,
     attachments_ui,
+    body_collision_filter_ui,
     body_friction_ui,
     physics_group,
     physics_group_ui,
@@ -217,6 +218,7 @@ class PHYSICS_PT_cloth_object_collision(PhysicButtonsPanel, Panel):
 
         col = flow.column()
         col.prop_search(cloth, "vertex_group_object_collisions", ob, "vertex_groups", text="Vertex Group")
+        body_collision_filter_ui(layout, md)
 
 
 

@@ -1168,7 +1168,9 @@ solver settings. Preview is explicit and has its own disposable cache.
   Release sliding or separated contacts. The incline replay with intermediate
   subframes and forced CUDA buffer retries matched exactly. Edge contacts
   remain local to each pass.
-- [ ] **13.3** Expose collision layers, exclusion groups and pair overrides.
+- [x] **13.3** Expose collision layers, exclusion groups and pair overrides.
+  Verify edits on a paused frame, copied modifiers, conflicting overrides and
+  rigid collision collections. All 33 CPU and six CUDA checks passed.
 
 ### Phase 14 — Soft materials
 

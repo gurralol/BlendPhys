@@ -27,11 +27,34 @@ namespace blender::xpbd::contact {
 /** Quantized rest areas for weighting contact corrections, shared by CPU and CUDA. */
 Array<int> face_area_weights(Span<int3> faces, Span<double3> rest);
 
+struct Filter {
+  unsigned int object = 0;
+  int layers = 1;
+  int exclusion = 0;
+  unsigned int pair = 0;
+  bool enabled = false;
+
+  bool operator==(const Filter &) const = default;
+};
+
+/** A veto wins over an explicit inclusion. Never bypass an attachment or
+ * a body's collision switch, both of which are handled by the caller. */
+inline bool accepts(const Filter &a, const Filter &b)
+{
+  const bool ab = a.pair && a.pair == b.object;
+  const bool ba = b.pair && b.pair == a.object;
+  if (ab || ba) {
+    return (!ab || a.enabled) && (!ba || b.enabled);
+  }
+  return (a.layers & b.layers) != 0 && (!a.exclusion || a.exclusion != b.exclusion);
+}
+
 struct Settings {
   int quality;
   double distance, impulse_clamp;
   double self_distance, self_friction, self_impulse_clamp;
   double static_friction;
+  Filter filter;
   bool operator==(const Settings &) const = default;
 };
 
@@ -114,6 +137,7 @@ struct BodyFaces {
   double friction, static_friction;
   /** The same faces wound outward, for a closed volume, else empty. */
   Span<int3> outward = {};
+  Filter filter;
 };
 
 /**

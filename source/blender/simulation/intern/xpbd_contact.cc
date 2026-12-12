@@ -1058,7 +1058,9 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
   Vector<BVHTreeOverlap> pairs;
   for (const int a : bodies.index_range()) {
     for (const int b : IndexRange(a + 1, bodies.size() - a - 1)) {
-      if (!trees[a] || !trees[b] || held_by(a, b) || held_by(b, a)) {
+      if (!trees[a] || !trees[b] || !accepts(bodies[a].filter, bodies[b].filter) ||
+          held_by(a, b) || held_by(b, a))
+      {
         continue;
       }
       uint count = 0;

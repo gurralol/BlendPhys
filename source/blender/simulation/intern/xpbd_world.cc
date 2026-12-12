@@ -446,7 +446,8 @@ static void advance_substep(World &world,
                     collision.distance,
                     collision.self_friction,
                     collision.static_friction,
-                    surface.outward_faces});
+                    surface.outward_faces,
+                    collision.filter});
     if (!surface.object_faces.is_empty()) {
       between_quality = std::max(between_quality, collision.quality);
     }
@@ -996,6 +997,7 @@ static void update_static_body_inputs(World &world,
         it->second.bodies[b].collision.*member = edited.collision.*member;
       }
     };
+    update_channel(&contact::Settings::filter);
     update_channel(&contact::Settings::quality);
     update_channel(&contact::Settings::distance);
     update_channel(&contact::Settings::impulse_clamp);

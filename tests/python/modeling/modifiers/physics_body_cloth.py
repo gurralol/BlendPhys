@@ -100,6 +100,54 @@ def slide_distance(pad_friction, cloth_friction, static=None):
     return final[:, 0].mean()
 
 
+def check_pair_filter():
+    """Filter edits replay at the same frame and an explicit exclusion wins on either side."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    base, solid = pad()
+    obj = sheet(0.03, 2, (0, 0, 0.06))
+    cloth = add_cloth(obj)
+    for modifier in (solid, cloth):
+        assert tuple(modifier.collision_layers) == (True,) + (False,) * 19
+        assert modifier.collision_exclusion_group == 0
+        assert modifier.collision_pair_object is None
+        assert not modifier.collision_pair_enabled
+    supported = play([obj], 6)[0]
+    assert supported[:, 2].min() > 0.04
+
+    def check(collide):
+        current = world_coords(obj, 6)
+        if collide:
+            np.testing.assert_array_equal(current, supported)
+        else:
+            assert current[:, 2].max() < -0.05, current
+
+    cloth.collision_layers = (False,) * 19 + (True,)
+    check(False)
+    solid.collision_layers[19] = True
+    check(True)
+    cloth.collision_exclusion_group = solid.collision_exclusion_group = 42
+    check(False)
+    solid.collision_exclusion_group = 41
+    check(True)
+    solid.collision_pair_object = obj
+    check(False)
+    solid.collision_layers[19] = False
+    solid.collision_pair_enabled = True
+    check(True)
+    cloth.collision_pair_object = base
+    check(False)
+    cloth.collision_pair_enabled = True
+    check(True)
+    duplicate = obj.copy()
+    copied = duplicate.modifiers[cloth.name]
+    assert copied.collision_pair_object == base and copied.collision_pair_enabled
+    assert tuple(copied.collision_layers) == tuple(cloth.collision_layers)
+    assert copied.collision_exclusion_group == 42
+    bpy.data.objects.remove(duplicate)
+    cloth.collision_settings.use_collision = False
+    check(False)
+
+
 def check_incline():
     free = slide_distance(0, 60)
     sliding = slide_distance(5, 60)
@@ -599,6 +647,7 @@ def check_fitted_dress():
 check_patch_balance()
 check_closed_sweep()
 check_rotating_sweep()
+check_pair_filter()
 check_incline()
 check_hanging()
 check_floor_plane()

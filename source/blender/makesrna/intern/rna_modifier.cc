@@ -4233,9 +4233,32 @@ static void rna_def_modifier_hook(BlenderRNA *brna)
   RNA_define_lib_overridable(false);
 }
 
-static void rna_def_modifier_static_friction(StructRNA *srna)
+static void rna_def_modifier_body_contacts(StructRNA *srna)
 {
-  PropertyRNA *prop = RNA_def_property(srna, "use_custom_static_friction", PROP_BOOLEAN, PROP_NONE);
+  PropertyRNA *prop = RNA_def_property(srna, "collision_layers", PROP_BOOLEAN, PROP_LAYER_MEMBER);
+  RNA_def_property_boolean_bitset_array_sdna(prop, nullptr, "collision_layers", 1, 20);
+  RNA_def_property_ui_text(prop, "Collision Layers", "Bodies need at least one layer in common");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "collision_exclusion_group", PROP_INT, PROP_NONE);
+  RNA_def_property_range(prop, 0, 65535);
+  RNA_def_property_ui_text(prop, "Exclusion Group", "Bodies with the same nonzero group ignore each other");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "collision_pair_object", PROP_POINTER, PROP_NONE);
+  RNA_def_property_struct_type(prop, "Object");
+  RNA_def_property_flag(prop, PROP_EDITABLE | PROP_ID_SELF_CHECK);
+  RNA_def_property_ui_text(prop, "Pair Override", "Override layer and group filtering for this body in the same world");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "collision_pair_enabled", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_ui_text(prop, "Collide with Pair", "Allow this pair unless the other body explicitly excludes it");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "use_custom_static_friction", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_ui_text(prop,
                            "Custom Static Friction",
                            "Set the sticking threshold separately. Otherwise use 125% of dynamic friction");
@@ -5489,7 +5512,7 @@ static void rna_def_modifier_cloth(BlenderRNA *brna)
   srna = RNA_def_struct(brna, "ClothModifier", "Modifier");
   RNA_def_struct_ui_text(srna, "Cloth Modifier", "Cloth simulation modifier");
   RNA_def_struct_sdna(srna, "ClothModifierData");
-  rna_def_modifier_static_friction(srna);
+  rna_def_modifier_body_contacts(srna);
   rna_def_modifier_floor(srna);
   rna_def_physics_active_device(srna);
   RNA_def_struct_ui_icon(srna, ICON_MOD_CLOTH);
@@ -8048,7 +8071,7 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
-  rna_def_modifier_static_friction(srna);
+  rna_def_modifier_body_contacts(srna);
   rna_def_modifier_floor(srna);
 
   prop = RNA_def_property(srna, "pin_vertex_group", PROP_STRING, PROP_NONE);
@@ -8163,7 +8186,7 @@ static void rna_def_modifier_strand(BlenderRNA *brna)
   RNA_def_struct_ui_text(
       srna, "Strand Modifier", "Simulate strings and hair with the other physics bodies");
   RNA_def_struct_sdna(srna, "StrandModifierData");
-  rna_def_modifier_static_friction(srna);
+  rna_def_modifier_body_contacts(srna);
   rna_def_modifier_floor(srna);
   rna_def_physics_active_device(srna);
   RNA_def_struct_ui_icon(srna, ICON_STRANDS);

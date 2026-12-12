@@ -543,6 +543,7 @@ struct RigidMember {
   bool kinematic = false;
   /** Contact with the deformable bodies, which need their own checkbox on as well. */
   bool use_collision = true;
+  unsigned int object = 0;
 };
 
 /** A point of a deformable body held to a point fixed on a rigid body. Both move. */

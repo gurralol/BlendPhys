@@ -157,7 +157,7 @@ def check_ball_on_held_cloth():
 def check_strand_on_rigid_box():
     """A strand necklace dropped on a passive rigid box rests on top of it."""
     reset()
-    rigid_box((0, 0, 0.0), size=0.08, kind='PASSIVE')
+    box = rigid_box((0, 0, 0.0), size=0.08, kind='PASSIVE')
     ring = [(0.02 * math.cos(2 * math.pi * i / 24), 0.02 * math.sin(2 * math.pi * i / 24), 0.07)
             for i in range(24)]
     mesh = bpy.data.meshes.new("Necklace")
@@ -169,6 +169,14 @@ def check_strand_on_rigid_box():
     play(30)
     points = coords(necklace, 30)
     assert 0.04 < points[:, 2].min() < 0.04 + 0.01, points[:, 2].min()
+    strand.collision_layers = (False, True) + (False,) * 18
+    assert coords(necklace, 30)[:, 2].max() < -1.0
+    strand.collision_pair_object = box
+    strand.collision_pair_enabled = True
+    np.testing.assert_array_equal(coords(necklace, 30), points)
+    strand.collision_pair_object = None
+    box.rigid_body.collision_collections = tuple(strand.collision_layers)
+    np.testing.assert_array_equal(coords(necklace, 30), points)
 
 
 def check_rigid_stack_on_pad():

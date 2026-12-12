@@ -602,6 +602,15 @@ class PHYSICS_PT_tetrahedral_soft_body_attachments(TetrahedralSoftBodyPanel, Pan
         attachments_ui(self.layout, context, tetrahedral_soft_body_modifier(context.object))
 
 
+def body_collision_filter_ui(layout, modifier):
+    layout.separator()
+    layout.prop(modifier, "collision_layers")
+    layout.prop(modifier, "collision_exclusion_group")
+    layout.prop(modifier, "collision_pair_object")
+    if modifier.collision_pair_object:
+        layout.prop(modifier, "collision_pair_enabled")
+
+
 def body_friction_ui(layout, modifier):
     settings = modifier.collision_settings if modifier.type == 'CLOTH' else modifier
     layout.prop(settings, "self_friction", text="Dynamic Friction (%)")
@@ -643,6 +652,7 @@ class PHYSICS_PT_tetrahedral_soft_body_object_collision(TetrahedralSoftBodyPanel
         layout.prop(modifier, "distance_min")
         layout.prop(modifier, "impulse_clamp")
         layout.prop_search(modifier, "vertex_group_object_collisions", physics_vertex_group_source(context, modifier), "vertex_groups")
+        body_collision_filter_ui(layout, modifier)
 
 
 class PHYSICS_PT_tetrahedral_soft_body_self_collision(TetrahedralSoftBodyPanel, Panel):
@@ -792,6 +802,7 @@ class PHYSICS_PT_strand_object_collision(StrandPanel, Panel):
         layout.prop(modifier, "impulse_clamp")
         if context.object.type == 'MESH':
             layout.prop_search(modifier, "vertex_group_object_collisions", context.object, "vertex_groups")
+        body_collision_filter_ui(layout, modifier)
 
 
 class PHYSICS_PT_strand_floor(BuiltInFloorPanel, StrandPanel, Panel):

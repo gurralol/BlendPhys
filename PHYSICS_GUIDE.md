@@ -205,6 +205,23 @@ the presets, or about 50 for skin and fabric.
 - A point attached to a body doesn't collide with it, so a sleeve bound 1 mm from its arm
   isn't pushed out to the contact distance.
 
+### Filtering body pairs
+
+In **Object Collisions** on Cloth, Strand (including hair) and Tetrahedral
+Soft Body, use **Collision Layers** to decide which bodies can touch. The 20
+buttons correspond to Rigid Body's Collision Collections. New bodies start on
+layer 1. Two bodies need a shared layer and must be in the same physics group.
+
+- Assign an **Exclusion Group** number to skip contacts among parts of one
+  costume. Zero leaves this rule off. Other costumes can use different numbers.
+- Select an object in **Pair Override** to ignore just that object. Turn on
+  **Collide with Pair** to allow contact across layers or exclusion groups.
+  Either body can specify a pair. An explicit exclusion wins if they disagree.
+  Clear the object field to return to the ordinary rules.
+- Overrides respect disabled collisions and attachment exclusions. Self
+  collisions, built-in floors and one-way Collision objects have separate
+  controls. Rigid-to-rigid contacts use their existing Collision Collections.
+
 ## Pinches
 
 When an animated part crushes flesh or cloth further than it can give way, for example a

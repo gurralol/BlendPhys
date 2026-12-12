@@ -1014,7 +1014,11 @@ struct ClothModifierData {
   char _pad_floor[7] = {};
   float static_friction = 25.0f;
   char use_custom_static_friction = 0;
-  char _pad_friction[3] = {};
+  char collision_pair_enabled = 0;
+  char _pad_friction[2] = {};
+  int collision_layers = 1;
+  int collision_exclusion_group = 0;
+  struct Object *collision_pair_object = nullptr;
 };
 
 struct CollisionModifierData {
@@ -2085,7 +2089,11 @@ struct TetrahedralSoftbodyModifierData {
   float strand_radius = 0.002f;
   float static_friction = 25.0f;
   char use_custom_static_friction = 0;
-  char _pad_friction[3] = {};
+  char collision_pair_enabled = 0;
+  char _pad_friction[2] = {};
+  int collision_layers = 1;
+  int collision_exclusion_group = 0;
+  struct Object *collision_pair_object = nullptr;
 };
 
 /**
@@ -2126,7 +2134,11 @@ struct StrandModifierData {
   char _pad_floor[7] = {};
   float static_friction = 25.0f;
   char use_custom_static_friction = 0;
-  char _pad_friction[3] = {};
+  char collision_pair_enabled = 0;
+  char _pad_friction[2] = {};
+  int collision_layers = 1;
+  int collision_exclusion_group = 0;
+  struct Object *collision_pair_object = nullptr;
 };
 
 enum VertexGroupsNoisePattern : int {
