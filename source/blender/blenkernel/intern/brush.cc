@@ -1922,8 +1922,6 @@ bool supports_accumulate(const Brush &brush)
               SCULPT_BRUSH_TYPE_CREASE,
               SCULPT_BRUSH_TYPE_BLOB,
               SCULPT_BRUSH_TYPE_INFLATE,
-              SCULPT_BRUSH_TYPE_CLAY,
-              SCULPT_BRUSH_TYPE_CLAY_STRIPS,
               SCULPT_BRUSH_TYPE_CLAY_THUMB,
               SCULPT_BRUSH_TYPE_ROTATE,
               SCULPT_BRUSH_TYPE_PLANE,
@@ -2051,6 +2049,10 @@ bool supports_smooth_stroke(const Brush &brush)
 }
 bool supports_space_attenuation(const Brush &brush)
 {
+  if (ELEM(brush.sculpt_brush_type, SCULPT_BRUSH_TYPE_CLAY, SCULPT_BRUSH_TYPE_CLAY_STRIPS)) {
+    /* Clay compensates for overlap using the actual distance between dabs. */
+    return false;
+  }
   return ELEM(brush.stroke_method, BRUSH_STROKE_SPACE, BRUSH_STROKE_LINE, BRUSH_STROKE_CURVE) &&
          !is_grab_tool(brush);
 }

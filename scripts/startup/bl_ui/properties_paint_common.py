@@ -590,7 +590,8 @@ class StrokePanel(BrushPanel):
             col.row().prop(brush, "use_scene_spacing", text="Spacing Distance", expand=True)
 
         if mode in {'PAINT_TEXTURE', 'PAINT_2D', 'SCULPT'}:
-            if brush.image_paint_capabilities.has_space_attenuation or brush.sculpt_capabilities.has_space_attenuation:
+            capabilities = brush.sculpt_capabilities if mode == 'SCULPT' else brush.image_paint_capabilities
+            if capabilities.has_space_attenuation:
                 col.prop(brush, "use_space_attenuation")
 
         if brush.stroke_method == 'CURVE':
@@ -1024,13 +1025,11 @@ def brush_settings(layout, context, brush, popover=False):
         # Per sculpt tool options.
 
         if sculpt_brush_type in {'CLAY', 'CLAY_STRIPS'}:
-            layout.prop(brush, "use_clay_deposition")
-            if brush.use_clay_deposition:
-                layout.prop(brush, "area_radius_factor", text="Position Radius")
-                layout.prop(brush, "clay_normal_limit")
-                layout.prop(brush, "stabilize_normal")
-                layout.prop(brush, "stabilize_plane", text="Stabilize Height")
-                layout.prop(brush, "clay_pressure_smoothing")
+            layout.prop(brush, "area_radius_factor", text="Position Radius")
+            layout.prop(brush, "clay_normal_limit")
+            layout.prop(brush, "stabilize_normal")
+            layout.prop(brush, "stabilize_plane", text="Stabilize Height")
+            layout.prop(brush, "clay_pressure_smoothing")
 
         elif sculpt_brush_type == 'ELASTIC_DEFORM':
             layout.separator()

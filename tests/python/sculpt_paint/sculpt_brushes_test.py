@@ -117,18 +117,9 @@ class MeshBrushTests(unittest.TestCase):
                 self._activate_brush("Clay Strips")
                 self._check_stroke(backend, AttributeType.POSITION)
 
-    def test_surface_clay_backends(self):
-        for name in ("Soft Clay", "Clay Buildup"):
-            for backend in BackendType:
-                with self.subTest(name=name, backend=backend):
-                    self._initialize(backend)
-                    self._activate_brush(name)
-                    self.assertTrue(bpy.context.tool_settings.sculpt.brush.use_clay_deposition)
-                    self._check_stroke(backend, AttributeType.POSITION)
-
     def test_surface_clay_remesh(self):
         import numpy as np
-        for name in ("Soft Clay", "Clay Buildup"):
+        for name in ("Clay", "Clay Strips"):
             for dynamic in (False, True):
                 with self.subTest(name=name, dynamic=dynamic):
                     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -154,7 +145,7 @@ class MeshBrushTests(unittest.TestCase):
 
     def test_surface_clay_response(self):
         import clay_compare
-        for name in ("Soft Clay", "Clay Buildup"):
+        for name in ("Clay", "Clay Strips"):
             with self.subTest(name=name):
                 volumes = [clay_compare.run(name, spacing=s)[0]["volume"] for s in (2, 4, 8)]
                 self.assertGreater(min(volumes), 0)
@@ -175,7 +166,7 @@ class MeshBrushTests(unittest.TestCase):
     def test_surface_clay_constraints(self):
         import clay_compare
         import numpy as np
-        for name in ("Soft Clay", "Clay Buildup"):
+        for name in ("Clay", "Clay Strips"):
             with self.subTest(name=name):
                 _, masked = clay_compare.run(name, surface='masked', path='single')
                 self.assertFalse(masked[:, :masked.shape[1] // 2].any())
@@ -185,7 +176,7 @@ class MeshBrushTests(unittest.TestCase):
                 _, held = clay_compare.run(name, path='hold')
                 np.testing.assert_allclose(tap, held, atol=1e-5)
 
-    def test_clay_buildup_profile(self):
+    def test_clay_strips_profile(self):
         import clay_compare
         import numpy as np
 
@@ -195,35 +186,37 @@ class MeshBrushTests(unittest.TestCase):
             section = height[:, height.shape[1] // 2]
             tip = (brush.sculpt_brush_type, brush.tip_roundness, brush.tip_scale_x,
                    brush.hardness, brush.curve_distance_falloff_preset)
-            response = (brush.use_clay_deposition, brush.strength, brush.spacing, brush.plane_offset,
+            response = (brush.strength, brush.spacing, brush.plane_offset,
                         brush.normal_radius_factor, brush.area_radius_factor, brush.stabilize_plane,
                         brush.stabilize_normal, brush.clay_pressure_smoothing)
             return section / section.max(), tip, response, height.max()
 
-        soft, _, soft_response, soft_peak = profile("Soft Clay")
-        square, tip, response, peak = profile("Clay Buildup")
-        strips, strips_tip, _, _ = profile("Clay Strips")
+        soft, _, soft_response, soft_peak = profile("Clay")
+        square, tip, response, peak = profile("Clay Strips")
         self.assertEqual(response, soft_response)
-        self.assertEqual(tip, strips_tip)
+        self.assertEqual(tip[0], 'CLAY_STRIPS')
+        self.assertAlmostEqual(tip[1], .15)
+        self.assertEqual(tip[2:], (1, 0, 'SMOOTHER'))
         self.assertAlmostEqual(peak / soft_peak, 1, delta=.15)
         # Compare actual stroke shoulders, independent of total volume.
-        np.testing.assert_allclose(square, strips, atol=.12)
+        # A crisp strip drops from the plateau to the edge within a few grid cells.
+        self.assertGreater(np.abs(np.diff(square)).max(), .4)
         self.assertGreater(np.count_nonzero(square >= .75), np.count_nonzero(soft >= .75))
 
         # A tap must deposit into the corners before the pen has a travel direction.
-        _, tap = clay_compare.run("Clay Buildup", path='tap')
+        _, tap = clay_compare.run("Clay Strips", path='tap')
         ys, xs = np.nonzero(tap > tap.max() * .5)
         box_area = (np.ptp(xs) + 1) * (np.ptp(ys) + 1)
         self.assertGreater(len(xs) / box_area, .9)
 
     def test_surface_clay_overlap(self):
         import clay_compare
-        for path in ('cross', 'parallel'):
+        # Baselines from the round surface brush before it became the Clay default.
+        for path, volume, roughness in (('cross', .10273, .000392), ('parallel', .10115, .000305)):
             with self.subTest(path=path):
-                stock, _ = clay_compare.run("Clay", path=path, strength=.24)
-                soft, _ = clay_compare.run("Soft Clay", path=path)
-                self.assertAlmostEqual(soft["volume"] / stock["volume"], 1, delta=.06)
-                self.assertLess(soft["roughness"], .75 * stock["roughness"])
+                clay, _ = clay_compare.run("Clay", path=path)
+                self.assertAlmostEqual(clay["volume"] / volume, 1, delta=.06)
+                self.assertLess(clay["roughness"], 1.2 * roughness)
 
     def test_clay_thumb_brush_creates_valid_data(self):
         for backend in BackendType:

@@ -123,7 +123,7 @@ def run(name, surface='flat', path='cross', n=193, spacing=None, strength=None, 
 def main(directory, *names):
     out = Path(directory)
     out.mkdir(exist_ok=True, parents=True)
-    names = names or ('Clay', 'Clay Strips', 'Soft Clay', 'Clay Buildup')
+    names = names or ('Clay', 'Clay Strips')
     for name in names:
         for surface, path in [('flat', p) for p in ('cross', 'parallel', 'reverse', 'repeat', 'ramp')] + [
                 ('sphere', 'cross'), ('uneven', 'parallel'), ('relief', 'single')]:

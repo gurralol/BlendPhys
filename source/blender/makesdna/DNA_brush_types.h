@@ -211,9 +211,7 @@ struct Brush {
    * How the stroke behaves when used via the modal operators.
    */
   eBrushStrokeType stroke_method = BRUSH_STROKE_SPACE;
-  /** Opt in to surface-relative deposition for Clay and Clay Strips. */
-  char use_clay_deposition = 0;
-  char _pad[2] = {};
+  char _pad[3] = {};
   float clay_pressure_smoothing = 0.0f;
   /** Number of samples used to smooth the stroke. */
   int input_samples = 1;

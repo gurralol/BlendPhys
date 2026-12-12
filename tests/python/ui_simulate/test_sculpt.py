@@ -358,7 +358,7 @@ def primitive_tool_add():
 
 
 def clay_deposition_strokes():
-    """Exercise the modal spacing path, release, and undo for each new asset."""
+    """Exercise the modal spacing path, release, and undo for both clay brushes."""
     import bpy
     import numpy as np
 
@@ -373,11 +373,14 @@ def clay_deposition_strokes():
         mesh.vertices.foreach_get("co", coords)
         return coords
 
-    for name in ("Soft Clay", "Clay Buildup"):
-        bpy.ops.brush.asset_activate(
-            asset_library_type='ESSENTIALS',
-            relative_asset_identifier="brushes/essentials_brushes-mesh_sculpt.blend/Brush/" + name)
-        yield
+    for name in ("Clay", "Clay Strips"):
+        if name == "Clay Strips":
+            yield e.c()
+        else:
+            bpy.ops.brush.asset_activate(
+                asset_library_type='ESSENTIALS',
+                relative_asset_identifier="brushes/essentials_brushes-mesh_sculpt.blend/Brush/Clay")
+            yield
         t.assertEqual(bpy.context.tool_settings.sculpt.brush.name, name)
         before = positions()
         path = [(x + dx, y) for dx in range(-60, 61, 4)]

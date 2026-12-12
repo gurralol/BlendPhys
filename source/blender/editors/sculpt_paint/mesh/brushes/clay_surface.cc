@@ -304,7 +304,7 @@ CursorSampleResult sample_surface(const Depsgraph &depsgraph,
   const float3 center = transform(state.center) + cache.plane_offset +
                         normal * cache.scale * (radius * offset * sign);
   const bool projected = brush.falloff_shape == PAINT_FALLOFF_SHAPE_TUBE;
-  const float4x4 mat = clay_strips::calc_local_matrix(
+  const float4x4 mat = calc_local_matrix(
       brush, cache, projected ? cache.view_normal_symm : normal, center, sign < 0);
   const IndexMask affected = bke::pbvh::search_nodes(
       tree, memory, [&](const bke::pbvh::Node &node) {

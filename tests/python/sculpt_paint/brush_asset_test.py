@@ -5,6 +5,7 @@
 blender -b --factory-startup --python tests/python/sculpt_paint/brush_asset_test.py
 """
 
+import os
 import sys
 import unittest
 
@@ -18,6 +19,14 @@ class AssetActivateTest(unittest.TestCase):
         bpy.ops.brush.asset_activate(
             asset_library_type='ESSENTIALS',
             relative_asset_identifier='brushes/essentials_brushes-mesh_sculpt.blend/Brush/Draw')
+
+    def test_clay_essentials(self):
+        directory = bpy.utils.system_resource('DATAFILES', path="assets/brushes")
+        path = os.path.join(directory, "essentials_brushes-mesh_sculpt.blend")
+        with bpy.data.libraries.load(path, assets_only=True) as (source, _):
+            names = set(source.brushes)
+            self.assertTrue({"Clay", "Clay Strips", "Clay Thumb"}.issubset(names))
+            self.assertFalse({"Soft Clay", "Clay Buildup"}.intersection(names))
 
     def test_loads_essential_asset(self):
         result = bpy.ops.brush.asset_activate(
@@ -57,24 +66,26 @@ class AssetSaveAsTest(unittest.TestCase):
             relative_asset_identifier='brushes/essentials_brushes-mesh_sculpt.blend/Brush/Smooth')
 
     def test_clay_deposition_round_trip(self):
-        import os
         import tempfile
 
-        for name in ("Clay", "Clay Strips", "Soft Clay", "Clay Buildup"):
+        for name in ("Clay", "Clay Strips"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
                 bpy.ops.brush.asset_activate(
                     asset_library_type='ESSENTIALS',
                     relative_asset_identifier="brushes/essentials_brushes-mesh_sculpt.blend/Brush/" + name)
                 brush = bpy.context.tool_settings.sculpt.brush
-                enabled = name in {"Soft Clay", "Clay Buildup"}
-                self.assertEqual(brush.use_clay_deposition, enabled)
+                self.assertEqual(brush.name, name)
+                self.assertFalse(brush.sculpt_capabilities.has_accumulate)
+                self.assertFalse(brush.sculpt_capabilities.has_space_attenuation)
+                self.assertGreater(brush.clay_normal_limit, 0)
+                self.assertGreater(brush.clay_pressure_smoothing, 0)
                 copy = brush.copy()
                 filename = os.path.join(directory, "clay.blend")
                 bpy.data.libraries.write(filename, {copy}, fake_user=True)
                 with bpy.data.libraries.load(filename) as (source, dest):
                     dest.brushes = [copy.name]
                 restored = dest.brushes[0]
-                self.assertEqual(restored.use_clay_deposition, enabled)
+                self.assertEqual(restored.sculpt_brush_type, brush.sculpt_brush_type)
                 self.assertEqual(restored.clay_normal_limit, brush.clay_normal_limit)
                 self.assertEqual(restored.clay_pressure_smoothing, brush.clay_pressure_smoothing)
                 self.assertEqual(restored.stabilize_plane, brush.stabilize_plane)

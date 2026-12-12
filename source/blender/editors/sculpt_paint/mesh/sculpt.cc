@@ -2281,18 +2281,11 @@ static float brush_strength(const Sculpt &sd, const StrokeCache &cache)
   /* Pressure final value after being tweaked depending on the brush. */
   float final_pressure;
 
-  if (brush.use_clay_deposition &&
-      ELEM(brush.sculpt_brush_type, SCULPT_BRUSH_TYPE_CLAY, SCULPT_BRUSH_TYPE_CLAY_STRIPS))
-  {
-    /* The deposition kernel accounts for actual dab overlap. */
-    return root_alpha * flip * pressure;
-  }
-
   switch (brush.sculpt_brush_type) {
     case SCULPT_BRUSH_TYPE_CLAY:
-      final_pressure = pow4f(pressure);
-      overlap = (1.0f + overlap) / 2.0f;
-      return 0.25f * alpha * flip * final_pressure * overlap;
+    case SCULPT_BRUSH_TYPE_CLAY_STRIPS:
+      /* Surface deposition accounts for actual dab overlap. */
+      return root_alpha * flip * pressure;
     case SCULPT_BRUSH_TYPE_DRAW:
     case SCULPT_BRUSH_TYPE_DRAW_SHARP:
     case SCULPT_BRUSH_TYPE_LAYER:
@@ -2328,10 +2321,6 @@ static float brush_strength(const Sculpt &sd, const StrokeCache &cache)
     case SCULPT_BRUSH_TYPE_BLUR:
     case SCULPT_BRUSH_TYPE_DISPLACEMENT_SMEAR:
       return alpha * pressure * overlap;
-    case SCULPT_BRUSH_TYPE_CLAY_STRIPS:
-      /* Clay Strips needs less strength to compensate the curve. */
-      final_pressure = powf(pressure, 1.5f);
-      return alpha * flip * final_pressure * overlap * 0.3f;
     case SCULPT_BRUSH_TYPE_CLAY_THUMB:
       final_pressure = pressure * pressure;
       return alpha * flip * final_pressure * overlap * 1.3f;
@@ -3294,16 +3283,11 @@ static brushes::CursorSampleResult calc_brush_node_mask(const Depsgraph &depsgra
     /* These brushes need to update all nodes as they are not constrained by the brush radius */
     return {all_leaf_nodes(pbvh, memory), std::nullopt, std::nullopt};
   }
-  if (brush.use_clay_deposition &&
-      ELEM(brush.sculpt_brush_type, SCULPT_BRUSH_TYPE_CLAY, SCULPT_BRUSH_TYPE_CLAY_STRIPS))
-  {
+  if (ELEM(brush.sculpt_brush_type, SCULPT_BRUSH_TYPE_CLAY, SCULPT_BRUSH_TYPE_CLAY_STRIPS)) {
     return brushes::clay::sample_surface(depsgraph, ob, brush, memory);
   }
   if (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_PLANE) {
     return brushes::plane::calc_node_mask(depsgraph, ob, brush, memory);
-  }
-  if (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY_STRIPS) {
-    return brushes::clay_strips::calc_node_mask(depsgraph, ob, brush, memory);
   }
   if (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLOTH) {
     return {cloth::brush_affected_nodes_gather(ob, brush, memory), std::nullopt, std::nullopt};
@@ -3526,11 +3510,9 @@ static void do_brush_action(const Depsgraph &depsgraph,
 
   update_brush_local_mat(sd, ob);
 
-  /* Cube tipped brushes cannot run on the first brush step due to needing the screen delta to
-   * calculate tip alignment. */
+  /* Clay Strips aligns the first stamp to the cursor. Other cube tips need a motion delta. */
   if (BKE_brush_has_cube_tip(&brush, PaintMode::Sculpt) &&
-      !(brush.use_clay_deposition &&
-        ELEM(brush.sculpt_brush_type, SCULPT_BRUSH_TYPE_CLAY, SCULPT_BRUSH_TYPE_CLAY_STRIPS)) &&
+      brush.sculpt_brush_type != SCULPT_BRUSH_TYPE_CLAY_STRIPS &&
       stroke_is_first_brush_step_of_symmetry_pass(*ss.cache))
   {
     return;
@@ -3611,19 +3593,14 @@ static void do_brush_action(const Depsgraph &depsgraph,
       brushes::do_layer_brush(depsgraph, sd, ob, node_mask);
       break;
     case SCULPT_BRUSH_TYPE_CLAY:
-      if (!brush.use_clay_deposition) {
-        brushes::do_clay_brush(depsgraph, sd, ob, node_mask);
-        break;
-      }
-      [[fallthrough]];
     case SCULPT_BRUSH_TYPE_CLAY_STRIPS:
       BLI_assert(cursor_sample_result.plane_normal && cursor_sample_result.plane_center);
-      brushes::do_clay_strips_brush(depsgraph,
-                                    sd,
-                                    ob,
-                                    node_mask,
-                                    *cursor_sample_result.plane_normal,
-                                    *cursor_sample_result.plane_center);
+      brushes::clay::apply(depsgraph,
+                           sd,
+                           ob,
+                           node_mask,
+                           *cursor_sample_result.plane_normal,
+                           *cursor_sample_result.plane_center);
       break;
     case SCULPT_BRUSH_TYPE_MULTIPLANE_SCRAPE:
       brushes::do_multiplane_scrape_brush(depsgraph, sd, ob, node_mask);
@@ -4079,16 +4056,10 @@ static float brush_dynamic_size_get(const Brush &brush,
                                     float initial_size)
 {
   const float pressure_eval = BKE_curvemapping_evaluateF(brush.curve_size, 0, cache.pressure);
-  if (brush.use_clay_deposition &&
-      ELEM(brush.sculpt_brush_type, SCULPT_BRUSH_TYPE_CLAY, SCULPT_BRUSH_TYPE_CLAY_STRIPS))
-  {
-    return initial_size * std::max(0.01f, pressure_eval);
-  }
   switch (brush.sculpt_brush_type) {
     case SCULPT_BRUSH_TYPE_CLAY:
-      return max_ff(initial_size * 0.20f, initial_size * pow3f(pressure_eval));
     case SCULPT_BRUSH_TYPE_CLAY_STRIPS:
-      return max_ff(initial_size * 0.30f, initial_size * powf(pressure_eval, 1.5f));
+      return initial_size * std::max(0.01f, pressure_eval);
     case SCULPT_BRUSH_TYPE_CLAY_THUMB: {
       float clay_stabilized_pressure = brushes::clay_thumb_get_stabilized_pressure(cache);
       return initial_size *

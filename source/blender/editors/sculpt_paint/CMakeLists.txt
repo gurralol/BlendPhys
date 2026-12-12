@@ -156,7 +156,6 @@ set(SRC
   mesh/brushes/bmesh_topology_rake.cc
   mesh/brushes/clay.cc
   mesh/brushes/clay_surface.cc
-  mesh/brushes/clay_strips.cc
   mesh/brushes/clay_thumb.cc
   mesh/brushes/crease.cc
   mesh/brushes/draw.cc

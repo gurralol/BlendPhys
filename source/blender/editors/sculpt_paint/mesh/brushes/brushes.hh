@@ -47,36 +47,19 @@ CursorSampleResult sample_surface(const Depsgraph &depsgraph,
                                   Object &object,
                                   const Brush &brush,
                                   IndexMaskMemory &memory);
-}  // namespace clay
-
-void do_clay_brush(const Depsgraph &depsgraph,
-                   const Sculpt &sd,
-                   Object &ob,
-                   const IndexMask &node_mask);
-/**
- * Basic principles of the clay strips brush:
- * * Calculate a brush plane from an initial node mask
- * * Use this center position and normal to create a brush-local matrix
- * * Use this matrix and the plane to calculate and use cube distances for
- * * the affected area
- */
-void do_clay_strips_brush(const Depsgraph &depsgraph,
-                          const Sculpt &sd,
-                          Object &ob,
-                          const IndexMask &node_mask,
-                          const float3 &plane_normal,
-                          const float3 &plane_center);
-namespace clay_strips {
+void apply(const Depsgraph &depsgraph,
+           const Sculpt &sd,
+           Object &ob,
+           const IndexMask &node_mask,
+           const float3 &plane_normal,
+           const float3 &plane_center);
 float4x4 calc_local_matrix(const Brush &brush,
                            const StrokeCache &cache,
                            const float3 &plane_normal,
                            const float3 &plane_center,
                            const bool flip);
-CursorSampleResult calc_node_mask(const Depsgraph &depsgraph,
-                                  Object &ob,
-                                  const Brush &brush,
-                                  IndexMaskMemory &memory);
-}  // namespace clay_strips
+}  // namespace clay
+
 void do_clay_thumb_brush(const Depsgraph &depsgraph,
                          const Sculpt &sd,
                          Object &ob,

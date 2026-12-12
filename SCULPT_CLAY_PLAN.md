@@ -1,6 +1,8 @@
 # Surface-relative clay
 
-Keep stock brushes and old files on their original code path. Each step is a separate commit.
+Clay uses the round Soft Clay preset. Clay Strips uses the square Clay Buildup preset.
+Both use surface deposition unconditionally, including custom brushes saved with those types.
+The earlier experiments below describe the development history.
 
 - [x] 1. Capture repeatable stock strokes, height profiles, shaded comparisons and timings.
 - [x] 2. Add opt-in surface sampling, angular rejection and distance-based stabilization.
@@ -8,23 +10,29 @@ Keep stock brushes and old files on their original code path. Each step is a sep
 - [x] 4. Filter pen strength and tip direction independently of pointer smoothing.
 - [x] 5. Expose brush controls and add Soft Clay and Clay Buildup to Essentials.
 - [x] 6. Exercise geometry, backends, asset persistence and interactive strokes. Record tuning results.
+- [x] 7. Match Soft Clay's stroke response, give Clay Buildup 45% hardness and retain its rounded square cursor.
+- [x] 8. Use the actual Clay Strips footprint with Soft Clay's stabilized deposition.
+- [x] 9. Replace the stock Clay and Clay Strips engines and controls. Keep the original asset paths and thumbnails, and remove the two additional presets.
 
 Goals are 40% less high-frequency roughness at matched volume for Soft Clay, less than
 10% volume change with spacing, and at most 20% additional median stroke time on dense meshes.
 Review broad forms and layered edges with a pen before treating these as final artistic defaults.
 
-## Square Clay Buildup
+## Current brushes
 
-- [x] 8. Use the actual Clay Strips footprint with Soft Clay's stabilized deposition.
+Use Clay for soft forms and Clay Strips for the same response with crisp square edges.
+Position Radius, Normal Limit, Stabilize Normal, Stabilize Height and Pressure Smoothing
+are available directly in Brush Settings. Stroke distance automatically controls buildup.
+Clay Thumb is unchanged.
 
-Clay Buildup now uses Clay Strips' 15% corner roundness, tip scale and Smoother falloff.
+## Square Clay Buildup before the rename
+
+Clay Buildup used Clay Strips' 15% corner roundness, tip scale and Smoother falloff.
 The first stamp aligns to the cursor, then the square tracks the filtered stroke direction.
 The wider tip uses the existing strip convergence rate. On the flat grid, single-pass peak
 height was 0.0627 vs 0.0626 for Soft Clay. Crossing volume varied by 0.99% at 2–8% spacing.
 
 ## Superseded round Clay Buildup
-
-- [x] 7. Match Soft Clay's stroke response, give Clay Buildup 45% hardness and retain its rounded square cursor.
 
 Both brushes used the same circular deposition kernel and editable falloff. The cursor used
 30% corner roundness on Clay Buildup. Its corners extended outside the painted circle.

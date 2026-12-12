@@ -3346,11 +3346,6 @@ static void rna_def_brush(BlenderRNA *brna)
                            "Increasing the height affects vertices farther above the plane.");
   RNA_def_property_update(prop, 0, "rna_Brush_update");
 
-  prop = RNA_def_property(srna, "use_clay_deposition", PROP_BOOLEAN, PROP_NONE);
-  RNA_def_property_boolean_sdna(prop, nullptr, "use_clay_deposition", 1);
-  RNA_def_property_ui_text(prop, "Surface Deposition", "Build clay against a filtered local surface");
-  RNA_def_property_update(prop, 0, "rna_Brush_update");
-
   prop = RNA_def_property(srna, "clay_normal_limit", PROP_FLOAT, PROP_ANGLE);
   RNA_def_property_range(prop, 0.0f, M_PI_2);
   RNA_def_property_ui_text(
