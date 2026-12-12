@@ -1111,9 +1111,14 @@ solver settings. Preview is explicit and has its own disposable cache.
 - [x] **12.1** Measure two-way coupling at fixed material coordinates for different
   tetrahedral resolutions, triangulations, substep counts and frame rates. Report
   values alongside the existing vertex-based test without relaxing its assertions.
-- [ ] **12.2** Project embedded membrane gradients through shared target vertices
+- [x] **12.2** Project zero-offset embedded membrane gradients through shared target vertices
   with their combined effective mass. Verify pinning, offset transport, replay
   and CPU/CUDA agreement. Restore the 1.4 mm strip lift and 5% convergence test.
+  The coupled passes run on the host for both devices. Offset bindings retain
+  frame transport. With the new default bulk modulus of 200 kPa, strip lift was
+  1.477 and 1.534 mm at 8 and 32 substeps. Most of the lift improvement came
+  from the bulk modulus. At 8 substeps, fixed-disk lift for high-quality meshes
+  was 1.56, 0.48 and 0.23 mm at 20, 15 and 10 mm. This remains open in 12.3.
 - [ ] **12.3** Calibrate shear, compression, stretch, damping and energy across
   three resolutions at 24–120 fps. Require variation below 10% across meshes
   and 5% between 8 and 32 substeps. Add deterministic residual-based stopping.

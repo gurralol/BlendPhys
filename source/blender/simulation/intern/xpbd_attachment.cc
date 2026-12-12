@@ -760,7 +760,7 @@ void World::solve_pivots(const double dt, const bool first_pass)
   }
 }
 
-static double3 embedded_position(const Span<double3> positions, const Embedding &embedding)
+double3 embedded_position(const Span<double3> positions, const Embedding &embedding)
 {
   const double3 &a = positions[embedding.triangle.x];
   const double3 &b = positions[embedding.triangle.y];
@@ -874,6 +874,7 @@ static bool embed(World &world,
     }
   }
   world.embeddings.append(embedding);
+  world.membrane_bindings = {};
   return true;
 }
 

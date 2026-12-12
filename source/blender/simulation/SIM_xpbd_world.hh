@@ -743,6 +743,9 @@ struct World {
   std::unique_ptr<RigidContents> rigid;
   /** Points held rigidly to triangles, from the attachments at full strength. */
   Vector<Embedding> embeddings;
+  /** Derived from the rest bindings. Built once after all attachments have been added. */
+  Array<int> membrane_bindings;
+  Array<bool> embedded_membranes;
   Vector<StrandEyelet> eyelets;
   Vector<EyeletPosition> eyelet_positions;
   const char *bind_eyelet(int body, int guide, const double3 &origin, Span<int> selection,
@@ -840,6 +843,11 @@ void set_skin(World &world, Body &body, const std::optional<SkinSettings> &setti
 void update_embedded_masses(World &world);
 /** Put the embedded points on their triangles. */
 void place_embedded(World &world);
+double3 embedded_position(Span<double3> positions, const Embedding &embedding);
+void solve_embedded_membrane(World &world,
+                             ConstraintSet &set,
+                             Span<int> bindings,
+                             double inverse_dt_squared);
 /**
  * Move the points of each embedded point's triangle by their masses, so that the place on the
  * triangle moves as far as the point did since it was placed, then place the points again.

@@ -215,6 +215,38 @@ static double2 interpolate_cloth_fit(const double2 from, const double2 to, const
   return {std::lerp(from.x, to.x, factor), std::lerp(from.y, to.y, factor)};
 }
 
+static void prepare_membrane_bindings(World &world)
+{
+  /* A zero-offset surface binding is a linear combination of its corners.
+   * Offset attachments also turn with the triangle and use the frame transport
+   * path. Never mix the two formulations within a membrane. */
+  if (world.embeddings.is_empty() || !world.membrane_bindings.is_empty()) {
+    return;
+  }
+  world.membrane_bindings = Array<int>(world.particles.positions.size(), -1);
+  world.embedded_membranes = Array<bool>(world.bodies.size(), false);
+  MutableSpan<int> bindings = world.membrane_bindings;
+  for (const int i : world.embeddings.index_range()) {
+    bindings[world.embeddings[i].point] = i;
+  }
+  for (const int b : world.bodies.index_range()) {
+    const Body &body = world.bodies[b];
+    if (!body.cloth_stretch) {
+      continue;
+    }
+    for (const int v : body.points) {
+      if (bindings[v] < 0) {
+        continue;
+      }
+      if (math::length_squared(world.embeddings[bindings[v]].offset) > 1e-16) {
+        world.embedded_membranes[b] = false;
+        break;
+      }
+      world.embedded_membranes[b] = true;
+    }
+  }
+}
+
 static void advance_substep(World &world,
                             const double dt,
                             const FrameInputs &from,
@@ -359,13 +391,15 @@ static void advance_substep(World &world,
   for (SlideState &state : world.slide_states) {
     state.lambda = double3(0);
   }
+  prepare_membrane_bindings(world);
+  const Span<bool> embedded_bodies = world.embedded_membranes;
   Array<int> quality(world.bodies.size());
   for (const int b : world.bodies.index_range()) {
     Body &body = world.bodies[b];
     if (world.device_solver && body.routed_strand) {
       body.routed_strand->begin_substep();
     }
-    if (!world.device_solver) {
+    if (!world.device_solver || (!embedded_bodies.is_empty() && embedded_bodies[b])) {
       for (std::unique_ptr<ConstraintSet> &set : body.constraints) {
         set->begin_substep();
       }
@@ -445,6 +479,7 @@ static void advance_substep(World &world,
   for (const int i : IndexRange(passes)) {
     for (const int b : world.bodies.index_range()) {
       Body &body = world.bodies[b];
+      const bool coupled = !embedded_bodies.is_empty() && embedded_bodies[b];
       const BodySettings &settings = body.settings;
       /* Interleave material and contact passes, and finish both on the last pass. */
       if ((i + 1) * settings.iterations / passes != i * settings.iterations / passes) {
@@ -458,7 +493,7 @@ static void advance_substep(World &world,
           }
         }
         /* Let the volume respond to surface corrections before projecting contacts. */
-        if (world.device_solver) {
+        if (world.device_solver && !coupled) {
           if (!world.device_solver->solve_materials(sim,
                                                     body,
                                                     inverse_dt_squared,
@@ -469,8 +504,25 @@ static void advance_substep(World &world,
           }
         }
         else {
+          /* The device coloring cannot be used for shared target vertices.
+           * Synchronize only the affected membrane passes, as for routed strands. */
+          if (world.device_solver) {
+            if (!world.device_solver->host_positions(world)) {
+              return;
+            }
+            place_embedded(world);
+          }
           for (std::unique_ptr<ConstraintSet> &set : body.constraints) {
-            set->solve(sim, inverse_dt_squared);
+            if (coupled &&
+                (set->kind() == ConstraintSet::Kind::Stretch ||
+                 set->kind() == ConstraintSet::Kind::Bending))
+            {
+              carry_embedded(world);
+              solve_embedded_membrane(world, *set, world.membrane_bindings, inverse_dt_squared);
+            }
+            else {
+              set->solve(sim, inverse_dt_squared);
+            }
           }
           PinTick &pins = pin_ticks[b];
           for (const int pin : body.pins.index_range()) {
@@ -497,6 +549,12 @@ static void advance_substep(World &world,
         if (world.device_solver) {
           if (!world.device_solver->contacts(world, inputs, colliders, {}, b, dt)) {
             return;
+          }
+          if (world.device_solver) {
+            carry_embedded(world);
+            if (!embed(false)) {
+              return;
+            }
           }
         }
         else {

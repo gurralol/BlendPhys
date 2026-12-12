@@ -29,14 +29,70 @@ static double3x3 edge_matrix(const Span<double3> positions, const std::array<int
   return {positions[b] - positions[a], positions[c] - positions[a], positions[d] - positions[a]};
 }
 
+/* A material constraint sees an embedded point through its supporting triangle.
+ * Scatter its gradient before computing effective mass. In particular, two points
+ * on the same triangle can move together and have almost no relative mobility. */
+struct MembraneBindings {
+  Span<int> indices;
+  Span<Embedding> embeddings;
+
+  template<size_t N> void refresh(Particles &sim, const std::array<int, N> &vertices) const
+  {
+    for (const int v : vertices) {
+      if (indices[v] >= 0) {
+        sim.positions[v] = embedded_position(sim.positions, embeddings[indices[v]]);
+      }
+    }
+  }
+};
+
 template<size_t Size>
 static void project_constraint(Particles &sim,
                                const std::array<int, Size> &vertices,
                                const std::array<double3, Size> &gradients,
                                const double value,
                                const double alpha,
-                               double &lambda)
+                               double &lambda,
+                               const MembraneBindings *bindings = nullptr)
 {
+  if (bindings) {
+    std::array<int, 3 * Size> points;
+    std::array<double3, 3 * Size> sums;
+    int count = 0;
+    auto accumulate = [&](const int point, const double3 &gradient) {
+      for (int j = 0; j < count; j++) {
+        if (points[j] == point) {
+          sums[j] += gradient;
+          return;
+        }
+      }
+      points[count] = point;
+      sums[count++] = gradient;
+    };
+    for (const int i : IndexRange(Size)) {
+      const int binding = bindings->indices[vertices[i]];
+      if (binding < 0) {
+        accumulate(vertices[i], gradients[i]);
+        continue;
+      }
+      const Embedding &e = bindings->embeddings[binding];
+      for (int j = 0; j < 3; j++) {
+        accumulate(e.triangle[j], gradients[i] * e.weights[j]);
+      }
+    }
+    double denominator = alpha;
+    for (int i = 0; i < count; i++) {
+      denominator += sim.inverse_masses[points[i]] * math::length_squared(sums[i]);
+    }
+    if (denominator > 0) {
+      const double step = -(value + alpha * lambda) / denominator;
+      lambda += step;
+      for (int i = 0; i < count; i++) {
+        sim.positions[points[i]] += sums[i] * (step * sim.inverse_masses[points[i]]);
+      }
+    }
+    return;
+  }
   double denominator = alpha;
   for (const int i : IndexRange(Size)) {
     denominator += sim.inverse_masses[vertices[i]] * math::length_squared(gradients[i]);
@@ -104,8 +160,14 @@ static double hinge_angle(const double3 &edge_direction, const double3 &n1, cons
   return std::atan2(math::dot(edge_direction, math::cross(n1, n2)), math::dot(n1, n2));
 }
 
-static void solve_skin_stretch(Particles &sim, SkinTriangle &tri, const double inv_dt2)
+static void solve_skin_stretch(Particles &sim,
+                               SkinTriangle &tri,
+                               const double inv_dt2,
+                               const MembraneBindings *bindings = nullptr)
 {
+  if (bindings) {
+    bindings->refresh(sim, tri.vertices);
+  }
   const auto [a, b, c] = tri.vertices;
   const double3 ab = sim.positions[b] - sim.positions[a];
   const double3 ac = sim.positions[c] - sim.positions[a];
@@ -124,12 +186,23 @@ static void solve_skin_stretch(Particles &sim, SkinTriangle &tri, const double i
   const double3 dv = (xy * u + yy * v) / strain;
   const double3 gb = du * tri.inv_x + dv * tri.inv_xy;
   const double3 gc = dv * tri.inv_y;
-  project_constraint(
-      sim, tri.vertices, {-gb - gc, gb, gc}, strain, tri.compliance * inv_dt2, tri.lambda);
+  project_constraint(sim,
+                     tri.vertices,
+                     {-gb - gc, gb, gc},
+                     strain,
+                     tri.compliance * inv_dt2,
+                     tri.lambda,
+                     bindings);
 }
 
-static void solve_skin_bending(Particles &sim, SkinHinge &hinge, const double inv_dt2)
+static void solve_skin_bending(Particles &sim,
+                               SkinHinge &hinge,
+                               const double inv_dt2,
+                               const MembraneBindings *bindings = nullptr)
 {
+  if (bindings) {
+    bindings->refresh(sim, hinge.vertices);
+  }
   const auto [a, b, c, d] = hinge.vertices;
   const double3 e = sim.positions[b] - sim.positions[a];
   const double3 ac = sim.positions[c] - sim.positions[a];
@@ -152,7 +225,8 @@ static void solve_skin_bending(Particles &sim, SkinHinge &hinge, const double in
                      {-gb - gc - gd, gb, gc, gd},
                      delta,
                      hinge.compliance * inv_dt2,
-                     hinge.lambda);
+                     hinge.lambda,
+                     bindings);
 }
 
 /* A membrane or sliding attachment can pull surface vertices across a very soft cell.
@@ -293,6 +367,29 @@ void HingeBendingSet::solve(Particles &particles, const double inverse_dt_square
 {
   this->coloring.for_each(
       [&](const int i) { solve_skin_bending(particles, this->hinges[i], inverse_dt_squared); });
+}
+
+void solve_embedded_membrane(World &world,
+                             ConstraintSet &set,
+                             const Span<int> bindings,
+                             const double inverse_dt_squared)
+{
+  const MembraneBindings map{bindings, world.embeddings};
+  /* The original coloring does not account for shared target vertices. */
+  if (set.kind() == ConstraintSet::Kind::Stretch) {
+    auto &stretch = static_cast<TriangleStretchSet &>(set);
+    for (const int i : stretch.coloring.order) {
+      solve_skin_stretch(world.particles, stretch.triangles[i], inverse_dt_squared, &map);
+    }
+  }
+  else {
+    auto &bend = static_cast<HingeBendingSet &>(set);
+    for (const int i : bend.coloring.order) {
+      solve_skin_bending(world.particles, bend.hinges[i], inverse_dt_squared, &map);
+    }
+  }
+  /* These corrections have already reached the targets. */
+  place_embedded(world);
 }
 
 /* Find the material boundary from the cell table, independently of displayed faces. Each face

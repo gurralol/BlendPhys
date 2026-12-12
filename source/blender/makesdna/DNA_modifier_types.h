@@ -2011,7 +2011,7 @@ enum TriangulateModifierQuadMethod : int {
 struct TetrahedralSoftbodyModifierData {
   ModifierData modifier;
   float edge_compliance = 0.0002f;
-  float volume_compliance = 0.00002f;
+  float volume_compliance = 0.000005f;
   float damping = 1.5f;
   int substeps = 8;
   int iterations = 8;
@@ -2043,7 +2043,7 @@ struct TetrahedralSoftbodyModifierData {
   /** Material values at vertex group weight one. */
   float density_max = 1000.0f;
   float shear_compliance_max = 0.0002f;
-  float volume_compliance_max = 0.00002f;
+  float volume_compliance_max = 0.000005f;
   float damping_max = 1.5f;
   /** Inverse membrane modulus (m/N) and inverse bending rigidity (1/(N m)). */
   float skin_stretch_compliance = 0.02f;
