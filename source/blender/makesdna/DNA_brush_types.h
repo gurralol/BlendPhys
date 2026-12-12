@@ -211,7 +211,10 @@ struct Brush {
    * How the stroke behaves when used via the modal operators.
    */
   eBrushStrokeType stroke_method = BRUSH_STROKE_SPACE;
-  char _pad[7] = {};
+  /** Opt in to surface-relative deposition for Clay and Clay Strips. */
+  char use_clay_deposition = 0;
+  char _pad[2] = {};
+  float clay_pressure_smoothing = 0.0f;
   /** Number of samples used to smooth the stroke. */
   int input_samples = 1;
 
@@ -454,7 +457,7 @@ struct Brush {
   struct MeshAutomaskingSettings *mesh_automasking_settings = nullptr;
   eBrushUnifiedPaintFlags unified_paint_flags = BRUSH_USE_UNIFIED_PAINT_SIZE |
                                                 BRUSH_USE_UNIFIED_PAINT_COLOR;
-  char _pad3[4] = {};
+  float clay_normal_limit = 0.0f;
 };
 
 struct PaletteColor {

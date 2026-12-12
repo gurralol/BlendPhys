@@ -42,6 +42,13 @@ struct CursorSampleResult {
   std::optional<float3> plane_normal;
 };
 
+namespace clay {
+CursorSampleResult sample_surface(const Depsgraph &depsgraph,
+                                  Object &object,
+                                  const Brush &brush,
+                                  IndexMaskMemory &memory);
+}  // namespace clay
+
 void do_clay_brush(const Depsgraph &depsgraph,
                    const Sculpt &sd,
                    Object &ob,

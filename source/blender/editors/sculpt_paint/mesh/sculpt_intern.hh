@@ -218,6 +218,14 @@ struct StrokeCache {
   float radius = 0.0f;
   float radius_squared = 0.0f;
   float3 location = float3(0);
+  struct {
+    bool valid = false;
+    float3 location = float3(0);
+    float3 normal = float3(0);
+    float3 center = float3(0);
+    float travel = 0.0f;
+  } clay;
+
   float3 last_location = float3(0);
   float3 location_symm = float3(0);
   float3 last_location_symm = float3(0);
