@@ -444,9 +444,22 @@ static void point_with_symmetry_draw(const PaintMode paint_mode,
   }
 }
 
+static bool use_box_cursor(const PaintCursorContext &pcontext)
+{
+  const Brush &brush = *pcontext.brush;
+  /* Surface Clay can use a rounded square outline while retaining circular deposition.
+   * Keep this separate from cube-tip detection, which also changes stroke processing. */
+  if (pcontext.mode == PaintMode::Sculpt && brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY &&
+      brush.use_clay_deposition)
+  {
+    return brush.tip_roundness < 1.0f;
+  }
+  return BKE_brush_has_cube_tip(&brush, pcontext.mode);
+}
+
 static void inactive_cursor_draw(PaintCursorContext &pcontext)
 {
-  const bool has_cube_tip = BKE_brush_has_cube_tip(pcontext.brush, pcontext.mode);
+  const bool has_cube_tip = use_box_cursor(pcontext);
   const float roundness = has_cube_tip ? pcontext.brush->tip_roundness : 1.0f;
   const float tip_scale_x = has_cube_tip ? pcontext.brush->tip_scale_x : 1.0f;
   const float alpha = std::clamp(BKE_brush_alpha_get(pcontext.paint, pcontext.brush), 0.0f, 1.0f);
@@ -693,7 +706,7 @@ static void cursor_space_drawing_setup(const PaintCursorContext &pcontext)
                                                  pcontext.brush->tilt_strength_factor) :
                             pcontext.normal;
 
-  if (BKE_brush_has_cube_tip(pcontext.brush, pcontext.mode)) {
+  if (use_box_cursor(pcontext)) {
     float local_mat[4][4];
     float local_mat_inv[4][4];
 
@@ -724,7 +737,7 @@ static void cursor_space_drawing_setup(const PaintCursorContext &pcontext)
 
 static void main_inactive_cursor_draw(const PaintCursorContext &pcontext)
 {
-  bool has_cube_tip = BKE_brush_has_cube_tip(pcontext.brush, pcontext.mode);
+  const bool has_cube_tip = use_box_cursor(pcontext);
   const float roundness = has_cube_tip ? pcontext.brush->tip_roundness : 1.0f;
   const float tip_scale_x = has_cube_tip ? pcontext.brush->tip_scale_x : 1.0f;
   const float alpha = std::clamp(BKE_brush_alpha_get(pcontext.paint, pcontext.brush), 0.0f, 1.0f);

@@ -13,7 +13,15 @@ Goals are 40% less high-frequency roughness at matched volume for Soft Clay, les
 10% volume change with spacing, and at most 20% additional median stroke time on dense meshes.
 Review broad forms and layered edges with a pen before treating these as final artistic defaults.
 
-## Verification
+## Firmer round Clay Buildup
+
+- [x] 7. Match Soft Clay's stroke response, give Clay Buildup 45% hardness and retain its rounded square cursor.
+
+Both brushes use the same circular deposition kernel and editable falloff. The cursor uses
+30% corner roundness on Clay Buildup. Its corners extend outside the painted circle.
+At 2–8% spacing the revised brush's crossing volume varied by 2.04%.
+
+## Initial verification before step 7
 
 Run the sculpt brush, strength curve and brush asset Python suites and the UI simulation
 `test_sculpt.clay_deposition_strokes`. For shaded displacement maps, profiles and median

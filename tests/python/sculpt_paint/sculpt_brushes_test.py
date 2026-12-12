@@ -185,6 +185,28 @@ class MeshBrushTests(unittest.TestCase):
                 _, held = clay_compare.run(name, path='hold')
                 np.testing.assert_allclose(tap, held, atol=1e-5)
 
+    def test_clay_buildup_profile(self):
+        import clay_compare
+        import numpy as np
+
+        def profile(name):
+            _, height = clay_compare.run(name, path='single')
+            brush = bpy.context.tool_settings.sculpt.brush
+            section = height[:, height.shape[1] // 2]
+            return section / section.max(), brush.hardness, brush.tip_roundness, (
+                brush.sculpt_brush_type, brush.strength, brush.spacing,
+                brush.plane_offset, brush.normal_radius_factor, brush.area_radius_factor,
+                brush.stabilize_plane, brush.stabilize_normal, brush.clay_pressure_smoothing,
+                tuple(tuple(point.location) for point in brush.curve_distance_falloff.curves[0].points))
+
+        soft, soft_hardness, soft_cursor, soft_settings = profile("Soft Clay")
+        firm, firm_hardness, firm_cursor, firm_settings = profile("Clay Buildup")
+        self.assertEqual(soft_settings, firm_settings)
+        self.assertGreater(firm_hardness, soft_hardness)
+        self.assertLess(firm_cursor, soft_cursor)
+        # Compare widths at 75% of each stroke's peak, independent of total volume.
+        self.assertGreater(np.count_nonzero(firm >= .75), np.count_nonzero(soft >= .75))
+
     def test_surface_clay_overlap(self):
         import clay_compare
         for path in ('cross', 'parallel'):
