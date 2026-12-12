@@ -62,6 +62,32 @@ def edges(positions, obj):
                      for e in obj.data.edges])
 
 
+def slide_distance(pad_friction, cloth_friction):
+    # Tilt gravity 11.5 degrees relative to a pinned horizontal pad.
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.context.scene.gravity = (1.96, 0, -9.61)
+    _, body = pad()
+    body.self_friction = pad_friction
+    obj = sheet(0.04, 3, (0, 0, 0.058))
+    cloth = add_cloth(obj)
+    cloth.collision_settings.self_friction = cloth_friction
+    cloth.settings.air_damping = 0.0
+    final = play([obj], 5)[0]
+    assert final[:, 2].min() > 0.04
+    return final[:, 0].mean()
+
+
+def check_incline():
+    free = slide_distance(0, 60)
+    sliding = slide_distance(5, 60)
+    resting = slide_distance(60, 60)
+    assert 0.025 < free < 0.03, free
+    assert 0.015 < sliding < free - 0.003, sliding
+    assert abs(resting) < 0.001, resting
+    assert abs(slide_distance(60, 0) - free) < 1e-5
+    assert abs(slide_distance(60, 5) - sliding) < 1e-5
+
+
 def check_hanging():
     """A flat sheet held along one edge by its pin group swings down and hangs without
     stretching much."""
@@ -382,6 +408,7 @@ def check_fitted_dress():
           f"waist-to-hem length {lengths.mean() / height:.1%}, minimum clearance {1000 * clearance.min():.2f} mm")
 
 
+check_incline()
 check_hanging()
 check_floor_plane()
 check_drape()
