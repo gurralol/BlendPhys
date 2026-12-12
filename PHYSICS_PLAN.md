@@ -1198,8 +1198,11 @@ solver settings. Preview is explicit and has its own disposable cache.
   At 24 passes the fine swatch stretched 1.70 mm with high damping and
   1.77 mm without it. Mirrored UVs, compression and folds
   passed at both resolutions. All 33 CPU and five CUDA tests passed.
-- [ ] **15.2** Add sewing, tightening, pressure, layer ordering, painted material
-  parameters and calibrated fabric presets. Retain animated UV fitting.
+- [x] **15.2a** Paint stretch, compression, bending and shear. Check five
+  fabric presets against their own weight and retain animated UV fitting.
+  Both peak and mean deflection decreased with increasing stiffness on
+  CPU and CUDA. The full 33 CPU and three CUDA checks passed.
+- [ ] **15.2b** Add sewing, animated tightening, pressure and layer ordering.
 
 ### Phase 16 — Strands and jiggle
 

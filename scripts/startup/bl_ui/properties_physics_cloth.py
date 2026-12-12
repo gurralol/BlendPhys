@@ -121,6 +121,20 @@ class PHYSICS_PT_cloth_stiffness(PhysicButtonsPanel, Panel):
             col.prop(cloth, "compression_damping", text="Compression Damping (ms)")
             col.prop(cloth, "shear_damping", text="Shear Damping (ms)")
         col.prop(cloth, "bending_damping", text="Bend Damping (ms)")
+        header, weights = layout.panel("cloth_material_weights", default_closed=True)
+        header.label(text="Property Weights")
+        if weights:
+            for group, value, name in (
+                    ("vertex_group_structural_stiffness", "tension_stiffness_max", "Stretch"),
+                    ("vertex_group_shear_stiffness", "shear_stiffness_max", "Shear"),
+                    ("vertex_group_bending", "bending_stiffness_max", "Bending"),
+            ):
+                weights.prop_search(cloth, group, context.object, "vertex_groups", text=name)
+                column = weights.column()
+                column.active = bool(getattr(cloth, group))
+                column.prop(cloth, value, text="At Weight 1")
+                if group == "vertex_group_structural_stiffness" and directional:
+                    column.prop(cloth, "compression_stiffness_max", text="Compression at 1")
 
 
 class PHYSICS_PT_cloth_shape(PhysicButtonsPanel, Panel):

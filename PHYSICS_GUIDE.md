@@ -346,6 +346,19 @@ stretch model. Uniform
 fitting remains available. A missing map or collapsed UV triangle skips
 directional fitting there.
 
+Under **Stiffness → Property Weights**, select vertex groups for stretch,
+shear and bending. At zero weight each triangle uses the base value. At
+full weight it uses the higher endpoint. The solver averages the three
+corner weights. With directional fabric, stretch and bending scale both
+directions together. The stretch group also controls compression through
+its own endpoint. Without fabric directions the shear group changes
+distortion resistance relative to stretch.
+
+The Cotton, Denim, Leather, Rubber and Silk presets set directional values
+while keeping your choice of UV map and fabric mode. Rubber uses equal
+stiffness in both directions. The other presets stretch more across the
+warp. These are starting points tested under their own weight.
+
 ## Tetrahedral soft body materials
 
 Start with a material preset. Under Physical Properties, raise Stiffness (Pa)

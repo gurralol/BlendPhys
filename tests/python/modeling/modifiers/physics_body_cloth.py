@@ -6,6 +6,7 @@
 soft bodies, and holds on through attachments."""
 
 import math
+from pathlib import Path
 
 import bpy
 import numpy as np
@@ -516,7 +517,7 @@ def fit_mesh(name, vertices, faces):
 
 
 def swatch(cuts, angle, *, bending=False, shear=0.1, compression=2, push=False, mirror=False,
-           damping=5, directional=True, collapsed=False):
+           damping=5, directional=True, collapsed=False, paint=None, preset=None):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     obj = sheet(0.1, cuts, (0, 0, 0))
     scene = bpy.context.scene
@@ -546,6 +547,24 @@ def swatch(cuts, angle, *, bending=False, shear=0.1, compression=2, push=False, 
     settings.bending_stiffness = 100
     settings.weft_bending = 0.5
     settings.tension_damping = damping
+    if paint:
+        channel, weight = paint
+        group = obj.vertex_groups.new(name="Stiffness")
+        group.add(range(len(obj.data.vertices)), weight, 'REPLACE')
+        if channel == 'STRETCH':
+            settings.vertex_group_structural_stiffness = group.name
+            settings.tension_stiffness_max = 30
+            settings.compression_stiffness_max = 20
+        if channel == 'SHEAR':
+            settings.vertex_group_shear_stiffness = group.name
+            settings.shear_stiffness_max = 5
+        if channel == 'BEND':
+            settings.vertex_group_bending = group.name
+            settings.bending_stiffness_max = 1000
+    if preset:
+        with bpy.context.temp_override(cloth=cloth):
+            path = Path(__file__).resolve().parents[4] / "scripts/presets/cloth" / (preset + ".py")
+            exec(compile(path.read_text(), str(path), "exec"), {"bpy": bpy})
     heights = []
     for frame in range(1, 25):
         pts = world_coords(obj, frame)
@@ -572,6 +591,36 @@ def check_fabric():
         assert np.ptp(damped[6:]) < np.ptp(undamped[6:]) / 5
         assert abs(damped[-1] - undamped[-1]) < 0.1 * undamped[-1]
     np.testing.assert_allclose(swatch(3, 0, collapsed=True), swatch(3, 0, directional=False), atol=1e-7)
+
+
+def check_fabric_weights():
+    for channel, angle, options in (
+            ('STRETCH', 0, {}),
+            ('SHEAR', math.pi / 4, {}),
+            ('BEND', 0, {"bending": True}),
+    ):
+        soft, mid, stiff = [swatch(3, angle, paint=(channel, weight), **options)
+                            for weight in (0, 0.5, 1)]
+        np.testing.assert_allclose(soft, swatch(3, angle, **options), atol=1e-7)
+        # A cantilever can be swinging back at the last frame. Compare both
+        # peak and time-averaged deflection instead of sampling one phase.
+        assert stiff.max() < mid.max() < soft.max(), channel
+        assert stiff[6:].mean() < mid[6:].mean() < soft[6:].mean(), channel
+    np.testing.assert_allclose(swatch(3, math.pi / 4, paint=('SHEAR', 1)),
+                               swatch(3, math.pi / 4, shear=5), atol=1e-7)
+    # Extension of a hanging strip from its own weight, to first order.
+    # Allow for the pinned row and a coarse four-interval discretization.
+    for name, density, u, v in (("Cotton", 0.15, 15, 11), ("Denim", 0.4, 40, 30),
+                                ("Leather", 0.8, 80, 65), ("Rubber", 1.0, 15, 15),
+                                ("Silk", 0.08, 5, 4)):
+        warp = swatch(3, math.pi / 2, preset=name)
+        weft = swatch(3, 0, preset=name)
+        expected = 0.5 * density * 9.81 * 0.1 ** 2 * 0.015 / np.array([u, v])
+        np.testing.assert_allclose([warp[-1], weft[-1]], expected, rtol=0.25, err_msg=name)
+        if u == v:
+            np.testing.assert_allclose(warp, weft, atol=1e-7)
+        else:
+            assert warp[-1] < weft[-1]
 
 
 def check_fit_panels(directional=False):
@@ -719,6 +768,7 @@ check_wind()
 check_attachment()
 check_classic_settings_hidden()
 check_fabric()
+check_fabric_weights()
 check_fit_panels()
 check_fit_panels(True)
 check_fit_painted_triangle()

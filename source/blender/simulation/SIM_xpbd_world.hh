@@ -214,6 +214,8 @@ struct ClothFitTriangle {
   double weight = 1.0;
   /** U components of the two rest edges, expressed as combinations of those edges. */
   double4 u_projection = double4(0);
+  /** Stiffness multipliers for stretch, compression, shear and bending. */
+  double4 stiffness = double4(1);
   bool operator==(const ClothFitTriangle &) const = default;
 };
 

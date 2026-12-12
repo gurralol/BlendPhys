@@ -836,7 +836,9 @@ static void read_cloth_fit(const Mesh &mesh, const ClothSimSettings &settings, B
   body.inputs.cloth_fit = 0.01 * (directional ? double2(settings.fit_u, settings.fit_v) :
                                                 double2(settings.fit_amount));
   const bool needs_uv = directional || settings.use_directional_fabric;
-  if (!needs_uv && !settings.vgroup_shrink) {
+  if (!needs_uv && !settings.vgroup_shrink && !settings.vgroup_struct &&
+      !settings.vgroup_shear && !settings.vgroup_bend)
+  {
     return;
   }
   const Span<MDeformVert> weights = mesh.deform_verts();
@@ -853,16 +855,29 @@ static void read_cloth_fit(const Mesh &mesh, const ClothSimSettings &settings, B
   body.key.cloth_fit.reinitialize(corners.size());
   for (const int i : corners.index_range()) {
     xpbd::ClothFitTriangle &fit = body.key.cloth_fit[i];
-    if (settings.vgroup_shrink) {
-      fit.weight = 0.0;
-      if (!weights.is_empty()) {
-        for (const int corner : IndexRange(3)) {
-          const int vertex = body.key.triangles[i][corner];
-          fit.weight += BKE_defvert_find_weight(&weights[vertex], settings.vgroup_shrink - 1);
-        }
-        fit.weight = std::clamp(fit.weight / 3.0, 0.0, 1.0);
+    const auto weight = [&](const int group) {
+      if (!group || weights.is_empty()) {
+        return 0.0;
       }
+      double sum = 0.0;
+      for (const int corner : IndexRange(3)) {
+        const int vertex = body.key.triangles[i][corner];
+        sum += BKE_defvert_find_weight(&weights[vertex], group - 1);
+      }
+      return std::clamp(sum / 3.0, 0.0, 1.0);
+    };
+    if (settings.vgroup_shrink) {
+      fit.weight = weight(settings.vgroup_shrink);
     }
+    const auto scale = [](const double w, const double low, const double high) {
+      return std::max(std::lerp(low, high, w), 1e-6) / std::max(low, 1e-6);
+    };
+    const double structural = weight(settings.vgroup_struct);
+    fit.stiffness = double4(
+        scale(structural, settings.tension, settings.max_tension),
+        scale(structural, settings.compression, settings.max_compression),
+        scale(weight(settings.vgroup_shear), settings.shear, settings.max_shear),
+        scale(weight(settings.vgroup_bend), settings.bending, settings.max_bend));
     if (!needs_uv) {
       continue;
     }

@@ -978,8 +978,8 @@ std::optional<int> add_deformable_body(World &world,
       hinge.relaxation_time = body.settings.shell.bending_relaxation;
     }
     const ShellSettings &shell = body.settings.shell;
-    if (shell.directional && !shell_fit.is_empty()) {
-      Map<OrderedEdge, double> weft_weights;
+    if (!shell_fit.is_empty()) {
+      Map<OrderedEdge, double> bend_weights;
       for (const int i : stretch->triangles.index_range()) {
         SkinTriangle &tri = stretch->triangles[i];
         const auto [a, b, c] = tri.vertices;
@@ -987,17 +987,24 @@ std::optional<int> add_deformable_body(World &world,
         const double3 ac = particles.rest[c] - particles.rest[a];
         const double area2 = math::length(math::cross(ab, ac));
         Fabric &m = tri.fabric;
-        const double3 warp = set_fabric_frame(m, shell_fit[i].u_projection, ab, ac, area2);
-        if (math::is_zero(warp)) {
-          continue;
+        const double4 scale = shell_fit[i].stiffness;
+        tri.compliance /= scale.x;
+        const double3 warp = shell.directional ?
+                                 set_fabric_frame(m, shell_fit[i].u_projection, ab, ac, area2) :
+                                 double3(0);
+        const bool directional = !math::is_zero(warp);
+        if (directional) {
+          m.warp = tri.compliance;
+          m.weft = 2.0 * shell.weft / (area2 * scale.x);
+          m.compression = 2.0 * shell.compression / (area2 * scale.y);
+          m.shear = 2.0 * shell.shear / (area2 * scale.z);
+          m.stretch_time = shell.stretch_time;
+          m.shear_time = shell.shear_time;
+          m.compression_time = shell.compression_time;
         }
-        m.warp = tri.compliance;
-        m.weft = 2.0 * shell.weft / area2;
-        m.compression = 2.0 * shell.compression / area2;
-        m.shear = 2.0 * shell.shear / area2;
-        m.stretch_time = shell.stretch_time;
-        m.shear_time = shell.shear_time;
-        m.compression_time = shell.compression_time;
+        else {
+          tri.shear = scale.z;
+        }
         /* Curvature across a hinge parallel to the warp bends the weft.
          * Average directional rigidities from both sides of UV seams. */
         for (const int j : IndexRange(3)) {
@@ -1005,13 +1012,14 @@ std::optional<int> add_deformable_body(World &world,
           const auto [v0, v1] = edge;
           const double3 axis = math::normalize(particles.rest[v1] - particles.rest[v0]);
           const double cosine = math::dot(warp, axis);
-          weft_weights.lookup_or_add(edge, 0.0) += 0.5 * cosine * cosine;
+          const double w = std::clamp(cosine * cosine, 0.0, 1.0);
+          const double across = directional ? shell.bending_compliance / shell.weft_bending : 1.0;
+          bend_weights.lookup_or_add(edge, 0.0) += 0.5 * scale.w * std::lerp(1.0, across, w);
         }
       }
       for (SkinHinge &hinge : bending->hinges) {
         const OrderedEdge edge(hinge.vertices[0], hinge.vertices[1]);
-        const double w = std::clamp(weft_weights.lookup_default(edge, 0.0), 0.0, 1.0);
-        hinge.compliance /= (1.0 - w) + w * shell.bending_compliance / shell.weft_bending;
+        hinge.compliance /= bend_weights.lookup_default(edge, 1.0);
       }
     }
     stretch->fit_triangles = std::move(shell_fit);
