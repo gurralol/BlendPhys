@@ -19,6 +19,21 @@
 
 namespace blender::xpbd::contact {
 
+/* A smooth minimum (power mean of order -4). Equal materials retain their
+ * coefficient. On a slippery lining the more slippery surface dominates, and
+ * either material can explicitly request frictionless contact. */
+double mix_friction(const double a, const double b)
+{
+  const double low = std::min(a, b);
+  const double high = std::max(a, b);
+  if (low <= 0.0) {
+    return 0.0;
+  }
+  const double ratio = low / high;
+  const double square = ratio * ratio;
+  return low * std::sqrt(std::sqrt(2.0 / (1.0 + square * square)));
+}
+
 Tree surface_tree(const Span<int3> faces,
                   const Span<double3> positions,
                   const Span<double3> previous,
@@ -287,13 +302,6 @@ constexpr double push_out_speed = 0.1;
  */
 constexpr double closed_depth = 2.0;
 /**
- * How many times the contacts between bodies are projected in each of their passes. Points take
- * part in several contacts at once, as a point and as a corner of faces, and one averaged
- * projection leaves part of the overlap. Under a steady load, like two bodies pressed together,
- * that rest would add up over the ticks.
- */
-constexpr int between_sweeps = 4;
-/**
  * The share of its depth by which a pinched point is moved back out in each pass: a point that
  * was already inside a closed surface at the start of the tick, because something keeps pushing
  * it in, like a moving collider crushing it against pinned points. The contact gives way
@@ -313,6 +321,9 @@ struct KeptContact {
   double clearance;
   double friction;
   double share;
+  /* Accumulated multipliers times inverse effective mass, in meters. */
+  double load = 0.0;
+  double3 tangent = double3(0);
 };
 
 /** A pinched point against one face of a closed surface. */
@@ -469,7 +480,8 @@ struct ContactPass {
                const double4 &w,
                const double3 &normal,
                const double clearance,
-               const double share = 1.0)
+               const double share = 1.0,
+               KeptContact *state = nullptr)
   {
     const double denominator = math::dot(masses, w * w);
     if (denominator == 0.0) {
@@ -481,18 +493,30 @@ struct ContactPass {
     }
     if (kept) {
       kept->append({&a, &b, first_count, indices, w, normal, clearance, friction, share});
+      state = &kept->last();
     }
     const double3 delta = separation(now, w);
-    const double depth = share * (clearance - math::dot(delta, normal));
-    if (depth <= 0.0) {
+    const double load = state ? state->load : 0.0;
+    const double depth = std::max(0.0, share * (clearance - math::dot(delta, normal)));
+    if (depth == 0.0 && load == 0.0) {
       return;
     }
     const double3 motion = delta - separation(old, w);
     const double3 slip = motion - normal * math::dot(motion, normal);
-    const double slip_length = math::length(slip);
-    double3 correction = normal * depth;
-    if (slip_length > 0.0) {
-      correction -= slip * std::min(1.0, friction * depth / slip_length);
+    /* Project the total tangential multiplier into the Coulomb cone. A resting
+     * contact still supports friction when the last sweep already closed the gap. */
+    const double3 previous = state ? state->tangent : double3(0);
+    const double3 trial = previous - slip;
+    const double length = math::length(trial);
+    const double limit = friction * (load + depth);
+    const double3 tangent = length > 1.25 * limit ? trial * (limit / length) : trial;
+    const double3 correction = normal * depth + (tangent - previous);
+    if (state) {
+      state->load = load + depth;
+      state->tangent = tangent;
+    }
+    if (math::is_zero(correction)) {
+      return;
     }
     for (const int i : IndexRange(4)) {
       if (masses[i] != 0.0 && std::abs(w[i]) > 1e-12) {
@@ -503,9 +527,9 @@ struct ContactPass {
   }
 
   /** Project contacts found earlier again, at the points' current positions. */
-  void project_kept(const Span<KeptContact> contacts)
+  void project_kept(const MutableSpan<KeptContact> contacts)
   {
-    for (const KeptContact &contact : contacts) {
+    for (KeptContact &contact : contacts) {
       Points old, now;
       double4 masses;
       for (const int i : IndexRange(4)) {
@@ -525,7 +549,8 @@ struct ContactPass {
                     contact.weights,
                     contact.normal,
                     contact.clearance,
-                    contact.share);
+                    contact.share,
+                    &contact);
     }
   }
 
@@ -948,7 +973,7 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
       return;
     }
     local.distance = std::max(a.distance, b.distance);
-    local.friction = 0.5 * (a.friction + b.friction);
+    local.friction = mix_friction(a.friction, b.friction);
     local.body_a = owners[pair.indexA];
     local.body_b = owners[pair.indexB];
     local.closed_a = !a.outward.is_empty();

@@ -405,6 +405,14 @@ static void advance_substep(World &world,
       }
     }
     quality[b] = colliders.has_contacts(body.surface) ? inputs.bodies[b].collision.quality : 0;
+    /* Stiff volume constraints can undo an external contact between
+     * projections. Rebuild contacts at least every other material pass.
+     * With a displacement cap the requested pass count defines the total
+     * allowed correction, so it must remain exact. */
+    if (quality[b] > 1 && inputs.bodies[b].collision.impulse_clamp == 0.0 &&
+        !body.surface.outward_faces.is_empty()) {
+      quality[b] = std::max(quality[b], (body.settings.iterations + 1) / 2);
+    }
     if (quality[b] > 0 && !body.strand_edges.is_empty()) {
       /* A strand's direct solve moves its points by the whole correction in one pass, which
        * can carry them through a contact that is not projected again right after. */
@@ -427,6 +435,18 @@ static void advance_substep(World &world,
   const int64_t colliding = std::count_if(between.begin(), between.end(), [](const auto &faces) {
     return !faces.faces.is_empty();
   });
+  /* Two volumes need fresh closest features as compression redistributes
+   * load, especially across a change in triangle size. */
+  if (colliding >= 2 && between_quality > 1 &&
+      std::all_of(between.begin(), between.end(), [](const auto &faces) {
+        return faces.faces.is_empty() || !faces.outward.is_empty();
+      }) &&
+      std::none_of(inputs.bodies.begin(), inputs.bodies.end(), [](const BodyInputs &body) {
+        return body.collision.impulse_clamp > 0;
+      }))
+  {
+    between_quality = std::max(between_quality, (passes + 1) / 2);
+  }
   if (colliding < 2) {
     between_quality = 0;
   }
@@ -543,18 +563,18 @@ static void advance_substep(World &world,
             pins.lambdas[pin] += correction;
             sim.positions[vertex] += weight * correction;
           }
+          if (world.device_solver) {
+            carry_embedded(world);
+            if (!embed(false)) {
+              return;
+            }
+          }
         }
       }
       if ((i + 1) * quality[b] / passes != i * quality[b] / passes) {
         if (world.device_solver) {
           if (!world.device_solver->contacts(world, inputs, colliders, {}, b, dt)) {
             return;
-          }
-          if (world.device_solver) {
-            carry_embedded(world);
-            if (!embed(false)) {
-              return;
-            }
           }
         }
         else {

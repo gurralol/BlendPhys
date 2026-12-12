@@ -93,6 +93,15 @@ void apply_average(IndexRange points,
                    MutableSpan<double3> positions,
                    double max_displacement);
 
+/**
+ * How many times the contacts between bodies are projected in each of their passes. Points take
+ * part in several contacts at once, as a point and as a corner of faces, and one averaged
+ * projection leaves part of the overlap. Under a steady load, like two bodies pressed together,
+ * that rest would add up over the ticks.
+ */
+constexpr int between_sweeps = 8;
+double mix_friction(double a, double b);
+
 /** One body's collision faces and settings, for contact between the bodies of a world. */
 struct BodyFaces {
   /** In world point indices. */

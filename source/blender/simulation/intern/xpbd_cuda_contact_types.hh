@@ -49,6 +49,8 @@ struct CudaContact {
   CudaVec normal;
   /* A negative depth denotes a pinched point. Keep the least deep face per point. */
   double pinch_depth;
+  double load;
+  CudaVec tangent;
 };
 
 /**

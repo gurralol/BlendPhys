@@ -605,7 +605,7 @@ extern "C" __global__ void xpbd_contact_pick(const CudaContact *contacts,
 extern "C" __global__ void xpbd_contact_project(const Vec *pos,
                                                 const Vec *previous,
                                                 const double *masses,
-                                                const CudaContact *contacts,
+                                                CudaContact *contacts,
                                                 const unsigned long long *count,
                                                 unsigned capacity,
                                                 const CudaFacePairGroup *groups,
@@ -617,7 +617,7 @@ extern "C" __global__ void xpbd_contact_project(const Vec *pos,
 {
   const unsigned kept = unsigned(min(*count, (unsigned long long)capacity));
   for (unsigned i = blockIdx.x * blockDim.x + threadIdx.x; i < kept; i += gridDim.x * blockDim.x) {
-    const CudaContact &c = contacts[i];
+    CudaContact &c = contacts[i];
     if (c.pinch_depth != 0 && ties[pinch_slot(c, groups, vertices)] != hit_key(c)) {
       continue;
     }
@@ -627,15 +627,19 @@ extern "C" __global__ void xpbd_contact_project(const Vec *pos,
       old[j] = previous[c.vertex[j]];
     }
     const Vec delta = sep(p, c.weights);
-    const double depth = c.share * (c.clearance - dot(delta, c.normal));
-    if (depth <= 0) {
+    const double depth = fmax(0.0, c.share * (c.clearance - dot(delta, c.normal)));
+    if (depth == 0 && c.load == 0) {
       continue;
     }
-    const Vec motion = delta - sep(old, c.weights),
-              slip = motion - c.normal * dot(motion, c.normal);
-    const double len = sqrt(dot(slip, slip));
-    const Vec step = c.normal * depth -
-                     slip * (len > 0 ? fmin(1.0, c.friction * depth / len) : 0.0);
+    const Vec motion = delta - sep(old, c.weights);
+    const Vec slip = motion - c.normal * dot(motion, c.normal);
+    const Vec trial = c.tangent - slip;
+    const double length = sqrt(dot(trial, trial));
+    c.load += depth;
+    const double limit = c.friction * c.load;
+    const Vec tangent = length > 1.25 * limit ? trial * (limit / length) : trial;
+    const Vec step = c.normal * depth + (tangent - c.tangent);
+    c.tangent = tangent;
     if (!(dot(step, step) > 0)) {
       continue;
     }

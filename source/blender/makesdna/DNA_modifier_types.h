@@ -2028,7 +2028,7 @@ struct TetrahedralSoftbodyModifierData {
   float distance_min = 0.015f;
   float impulse_clamp = 0.0f;
   float self_distance_min = 0.015f;
-  float self_friction = 5.0f;
+  float self_friction = 15.0f;
   float self_impulse_clamp = 0.0f;
   char _pad1[4] = {};
   char vertex_group_object_collisions[/*MAX_VGROUP_NAME*/ 64] = "";

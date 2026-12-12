@@ -520,7 +520,7 @@ class Contacts final : public CudaContacts {
                  bool deferred) override
   {
     if (body < 0) {
-      Batch batch(world, inputs, attached, 4, dt);
+      Batch batch(world, inputs, attached, contact::between_sweeps, dt);
       Array<IndexRange> ranges(world.bodies.size());
       double margin = 0;
       for (const int b : world.bodies.index_range()) {
@@ -553,7 +553,7 @@ class Contacts final : public CudaContacts {
                      false,
                      margin,
                      std::max(ca.distance, cb.distance),
-                     (ca.self_friction + cb.self_friction) * 0.5,
+                     contact::mix_friction(ca.self_friction, cb.self_friction),
                      dt);
         }
       }

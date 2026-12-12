@@ -270,3 +270,12 @@ the mesh settings, elapsed seconds, unbound sag and lift due to the attachment
 in millimeters. The test follows the same disk of material on the pad for every
 mesh. It compares a pulled strip with the identical scene at zero strength.
 Use the separate attachment regression for the original vertex-based thresholds.
+
+## Contact between deformable bodies
+
+Self Friction on the two bodies controls sliding. The more slippery surface
+has more influence. Zero on either surface disables friction for the pair.
+A resting contact resists up to 25% more force before sliding. The solver
+tracks the load during one contact pass. For volumes it can refresh contact
+more often as material iterations increase. Use a single collision pass or
+a displacement clamp to retain the specified pass count.

@@ -1125,8 +1125,11 @@ solver settings. Preview is explicit and has its own disposable cache.
 
 ### Phase 13 — Contact
 
-- [ ] **13.1** Accumulate normal and friction multipliers for stable contact features.
-  Separate static and dynamic friction and test draping, inclined planes and resting stacks.
+- [x] **13.1a** Accumulate normal and friction multipliers across the eight sweeps
+  of each inter-body contact pass on CPU and CUDA. Test draping, pinches, swept
+  wall limits and dressed hugs. Static friction is 1.25 times sliding friction.
+- [ ] **13.1b** Expose independent static and dynamic friction and test inclined
+  planes and resting stacks.
 - [ ] **13.2** Use persistent manifolds, area weighting and swept tests for fast
   motion. Verify recovery after pinches, thin cloth crossings and mixed rigid contacts.
 - [ ] **13.3** Expose collision layers, exclusion groups and pair overrides.
