@@ -224,6 +224,9 @@ struct StrokeCache {
     float3 normal = float3(0);
     float3 center = float3(0);
     float travel = 0.0f;
+    float strength = 0.0f;
+    float3 direction = float3(0);
+    float3 direction_symm = float3(0);
   } clay;
 
   float3 last_location = float3(0);

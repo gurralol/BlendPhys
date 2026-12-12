@@ -239,6 +239,24 @@ CursorSampleResult sample_surface(const Depsgraph &depsgraph,
                                  math::dot(state.center - cache.location, normal),
                                  retention(brush.stabilize_plane, travel));
     }
+    /* A rectangular tip has no preferred sign. Keep its axis continuous through reversals. */
+    if (restart) {
+      state.direction = float3(0);
+    }
+    else if (travel > 1e-5f) {
+      float3 axis = math::normalize(delta - normal * math::dot(delta, normal));
+      if (math::dot(axis, state.direction) < 0.0f) {
+        axis = -axis;
+      }
+      state.direction = math::normalize(
+          math::interpolate(axis, state.direction, std::exp(-travel / 0.12f)));
+    }
+    const float strength = std::abs(cache.bstrength);
+    const float length = 0.5f * brush.clay_pressure_smoothing;
+    const float keep = restart || length <= 0.0f || strength == 0.0f ?
+                           0.0f :
+                           std::exp(-travel / length);
+    state.strength = math::interpolate(strength, state.strength, keep);
     state.valid = true;
     state.location = cache.location;
     state.center = cache.location + normal * height;
@@ -251,6 +269,7 @@ CursorSampleResult sample_surface(const Depsgraph &depsgraph,
   const auto transform = [&](const float3 &v) {
     return math::transform_direction(cache.symm_rot_mat, symmetry_flip(v, cache.mirror_symmetry_pass));
   };
+  state.direction_symm = transform(state.direction);
   const float3 normal = tilt_apply_to_normal(transform(state.normal), cache, brush.tilt_strength_factor);
   const float sign = cache.bstrength < 0.0f ? -1.0f : 1.0f;
   const float offset = std::abs(brush_plane_offset_get(brush, *object.runtime->sculpt_session));

@@ -99,7 +99,7 @@ static void deposit(const Brush &brush,
                     const MutableSpan<float> factors)
 {
   const float rate = brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY ? 5.0f : 7.0f;
-  const float step = rate * std::abs(cache.bstrength) * cache.clay.travel;
+  const float step = rate * cache.clay.strength * cache.clay.travel;
   for (const int i : factors.index_range()) {
     const float z = depths[i];
     if (z <= 0.0f || z >= 1.0f || factors[i] <= 0.0f) {
@@ -412,7 +412,9 @@ float4x4 calc_local_matrix(const Brush &brush,
    * calc_brush_local_mat in sculpt.cc to fix the issue. */
 
   float4x4 mat = float4x4::identity();
-  mat.x_axis() = math::cross(tip_normal, cache.grab_delta_symm);
+  const float3 direction = brush.use_clay_deposition ? cache.clay.direction_symm :
+                                                      cache.grab_delta_symm;
+  mat.x_axis() = math::cross(tip_normal, direction);
   if (brush.use_clay_deposition && math::is_zero(mat.x_axis())) {
     mat.x_axis() = math::orthogonal(tip_normal);
   }

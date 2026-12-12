@@ -4079,6 +4079,11 @@ static float brush_dynamic_size_get(const Brush &brush,
                                     float initial_size)
 {
   const float pressure_eval = BKE_curvemapping_evaluateF(brush.curve_size, 0, cache.pressure);
+  if (brush.use_clay_deposition &&
+      ELEM(brush.sculpt_brush_type, SCULPT_BRUSH_TYPE_CLAY, SCULPT_BRUSH_TYPE_CLAY_STRIPS))
+  {
+    return initial_size * std::max(0.01f, pressure_eval);
+  }
   switch (brush.sculpt_brush_type) {
     case SCULPT_BRUSH_TYPE_CLAY:
       return max_ff(initial_size * 0.20f, initial_size * pow3f(pressure_eval));

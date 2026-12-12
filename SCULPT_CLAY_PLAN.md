@@ -5,7 +5,7 @@ Keep stock brushes and old files on their original code path. Each step is a sep
 - [x] 1. Capture repeatable stock strokes, height profiles, shaded comparisons and timings.
 - [x] 2. Add opt-in surface sampling, angular rejection and distance-based stabilization.
 - [x] 3. Add bounded, travel-normalized deposition for round and directional tips.
-- [ ] 4. Filter pen strength and tip direction independently of pointer smoothing.
+- [x] 4. Filter pen strength and tip direction independently of pointer smoothing.
 - [ ] 5. Expose brush controls and add Soft Clay and Clay Buildup to Essentials.
 - [ ] 6. Exercise geometry, backends, asset persistence and interactive strokes. Record tuning results.
 
