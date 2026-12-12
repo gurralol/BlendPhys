@@ -291,3 +291,12 @@ leaving the full-weight endpoint independent.
 
 The presets are artistic starting points. Contracted Muscle is stiffer than
 Relaxed Muscle. It does not shorten fibers or drive an animation.
+
+## Inspecting a live solve
+
+Open Simulation Statistics in the scene's Physics Groups panel. Play forward
+to see the active device and counts for the selected group. Solve time measures
+solver advancement and fractional sampling in milliseconds. It excludes
+mesh preparation, drawing and the rest of the dependency graph. A cached frame
+may require no solver work. From Python, read these properties on the evaluated
+scene's physics group.

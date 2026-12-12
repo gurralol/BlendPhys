@@ -1940,6 +1940,47 @@ static int rna_PhysicsGroup_device_get(PointerRNA *ptr)
   return physics_world::active_device(*id_cast<Scene *>(ptr->owner_id), group.identifier);
 }
 
+static physics_world::GroupStatistics rna_PhysicsGroup_statistics(PointerRNA *ptr)
+{
+  const auto &group = *static_cast<const PhysicsGroup *>(ptr->data);
+  return physics_world::group_statistics(*id_cast<Scene *>(ptr->owner_id), group.identifier);
+}
+
+static int rna_PhysicsGroup_particles_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).particles;
+}
+
+static int rna_PhysicsGroup_tetrahedra_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).tetrahedra;
+}
+
+static int rna_PhysicsGroup_cloth_faces_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).cloth_faces;
+}
+
+static int rna_PhysicsGroup_strand_edges_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).strand_edges;
+}
+
+static int rna_PhysicsGroup_rigid_bodies_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).rigid_bodies;
+}
+
+static int rna_PhysicsGroup_embedded_points_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).embedded_points;
+}
+
+static float rna_PhysicsGroup_solve_ms_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).solve_ms;
+}
+
 static bool rna_PhysicsGroup_needs_rebake_get(PointerRNA *ptr)
 {
   return static_cast<PhysicsGroup *>(ptr->data)->cache->active->flag & PTCACHE_SOURCE_CHANGED;
@@ -9547,6 +9588,34 @@ static void rna_def_physics_group(BlenderRNA *brna)
   RNA_def_property_enum_funcs(prop, "rna_PhysicsGroup_device_get", nullptr, nullptr);
   RNA_def_property_clear_flag(prop, PROP_EDITABLE);
   RNA_def_property_ui_text(prop, "Active Device", "Backend used by this evaluated group");
+  prop = RNA_def_property(srna, "particles", PROP_INT, PROP_NONE);
+  RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_particles_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Particles", "All simulated deformable points, including pins");
+  prop = RNA_def_property(srna, "tetrahedra", PROP_INT, PROP_NONE);
+  RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_tetrahedra_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Tetrahedra", "Volume cells in this group");
+  prop = RNA_def_property(srna, "cloth_faces", PROP_INT, PROP_NONE);
+  RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_cloth_faces_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Cloth Triangles", "Triangles in cloth membranes");
+  prop = RNA_def_property(srna, "strand_edges", PROP_INT, PROP_NONE);
+  RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_strand_edges_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Strand Segments", "Simulated hair and strand segments");
+  prop = RNA_def_property(srna, "rigid_bodies", PROP_INT, PROP_NONE);
+  RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_rigid_bodies_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Rigid Bodies", "Rigid members including jiggle bone capsules");
+  prop = RNA_def_property(srna, "embedded_points", PROP_INT, PROP_NONE);
+  RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_embedded_points_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Embedded Points", "Points held at a fixed offset from a target triangle");
+  prop = RNA_def_property(srna, "solve_ms", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_float_funcs(prop, "rna_PhysicsGroup_solve_ms_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Solve Time (ms)", "Wall time spent advancing the solver, including replay. Zero when reading cached positions");
   prop = RNA_def_property(srna, "baked_source", PROP_POINTER, PROP_NONE);
   RNA_def_property_struct_type(prop, "PhysicsGroup");
   RNA_def_property_flag(prop, PROP_EDITABLE);

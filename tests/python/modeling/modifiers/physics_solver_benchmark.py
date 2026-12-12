@@ -10,6 +10,7 @@ import runpy
 import sys
 import time
 
+import bpy
 import numpy as np
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
@@ -35,6 +36,11 @@ def patch_displacement(mesh, rest, final):
                                                Vector(final[a]), Vector(final[b]), Vector(final[c]))
             offsets.append(endpoint.z - point.z)
     assert np.isfinite(offsets).all()
+    group = bpy.context.evaluated_depsgraph_get().scene_eval.physics_groups[0]
+    assert group.tetrahedra > 0 and group.cloth_faces > 0
+    assert group.particles > len(mesh.vertices)
+    assert group.strand_edges == group.rigid_bodies == 0
+    assert group.solve_ms >= 0
     return float(np.mean(offsets))
 
 

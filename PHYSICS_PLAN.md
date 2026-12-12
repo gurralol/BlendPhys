@@ -1169,8 +1169,10 @@ solver settings. Preview is explicit and has its own disposable cache.
 
 - [ ] **18.1** Share preset and physical controls across modifiers. Group material,
   shape, constraints, collision, advanced parameters and diagnostics consistently.
-- [ ] **18.2** Show strain, inversion, penetration, contact normals, friction, attachment
-  forces, sleep and unconverged regions. Report timing, counts, memory and device.
+- [x] **18.2a** Report group solve time, geometry counts and device in Scene
+  Properties and benchmarks. Validate the evaluated group in the pad benchmark.
+- [ ] **18.2b** Show strain, inversion, penetration, contact normals, friction, attachment
+  forces, sleep and unconverged regions. Report memory usage.
 
 ### Phase 19 — Evaluation and caches
 

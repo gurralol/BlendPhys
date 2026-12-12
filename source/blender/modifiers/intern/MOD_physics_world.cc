@@ -26,6 +26,7 @@
 #include "BLI_math_vector.hh"
 #include "BLI_rand_c.hh"
 #include "BLI_set.hh"
+#include "BLI_time.hh"
 
 #include "BKE_action.hh"
 #include "BKE_attribute.hh"
@@ -449,6 +450,7 @@ struct TetSoftbodyCache : xpbd::World {
   /* Open chain start, second vertex and continuous material edge coordinate; local guide. */
   Map<unsigned int, Vector<std::array<float3, 2>>> routed_paths;
   std::optional<double> output_time;
+  float solve_ms = 0;
 };
 
 /* The volume's cells, or none for a mesh without Tetrahedralize data, which is all cloth. */
@@ -518,6 +520,28 @@ int active_device(const Scene &scene, const int group_id)
     return PHYS_DEVICE_AUTO;
   }
   return cache->device_solver ? PHYS_DEVICE_CUDA : PHYS_DEVICE_CPU;
+}
+
+GroupStatistics group_statistics(const Scene &scene, const int group_id)
+{
+  const auto *slot = scene.runtime->physics_groups.lookup_ptr(group_id);
+  const TetSoftbodyCache *cache = slot ? slot->get() : nullptr;
+  GroupStatistics result;
+  if (!cache || !cache->output_time || cache->history.empty()) {
+    return result;
+  }
+  result.solve_ms = cache->solve_ms;
+  result.particles = int(cache->particles.positions.size());
+  result.rigid_bodies = cache->rigid ? int(cache->rigid->members.size()) : 0;
+  result.embedded_points = int(cache->embeddings.size());
+  for (const xpbd::Body &body : cache->bodies) {
+    if (body.volume) {
+      result.tetrahedra += int(body.volume->cells.size());
+    }
+    result.cloth_faces += int(body.shell_faces.size());
+    result.strand_edges += int(body.strand_edges.size());
+  }
+  return result;
 }
 
 int active_device(const Object &object)
@@ -1874,6 +1898,7 @@ static void simulate(const ModifierEvalContext *ctx,
   TetSoftbodyCache *cache = runtime.get();
   if (cache) {
     cache->output_time.reset();
+    cache->solve_ms = 0;
   }
   /* Deformable members share the points, rigid members join as rigid bodies, and the jiggle
    * bones of rigs as capsules. */
@@ -2936,7 +2961,9 @@ static void simulate(const ModifierEvalContext *ctx,
                       const xpbd::Fields &fields) -> std::unique_ptr<xpbd::FieldEvaluator> {
     return std::make_unique<force_fields::Evaluator>(fields, depsgraph, scene, meters_per_unit);
   };
+  const double start_time = BLI_time_now_seconds();
   xpbd::advance_to_frame(*cache, time, inputs);
+  cache->solve_ms = float((BLI_time_now_seconds() - start_time) * 1000.0);
 
   xpbd::Particles &particles = cache->particles;
   const double sample_step = cache->step_at_frame(time);
@@ -2993,7 +3020,9 @@ static void simulate(const ModifierEvalContext *ctx,
     const Vector<RigidSnapshot> saved_rigid = save_rigid(*cache);
     Vector<xpbd::EyeletPosition> saved_eyelets = cache->eyelet_positions;
     Vector<xpbd::SlideState> saved_sliders = cache->slide_states;
+    const double sample_start = BLI_time_now_seconds();
     xpbd::advance(*cache, time, inputs, true);
+    cache->solve_ms += float((BLI_time_now_seconds() - sample_start) * 1000.0);
     sample_links();
     std::swap(particles.positions, sampled_positions);
     particles.velocities = std::move(saved_velocities);

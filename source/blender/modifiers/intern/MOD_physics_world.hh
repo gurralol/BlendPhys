@@ -36,6 +36,18 @@ bool is_body_modifier(const ModifierData &md);
 int active_device(const Object &object);
 int active_device(const Scene &scene, int group_id);
 
+/** Live counts and wall time. Cache playback has no solver time. */
+struct GroupStatistics {
+  int particles = 0;
+  int tetrahedra = 0;
+  int cloth_faces = 0;
+  int strand_edges = 0;
+  int rigid_bodies = 0;
+  int embedded_points = 0;
+  float solve_ms = 0;
+};
+GroupStatistics group_statistics(const Scene &scene, int group_id);
+
 /** The object's physics body modifier, if it has one. */
 const ModifierData *find_body_modifier(const Object &object);
 

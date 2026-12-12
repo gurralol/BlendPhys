@@ -38,7 +38,11 @@ def benchmark(scene_name, setup, *, measure_edit=False):
 
     timings = [evaluate(frame) for frame in range(1, 41)]
     depsgraph = bpy.context.evaluated_depsgraph_get()
-    groups = {g.identifier: {"name": g.name, "device": g.active_device}
+    groups = {g.identifier: {"name": g.name, "device": g.active_device,
+                             "particles": g.particles, "tetrahedra": g.tetrahedra,
+                             "cloth_faces": g.cloth_faces, "strand_edges": g.strand_edges,
+                             "embedded_points": g.embedded_points, "rigid_bodies": g.rigid_bodies,
+                             "last_solve_ms": g.solve_ms}
               for g in depsgraph.scene_eval.physics_groups if g.active_device != 'NONE'}
     if hasattr(bpy.context.scene, "physics_device") and scene_name != "rigid_stack":
         assert groups and (device == 'AUTO' or all(g["device"] == device for g in groups.values())), groups

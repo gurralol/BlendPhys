@@ -486,6 +486,22 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
                 members.label(text=obj.name, translate=False, icon='OBJECT_DATA')
         self.draw_group_settings(layout, context, group, index)
 
+        header, stats = layout.panel("physics_group_stats", default_closed=True)
+        header.label(text="Simulation Statistics")
+        if stats:
+            evaluated = scene.evaluated_get(context.evaluated_depsgraph_get()).physics_groups[index]
+            if evaluated.active_device == 'NONE':
+                stats.label(text="No live simulation")
+            else:
+                stats.use_property_split = True
+                stats.use_property_decorate = False
+                stats.prop(evaluated, "active_device")
+                stats.prop(evaluated, "solve_ms")
+                for name in ("particles", "tetrahedra", "cloth_faces", "strand_edges",
+                             "rigid_bodies", "embedded_points"):
+                    if getattr(evaluated, name):
+                        stats.prop(evaluated, name)
+
         layout.separator()
         layout.label(text="Bake")
         if group.needs_rebake:
