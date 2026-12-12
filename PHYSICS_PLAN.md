@@ -1140,13 +1140,20 @@ solver settings. Preview is explicit and has its own disposable cache.
 - [x] **13.1b** Test an incline with frictionless, sliding and sticking pairs
   in both material orders on CPU and CUDA. Recheck the rigid stack regression.
 - [x] **13.1c** Expose independent static and dynamic friction. The CPU incline
-  and replay checks passed. The CUDA kernel compiled. Device validation is pending.
+  and replay checks passed. Device validation passed in 13.2b.
 - [x] **13.2a** Check multiple coplanar times in one tick for moving open
   triangles and edges. The moving sheet and near-miss regressions passed on CPU.
   The shared cubic solver also compiled into the CUDA contact kernel.
-- [ ] **13.2b** Verify the new friction and sweep paths on CUDA, including retries.
-  Add persistent manifolds, area weighting and swept tests for fast closed and
-  mixed rigid contacts. Verify recovery after pinches and thin cloth crossings.
+- [x] **13.2b** Verify friction, sweeps and buffer retries on CUDA. Catch diagonal
+  crossings of closed triangles and convex rigid shapes, and limit speculative
+  contacts to the finite triangle. Use Cloth's Bend Damping to settle folds
+  after release. The clamp passed the original 2 mm test on both backends.
+  A box moving completely past the sheet in one tick raised it by 62 mm as a
+  collider and 61 mm as a rigid box. Neither near miss moved it. Rigid sweeps
+  approximate rotation with a segment in local space and exclude mesh and
+  compound shapes.
+- [ ] **13.2c** Weight inter-body contacts by rest area on CPU and CUDA.
+- [ ] **13.2d** Persist contact manifolds and verify recovery and replay.
 - [ ] **13.3** Expose collision layers, exclusion groups and pair overrides.
 
 ### Phase 14 — Soft materials

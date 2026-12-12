@@ -887,7 +887,8 @@ static const char *read_cloth(const Mesh &mesh,
       8,
       {density,
        cloth_stretch_scale / std::max(double(sim.tension), 1e-6),
-       cloth_bending_scale / std::max(double(sim.bending), 1e-6)},
+       cloth_bending_scale / std::max(double(sim.bending), 1e-6),
+       0.001 * sim.bending_damping},
       {0.01, 0.0001, 1000.0, 0.0},
   };
   return nullptr;

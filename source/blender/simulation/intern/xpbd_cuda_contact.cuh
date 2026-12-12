@@ -57,7 +57,10 @@ __device__ double oriented(const Vec p[4])
   return dot(p[0] - p[1], cross(p[2] - p[1], p[3] - p[1]));
 }
 
-__device__ bool swept(const Vec old[4], const Vec now[4], bool edges, double w[4], Vec &normal)
+__device__ bool swept(const Vec old[4], const Vec now[4], bool edges,
+                      double w[4],
+                      Vec &normal,
+                      bool entering_only = false)
 {
   const Vec q0 = old[0] - old[1], q1 = now[0] - now[1];
   const Vec u0 = old[2] - old[1], u1 = now[2] - now[1];
@@ -89,6 +92,9 @@ __device__ bool swept(const Vec old[4], const Vec now[4], bool edges, double w[4
       normal = unit(cross(hit[2] - hit[1], hit[3] - hit[1]));
     }
     if (dot(sep(old, w) - sep(now, w), normal) < 0) {
+      if (entering_only) {
+        continue;
+      }
       normal = normal * -1;
     }
     if (dot(normal, normal) > 0) {
@@ -126,10 +132,12 @@ __device__ bool find_feature(CudaContact &out,
   out.clearance = distance;
   out.friction = group.friction;
   if (closed_face && !edges) {
-    if (!face_weights(p, w)) {
+    if (face_weights(p, w)) {
+      n = unit(cross(p[2] - p[1], p[3] - p[1]));
+    }
+    else if (!swept(old, p, false, w, n, true)) {
       return false;
     }
-    n = unit(cross(p[2] - p[1], p[3] - p[1]));
     const double now = dot(sep(p, w), n), start = dot(sep(old, w), n);
     if (dot(n, n) == 0 || now >= distance) {
       return false;

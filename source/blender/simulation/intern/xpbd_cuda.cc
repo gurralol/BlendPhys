@@ -894,7 +894,7 @@ class CudaSolver final : public DeviceSolver {
       for (const int i : packed.index_range()) {
         const SkinHinge &h = bend.hinges[bend.coloring.order[i]];
         packed[i] = {{h.vertices[0], h.vertices[1], h.vertices[2], h.vertices[3]},
-                     {},
+                     {h.relaxation_time, 0, 0},
                      h.rest_angle,
                      h.compliance,
                      {}};
@@ -941,7 +941,8 @@ class CudaSolver final : public DeviceSolver {
                serial,
                kind,
                inv_dt2,
-               reset);
+               reset,
+               previous);
       }
       group = end;
     }

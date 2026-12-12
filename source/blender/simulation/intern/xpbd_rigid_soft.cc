@@ -178,6 +178,58 @@ static double3 face_normal(const Span<double3> positions, const int3 &face)
   return l > 0.0 ? normal / l : double3(0.0, 0.0, 1.0);
 }
 
+/* Trace the point's relative segment in the rigid body's current frame. The
+ * distance is a conservative step for convex shapes. Keep the first supporting
+ * plane when the endpoint has already passed through to the opposite side. */
+static bool swept_convex(const rigid::RigidBody &body,
+                         const double3 &before,
+                         const double3 &now,
+                         double gap,
+                         SoftRigidContact &contact)
+{
+  const rigid::Body &state = body.state;
+  const double3 start = state.to_world(
+      rotate(conjugate(state.previous_rotation), before - state.previous_position));
+  const double3 travel = now - start;
+  const double speed = length(travel);
+  if (speed <= contact_margin || gap > speed) {
+    return false;
+  }
+  double t = 0.0;
+  for (int i = 0; i < 32; i++) {
+    t += gap / speed;
+    if (t > 1.0) {
+      return false;
+    }
+    const double3 p = start + travel * t;
+    double side = 0.0;
+    double3 normal;
+    gap = rigid::surface_distance(body, p, side, normal) - contact.distance;
+    if (gap < 1e-8) {
+      if (side != 0.0 || dot(normal, travel) >= 0.0) {
+        return false;
+      }
+      contact.entry_normal = rotate(conjugate(state.rotation), normal);
+      contact.entry_offset = dot(p - state.position, normal) - gap - contact.distance;
+      return true;
+    }
+  }
+  return false;
+}
+
+static double point_distance(const rigid::RigidBody &body,
+                             const double3 &p,
+                             const SoftRigidContact &contact,
+                             double3 &normal)
+{
+  if (!math::is_zero(contact.entry_normal)) {
+    normal = rotate(body.state.rotation, contact.entry_normal);
+    return dot(p - body.state.position, normal) - contact.entry_offset;
+  }
+  double side = contact.side;
+  return rigid::surface_distance(body, p, side, normal);
+}
+
 Vector<SoftRigidContact> find_soft_rigid_contacts(World &world,
                                                   const FrameInputs &inputs,
                                                   const double dt)
@@ -223,17 +275,21 @@ Vector<SoftRigidContact> find_soft_rigid_contacts(World &world,
         double side = 0.0;
         double3 normal;
         /* Keep the point on the side of a mesh or flat shape that it came from. */
-        rigid::previous_surface_distance(body_r, sim.previous[point], side, normal);
-        if (rigid::surface_distance(body_r, position, side, normal) - distance > speculative) {
-          continue;
-        }
+        const double start = rigid::previous_surface_distance(
+                                 body_r, sim.previous[point], side, normal) - distance;
+        const double end = rigid::surface_distance(body_r, position, side, normal) - distance;
         SoftRigidContact contact{m};
         contact.point = point;
         contact.body = b;
         contact.distance = distance;
         contact.friction = friction;
         contact.side = side;
-        contacts.append(contact);
+        const bool swept = start > 0.0 && side == 0.0 &&
+                           body_r.shape->type != rigid::ShapeType::Compound &&
+                           swept_convex(body_r, sim.previous[point], position, start, contact);
+        if (swept || end <= speculative) {
+          contacts.append(contact);
+        }
       }
       /* The rigid body's surface points against the deformable body's faces. */
       const Span<int3> faces = body.surface.object_faces;
@@ -337,7 +393,7 @@ void solve_soft_rigid_contacts(World &world, MutableSpan<SoftRigidContact> conta
     if (c.point >= 0) {
       const int point = c.point;
       double3 normal;
-      const double distance = rigid::surface_distance(body, sim.positions[point], c.side, normal);
+      const double distance = point_distance(body, sim.positions[point], c, normal);
       const double penetration = c.distance - distance;
       if (penetration <= 0.0) {
         continue;
@@ -370,7 +426,14 @@ void solve_soft_rigid_contacts(World &world, MutableSpan<SoftRigidContact> conta
     const double3 closest = closest_on_triangle(
         point, sim.positions[face.x], sim.positions[face.y], sim.positions[face.z], weights);
     const double3 normal = face_normal(sim.positions, face) * c.side;
-    const double distance = dot(point - closest, normal) - radius;
+    /* A speculative sample can slide past the edge or the triangle can turn away
+     * during the solve. Its infinite supporting plane must not push a distant sample. */
+    const double height = dot(point - closest, normal);
+    const double reach = radius + c.distance + contact_margin;
+    if (math::length_squared(point - closest - height * normal) > reach * reach) {
+      continue;
+    }
+    const double distance = height - radius;
     const double penetration = c.distance - distance;
     if (penetration <= 0.0) {
       continue;
@@ -419,9 +482,8 @@ void solve_soft_rigid_velocities(World &world, const Span<SoftRigidContact> cont
     const rigid::Body &state = body.state;
     if (c.point >= 0) {
       const int point = c.point;
-      double side = c.side;
       double3 normal;
-      const double distance = rigid::surface_distance(body, sim.positions[point], side, normal);
+      const double distance = point_distance(body, sim.positions[point], c, normal);
       const double3 arm = sim.positions[point] - normal * distance - state.position;
       const double soft_weight = sim.inverse_masses[point];
       const double weight = soft_weight + state.positional_weight(arm, normal);

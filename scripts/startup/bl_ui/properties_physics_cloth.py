@@ -106,6 +106,7 @@ class PHYSICS_PT_cloth_stiffness(PhysicButtonsPanel, Panel):
         col.prop(cloth, "tension_stiffness", text="Stretch")
         col = flow.column()
         col.prop(cloth, "bending_stiffness", text="Bending")
+        col.prop(cloth, "bending_damping", text="Bend Damping (ms)")
 
 
 class PHYSICS_PT_cloth_shape(PhysicButtonsPanel, Panel):

@@ -242,7 +242,10 @@ static double4 edge_weights(const Points &p)
 /* A change of side can occur even when the final separation exceeds the collision margin.
  * Locate the coplanar time and test the finite features there. This also handles a translating
  * collider passing through a stationary body between two displayed frames. */
-static bool crossing(const Points &old, const Points &now, bool edges, double4 &w, double3 &normal)
+static bool crossing(const Points &old, const Points &now, bool edges,
+                     double4 &w,
+                     double3 &normal,
+                     bool entering_only = false)
 {
   const double3 q0 = old[0] - old[1], q1 = now[0] - now[1];
   const double3 u0 = old[2] - old[1], u1 = now[2] - now[1];
@@ -276,6 +279,9 @@ static bool crossing(const Points &old, const Points &now, bool edges, double4 &
       normal = math::normalize(math::cross(hit[2] - hit[1], hit[3] - hit[1]));
     }
     if (math::dot(separation(old, w) - separation(now, w), normal) < 0.0) {
+      if (entering_only) {
+        continue;
+      }
       normal = -normal;
     }
     if (!math::is_zero(normal)) {
@@ -384,9 +390,15 @@ struct ContactPass {
        * the outward normal brings back a point that slipped in, however deep, where the
        * unsigned separation would push it on through. */
       if (!face_weights(now, w)) {
-        return;
+        /* A fast face can pass the point and move completely out from under
+         * it. Keep the entry plane at impact, never the opposite exit face. */
+        if (!crossing(old, now, false, w, normal, true)) {
+          return;
+        }
       }
-      normal = math::normalize(math::cross(now[2] - now[1], now[3] - now[1]));
+      else {
+        normal = math::normalize(math::cross(now[2] - now[1], now[3] - now[1]));
+      }
       if (math::is_zero(normal)) {
         return;
       }

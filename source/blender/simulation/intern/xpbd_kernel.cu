@@ -152,6 +152,7 @@ __device__ void solve_cell(
 namespace {
 
 __device__ void solve_surface(Vec *world,
+                              const Vec *previous,
                               const double *masses,
                               CudaSurfaceConstraint &s,
                               double inv_dt2,
@@ -219,6 +220,7 @@ __device__ void solve_surface(Vec *world,
   const Vec e = p[1] - p[0], ac = p[2] - p[0];
   Vec gradient[3]{};
   double value;
+  double compliance = s.compliance;
   if (kind == 1) {
     const Vec u = e * s.weights[0], v = e * s.weights[1] + ac * s.weights[2];
     const double xx = 0.5 * (dot(u, u) - 1.0), yy = 0.5 * (dot(v, v) - 1.0), xy = 0.5 * dot(u, v);
@@ -240,11 +242,23 @@ __device__ void solve_surface(Vec *world,
     const double length = sqrt(l2);
     const double angle = atan2(dot(e * (1.0 / length), cross(n1, n2)), dot(n1, n2));
     value = remainder(angle - s.rest, 6.2831853071795864769);
+    if (s.weights[0] > 0.0) {
+      const Vec a = previous[s.vertices[0]], old_e = previous[s.vertices[1]] - a;
+      const Vec f = cross(old_e, previous[s.vertices[2]] - a);
+      const Vec g = cross(previous[s.vertices[3]] - a, old_e);
+      if (dot(f, f) > 0 && dot(g, g) > 0) {
+        const double before = atan2(dot(old_e, cross(f, g)) / sqrt(dot(old_e, old_e)), dot(f, g));
+        const double gamma = s.weights[0] * sqrt(inv_dt2);
+        value = (value + gamma * remainder(angle - before, 6.2831853071795864769)) /
+                (1.0 + gamma);
+        compliance /= 1.0 + gamma;
+      }
+    }
     gradient[1] = n1 * (-length / n1_sq);
     gradient[2] = n2 * (-length / n2_sq);
     gradient[0] = (gradient[1] * dot(ac, e) + gradient[2] * dot(ad, e)) * (-1.0 / l2);
   }
-  project(p, m, gradient, value, s.compliance * inv_dt2, s.lambda[0]);
+  project(p, m, gradient, value, compliance * inv_dt2, s.lambda[0]);
   for (int i = 0; i < (kind == 1 ? 3 : 4); i++) {
     world[s.vertices[i]] = p[i];
   }
@@ -374,6 +388,7 @@ extern "C" __global__ void xpbd_embed(Vec *positions,
  * The barrier enforces the same ordering as a kernel launch per group. */
 template<bool Strand>
 __device__ void solve_groups(Vec *positions,
+                             const Vec *previous,
                              const double *masses,
                              void *data,
                              const int *offsets,
@@ -405,6 +420,7 @@ __device__ void solve_groups(Vec *positions,
         }
         else {
           solve_surface(positions,
+                        previous,
                         masses,
                         static_cast<CudaSurfaceConstraint *>(data)[i],
                         inv_dt2,
@@ -426,9 +442,10 @@ extern "C" __global__ void xpbd_material_groups(Vec *p,
                                                 int serial,
                                                 int kind,
                                                 double inv_dt2,
-                                                int reset)
+                                                int reset,
+                                                const Vec *previous)
 {
-  solve_groups<false>(p, m, data, offsets, start, end, serial, kind, inv_dt2, reset);
+  solve_groups<false>(p, previous, m, data, offsets, start, end, serial, kind, inv_dt2, reset);
 }
 
 extern "C" __global__ void xpbd_strand_groups(Vec *p,
@@ -440,7 +457,8 @@ extern "C" __global__ void xpbd_strand_groups(Vec *p,
                                               int serial,
                                               int kind,
                                               double inv_dt2,
-                                              int reset)
+                                              int reset,
+                                              const Vec *previous)
 {
-  solve_groups<true>(p, m, data, offsets, start, end, serial, kind, inv_dt2, reset);
+  solve_groups<true>(p, previous, m, data, offsets, start, end, serial, kind, inv_dt2, reset);
 }

@@ -17,7 +17,7 @@ struct CudaTetrahedron {
 
 struct CudaSurfaceConstraint {
   int vertices[4];
-  /* Triangle inverse rest matrix, or attachment barycentric weights. */
+  /* Triangle inverse rest matrix, attachment weights, or hinge relaxation time in slot 0. */
   double weights[3];
   double rest;
   double compliance;

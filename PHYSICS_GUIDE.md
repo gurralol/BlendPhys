@@ -171,7 +171,9 @@ compliance 1/K, both in 1/Pa: smaller is stiffer. Damping is per second.
 | Rubber | 1100 | 3e-6 | 3e-7 | 0.5 | 80 |
 
 **Cloth.** Density in kg/m². Stretch and Bending use Blender's cloth scale (the defaults, 15
-and 0.5, match the solver's default cloth). Air Viscosity is damping per second. The presets
+and 0.5, match the solver's default cloth). Bend Damping is the relaxation time in milliseconds
+(default 0.5). Increase it to reduce oscillations in folds. Zero disables it. Air Viscosity
+damps all motion per second. The presets
 (Cotton, Denim, Leather, Rubber, Silk) set those, 8 substeps and the body friction.
 
 **Fitting clothes.** Under **Cloth → Shape → Fit**, positive amounts shorten the fabric and

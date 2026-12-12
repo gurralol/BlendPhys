@@ -138,6 +138,47 @@ def moving_sheet(y_offset):
     return np.array([v.co.z for v in result.data.vertices])
 
 
+def swept_box(offset, rigid):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps = 60
+    scene.physics_substeps = 1
+    scene.use_gravity = False
+    bpy.ops.mesh.primitive_cube_add(size=0.04)
+    box = bpy.context.object
+    if rigid:
+        bpy.ops.rigidbody.object_add(type='PASSIVE')
+        box.rigid_body.kinematic = True
+        box.rigid_body.collision_shape = 'BOX'
+        box.rigid_body.use_margin = True
+        box.rigid_body.collision_margin = 0.0005
+        box.rigid_body.use_collision = True
+    else:
+        box.modifiers.new("Box", 'COLLISION')
+        box.collision.thickness_outer = 0.0005
+    for frame, x in ((1, -0.06), (2, 0.06)):
+        box.location = (x, offset, x - 0.02)
+        box.keyframe_insert("location", frame=frame)
+    bpy.ops.mesh.primitive_plane_add(size=0.002, location=(0, 0.008, 0))
+    cloth = bpy.context.object
+    body = cloth.modifiers.new("Sheet", 'CLOTH')
+    body.collision_settings.distance_min = 0.0005
+    body.collision_settings.collision_quality = 1
+    scene.frame_set(1)
+    scene.frame_set(2)
+    result = cloth.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    return np.array([v.co.z for v in result.data.vertices])
+
+
+def check_closed_sweep():
+    # The top face meets the sheet halfway through the tick. By the end
+    # its projection no longer overlaps the sheet, and the box has exited.
+    for rigid in (False, True):
+        heights = swept_box(0.0, rigid)
+        assert np.all((heights >= 0.06) & (heights <= 0.065)), (rigid, heights)
+        np.testing.assert_allclose(swept_box(0.1, rigid), 0.0, atol=1e-7)
+
+
 def check_rotating_sweep():
     # At x=0 the plane height is -0.08(t-0.25)(t-0.75). Both endpoints
     # are below the cloth. Only the first crossing is inside the triangle.
@@ -293,11 +334,35 @@ def cantilever_droop(bending_stiffness):
     return 0.5 - final[:, 2].min()
 
 
+def bend_response(damping):
+    """Gravity bends one free flap about a fixed edge. Measure its oscillation and rest height."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    mesh = bpy.data.meshes.new("Hinge")
+    mesh.from_pydata([(-0.02, 0, 0), (0.02, 0, 0), (0, -0.02, 0), (0, 0.02, 0)],
+                     [], [(1, 0, 2), (0, 1, 3)])
+    obj = bpy.data.objects.new("Flap", mesh)
+    bpy.context.collection.objects.link(obj)
+    held = obj.vertex_groups.new(name="Fixed")
+    held.add([0, 1, 2], 1.0, 'REPLACE')
+    cloth = add_cloth(obj)
+    cloth.settings.vertex_group_mass = held.name
+    cloth.settings.air_damping = 0.0
+    cloth.settings.bending_damping = damping
+    cloth.settings.bending_stiffness = 0.1
+    z = np.array([world_coords(obj, frame)[3, 2] for frame in range(1, 41)])
+    return np.ptp(z[2:12]), z[-1]
+
+
 def check_bending():
     """Stiffer bending holds the sheet up. Softer bending lets it hang."""
     stiff = cantilever_droop(50000.0)
     soft = cantilever_droop(0.05)
     assert stiff < 0.5 * soft, (stiff, soft)
+    free, _ = bend_response(0.0)
+    light, rest = bend_response(5.0)
+    strong, damped_rest = bend_response(20.0)
+    assert strong < 0.5 * light < 0.5 * free, (free, light, strong)
+    assert abs(rest - damped_rest) < 0.0001, (rest, damped_rest)
 
 
 def wind_drift(flip):
@@ -466,6 +531,7 @@ def check_fitted_dress():
           f"waist-to-hem length {lengths.mean() / height:.1%}, minimum clearance {1000 * clearance.min():.2f} mm")
 
 
+check_closed_sweep()
 check_rotating_sweep()
 check_incline()
 check_hanging()

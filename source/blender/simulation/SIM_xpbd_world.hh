@@ -188,6 +188,7 @@ struct SkinHinge {
   std::array<int, 4> vertices;
   double rest_angle;
   double compliance;
+  double relaxation_time = 0.0;
   double lambda = 0.0;
 };
 
@@ -409,6 +410,8 @@ struct ShellSettings {
   double stretch_compliance;
   /** Inverse bending rigidity (1/(N m)), as for the skin. */
   double bending_compliance;
+  /** Kelvin-Voigt bending viscosity divided by rigidity, in seconds. */
+  double bending_relaxation = 0.0;
 
   bool operator==(const ShellSettings &) const = default;
 };
@@ -635,6 +638,9 @@ struct SoftRigidContact {
   double distance;
   double friction;
   double side = 0.0;
+  /** Entry plane in rigid-local coordinates for a complete crossing in one tick. */
+  double3 entry_normal = double3(0);
+  double entry_offset = 0.0;
   double lambda_normal = 0.0;
   double lambda_tangent = 0.0;
 };

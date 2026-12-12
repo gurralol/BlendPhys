@@ -216,7 +216,22 @@ static void solve_skin_bending(Particles &sim,
   }
   const double length = std::sqrt(l2);
   const double angle = hinge_angle(e / length, n1, n2);
-  const double delta = std::remainder(angle - hinge.rest_angle, 2.0 * std::numbers::pi);
+  double delta = std::remainder(angle - hinge.rest_angle, 2.0 * std::numbers::pi);
+  double compliance = hinge.compliance;
+  /* Discretize the angular dashpot implicitly. Use the change of dihedral
+   * angle so rigid motion dissipates no energy, even for large rotations. */
+  if (hinge.relaxation_time > 0.0) {
+    const double3 old_e = sim.previous[b] - sim.previous[a];
+    const double3 old_n1 = math::cross(old_e, sim.previous[c] - sim.previous[a]);
+    const double3 old_n2 = math::cross(sim.previous[d] - sim.previous[a], old_e);
+    if (math::length_squared(old_n1) > 0 && math::length_squared(old_n2) > 0) {
+      const double old_angle = hinge_angle(math::normalize(old_e), old_n1, old_n2);
+      const double gamma = hinge.relaxation_time * std::sqrt(inv_dt2);
+      delta = (delta + gamma * std::remainder(angle - old_angle, 2.0 * std::numbers::pi)) /
+              (1.0 + gamma);
+      compliance /= 1.0 + gamma;
+    }
+  }
   const double3 gc = n1 * (-length / n1_sq);
   const double3 gd = n2 * (-length / n2_sq);
   const double3 gb = -(math::dot(ac, e) * gc + math::dot(ad, e) * gd) / l2;
@@ -224,7 +239,7 @@ static void solve_skin_bending(Particles &sim,
                      hinge.vertices,
                      {-gb - gc - gd, gb, gc, gd},
                      delta,
-                     hinge.compliance * inv_dt2,
+                     compliance * inv_dt2,
                      hinge.lambda,
                      bindings);
 }
@@ -810,6 +825,9 @@ std::optional<int> add_deformable_body(World &world,
                    body.settings.shell.bending_compliance,
                    *stretch,
                    *bending);
+    for (SkinHinge &hinge : bending->hinges) {
+      hinge.relaxation_time = body.settings.shell.bending_relaxation;
+    }
     stretch->fit_triangles = std::move(shell_fit);
     body.cloth_stretch = stretch.get();
     body.constraints.append(std::move(stretch));
