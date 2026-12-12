@@ -13,6 +13,7 @@
 #include <utility>
 
 #include "BLI_kdopbvh.hh"
+#include "BLI_map.hh"
 #include "BLI_math_vector.hh"
 #include "BLI_set.hh"
 #include "BLI_utildefines.hh"
@@ -1379,6 +1380,7 @@ static void solve_joint(RigidJoint &joint, const double dt)
         push(a, direction * step, arm_a);
         push(b, -direction * step, arm_b);
         joint.linear_lambda += step;
+        joint.linear_load += direction * step;
       }
     }
     for (const int i : IndexRange(3)) {
@@ -1396,6 +1398,7 @@ static void solve_joint(RigidJoint &joint, const double dt)
       const double alpha = inverse_dt_squared / axis_settings.stiffness;
       double &lambda = joint.spring_lambdas[i];
       const double step = (value - alpha * lambda) / (weight + alpha);
+      joint.linear_load += axis * step;
       lambda += step;
       push(a, axis * step, arm_a);
       push(b, -axis * step, arm_b);
@@ -1426,6 +1429,7 @@ static void solve_joint(RigidJoint &joint, const double dt)
           twist(b, direction * step);
           twist(a, -direction * step);
           joint.angular_lambda += step;
+          joint.angular_load += -direction * step;
         }
       }
     }
@@ -1442,6 +1446,7 @@ static void solve_joint(RigidJoint &joint, const double dt)
       const double alpha = inverse_dt_squared / axis_settings.stiffness;
       double &lambda = joint.spring_lambdas[3 + i];
       const double step = (value - alpha * lambda) / (weight + alpha);
+      joint.angular_load += axis * step;
       lambda += step;
       twist(b, -axis * step);
       twist(a, axis * step);
@@ -1456,6 +1461,18 @@ void RigidWorld::solve_pass(const double dt)
   }
   for (Contact &contact : this->contacts_) {
     solve_contact(contact);
+  }
+  /* Propagate the load down the stack and balance the order of face samples. */
+  if (contacts_.size() > 1) {
+    for (int64_t i = contacts_.size(); i-- > 0;) {
+      solve_contact(contacts_[i]);
+    }
+  }
+  /* A reverse sweep transmits reactions back along chains in this pass. */
+  if (joints.size() > 1) {
+    for (int64_t i = joints.size(); i-- > 0;) {
+      solve_joint(*joints[i], dt);
+    }
   }
 }
 
@@ -1560,6 +1577,7 @@ void RigidWorld::solve_velocities(const double dt)
 {
   const double rest_speed = 2.0 * length(this->gravity) * dt;
   Vector<double> friction_used(this->contacts_.size(), 0.0);
+  Vector<double> rolling_used(this->contacts_.size(), 0.0);
   Vector<double> target_speeds(this->contacts_.size(), 0.0);
   for (const int i : this->contacts_.index_range()) {
     const Contact &c = this->contacts_[i];
@@ -1603,6 +1621,26 @@ void RigidWorld::solve_velocities(const double dt)
           kick(a, -tangent * impulse, c.arm_a);
           kick(b, tangent * impulse, c.arm_b);
           friction_used[i] += impulse;
+        }
+      }
+      /* Resist relative rolling, leaving spin about the normal free. Bound
+       * the angular impulse over all sweeps by load times effective radius. */
+      const double resistance = std::max(a.rolling_resistance, b.rolling_resistance);
+      if (resistance > 0.0) {
+        const double3 relative_spin = a.state.angular_velocity - b.state.angular_velocity;
+        const double3 roll = relative_spin - n * dot(relative_spin, n);
+        const double speed = length(roll);
+        const double radius = std::min(length(c.arm_a), length(c.arm_b));
+        const double remaining = resistance * radius * c.lambda_normal / dt - rolling_used[i];
+        if (speed > 1e-12 && remaining > 0.0) {
+          const double3 axis = roll / speed;
+          const double weight = a.state.angular_weight(axis) + b.state.angular_weight(axis);
+          if (weight > 0.0) {
+            const double impulse = std::min(remaining, speed / weight);
+            spin(a, -axis * impulse);
+            spin(b, axis * impulse);
+            rolling_used[i] += impulse;
+          }
         }
       }
       /* Also drop the separation that the projection added. */
@@ -1651,9 +1689,44 @@ void RigidWorld::update_sleep(const double dt)
 
 void RigidWorld::begin_step(const double dt)
 {
+  /* Wake connected sleepers before integration, including when a motor is
+   * enabled on a resting mechanism or an animated anchor starts moving. */
+  Vector<RigidBody *> active;
+  Map<RigidBody *, Vector<RigidBody *>> neighbors;
+  for (RigidJoint *joint : joints) {
+    if (!joint->enabled || joint->broken) {
+      continue;
+    }
+    const bool driven = (joint->linear_motor && joint->linear_motor_velocity != 0.0) ||
+                        (joint->angular_motor && joint->angular_motor_velocity != 0.0);
+    for (RigidBody *body : {joint->a, joint->b}) {
+      RigidBody *other = body == joint->a ? joint->b : joint->a;
+      if (!body->kinematic && body->mass > 0.0) {
+        neighbors.lookup_or_add_default(body).append(other);
+        const bool moved = (other->kinematic || other->mass <= 0.0) &&
+                           (other->state.position != other->state.previous_position ||
+                            length(rotation_vector(other->state.previous_rotation,
+                                                   other->state.rotation)) > 1e-10);
+        if (driven || moved || length(body->force) > 0.0 || pushes(*other, *body)) {
+          wake(*body);
+          body->still_time = 0.0;
+          active.append(body);
+        }
+      }
+    }
+  }
+  while (!active.is_empty()) {
+    RigidBody *body = active.pop_last();
+    for (RigidBody *other : neighbors.lookup(body)) {
+      if (other->sleeping && neighbors.contains(other)) {
+        wake(*other);
+        active.append(other);
+      }
+    }
+  }
   for (RigidBody *body : this->bodies) {
     body->update_geometry();
-    if (body->is_moving() && length(body->force) > 0.0) {
+    if (body->sleeping && length(body->force) > 0.0) {
       wake(*body);
     }
     update_inverse_mass(*body);
@@ -1681,7 +1754,19 @@ void RigidWorld::begin_step(const double dt)
     }
   }
   this->find_contacts(dt);
+  /* Resolve supports before their loads, independent of object insertion order.
+   * Keep the original order of contacts within a pair. */
+  if (length(this->gravity) > 0.0 && this->contacts_.size() > 1) {
+    const auto height = [&](const Contact &c) {
+      return -dot(c.a->state.position + c.b->state.position, this->gravity);
+    };
+    std::stable_sort(contacts_.begin(), contacts_.end(), [&](const Contact &a, const Contact &b) {
+      return height(a) < height(b);
+    });
+  }
   for (RigidJoint *joint : this->joints) {
+    joint->linear_load = double3(0);
+    joint->angular_load = double3(0);
     joint->linear_lambda = 0.0;
     joint->angular_lambda = 0.0;
     joint->spring_lambdas.fill(0.0);
@@ -1697,8 +1782,15 @@ void RigidWorld::end_step(const double dt)
 void RigidWorld::end_velocities(const double dt)
 {
   for (RigidJoint *joint : this->joints) {
+    /* Sum signed corrections before taking the magnitude. Equal and opposite
+     * projections within a pass do not add to the joint's transmitted load. */
+    const bool overload = (joint->breaking_force > 0.0 &&
+                           length(joint->linear_load) > joint->breaking_force * dt * dt) ||
+                          (joint->breaking_torque > 0.0 &&
+                           length(joint->angular_load) > joint->breaking_torque * dt * dt);
     if (joint->enabled && !joint->broken &&
-        std::max(joint->linear_lambda, joint->angular_lambda) / dt > joint->breaking_threshold)
+        (overload ||
+         std::max(joint->linear_lambda, joint->angular_lambda) / dt > joint->breaking_threshold))
     {
       joint->broken = true;
     }

@@ -170,7 +170,7 @@ def check_spring():
         assert np.allclose([m[0, 3] for m in history], 0.0, atol=1e-3), spring_type
 
 
-def check_motor():
+def check_motor(sleeping=False):
     """A motor turns a wheel on a hinge at its target speed."""
     reset(gravity=False)
     anchor = box((0.0, 0.0, 0.0), scale=(0.2, 0.2, 0.2), kind='PASSIVE')
@@ -179,6 +179,8 @@ def check_motor():
     wheel = bpy.context.object
     bpy.ops.rigidbody.object_add(type='ACTIVE')
     wheel.rigid_body.collision_shape = 'CYLINDER'
+    wheel.rigid_body.use_deactivation = sleeping
+    wheel.rigid_body.use_start_deactivated = sleeping
     # The hinge turns about its Z axis, here the world's X, like the motor's X axis.
     constraint('HINGE', anchor, wheel, (0.5, 0.0, 0.0), rotation=(0.0, math.radians(90.0), 0.0))
     constraint('MOTOR', anchor, wheel, (0.5, 0.0, 0.0), use_motor_ang=True,
@@ -207,11 +209,40 @@ def check_breaking():
             assert abs(z - 2.5) < 0.01, z
 
 
+def check_physical_limits():
+    """A 1 kg cantilever exerts 9.81 N and a 4.905 N m moment at the support."""
+    for steps in (5, 20):
+        for force, torque, breaks in ((12, 6, False), (8, 0, True), (0, 4, True)):
+            scene = reset()
+            anchor = box((0, 0, 3), scale=(0.2,) * 3, kind='PASSIVE')
+            weight = box((0.5, 0, 3), scale=(0.5,) * 3)
+            scene.rigidbody_world.substeps_per_frame = steps
+            scene.rigidbody_world.solver_iterations = 40
+            constraint('FIXED', anchor, weight, (0, 0, 3), use_breaking=True,
+                       breaking_force=force, breaking_torque=torque)
+            z = frames(24, [weight])[weight.name][-1][2, 3]
+            assert (z < 1 if breaks else abs(z - 3) < 0.001), (steps, force, torque, z)
+
+
+def check_mass_chain():
+    reset()
+    anchor = box((0, 0, 4), scale=(0.1,) * 3, kind='PASSIVE')
+    links = [box((0, 0, 3 - i), scale=(0.4,) * 3) for i in range(3)]
+    links[-1].rigid_body.mass = 20
+    for i in reversed(range(3)):
+        constraint('POINT', links[i - 1] if i else anchor, links[i], (0, 0, 3.5 - i))
+    poses = frames(50, links)
+    np.testing.assert_allclose([poses[obj.name][-1][2, 3] for obj in links], [3, 2, 1], atol=0.001)
+
+
+check_physical_limits()
+check_mass_chain()
 check_hinge()
 check_point_chain()
 check_slider()
 check_piston()
 check_spring()
 check_motor()
+check_motor(sleeping=True)
 check_breaking()
 print("Rigid body constraint checks passed")

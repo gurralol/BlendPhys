@@ -25,6 +25,7 @@
 
 #ifdef WITH_BULLET
 #  include "RBI_api.h"
+#  include "SIM_xpbd_rigid_world.hh"
 #endif
 
 #include "DNA_ID.h"
@@ -779,6 +780,7 @@ rbRigidBody *BKE_rigidbody_body_new(Object *ob,
   rbRigidBody *body = RB_body_new(shape, loc, rot);
 
   RB_body_set_friction(body, rbo->friction);
+  RB_xpbd_body(body).rolling_resistance = rbo->rolling_resistance;
   RB_body_set_restitution(body, rbo->restitution);
   RB_body_set_damping(body, rbo->lin_damping, rbo->ang_damping);
   RB_body_set_sleep_thresh(body, rbo->lin_sleep_thresh, rbo->ang_sleep_thresh);
@@ -1122,6 +1124,8 @@ rbConstraint *BKE_rigidbody_constraint_new(
 
   if (rbc->flag & RBC_FLAG_USE_BREAKING) {
     RB_constraint_set_breaking_threshold(con, rbc->breaking_threshold);
+    RB_xpbd_joint(con).breaking_force = rbc->breaking_force;
+    RB_xpbd_joint(con).breaking_torque = rbc->breaking_torque;
   }
   else {
     RB_constraint_set_breaking_threshold(con, FLT_MAX);

@@ -179,6 +179,7 @@ class PHYSICS_PT_rigid_body_collisions_surface(PHYSICS_PT_rigidbody_panel, Panel
 
         col = flow.column()
         col.prop(rbo, "friction")
+        col.prop(rbo, "rolling_resistance")
 
         col = flow.column()
         col.prop(rbo, "restitution", text="Bounciness")

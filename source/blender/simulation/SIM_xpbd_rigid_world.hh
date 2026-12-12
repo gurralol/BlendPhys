@@ -87,6 +87,7 @@ struct RigidBody {
 
   double mass = 1.0;
   double friction = 0.5;
+  double rolling_resistance = 0.0;
   double restitution = 0.0;
   double linear_damping = 0.04;
   double angular_damping = 0.1;
@@ -182,6 +183,10 @@ struct RigidJoint {
   bool disable_collisions = false;
   /** Impulse per step that breaks the joint. */
   double breaking_threshold = 1e300;
+  double breaking_force = 0.0;
+  double breaking_torque = 0.0;
+  double3 linear_load = double3(0);
+  double3 angular_load = double3(0);
   bool linear_motor = false;
   bool angular_motor = false;
   double linear_motor_velocity = 0.0;

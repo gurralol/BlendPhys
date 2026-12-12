@@ -1223,8 +1223,11 @@ solver settings. Preview is explicit and has its own disposable cache.
 
 ### Phase 17 — Rigid bodies and attachments
 
-- [ ] **17.1** Improve rolling, stack propagation, sleep, wake and joint convergence.
+- [x] **17.1** Improve rolling, stack propagation, sleep, wake and joint convergence.
   Test mass ratios, motors and breakable force and torque limits.
+  Verified a 20:1 chain, reversed stack creation, sleeping motor, rolling
+  resistance and independent loads at 5 and 20 substeps. All 36 CPU and
+  both rigid CUDA regressions passed.
 - [ ] **17.2** Unify point, patch, sliding, pivot, weld and breakable bindings.
   Normalize patches by area or length and support falloff and progressive release.
 

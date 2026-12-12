@@ -301,6 +301,30 @@ def check_free_spin():
         assert change.max() < 0.005, (speed, tilt, change)
 
 
+def slope_travel(resistance):
+    reset()
+    angle = math.radians(10.0)
+    ground(rotation=(0.0, angle, 0.0))
+    ball = sphere(on_slope(angle, 4.0, 0.5), friction=1.0, rolling_resistance=resistance)
+    start = matrix(ball)[:3, 3].copy()
+    play(40)
+    return np.linalg.norm(matrix(ball)[:3, 3] - start)
+
+
+def check_stack_order():
+    for reverse in (False, True):
+        reset()
+        ground()
+        order = list(range(5))
+        if reverse:
+            order.reverse()
+        stack = [cube((0, 0, i + 0.5), mass=5 if i == 4 else 1, use_deactivation=True) for i in order]
+        play(90)
+        np.testing.assert_allclose([matrix(obj)[2, 3] for obj in stack], np.array(order) + 0.5, atol=0.02)
+
+
+assert 0 < slope_travel(0.1) < slope_travel(0) * 0.7
+check_stack_order()
 check_fall_and_stack()
 check_sphere_rolls()
 check_animated_push()

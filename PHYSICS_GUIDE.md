@@ -503,3 +503,16 @@ Closed loops continue to use ordinary bending.
   uses the fraction of points along each guide.
 
 Rod constraints run on the CPU even with CUDA contacts enabled.
+
+### Rolling and breakable joints
+
+**Rolling Resistance** slows rotation along a loaded surface. The larger
+of the two bodies' values applies. Zero permits free rolling. Spin around
+the contact normal is unaffected.
+
+Enable **Breakable** on a rigid constraint to set an impulse threshold,
+a **Force** limit in newtons or a **Torque** limit in newton metres.
+Any exceeded limit breaks the joint. Zero disables the corresponding
+force or torque limit. The impulse threshold remains active, so set it
+high when testing only physical limits. Physical limits use the net
+positional and angular corrections per substep, excluding motor impulses.

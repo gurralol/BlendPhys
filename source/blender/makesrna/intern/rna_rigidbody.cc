@@ -136,6 +136,7 @@ static const EnumPropertyItem rigidbody_mesh_source_items[] = {
 
 #  ifdef WITH_BULLET
 #    include "RBI_api.h"
+#  include "SIM_xpbd_rigid_world.hh"
 #  endif
 
 #  include "BLI_listbase.hh"
@@ -543,6 +544,43 @@ static void rna_RigidBodyCon_disable_collisions_set(PointerRNA *ptr, bool value)
   rbc->flag |= RBC_FLAG_NEEDS_VALIDATE;
 }
 
+static void rna_RigidBodyOb_rolling_resistance_set(PointerRNA *ptr, float value)
+{
+  RigidBodyOb *rbo = static_cast<RigidBodyOb *>(ptr->data);
+  rbo->rolling_resistance = value;
+#  ifdef WITH_BULLET
+  if (rbo->shared && rbo->shared->physics_object) {
+    RB_xpbd_body(static_cast<rbRigidBody *>(rbo->shared->physics_object)).rolling_resistance = value;
+  }
+#  endif
+}
+
+static void update_breaking_loads(RigidBodyCon *rbc)
+{
+#  ifdef WITH_BULLET
+  if (rbc->physics_constraint) {
+    auto &joint = RB_xpbd_joint(static_cast<rbConstraint *>(rbc->physics_constraint));
+    const bool enabled = rbc->flag & RBC_FLAG_USE_BREAKING;
+    joint.breaking_force = enabled ? rbc->breaking_force : 0.0;
+    joint.breaking_torque = enabled ? rbc->breaking_torque : 0.0;
+  }
+#  endif
+}
+
+static void rna_RigidBodyCon_breaking_force_set(PointerRNA *ptr, float value)
+{
+  RigidBodyCon *rbc = static_cast<RigidBodyCon *>(ptr->data);
+  rbc->breaking_force = value;
+  update_breaking_loads(rbc);
+}
+
+static void rna_RigidBodyCon_breaking_torque_set(PointerRNA *ptr, float value)
+{
+  RigidBodyCon *rbc = static_cast<RigidBodyCon *>(ptr->data);
+  rbc->breaking_torque = value;
+  update_breaking_loads(rbc);
+}
+
 static void rna_RigidBodyCon_use_breaking_set(PointerRNA *ptr, bool value)
 {
   RigidBodyCon *rbc = static_cast<RigidBodyCon *>(ptr->data);
@@ -565,6 +603,7 @@ static void rna_RigidBodyCon_use_breaking_set(PointerRNA *ptr, bool value)
     }
 #  endif
   }
+  update_breaking_loads(rbc);
 }
 
 static void rna_RigidBodyCon_breaking_threshold_set(PointerRNA *ptr, float value)
@@ -1232,6 +1271,12 @@ static void rna_def_rigidbody_object(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Friction", "Resistance of object to movement");
   RNA_def_property_update(prop, NC_OBJECT | ND_POINTCACHE, "rna_RigidBodyOb_reset");
 
+  prop = RNA_def_property(srna, "rolling_resistance", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_float_funcs(prop, nullptr, "rna_RigidBodyOb_rolling_resistance_set", nullptr);
+  RNA_def_property_ui_text(prop, "Rolling Resistance", "Resist rolling at loaded contacts");
+  RNA_def_property_update(prop, NC_OBJECT | ND_POINTCACHE, "rna_RigidBodyOb_reset");
+
   prop = RNA_def_property(srna, "restitution", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_float_sdna(prop, nullptr, "restitution");
   RNA_def_property_range(prop, 0.0f, FLT_MAX);
@@ -1383,6 +1428,20 @@ static void rna_def_rigidbody_constraint(BlenderRNA *brna)
   RNA_def_property_ui_text(prop,
                            "Breaking Threshold",
                            "Impulse threshold that must be reached for the constraint to break");
+  RNA_def_property_update(prop, NC_OBJECT | ND_POINTCACHE, "rna_RigidBodyOb_reset");
+
+  prop = RNA_def_property(srna, "breaking_force", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_float_funcs(prop, nullptr, "rna_RigidBodyCon_breaking_force_set", nullptr);
+  RNA_def_property_ui_text(
+      prop, "Breaking Force", "Maximum joint force in N, zero disables this limit");
+  RNA_def_property_update(prop, NC_OBJECT | ND_POINTCACHE, "rna_RigidBodyOb_reset");
+
+  prop = RNA_def_property(srna, "breaking_torque", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_float_funcs(prop, nullptr, "rna_RigidBodyCon_breaking_torque_set", nullptr);
+  RNA_def_property_ui_text(
+      prop, "Breaking Torque", "Maximum joint torque in N m, zero disables this limit");
   RNA_def_property_update(prop, NC_OBJECT | ND_POINTCACHE, "rna_RigidBodyOb_reset");
 
   /* Solver Iterations */

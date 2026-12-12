@@ -68,7 +68,9 @@ class PHYSICS_PT_rigid_body_constraint_settings(PHYSICS_PT_rigidbody_constraint_
 
             sub = col.column()
             sub.active = rbc.use_breaking
-            sub.prop(rbc, "breaking_threshold", text="Threshold")
+            sub.prop(rbc, "breaking_threshold", text="Impulse")
+            sub.prop(rbc, "breaking_force", text="Force (N)")
+            sub.prop(rbc, "breaking_torque", text="Torque (N m)")
 
 
 class PHYSICS_PT_rigid_body_constraint_objects(PHYSICS_PT_rigidbody_constraint_panel, Panel):

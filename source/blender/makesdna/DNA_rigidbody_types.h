@@ -282,7 +282,7 @@ struct RigidBodyOb {
   float orn[4] = {};
   /** Rigid body position. */
   float pos[3] = {};
-  char _pad1[4] = {};
+  float rolling_resistance = 0;
 
   /** Hold vertex groups to flesh, cloth or strand bodies that share the body's world. */
   ListBaseT<PhysicsAttachment> attachments = {nullptr, nullptr};
@@ -314,6 +314,9 @@ struct RigidBodyCon {
 
   /** Breaking impulse threshold. */
   float breaking_threshold = 0;
+  /** Zero leaves the corresponding physical limit disabled. */
+  float breaking_force = 0;
+  float breaking_torque = 0;
   /** Spring implementation to use. */
   eRigidBodyCon_SpringType spring_type = RBC_SPRING_TYPE1;
   char _pad[3] = {};
