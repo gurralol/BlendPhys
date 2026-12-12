@@ -1152,8 +1152,15 @@ solver settings. Preview is explicit and has its own disposable cache.
   collider and 61 mm as a rigid box. Neither near miss moved it. Rigid sweeps
   approximate rotation with a segment in local space and exclude mesh and
   compound shapes.
-- [ ] **13.2c** Weight inter-body contacts by rest area on CPU and CUDA.
+- [x] **13.2c** Weight contacts between open surfaces by rest area on CPU
+  and CUDA. Avoid redundant edge contacts for parallel overlapping faces.
+  Both the single triangle and the triangulated sheet stayed within 1 µm of
+  center under equal pressure with 1× to 8× unilateral fan subdivision.
+  A one-sided patch still moved the sheet by over 1 mm.
 - [ ] **13.2d** Persist contact manifolds and verify recovery and replay.
+- [ ] **13.2e** Extend pressure weighting to closed volumes without losing
+  drape depth. Applying open-sheet weights to closed faces reduced the drape
+  below the original 20 mm requirement, so closed pairs still use equal weights.
 - [ ] **13.3** Expose collision layers, exclusion groups and pair overrides.
 
 ### Phase 14 — Soft materials

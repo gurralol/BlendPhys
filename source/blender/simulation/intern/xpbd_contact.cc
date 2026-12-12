@@ -318,6 +318,8 @@ struct KeptContact {
   double clearance;
   double friction, static_friction;
   double share;
+  int area_weight;
+  double denominator;
   /* Accumulated multipliers times inverse effective mass, in meters. */
   double load = 0.0;
   double3 tangent = double3(0);
@@ -336,6 +338,7 @@ struct PinchedContact {
   double clearance;
   /** Its signed distance to the face, below zero. */
   double depth;
+  int area_weight;
 };
 
 struct ContactPass {
@@ -346,6 +349,9 @@ struct ContactPass {
   MutableSpan<int> counts;
   double distance, friction, static_friction;
   bool self;
+  int area_weight = 1;
+  int area_a = 1, area_b = 1;
+  bool covered_edges = false;
   /** How far a self contact between pieces may widen its gap in one tick. */
   double push_out = 0.0;
   /** Whether the two triangles of the current self contact belong to one connected piece. */
@@ -415,6 +421,9 @@ struct ContactPass {
     }
     if (!crossing(old, now, edges, w, normal)) {
       if (edges) {
+        if (covered_edges) {
+          return;
+        }
         w = edge_weights(now);
       }
       else if (!face_weights(now, w)) {
@@ -452,6 +461,12 @@ struct ContactPass {
     if (movable_share(0, first_count) < 0.5 && movable_share(first_count, 4) < 0.5) {
       return;
     }
+    /* Split a point on a shared edge between its two incident triangles. */
+    if (body_a >= 0 && !edges && !closed_a && !closed_b &&
+        std::min({-w[1], -w[2], -w[3]}) <= 1e-9)
+    {
+      area_weight = std::max(1, area_weight / 2);
+    }
     double clearance = distance;
     if (self && same_piece) {
       /* A thick margin must not inflate thin features already closer together at rest. */
@@ -486,18 +501,25 @@ struct ContactPass {
                const double share = 1.0,
                KeptContact *state = nullptr)
   {
-    const double denominator = math::dot(masses, w * w);
+    double denominator = state ? state->denominator : math::dot(masses, w * w);
+    /* A fixed patch samples pressure, so a sample near the face center
+     * must not be amplified relative to the same load near a corner. */
+    if (found && covered_edges && denominator > 0 && first_count == 1 && masses[0] == 0)
+    {
+      denominator = std::max({masses[1], masses[2], masses[3]});
+    }
     if (denominator == 0.0) {
       return;
     }
-    if (found) {
-      found->append(
-          {&a, &b, first_count, indices, w, normal, clearance, friction, static_friction, share});
-      return;
-    }
-    if (kept) {
-      kept->append(
-          {&a, &b, first_count, indices, w, normal, clearance, friction, static_friction, share});
+    if (found || kept) {
+      const KeptContact contact{
+          &a, &b, first_count, indices, w, normal, clearance, friction, static_friction, share,
+          area_weight, denominator};
+      if (found) {
+        found->append(contact);
+        return;
+      }
+      kept->append(contact);
       state = &kept->last();
     }
     const double3 delta = separation(now, w);
@@ -526,8 +548,8 @@ struct ContactPass {
     }
     for (const int i : IndexRange(4)) {
       if (masses[i] != 0.0 && std::abs(w[i]) > 1e-12) {
-        corrections[indices[i]] += correction * (masses[i] * w[i] / denominator);
-        counts[indices[i]]++;
+        corrections[indices[i]] += correction * (masses[i] * w[i] / denominator) * area_weight;
+        counts[indices[i]] += area_weight;
       }
     }
   }
@@ -544,6 +566,7 @@ struct ContactPass {
         now[i] = mesh.positions[contact.indices[i]];
         masses[i] = mesh.inverse_masses.is_empty() ? 0.0 : mesh.inverse_masses[contact.indices[i]];
       }
+      area_weight = contact.area_weight;
       friction = contact.friction;
       static_friction = contact.static_friction;
       this->project(*contact.a,
@@ -565,6 +588,7 @@ struct ContactPass {
   void flush_pinched()
   {
     for (const PinchedContact &contact : pinched.values()) {
+      area_weight = contact.area_weight;
       friction = contact.friction;
       static_friction = contact.static_friction;
       this->project(*contact.a,
@@ -665,7 +689,8 @@ struct ContactPass {
                                    friction,
                                    static_friction,
                                    this->clearance_from(0.0),
-                                   signed_now};
+                                   signed_now,
+                                   area_weight};
       pinched.add_or_modify(
           key,
           [&](PinchedContact *value) { new (value) PinchedContact(contact); },
@@ -714,11 +739,40 @@ struct ContactPass {
        * collide. */
       return;
     }
+    /* Parallel overlapping sheets already have a point-face manifold. Do
+     * not count a triangulation diagonal again for each incident edge. */
+    covered_edges = false;
+    if (body_a >= 0 && !closed_a && !closed_b && !held(a.x, body_b) &&
+        !held(a.y, body_b) && !held(a.z, body_b) && !held(b.x, body_a) &&
+        !held(b.y, body_a) && !held(b.z, body_a))
+    {
+      const auto p = body.positions;
+      const auto normal = [&](const int3 face) {
+        return math::cross(p[face.y] - p[face.x], p[face.z] - p[face.x]);
+      };
+      const double3 na = normal(a), nb = normal(b);
+      const double dot = math::dot(na, nb);
+      if (dot * dot > 0.999999 * math::length_squared(na) * math::length_squared(nb)) {
+        const auto covers = [&](const int3 face, const int point) {
+          double4 w;
+          const Points q = {p[point], p[face.x], p[face.y], p[face.z]};
+          return face_weights(q, w) && math::length_squared(separation(q, w)) < distance * distance;
+        };
+        for (const int i : IndexRange(3)) {
+          if (covers(a, b[i]) || covers(b, a[i])) {
+            covered_edges = true;
+            break;
+          }
+        }
+      }
+    }
     for (const int i : IndexRange(3)) {
       if (!held(a[i], body_b) && !b_held) {
+        area_weight = area_a;
         feature(body, other, int4(a[i], b.x, b.y, b.z), false, closed_b);
       }
       if (!held(b[i], body_a) && !a_held) {
+        area_weight = area_b;
         feature(other, body, int4(b[i], a.x, a.y, a.z), false, closed_a);
       }
       if (a[i] == a[(i + 1) % 3]) {
@@ -731,6 +785,7 @@ struct ContactPass {
       }
       for (const int j : IndexRange(3)) {
         if (b[j] != b[(j + 1) % 3] && !(held(b[j], body_a) && held(b[(j + 1) % 3], body_a))) {
+          area_weight = body_a >= 0 ? std::max(1, (area_a * area_b + 16) / 32) : 1;
           feature(body, other, int4(a[i], a[(i + 1) % 3], b[j], b[(j + 1) % 3]), true);
         }
       }
@@ -888,6 +943,33 @@ void Frame::solve(const Surface &surface,
   }
 }
 
+Array<int> face_area_weights(const Span<int3> faces, const Span<double3> rest)
+{
+  /* Normalize within a body so that scaling the scene changes no weights.
+   * Keep the accumulation bounded on very uneven meshes. Strands have no
+   * area and keep a unit contribution relative to the average face. */
+  Array<int> result(faces.size(), 32);
+  Array<double> areas(faces.size());
+  double sum = 0;
+  int count = 0;
+  for (const int i : faces.index_range()) {
+    const int3 f = faces[i];
+    areas[i] = math::length(math::cross(rest[f.y] - rest[f.x], rest[f.z] - rest[f.x]));
+    if (areas[i] > 0) {
+      sum += areas[i];
+      count++;
+    }
+  }
+  if (sum > 0) {
+    for (const int i : faces.index_range()) {
+      if (areas[i] > 0) {
+        result[i] = int(std::clamp(32.0 * count * areas[i] / sum + 0.5, 1.0, 256.0));
+      }
+    }
+  }
+  return result;
+}
+
 void solve_between_bodies(const Span<BodyFaces> bodies,
                           const Span<double3> rest,
                           const Span<double3> previous,
@@ -899,7 +981,7 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
                           const ApplyCorrections apply)
 {
   Vector<int3> faces;
-  Vector<int> owners;
+  Vector<int> owners, weights;
   /* The same faces, wound outward for closed volumes. */
   Vector<int3> wound;
   double margin = 0.0;
@@ -913,6 +995,14 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
   }
   if (bodies_with_faces < 2) {
     return;
+  }
+  for (const BodyFaces &body : bodies) {
+    if (body.outward.is_empty()) {
+      weights.extend(face_area_weights(body.faces, rest).as_span());
+    }
+    else {
+      weights.append_n_times(32, body.faces.size());
+    }
   }
   /* A tree for each body, so that only the faces of different bodies are paired. */
   Array<int> first_face(bodies.size() + 1);
@@ -983,6 +1073,10 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
     if (&a == &b) {
       return;
     }
+    /* Each incident triangle samples its three corners. Use the source
+     * triangle's area for a point and both incident areas for edge crossings. */
+    local.area_a = a.outward.is_empty() && b.outward.is_empty() ? weights[pair.indexA] : 32;
+    local.area_b = a.outward.is_empty() && b.outward.is_empty() ? weights[pair.indexB] : 32;
     local.distance = std::max(a.distance, b.distance);
     local.friction = mix_friction(a.friction, b.friction);
     local.static_friction = mix_friction(a.static_friction, b.static_friction);

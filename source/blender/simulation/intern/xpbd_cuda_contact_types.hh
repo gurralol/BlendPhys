@@ -9,6 +9,7 @@
 struct CudaFace {
   int v[3];
   int closed;
+  int area_weight = 1;
 };
 
 struct CudaBounds {
@@ -49,6 +50,7 @@ struct CudaContact {
   CudaVec normal;
   /* A negative depth denotes a pinched point. Keep the least deep face per point. */
   double pinch_depth;
+  int area_weight;
   double load;
   CudaVec tangent;
 };

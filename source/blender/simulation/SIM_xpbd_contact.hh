@@ -24,6 +24,9 @@
 
 namespace blender::xpbd::contact {
 
+/** Quantized rest areas for weighting contact corrections, shared by CPU and CUDA. */
+Array<int> face_area_weights(Span<int3> faces, Span<double3> rest);
+
 struct Settings {
   int quality;
   double distance, impulse_clamp;

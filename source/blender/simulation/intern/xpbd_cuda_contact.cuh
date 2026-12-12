@@ -113,7 +113,8 @@ __device__ bool find_feature(CudaContact &out,
                              const CudaFacePairGroup &group,
                              bool edges,
                              bool closed_face,
-                             bool any_closed)
+                             bool any_closed,
+                             bool covered_edges)
 {
   Vec p[4], old[4];
   double m[4];
@@ -158,6 +159,9 @@ __device__ bool find_feature(CudaContact &out,
   else {
     if (!swept(old, p, edges, w, n)) {
       if (edges) {
+        if (covered_edges) {
+          return false;
+        }
         edge_weights(p, w);
       }
       else if (!face_weights(p, w)) {
@@ -256,6 +260,7 @@ struct Candidate {
   int a, b;
   /** Bits 0 to 2 for the points of face a, 3 to 5 for those of face b. */
   int held;
+  bool covered;
 };
 
 /** Whether the faces of this thread's pair in the tiles may touch. */
@@ -290,7 +295,7 @@ __device__ bool candidate(const CudaPointMeta *meta,
   if ((held & 7) == 7 || (held >> 3) == 7) {
     return false;
   }
-  out = {ai, bi, held};
+  out = {ai, bi, held, false};
   return true;
 }
 
@@ -387,6 +392,27 @@ __device__ void search_tiles(const Vec *p,
   __syncthreads();
   Candidate mine;
   if (candidate(meta, faces, boxes, g, pair, mine)) {
+    Candidate &c = mine;
+    if (!g.external && !g.self && !c.held && !faces[c.a].closed && !faces[c.b].closed) {
+      const CudaFace &a = faces[c.a], &b = faces[c.b];
+      const auto normal = [&](const CudaFace &f) {
+        return cross(p[f.v[1]] - p[f.v[0]], p[f.v[2]] - p[f.v[0]]);
+      };
+      const Vec na = normal(a), nb = normal(b);
+      if (dot(na, nb) * dot(na, nb) > 0.999999 * dot(na, na) * dot(nb, nb)) {
+        const auto covers = [&](const CudaFace &f, int point) {
+          double w[4];
+          const Vec q[4] = {p[point], p[f.v[0]], p[f.v[1]], p[f.v[2]]};
+          return face_weights(q, w) && dot(sep(q, w), sep(q, w)) < g.distance * g.distance;
+        };
+        for (int i = 0; i < 3; i++) {
+          if (covers(a, b.v[i]) || covers(b, a.v[i])) {
+            c.covered = true;
+            break;
+          }
+        }
+      }
+    }
     listed[atomicAdd(&listed_num, 1)] = mine;
   }
   __syncthreads();
@@ -402,10 +428,22 @@ __device__ void search_tiles(const Vec *p,
       crossing[atomicAdd(&crossing_num, 1)] = short(item);
       return;
     }
-    if (find_feature(out, p, old, normals, masses, meta, g, edges, closed_face, any_closed)) {
+    if (find_feature(out, p, old, normals, masses, meta, g, edges, closed_face, any_closed, c.covered)) {
       /* Hits past the end are counted but not kept, so the caller can tell. */
       const unsigned long long slot = atomicAdd(count, 1ull);
       if (slot < capacity) {
+        const int a = faces[c.a].area_weight, b = faces[c.b].area_weight;
+        out.area_weight = any_closed && !g.external && !g.self ? 32 :
+                          edges ? max(1, (a * b + 16) / 32) : (feature % 5 == 0 ? a : b);
+        if (!g.external && !g.self && !any_closed && !edges &&
+            fmin(-out.weights[1], fmin(-out.weights[2], -out.weights[3])) <= 1e-9)
+        {
+          out.area_weight = max(1, out.area_weight / 2);
+        }
+        if (c.covered && !edges && masses[out.vertex[0]] == 0) {
+          out.denominator = fmax(masses[out.vertex[1]],
+                                 fmax(masses[out.vertex[2]], masses[out.vertex[3]]));
+        }
         out.group = pair.group;
         out.face_a = c.a;
         out.face_b = c.b;
@@ -656,10 +694,10 @@ extern "C" __global__ void xpbd_contact_project(const Vec *pos,
         continue;
       }
       const Vec d = step * (masses[v] * c.weights[j] / c.denominator);
-      atomicAdd(&sums[3 * size_t(v)], fixed(d.x));
-      atomicAdd(&sums[3 * size_t(v) + 1], fixed(d.y));
-      atomicAdd(&sums[3 * size_t(v) + 2], fixed(d.z));
-      atomicAdd(&counts[v], 1);
+      atomicAdd(&sums[3 * size_t(v)], fixed(d.x) * c.area_weight);
+      atomicAdd(&sums[3 * size_t(v) + 1], fixed(d.y) * c.area_weight);
+      atomicAdd(&sums[3 * size_t(v) + 2], fixed(d.z) * c.area_weight);
+      atomicAdd(&counts[v], c.area_weight);
     }
   }
 }

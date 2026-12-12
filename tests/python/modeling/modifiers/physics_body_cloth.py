@@ -170,6 +170,59 @@ def swept_box(offset, rigid):
     return np.array([v.co.z for v in result.data.vertices])
 
 
+def patch_balance(cuts, diagonal, upper=True):
+    """Two equal pinned squares press on a free sheet. Only the upper fan is subdivided."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.physics_substeps = 1
+    scene.use_gravity = False
+    points = []
+    faces = []
+    for z, count in ((-0.002, 1), (0.002, cuts)):
+        if z > 0 and not upper:
+            continue
+        center = len(points)
+        points.append((0, 0, z))
+        rim = [(-0.02, -0.02), (0.02, -0.02), (0.02, 0.02), (-0.02, 0.02)]
+        for a, b in zip(rim, rim[1:] + rim[:1]):
+            for i in range(count):
+                x, y = np.array(a) + (np.array(b) - a) * (i / count)
+                points.append((x, y, z))
+        for i in range(4 * count):
+            faces.append((center, center + 1 + i, center + 1 + (i + 1) % (4 * count)))
+    mesh = bpy.data.meshes.new("Patches")
+    mesh.from_pydata(points, [], faces)
+    obj = bpy.data.objects.new("Patches", mesh)
+    bpy.context.collection.objects.link(obj)
+    held = obj.vertex_groups.new(name="Fixed")
+    held.add(range(len(points)), 1.0, 'REPLACE')
+    wall = obj.modifiers.new("Pinned", 'CLOTH')
+    wall.settings.vertex_group_mass = held.name
+    if diagonal:
+        bpy.ops.mesh.primitive_plane_add(size=0.1)
+        sheet = bpy.context.object
+    else:
+        mesh = bpy.data.meshes.new("Free")
+        mesh.from_pydata([(-0.15, -0.1, 0), (0.15, -0.1, 0), (0, 0.2, 0)], [], [(0, 1, 2)])
+        sheet = bpy.data.objects.new("Free", mesh)
+        bpy.context.collection.objects.link(sheet)
+    body = sheet.modifiers.new("Free", 'CLOTH')
+    for modifier in (wall, body):
+        modifier.collision_settings.distance_min = 0.005
+        modifier.collision_settings.collision_quality = 1
+    scene.frame_set(1)
+    scene.frame_set(2)
+    result = sheet.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    return np.array([v.co.z for v in result.data.vertices])
+
+
+def check_patch_balance():
+    for diagonal in (False, True):
+        assert patch_balance(1, diagonal, upper=False).max() > 0.001
+        for cuts in (1, 2, 4, 8):
+            np.testing.assert_allclose(patch_balance(cuts, diagonal), 0.0, atol=1e-6)
+
+
 def check_closed_sweep():
     # The top face meets the sheet halfway through the tick. By the end
     # its projection no longer overlaps the sheet, and the box has exited.
@@ -531,6 +584,7 @@ def check_fitted_dress():
           f"waist-to-hem length {lengths.mean() / height:.1%}, minimum clearance {1000 * clearance.min():.2f} mm")
 
 
+check_patch_balance()
 check_closed_sweep()
 check_rotating_sweep()
 check_incline()
