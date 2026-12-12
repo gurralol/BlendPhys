@@ -259,3 +259,14 @@ The checks under `tests/python/modeling/modifiers/` show each feature in a small
 `physics_body_strands.py`, `physics_body_hair.py`, `physics_body_rigid*.py`,
 `physics_body_jiggle.py`, `physics_body_character.py`, and the `tetrahedral_softbody_*.py`
 files for the flesh itself.
+
+## Comparing solver settings
+
+Run Blender in background mode with factory settings and
+`--python tests/python/modeling/modifiers/physics_solver_benchmark.py`.
+Append `-- --full` for 24, 48 and 120 fps at 4, 8, 16 and 32 substeps.
+The shorter run tests 8 and 32 substeps at 24 fps. Each JSON line reports
+the mesh settings, elapsed seconds, unbound sag and lift due to the attachment
+in millimeters. The test follows the same disk of material on the pad for every
+mesh. It compares a pulled strip with the identical scene at zero strength.
+Use the separate attachment regression for the original vertex-based thresholds.

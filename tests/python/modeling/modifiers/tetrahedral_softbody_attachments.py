@@ -78,18 +78,18 @@ def check_strength():
     assert drops[0] < 2.0, drops
 
 
-def add_rig(location, offset):
-    """A one-bone armature whose bone moves by \a offset (in bone space) from frame 1 to 20."""
+def add_rig(location, offset, end_frame=20):
+    """A one-bone armature whose bone moves by \a offset (in bone space) from frame 1 to end_frame."""
     bpy.ops.object.armature_add(location=location)
     rig = bpy.context.object
     bone = rig.pose.bones["Bone"]
     bone.keyframe_insert("location", frame=1)
     bone.location = offset
-    bone.keyframe_insert("location", frame=20)
+    bone.keyframe_insert("location", frame=end_frame)
     return rig
 
 
-def pad_lift(strength, substeps=8):
+def pad_lift(strength, substeps=8, *, size=0.02, high_quality=True, fps=24, sample=None):
     """A cloth strip lying on a soft pad, attached to it, with its ends carried up by its
     Armature. Return how far the middle of the pad's top rises."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -99,7 +99,9 @@ def pad_lift(strength, substeps=8):
     bpy.ops.object.transform_apply(location=True, scale=True)
     volume = pad.modifiers.new("Volume", 'TETRAHEDRALIZE')
     volume.allow_surface_modifications = True
-    volume.target_size = 0.02
+    volume.target_size = size
+    volume.use_high_quality = high_quality
+    bpy.context.scene.render.fps = fps
     bpy.ops.object.modifier_apply(modifier="Volume")
     bpy.ops.mesh.primitive_grid_add(x_subdivisions=11, y_subdivisions=3, size=1,
                                     location=(0, 0, 0.04))
@@ -111,7 +113,7 @@ def pad_lift(strength, substeps=8):
     band = strip.vertex_groups.new(name="Band")
     band.add([v.index for v in strip.data.vertices if abs(v.co.x) < 0.05], 1.0, 'REPLACE')
     # The bone points along Z, so its local Y is the world's Z.
-    rig = add_rig((0, 0, 0), (0, 0.01, 0))
+    rig = add_rig((0, 0, 0), (0, 0.01, 0), 1 + round(19 * fps / 24))
     bone_group = strip.vertex_groups.new(name="Bone")
     bone_group.add([v.index for v in strip.data.vertices if abs(v.co.x) > 0.069], 1.0, 'REPLACE')
     strip.modifiers.new("Rig", 'ARMATURE').object = rig
@@ -130,7 +132,9 @@ def pad_lift(strength, substeps=8):
     attachment.strength = strength
     attachment.max_distance = 0.002
     rest = coords(pad, 1)
-    final = play(pad, 30)
+    final = play(pad, 1 + round(29 * fps / 24))
+    if sample is not None:
+        return sample(pad.data, rest, final)
     top = np.flatnonzero((rest[:, 2] > 0.039) & (np.linalg.norm(rest[:, :2], axis=1) < 0.02))
     return (final[top, 2] - rest[top, 2]).mean()
 
@@ -211,9 +215,10 @@ def check_bone_pins():
     np.testing.assert_allclose(final[top] - rest[top], [[0.1, 0, 0]] * len(top), atol=1e-6)
 
 
-check_stitch()
-check_strength()
-check_two_way_pull()
-check_collision_target()
-check_bone_pins()
-print("Tetrahedral soft body attachment checks passed")
+if __name__ == "__main__":
+    check_stitch()
+    check_strength()
+    check_two_way_pull()
+    check_collision_target()
+    check_bone_pins()
+    print("Tetrahedral soft body attachment checks passed")

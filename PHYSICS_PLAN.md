@@ -1099,3 +1099,80 @@ Tagged `physics-p9`.
 Split each object's evaluation into a before-physics and after-physics part inside Blender's
 core, so driver objects and the control/deform rig split are no longer needed. Planned in
 `EVALUATION_SPLIT_PLAN.md`.
+
+## Physics 2.0
+
+Use the working rules above. Character and general simulations have equal priority.
+New behavior applies directly. Standard viewport playback and baking use the same
+solver settings. Preview is explicit and has its own disposable cache.
+
+### Phase 12 — Solver consistency
+
+- [x] **12.1** Measure two-way coupling at fixed material coordinates for different
+  tetrahedral resolutions, triangulations, substep counts and frame rates. Report
+  values alongside the existing vertex-based test without relaxing its assertions.
+- [ ] **12.2** Project embedded membrane gradients through shared target vertices
+  with their combined effective mass. Verify pinning, offset transport, replay
+  and CPU/CUDA agreement. Restore the 1.4 mm strip lift and 5% convergence test.
+- [ ] **12.3** Calibrate shear, compression, stretch, damping and energy across
+  three resolutions at 24–120 fps. Require variation below 10% across meshes
+  and 5% between 8 and 32 substeps. Add deterministic residual-based stopping.
+
+### Phase 13 — Contact
+
+- [ ] **13.1** Accumulate normal and friction multipliers for stable contact features.
+  Separate static and dynamic friction and test draping, inclined planes and resting stacks.
+- [ ] **13.2** Use persistent manifolds, area weighting and swept tests for fast
+  motion. Verify recovery after pinches, thin cloth crossings and mixed rigid contacts.
+- [ ] **13.3** Expose collision layers, exclusion groups and pair overrides.
+
+### Phase 14 — Soft materials
+
+- [ ] **14.1** Add inversion-resistant hyperelastic response, Young's modulus,
+  Poisson's ratio, nonlinear stiffening and internal damping. Test recovery and volume.
+- [ ] **14.2** Add fiber direction and contraction, skin shear, painted plasticity,
+  yield and recovery. Calibrate fat, flesh, muscle, gelatin, foam, silicone and rubber.
+
+### Phase 15 — Fabric
+
+- [ ] **15.1** Separate UV warp, weft and shear response, directional bending,
+  damping and compression. Verify bias stretch and folds at multiple resolutions.
+- [ ] **15.2** Add sewing, tightening, pressure, layer ordering, painted material
+  parameters and calibrated fabric presets. Retain animated UV fitting.
+
+### Phase 16 — Strands and jiggle
+
+- [ ] **16.1** Add oriented rods with twist, rest curls, taper, anisotropic bending,
+  root profiles and guide clumping. Test ropes, ribbons and hair at rest and in motion.
+- [ ] **16.2** Complete J.6 and J.7 in JIGGLE_PLAN.md with frequency, damping ratio,
+  angular limits and twist controls. Verify scrub and replay.
+
+### Phase 17 — Rigid bodies and attachments
+
+- [ ] **17.1** Improve rolling, stack propagation, sleep, wake and joint convergence.
+  Test mass ratios, motors and breakable force and torque limits.
+- [ ] **17.2** Unify point, patch, sliding, pivot, weld and breakable bindings.
+  Normalize patches by area or length and support falloff and progressive release.
+
+### Phase 18 — Controls and diagnostics
+
+- [ ] **18.1** Share preset and physical controls across modifiers. Group material,
+  shape, constraints, collision, advanced parameters and diagnostics consistently.
+- [ ] **18.2** Show strain, inversion, penetration, contact normals, friction, attachment
+  forces, sleep and unconverged regions. Report timing, counts, memory and device.
+
+### Phase 19 — Evaluation and caches
+
+- [ ] **19.1** Complete E.0–E.4 in EVALUATION_SPLIT_PLAN.md for single evaluation
+  of body inputs and a single animated and simulated armature.
+- [ ] **19.2** Show world membership and dependencies. Add checkpoints, cache
+  versions and per-group partial rebaking with explicit invalidation reasons.
+
+### Phase 20 — Performance
+
+- [ ] **20.1** Profile and parallelize independent islands, reuse spatial data,
+  adapt iterations and sleep settled regions. Target 2x CPU throughput on dense hugs.
+- [ ] **20.2** Complete 10.5–10.7 including mixed precision evaluation, rigid and
+  jiggle coverage, replay and device selection. Verify the CPU quality gates on GPU.
+- [ ] **20.3** Add Preview, Standard and High quality. Verify preview isolation,
+  viewport/bake agreement and deterministic replay on characters and mechanisms.
