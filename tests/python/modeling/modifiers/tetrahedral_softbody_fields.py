@@ -130,9 +130,19 @@ def animated_run(rate_round_trip):
     field_object.keyframe_insert("field.strength", frame=12)
     # Play every frame, so each one records its own field. A jump would give the skipped
     # frames the field of the frame jumped to.
-    for frame in range(1, 24):
-        sample(obj, frame)
-    result = sample(obj, 24)
+    rest = sample(obj, 1)
+    ticks = 60 * scene.physics_substeps // scene.render.fps
+    dt = 1.0 / (60 * scene.physics_substeps)
+    velocity = displacement = 0.0
+    for frame in range(2, 25):
+        result = sample(obj, frame)
+        # Compare with the evaluated field at each frame. A stale dependency can
+        # otherwise make the initial run and its replay agree on the wrong force.
+        strength = field_object.evaluated_get(bpy.context.evaluated_depsgraph_get()).field.strength
+        for _ in range(ticks):
+            velocity += strength * dt
+            displacement += velocity * dt
+        np.testing.assert_allclose(result[:, 0] - rest[:, 0], displacement, rtol=0, atol=1e-6)
     if rate_round_trip:
         # A frame rate edit replays the recorded frames from the start, with their fields.
         scene.render.fps = 30

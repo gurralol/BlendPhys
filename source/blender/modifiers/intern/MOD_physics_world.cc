@@ -3389,6 +3389,18 @@ void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphContext *ct
   EffectorWeights weights = force_fields::full_weights();
   DEG_add_forcefield_relations(
       ctx->node, ctx->object, &weights, false, PFIELD_NULL, "Physics Body Field");
+  /* A strength curve can change without moving the effector. Record the
+   * current parameters, even when the transform was ready before animation. */
+  if (const auto *fields = DEG_get_effector_relations(DEG_get_graph_from_handle(ctx->node),
+                                                      nullptr))
+  {
+    for (const EffectorRelation &field : *fields) {
+      if (field.ob != ctx->object && !field.psys) {
+        DEG_add_object_relation(
+            ctx->node, field.ob, DEG_OB_COMP_PARAMETERS, "Physics Body Field Parameters");
+      }
+    }
+  }
   Vector<Object *> members, rigid_members;
   for (Object *body : world.as_span()) {
     if (find_body_modifier(*body)) {

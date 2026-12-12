@@ -1905,7 +1905,9 @@ void DepsgraphRelationBuilder::build_animdata_force(ID *id)
    * animating force field strength) may need to rebuild the rigid body world. */
   ComponentKey animation_key(id, NodeType::ANIMATION);
   OperationKey rigidbody_key(&scene_->id, NodeType::TRANSFORM, OperationCode::RIGIDBODY_REBUILD);
-  add_relation(animation_key, rigidbody_key, "Animation -> Rigid Body");
+  if (has_node(rigidbody_key)) {
+    add_relation(animation_key, rigidbody_key, "Animation -> Rigid Body");
+  }
 }
 
 void DepsgraphRelationBuilder::build_action(bAction *dna_action)

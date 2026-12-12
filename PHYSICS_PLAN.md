@@ -1128,6 +1128,10 @@ solver settings. Preview is explicit and has its own disposable cache.
 - [ ] **12.3b** Meet the same 10% mesh and 5% substep targets on the fixed
   material disk in the attached pad. Preserve the 1.4 mm strip regression.
 
+- [x] **12.4** Evaluate animated field parameters before recording the force
+  history. Verify the per-frame impulse against the current wind strength and
+  repeat the frame-rate round trip. Skip absent rigid world rebuild operations.
+
 ### Phase 13 — Contact
 
 - [x] **13.1a** Accumulate normal and friction multipliers across the eight sweeps
