@@ -1023,7 +1023,16 @@ def brush_settings(layout, context, brush, popover=False):
 
         # Per sculpt tool options.
 
-        if sculpt_brush_type == 'ELASTIC_DEFORM':
+        if sculpt_brush_type in {'CLAY', 'CLAY_STRIPS'}:
+            layout.prop(brush, "use_clay_deposition")
+            if brush.use_clay_deposition:
+                layout.prop(brush, "area_radius_factor", text="Position Radius")
+                layout.prop(brush, "clay_normal_limit")
+                layout.prop(brush, "stabilize_normal")
+                layout.prop(brush, "stabilize_plane", text="Stabilize Height")
+                layout.prop(brush, "clay_pressure_smoothing")
+
+        elif sculpt_brush_type == 'ELASTIC_DEFORM':
             layout.separator()
             layout.prop(brush, "elastic_deform_type")
             layout.prop(brush, "elastic_deform_volume_preservation", slider=True)
