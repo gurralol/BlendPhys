@@ -247,6 +247,8 @@ struct RigidWorld {
   void remove_joint(RigidJoint &joint);
   /** Never let these two bodies touch, as if a joint between them disabled its collisions. */
   void ignore_pair(const RigidBody &a, const RigidBody &b);
+  /** Rebuilt before each tick from the surviving breakable attachments. */
+  Vector<std::pair<const RigidBody *, const RigidBody *>> bound_pairs;
 
   /** Advance every body by one substep of \a dt seconds. */
   void step(double dt);

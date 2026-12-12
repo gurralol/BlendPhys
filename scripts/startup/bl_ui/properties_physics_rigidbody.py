@@ -364,6 +364,12 @@ class PHYSICS_PT_rigid_body_attachments(PHYSICS_PT_rigidbody_panel, Panel):
             box.prop_search(attachment, "vertex_group", obj, "vertex_groups")
             box.prop(attachment, "target")
             box.prop(attachment, "strength", slider=True)
+            box.prop(attachment, "patch_stiffness")
+            box.prop(attachment, "break_force")
+            if attachment.break_force > 0:
+                box.prop(attachment, "release_time")
+            if attachment.patch_stiffness > 0 or attachment.break_force > 0:
+                box.prop(attachment, "patch_falloff")
             box.prop(attachment, "max_distance")
         layout.operator("object.physics_attachment_add", icon='ADD').rigid_body = True
 

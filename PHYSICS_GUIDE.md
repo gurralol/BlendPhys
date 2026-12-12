@@ -516,3 +516,26 @@ Any exceeded limit breaks the joint. Zero disables the corresponding
 force or torque limit. The impulse threshold remains active, so set it
 high when testing only physical limits. Physical limits use the net
 positional and angular corrections per substep, excluding motor impulses.
+
+### Attachment strength and release
+
+A **Fixed** link binds a point to the nearest target feature. Use **Weld**
+on a mesh face when an offset should rotate with the face. **Pivot** lets
+the offset swing, and **Surface Slide** moves the anchor across faces.
+Sliding eyelets route strands separately.
+
+- **Patch Stiffness** sets the spring stiffness of the full selection in
+  N/m. Zero keeps the original strength control. Strength scales the spring.
+  Surface Slide applies patch stiffness to the gap and uses Return Time
+  for tangential motion.
+- **Falloff** gives points near the center a larger share. The shares sum
+  to one. Surface vertices use incident triangle area, strands use segment
+  length, and rigid anchors start with equal shares.
+- **Break Force** distributes a total capacity in newtons across those
+  shares. A locally overloaded link can peel away before the rest.
+  Zero disables breaking. **Release Time** sets the accumulated overload
+  duration for full release. Zero releases immediately. Damage persists
+  until replay or reset.
+- A breakable or compliant patch uses explicit constraints so links can
+  separate. The original full-strength fixed mode can embed the points
+  directly. Patch projections run on the host with CUDA contacts enabled.

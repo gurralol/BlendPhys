@@ -249,6 +249,28 @@ class HingeBendingSet final : public ConstraintSet {
   void solve(Particles &particles, double inverse_dt_squared) override;
 };
 
+struct PatchSettings {
+  double stiffness = 0.0;
+  double falloff = 0.0;
+  double capacity = 0.0;
+  double duration = 0.0;
+
+  bool enabled() const { return stiffness > 0 || capacity > 0; }
+  bool operator==(const PatchSettings &) const = default;
+};
+
+/** One share of a patch. Damage persists between ticks and is replayed with the world. */
+struct Binding {
+  double stiffness = 0.0;
+  double capacity = 0.0;
+  double duration = 0.0;
+  double damage = 0.0;
+
+  double compliance(double strength, double weight, double inv_dt2) const;
+  void release(double force, double dt);
+  void assign(const PatchSettings &settings, double share);
+};
+
 /** A point held to a point on a triangle, for example of another body's surface. */
 struct Attachment {
   int point;
@@ -260,6 +282,7 @@ struct Attachment {
   /** Zero lets go, one holds rigidly, with the same scale as pin strength. */
   double strength;
   double3 lambda = double3(0);
+  Binding binding;
 };
 
 /** Geometry selected at bind, used to display a link on the evaluated frame. */
@@ -291,10 +314,12 @@ struct SurfaceSlider {
   int point, surface, target_body;
   SurfaceAnchor bind;
   double gap, frequency, settle, smoothing;
+  Binding binding;
 };
 
 struct SlideState {
   SurfaceAnchor current;
+  double3 normal_lambda = double3(0);
   /** Resting spot followed by the entry point of each face crossed since then. */
   Vector<SurfaceAnchor> path;
   /** Greatest recoverable material excursion since the last return to rest. */
@@ -309,6 +334,7 @@ struct PivotAttachment {
   double3 weights, local_direction;
   double radius, strength, stiffness, damping;
   double bend_lambda = 0, length_lambda = 0;
+  Binding binding;
 };
 
 struct SlideSettings {
@@ -343,6 +369,7 @@ class AttachmentSet final : public ConstraintSet {
  public:
   Kind kind() const override { return Kind::Attachment; }
   Vector<Attachment> attachments;
+  bool has_patch = false;
   Coloring coloring;
 
   /** Call after changing #attachments. */
@@ -640,6 +667,7 @@ struct RigidAttachment {
   double strength;
   double lambda = 0.0;
   double3 weights = {1, 0, 0};
+  Binding binding;
 };
 
 /**
@@ -689,6 +717,7 @@ struct RigidContents {
     double3 local_a, local_b;
     double strength;
     double lambda = 0.0;
+    Binding binding;
   };
   Vector<BodyAttachment> body_attachments;
   int attachment_iterations = 1;
@@ -876,6 +905,10 @@ struct World {
     return (sample_frame - settings.start_frame) * steps_per_frame;
   }
 
+  Vector<double> save_damage();
+  void restore_damage(Span<double> snapshot);
+  void release_bindings(double dt);
+
   using SpinSnapshot = Vector<Vector<double2>>;
 
   SpinSnapshot save_spin() const
@@ -939,6 +972,7 @@ struct World {
         body.rod_set->spin.as_mutable_span().fill(double2(0));
       }
     }
+    restore_damage({});
     reset_sliders();
     eyelet_positions.clear();
     for (const StrandEyelet &eyelet : eyelets) {
@@ -1031,7 +1065,14 @@ int add_attachments(World &world,
                     double strength,
                     const SlideSettings *slide = nullptr,
                     Vector<AttachmentPreviewAnchor> *preview = nullptr,
-                    Span<float2> bend_weights = {});
+                    Span<float2> bend_weights = {},
+                    const PatchSettings &patch = {});
+
+/** Source area or length, reduced radially and normalized over the matched points. */
+Array<double> patch_shares(const Particles &sim,
+                           const Body &body,
+                           Span<int> points,
+                           double falloff);
 
 /**
  * Advance from the world's current frame towards \a time. Only whole ticks are taken, unless

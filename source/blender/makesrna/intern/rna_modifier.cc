@@ -874,6 +874,7 @@ static const EnumPropertyItem grease_pencil_build_time_mode_items[] = {
 
 static const EnumPropertyItem physics_attachment_modes[] = {
     {PHYSICS_ATTACHMENT_FIXED, "FIXED", 0, "Fixed", "Hold the original attachment"},
+    {PHYSICS_ATTACHMENT_WELD, "WELD", 0, "Weld", "Keep the original offset in the target face frame"},
     {PHYSICS_ATTACHMENT_SURFACE_SLIDE,
      "SURFACE_SLIDE",
      0,
@@ -1367,6 +1368,7 @@ static const EnumPropertyItem *rna_PhysicsAttachment_mode_itemf(bContext * /*C*/
   EnumPropertyItem *items = nullptr;
   int count = 0;
   RNA_enum_items_add_value(&items, &count, physics_attachment_modes, PHYSICS_ATTACHMENT_FIXED);
+  RNA_enum_items_add_value(&items, &count, physics_attachment_modes, PHYSICS_ATTACHMENT_WELD);
   RNA_enum_items_add_value(
       &items, &count, physics_attachment_modes, PHYSICS_ATTACHMENT_SURFACE_SLIDE);
   if (extra != -1) {
@@ -7748,6 +7750,34 @@ static void rna_def_tetrahedral_softbody_attachments(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Mode", "How the selected points attach to the target");
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_Modifier_dependency_update");
+
+  prop = RNA_def_property(srna, "patch_stiffness", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_text(
+      prop, "Patch Stiffness", "Total stiffness in N/m across bound points, zero uses Strength alone");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "patch_falloff", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(
+      prop, "Falloff", "Reduce the share of points farther from the center of the selection");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "break_force", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_text(
+      prop, "Break Force", "Total load capacity in newtons, zero disables breaking");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
+
+  prop = RNA_def_property(srna, "release_time", PROP_FLOAT, PROP_TIME_ABSOLUTE);
+  RNA_def_property_range(prop, 0.0f, FLT_MAX);
+  RNA_def_property_ui_text(
+      prop, "Release Time", "Seconds of overload before full release, zero breaks immediately");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_PhysicsAttachment_update");
 
   prop = RNA_def_property(srna, "spring_strength", PROP_FLOAT, PROP_NONE);
   RNA_def_property_range(prop, 0.01f, 1000.0f);

@@ -1228,8 +1228,11 @@ solver settings. Preview is explicit and has its own disposable cache.
   Verified a 20:1 chain, reversed stack creation, sleeping motor, rolling
   resistance and independent loads at 5 and 20 substeps. All 36 CPU and
   both rigid CUDA regressions passed.
-- [ ] **17.2** Unify point, patch, sliding, pivot, weld and breakable bindings.
+- [x] **17.2** Unify point, patch, sliding, pivot, weld and breakable bindings.
   Normalize patches by area or length and support falloff and progressive release.
+  Cord sag matched the predicted 5.886 mm at 3, 6 and 12 segments. Tested
+  weld rotation, overload duration and subframe replay. Rigid anchors use
+  equal initial shares. All 37 CPU and five CUDA tests passed.
 
 ### Phase 18 — Controls and diagnostics
 

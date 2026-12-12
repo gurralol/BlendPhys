@@ -239,6 +239,17 @@ Vector<SoftRigidContact> find_soft_rigid_contacts(World &world,
   int64_t cursor = 0;
   RigidContents &rigid = *world.rigid;
   const Particles &sim = world.particles;
+  Vector<int2> excluded = rigid.no_contact;
+  for (const RigidAttachment &link : rigid.attachments) {
+    if (link.binding.capacity > 0 && link.binding.damage < 1.0) {
+      for (const int b : world.bodies.index_range()) {
+        if (world.bodies[b].points.contains(link.points.x)) {
+          excluded.append_non_duplicates(int2(link.member, b));
+          break;
+        }
+      }
+    }
+  }
   if (rigid.contact_points.size() != world.bodies.size()) {
     rigid.contact_points.clear();
     for (const Body &body : world.bodies) {
@@ -254,7 +265,7 @@ Vector<SoftRigidContact> find_soft_rigid_contacts(World &world,
     const double distance = settings.distance;
     contact::Tree tree;
     for (const int m : rigid.members.index_range()) {
-      if (!rigid.members[m].use_collision || rigid.no_contact.contains(int2(m, b))) {
+      if (!rigid.members[m].use_collision || excluded.contains(int2(m, b))) {
         continue;
       }
       rigid::RigidBody &body_r = rigid.body(m);
@@ -572,14 +583,14 @@ void solve_rigid_attachments(World &world, const double inverse_dt_squared)
     const double3 direction = math::normalize(delta);
     const double weight = a.positional_weight(arm_a, direction) +
                           b.positional_weight(arm_b, direction);
-    if (weight > 0.0 && attachment.strength > 0.0) {
-      const double alpha = rigid::strength_compliance(
+    if (weight > 0.0 && attachment.strength > 0.0 && attachment.binding.damage < 1.0) {
+      const double alpha = attachment.binding.compliance(
           attachment.strength, weight, inverse_dt_squared);
       rigid::correct_position(a, arm_a, &b, arm_b, delta, alpha, attachment.lambda);
     }
   }
   for (RigidAttachment &attachment : rigid.attachments) {
-    if (attachment.strength <= 0.0) {
+    if (attachment.strength <= 0.0 || attachment.binding.damage >= 1.0) {
       continue;
     }
     rigid::RigidBody &body = rigid.body(attachment.member);
@@ -601,7 +612,7 @@ void solve_rigid_attachments(World &world, const double inverse_dt_squared)
     if (!(weight > 0.0)) {
       continue;
     }
-    const double alpha = rigid::strength_compliance(
+    const double alpha = attachment.binding.compliance(
         attachment.strength, weight, inverse_dt_squared);
     const double step = (distance - alpha * attachment.lambda) / (weight + alpha);
     attachment.lambda += step;

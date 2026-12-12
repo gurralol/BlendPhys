@@ -137,6 +137,13 @@ def attachments_ui(layout, context, modifier, *, jiggle=False):
             box.prop_search(attachment, "settle_group", owner, collection)
         elif jiggle or attachment.mode != 'SLIDING_EYELET':
             box.prop(attachment, "strength", slider=True)
+        if jiggle or attachment.mode != 'SLIDING_EYELET':
+            box.prop(attachment, "patch_stiffness")
+            box.prop(attachment, "break_force")
+            if attachment.break_force > 0:
+                box.prop(attachment, "release_time")
+            if attachment.patch_stiffness > 0 or attachment.break_force > 0:
+                box.prop(attachment, "patch_falloff")
         if not jiggle and modifier.type == 'TETRAHEDRAL_SOFT_BODY' and attachment.mode == 'PIVOT':
             for prop in ("bend_stiffness", "bend_damping"):
                 box.prop(attachment, prop, slider=True)

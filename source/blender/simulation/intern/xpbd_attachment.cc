@@ -417,6 +417,142 @@ void World::solve_eyelets(const FrameInputs &from, const FrameInputs &to, const 
   }
 }
 
+double Binding::compliance(const double strength, const double weight, const double inv_dt2) const
+{
+  const double effective = strength * (1.0 - damage);
+  if (stiffness > 0) {
+    return inv_dt2 / (effective * stiffness);
+  }
+  return weight * (1.0 - effective) / effective * (inv_dt2 / 3600.0);
+}
+
+void Binding::assign(const PatchSettings &settings, const double share)
+{
+  stiffness = settings.stiffness * share;
+  capacity = settings.capacity * share;
+  duration = settings.duration;
+}
+
+void Binding::release(const double force, const double dt)
+{
+  if (capacity > 0 && force > capacity * (1.0 - damage)) {
+    damage = duration > 0 ? std::min(1.0, damage + dt / duration) : 1.0;
+  }
+}
+
+template<typename Fn> static void visit_bindings(World &world, const Fn &visit)
+{
+  for (Body &body : world.bodies) {
+    if (body.attachments && body.attachments->has_patch) {
+      for (Attachment &a : body.attachments->attachments) {
+        visit(a.binding, math::length(a.lambda));
+      }
+    }
+  }
+  for (const int i : world.sliders.index_range()) {
+    if (i < world.slide_states.size()) {
+      const auto &state = world.slide_states[i];
+      visit(world.sliders[i].binding, math::length(state.normal_lambda + state.lambda));
+    }
+  }
+  for (PivotAttachment &p : world.pivots) {
+    visit(p.binding, std::hypot(p.length_lambda, p.bend_lambda / p.radius));
+  }
+  if (world.rigid) {
+    for (RigidAttachment &a : world.rigid->attachments) {
+      visit(a.binding, std::abs(a.lambda));
+    }
+    for (auto &a : world.rigid->body_attachments) {
+      visit(a.binding, std::abs(a.lambda));
+    }
+  }
+}
+
+Vector<double> World::save_damage()
+{
+  Vector<double> result;
+  visit_bindings(*this, [&](Binding &binding, double) {
+    if (binding.capacity > 0) {
+      result.append(binding.damage);
+    }
+  });
+  return result;
+}
+
+void World::restore_damage(const Span<double> snapshot)
+{
+  int i = 0;
+  visit_bindings(*this, [&](Binding &binding, double) {
+    if (binding.capacity > 0) {
+      binding.damage = snapshot.is_empty() ? 0.0 : snapshot[i++];
+    }
+  });
+}
+
+void World::release_bindings(const double dt)
+{
+  visit_bindings(*this, [&](Binding &binding, const double lambda) {
+    binding.release(lambda / (dt * dt), dt);
+  });
+}
+
+Array<double> patch_shares(const Particles &sim,
+                           const Body &body,
+                           const Span<int> points,
+                           const double falloff)
+{
+  if (points.is_empty()) {
+    return {};
+  }
+  Array<double> measure(body.points.size(), 0.0);
+  const auto local = [&](int point) { return point - body.points.start(); };
+  for (const int2 &edge : body.strand_edges) {
+    const double half = math::distance(sim.rest[edge.x], sim.rest[edge.y]) * 0.5;
+    measure[local(edge.x)] += half;
+    measure[local(edge.y)] += half;
+  }
+  const auto add_area = [&](const Span<int3> faces) {
+    for (const int3 &face : faces) {
+      const double3 a = sim.rest[face.y] - sim.rest[face.x];
+      const double3 b = sim.rest[face.z] - sim.rest[face.x];
+      const double third = math::length(math::cross(a, b)) / 6.0;
+      for (int j = 0; j < 3; j++) {
+        measure[local(face[j])] += third;
+      }
+    }
+  };
+  add_area(body.boundary_faces);
+  add_area(body.shell_faces);
+  double3 center(0);
+  double total = 0;
+  for (const int point : points) {
+    const double w = measure[local(point)];
+    center += sim.rest[point] * w;
+    total += w;
+  }
+  if (total == 0) {
+    return Array<double>(points.size(), 1.0 / points.size());
+  }
+  center /= total;
+  double radius = 1e-12;
+  for (const int point : points) {
+    radius = std::max(radius, math::distance(center, sim.rest[point]));
+  }
+  Array<double> shares(points.size());
+  const double mean = total / points.size();
+  total = 0;
+  for (const int i : points.index_range()) {
+    const double u = math::distance(center, sim.rest[points[i]]) / radius;
+    const double w = measure[local(points[i])];
+    shares[i] = (w > 0 ? w : mean) * std::max(0.001, 1.0 - falloff * u * u);
+    total += shares[i];
+  }
+  for (double &share : shares) {
+    share /= total;
+  }
+  return shares;
+}
+
 void AttachmentSet::update_coloring()
 {
   Array<int> points(this->attachments.size() * 4);
@@ -439,7 +575,7 @@ void AttachmentSet::begin_substep()
 
 static void solve_attachment(Particles &sim, Attachment &attachment, const double inv_dt2)
 {
-  if (attachment.strength <= 0.0) {
+  if (attachment.strength <= 0.0 || attachment.binding.damage >= 1.0) {
     return;
   }
   const auto [a, b, c] = attachment.triangle;
@@ -455,8 +591,7 @@ static void solve_attachment(Particles &sim, Attachment &attachment, const doubl
   }
   /* The same normalized compliance as pins: at 60 Hz, strength is the correction fraction of
    * an isolated attachment, independent of iterations and the substep duration. */
-  const double alpha = weight * (1.0 - attachment.strength) / attachment.strength *
-                       (inv_dt2 / (60.0 * 60.0));
+  const double alpha = attachment.binding.compliance(attachment.strength, weight, inv_dt2);
   double3 correction;
   if (attachment.rest_length <= 0.0) {
     /* Hold the point on the surface: a vector constraint, smooth at zero distance. */
@@ -657,6 +792,9 @@ void World::solve_pivots(const double dt, const bool first_pass)
     if (first_pass) {
       p.bend_lambda = p.length_lambda = 0;
     }
+    if (p.binding.damage >= 1.0) {
+      continue;
+    }
     const int indices[] = {p.point, p.triangle.x, p.triangle.y, p.triangle.z};
     const auto offset = [&](const Span<double3> x) -> double3 {
       return x[p.point] - (p.weights.x * x[indices[1]] + p.weights.y * x[indices[2]] +
@@ -674,7 +812,10 @@ void World::solve_pivots(const double dt, const bool first_pass)
       if (w == 0 || strength <= 0) {
         return;
       }
-      const double alpha = w * (1 - strength) / (strength * 3600 * dt * dt);
+      double alpha = p.binding.compliance(strength, w, 1.0 / (dt * dt));
+      if (&lambda == &p.bend_lambda && p.binding.stiffness > 0) {
+        alpha /= p.radius * p.radius;
+      }
       const double step = -fraction * (error + alpha * lambda) / (w + alpha);
       lambda += step;
       for (int j = 0; j < 4; j++) {
@@ -944,7 +1085,8 @@ int add_attachments(World &world,
                     const double strength,
                     const SlideSettings *slide,
                     Vector<AttachmentPreviewAnchor> *preview,
-                    const Span<float2> bend_weights)
+                    const Span<float2> bend_weights,
+                    const PatchSettings &patch)
 {
   const Particles &sim = world.particles;
   Vector<int3> fixed_faces;
@@ -1020,6 +1162,9 @@ int add_attachments(World &world,
   NearestSearch search{sim.rest, faces, 0, near_mark, int(body.points.start())};
   Set<int> pinned;
   pinned.add_multiple(body.pins);
+  const int first = set->attachments.size();
+  const int first_pivot = world.pivots.size();
+  const int first_slider = world.sliders.size();
   int attached = 0;
   for (const int index : points.index_range()) {
     const int point = points[index];
@@ -1082,7 +1227,7 @@ int add_attachments(World &world,
     if (slide) {
       const float freedom = slide->weights[index].x;
       const float settle = slide->weights[index].y;
-      if (freedom == 0.0 && embed(world, pinned, point, face, w)) {
+      if (!patch.enabled() && freedom == 0.0 && embed(world, pinned, point, face, w)) {
         continue;
       }
       const double3 normal = math::normalize(
@@ -1096,10 +1241,37 @@ int add_attachments(World &world,
                             frequency, settle, freedom > 0 ? slide->smoothing : 0.0});
       continue;
     }
-    if (strength >= 1.0 && embed(world, pinned, point, face, w)) {
+    if (!patch.enabled() && strength >= 1.0 && embed(world, pinned, point, face, w)) {
       continue;
     }
     set->attachments.append({point, {face.x, face.y, face.z}, w, rest_length, strength});
+  }
+  if (patch.enabled()) {
+    Vector<int> matched;
+    auto links = set->attachments.as_mutable_span().drop_front(first);
+    auto pivots = world.pivots.as_mutable_span().drop_front(first_pivot);
+    for (const Attachment &link : links) {
+      matched.append(link.point);
+    }
+    for (const PivotAttachment &pivot : pivots) {
+      matched.append(pivot.point);
+    }
+    auto sliders = world.sliders.as_mutable_span().drop_front(first_slider);
+    for (const auto &slider : sliders) {
+      matched.append(slider.point);
+    }
+    const Array<double> shares = patch_shares(sim, body, matched, patch.falloff);
+    int i = 0;
+    for (Attachment &link : links) {
+      link.binding.assign(patch, shares[i++]);
+    }
+    for (PivotAttachment &pivot : pivots) {
+      pivot.binding.assign(patch, shares[i++]);
+    }
+    for (auto &slider : sliders) {
+      slider.binding.assign(patch, shares[i++]);
+    }
+    set->has_patch |= !links.is_empty();
   }
   set->update_coloring();
   return attached;

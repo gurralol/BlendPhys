@@ -1160,6 +1160,9 @@ void RigidWorld::find_contacts(const double dt)
       excluded.add({std::min(joint->a, joint->b), std::max(joint->a, joint->b)});
     }
   }
+  for (const auto &pair : bound_pairs) {
+    excluded.add(pair);
+  }
   for (const auto &pair : this->ignored_) {
     excluded.add(pair);
   }

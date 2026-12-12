@@ -176,6 +176,18 @@ def self_and_common_motion():
     assert np.linalg.norm(released[4] - anchor) > .05
 
 
+def check_weld():
+    scene, obj, _, link, target, rest = setup([.04])
+    link.mode = 'WELD'
+    target.keyframe_insert(data_path="rotation_euler", frame=1)
+    target.rotation_euler.y = 0.3
+    target.keyframe_insert(data_path="rotation_euler", frame=12)
+    final = play(obj, 12)[-1]
+    expected = rest @ np.array(target.matrix_world)[:3, :3].T
+    np.testing.assert_allclose(final, expected, atol=8e-5)
+
+
+check_weld()
 radii_and_paint()
 damped_release(.001)
 damped_release(0)

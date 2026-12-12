@@ -435,6 +435,12 @@ void World::solve_sliders(const double dt, const bool first_pass)
     const SurfaceSlider &s = sliders[i];
     const SlideSurface &surface = slide_surfaces[s.surface];
     SlideState &state = slide_states[i];
+    if (first_pass) {
+      state.normal_lambda = double3(0);
+    }
+    if (s.binding.damage >= 1.0) {
+      continue;
+    }
     if (s.frequency > 0) {
       project_slider(surface, s, sim.positions, surface.normals, state);
     }
@@ -447,7 +453,13 @@ void World::solve_sliders(const double dt, const bool first_pass)
     if (mass == 0) {
       continue;
     }
-    double3 correction = (target - sim.positions[s.point]) / mass;
+    const auto normal_step = [&](const double3 &gap, const double inv_mass) {
+      const double alpha = s.binding.compliance(1.0, inv_mass, 1.0 / (dt * dt));
+      const double3 step = (gap - alpha * state.normal_lambda) / (inv_mass + alpha);
+      state.normal_lambda += step;
+      return step;
+    };
+    double3 correction = normal_step(target - sim.positions[s.point], mass);
     if (s.frequency > 0) {
       /* Implicit, critically damped spring. Damping uses relative material motion, so a
        * resting spot carried by an animated target does not acquire a world-space drag. */
@@ -483,7 +495,7 @@ void World::solve_sliders(const double dt, const bool first_pass)
           const double3 goal = offset_position(
               surface, s, state.current, sim.positions, surface.normals);
           apply_slide_correction(
-              sim, s.point, to, weights, (goal - sim.positions[s.point]) / inv_mass);
+              sim, s.point, to, weights, normal_step(goal - sim.positions[s.point], inv_mass));
         }
       }
     }
@@ -495,7 +507,7 @@ void World::settle_sliders()
   for (const int i : sliders.index_range()) {
     const SurfaceSlider &s = sliders[i];
     SlideState &state = slide_states[i];
-    if (s.settle == 0.0 || s.frequency == 0.0) {
+    if (s.binding.damage >= 1.0 || s.settle == 0.0 || s.frequency == 0.0) {
       continue;
     }
     if (s.settle == 1.0) {

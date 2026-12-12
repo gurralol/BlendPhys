@@ -273,6 +273,81 @@ def check_distance_filter():
     assert measured_point(obj, 'CLOTH', 3, 0).z < -0.1
 
 
+def patch_drop(kind, capacity, duration=0, sample=False, slide=False):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.physics_device = DEVICE
+    scene.render.fps = 60
+    source, holder, index = body(kind, True)
+    target, _, _ = body('CLOTH', False)
+    attachment = holder.new_attachment() if kind == 'RIGID' else holder.attachments.new()
+    attachment.vertex_group = 'Points'
+    attachment.target = target
+    attachment.max_distance = 0.001
+    if slide:
+        attachment.mode = 'SURFACE_SLIDE'
+    attachment.break_force = capacity
+    attachment.release_time = duration
+
+    def drop(f):
+        scene.frame_set(f)
+        return -measured_point(source, kind, index, 1).z
+
+    start = drop(1)
+    for frame in range(2, 31):
+        drop(frame)
+        if sample:
+            scene.frame_set(frame, subframe=0.5)
+            measured_point(source, kind, index, 1)
+    final = drop(31)
+    drop(1)
+    assert abs(drop(31) - final) < 1e-5
+    return final - start
+
+
+def patch_sag(count, falloff=0):
+    """Hang the same length of cord from a distributed spring."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.physics_device = DEVICE
+    scene.render.fps = 60
+    mesh = bpy.data.meshes.new("Cord")
+    mesh.from_pydata([(i * 0.06 / count, 0.005, 0) for i in range(count + 1)],
+                     [(i, i + 1) for i in range(count)], [])
+    obj = bpy.data.objects.new("Cord", mesh)
+    scene.collection.objects.link(obj)
+    holder = obj.modifiers.new("Cord", 'STRAND')
+    holder.use_collision = False
+    holder.density = 0.1
+    holder.damping = 20
+    attachment = holder.attachments.new()
+    attachment.vertex_group = vertex_group(obj, "Points", range(count + 1)).name
+    target, _, _ = body('COLLISION', False)
+    attachment.target = target
+    attachment.patch_stiffness = 10
+    attachment.patch_falloff = falloff
+    for frame in range(1, 49):
+        scene.frame_set(frame)
+    return [-measured_point(obj, 'STRAND', i, 1).z for i in range(count + 1)]
+
+
+def check_patches():
+    # Weight of 6 grams divided by total stiffness of 10 N/m.
+    expected = 0.006 * 9.81 / 10
+    for count in (3, 6, 12):
+        sag = patch_sag(count)
+        assert max(abs(value - expected) for value in sag) < 0.00001, sag
+    weighted = patch_sag(6, 0.9)
+    assert weighted[0] > weighted[3] + 0.0002, weighted
+    for kind, slide in [('STRAND', False), ('STRAND', True), ('CLOTH', False), ('RIGID', False)]:
+        held = patch_drop(kind, 100, slide=slide)
+        free = patch_drop(kind, 1e-6, slide=slide)
+        gradual = patch_drop(kind, 1e-6, 0.2, slide=slide)
+        assert abs(held) < 1e-5 and 0.2 < gradual < free - 0.1, (kind, held, gradual, free)
+        assert abs(patch_drop(kind, 1e-6, 0.2, sample=True, slide=slide) - gradual) < 1e-5
+
+
+check_patches()
 check_head_anchor()
 check_changed_collider_topology()
 check_distance_filter()

@@ -289,7 +289,13 @@ class Evaluator final : public xpbd::FieldEvaluator {
 }  // namespace force_fields
 
 /** An attachment of a body, before it is bound to a surface. */
+static xpbd::PatchSettings patch_settings(const PhysicsAttachment &a)
+{
+  return {a.patch_stiffness, a.patch_falloff, a.break_force, a.release_time};
+}
+
 struct AttachmentSpec {
+  xpbd::PatchSettings patch;
   /** The attached vertices, in the body's own indices. */
   Vector<int> points;
   /** The session UID of the target body's object. */
@@ -1258,6 +1264,7 @@ static const char *read_body(const Depsgraph &depsgraph,
   if (settings.attachments) {
     for (const auto [index, attachment] : settings.attachments->enumerate()) {
       AttachmentSpec spec;
+      spec.patch = patch_settings(attachment);
       spec.attachment_index = index;
       if (md.type == eModifierType_Strand && attachment.mode == PHYSICS_ATTACHMENT_SLIDING_EYELET) {
         spec.guide = int(r_body.inputs.guides.size());
@@ -1329,8 +1336,12 @@ static const char *read_body(const Depsgraph &depsgraph,
         paint(attachment.slide_group, 0);
         paint(attachment.settle_group, 1);
       }
-      if (md.type == eModifierType_TetrahedralSoftbody &&
-          attachment.mode == PHYSICS_ATTACHMENT_PIVOT)
+      if (attachment.mode == PHYSICS_ATTACHMENT_WELD) {
+        spec.pivot = true;
+        spec.bend_weights.resize(spec.points.size(), float2(1, 0));
+      }
+      else if (md.type == eModifierType_TetrahedralSoftbody &&
+               attachment.mode == PHYSICS_ATTACHMENT_PIVOT)
       {
         spec.pivot = true;
         const int stiffness_group = group_index(geometry, attachment.bend_stiffness_group);
@@ -1820,6 +1831,7 @@ static RigidKey rigid_key(const Object &object)
   const Mesh *data = reinterpret_cast<const Mesh *>(object.runtime->data_orig);
   for (const PhysicsAttachment &attachment : object.rigidbody_object->attachments) {
     AttachmentSpec spec;
+    spec.patch = patch_settings(attachment);
     const int group = data ? BKE_id_defgroup_name_index(&data->id, attachment.vertex_group) : -1;
     if (group >= 0) {
       const Span<MDeformVert> weights = data->deform_verts();
@@ -2492,6 +2504,7 @@ static void simulate(const ModifierEvalContext *ctx,
       if (bone.settings->flag & JIGGLE_USE_WORLD) {
         for (const PhysicsAttachment &attachment : bone.settings->attachments) {
           AttachmentSpec spec;
+          spec.patch = patch_settings(attachment);
           spec.target = attachment.target ? original_uid(*attachment.target) : key.object;
           spec.strength = attachment.strength;
           spec.max_distance = attachment.max_distance;
@@ -2728,7 +2741,8 @@ static void simulate(const ModifierEvalContext *ctx,
                               spec.strength,
                               spec.surface_slide ? &slide : nullptr,
                               lines ? &lines->surface : nullptr,
-                              spec.bend_weights);
+                              spec.bend_weights,
+                              spec.patch);
       }
     }
     if (!rigid_targets.is_empty()) {
@@ -2868,11 +2882,14 @@ static void simulate(const ModifierEvalContext *ctx,
           candidates.append(m);
           cache->rigid->body(m).update_geometry();
           /* A body doesn't touch what it is attached to. */
-          cache->rigid->no_contact.append_non_duplicates(int2(m, b));
+          if (spec->patch.capacity == 0) {
+            cache->rigid->no_contact.append_non_duplicates(int2(m, b));
+          }
         }
       }
       const int64_t offset = cache->bodies[b].points.start();
       auto *lines = preview_for(b, *spec);
+      const int first = cache->rigid->attachments.size();
       for (const int point : spec->points) {
         const int index = int(point + offset);
         const double3 &position = cache->particles.rest[index];
@@ -2901,6 +2918,18 @@ static void simulate(const ModifierEvalContext *ctx,
           const double3 surface_local = xpbd::rigid::rotate(
               xpbd::rigid::conjugate(state.rotation), position - best * nearest_normal - state.position);
           lines->rigid.append({index, nearest, surface_local});
+        }
+      }
+      if (spec->patch.enabled()) {
+        auto links = cache->rigid->attachments.as_mutable_span().drop_front(first);
+        Vector<int> matched;
+        for (const auto &link : links) {
+          matched.append(link.points.x);
+        }
+        const auto shares = xpbd::patch_shares(
+            cache->particles, cache->bodies[b], matched, spec->patch.falloff);
+        for (const int i : links.index_range()) {
+          links[i].binding.assign(spec->patch, shares[i]);
         }
       }
     }
@@ -2954,7 +2983,6 @@ static void simulate(const ModifierEvalContext *ctx,
             };
             rigid.body_attachments.append(
                 {r, nearest, local_point(body.state), local_point(other.state), spec.strength});
-            rigid.world.ignore_pair(body, other);
           }
         }
         return;
@@ -2962,13 +2990,19 @@ static void simulate(const ModifierEvalContext *ctx,
       if (from_bone || sources[target].kinematic_surface) {
         xpbd::add_rigid_surface_attachments(
             *cache, r, anchors, cache->bodies[target], max_distance, spec.strength);
-        rigid.no_contact.append_non_duplicates(int2(r, target));
+        if (spec.patch.capacity == 0) {
+          rigid.no_contact.append_non_duplicates(int2(r, target));
+        }
         return;
       }
       /* Preserve existing rigid vertex-group bindings to individual deformable points. */
       const IndexRange points = cache->bodies[target].points;
       Set<int> held;
-      rigid.no_contact.append_non_duplicates(int2(r, target));
+      if (spec.patch.capacity == 0) {
+        if (spec.patch.capacity == 0) {
+          rigid.no_contact.append_non_duplicates(int2(r, target));
+        }
+      }
       for (const double3 &position : anchors) {
         int nearest = -1;
         double best = max_distance;
@@ -2990,6 +3024,48 @@ static void simulate(const ModifierEvalContext *ctx,
         cache->rigid->attachments.append({r, int3(nearest), local, spec.strength});
       }
     };
+    const auto bind_patch = [&](const int r,
+                                const AttachmentSpec &spec,
+                                const Span<double3> anchors,
+                                const Object &owner,
+                                const bool from_bone) {
+      auto &rigid = *cache->rigid;
+      const int first = rigid.attachments.size();
+      const int first_pair = rigid.body_attachments.size();
+      bind_rigid(r, spec, anchors, owner, from_bone);
+      if (!spec.patch.enabled()) {
+        return;
+      }
+      const auto distribute = [&](auto links, auto local) {
+        if (links.is_empty()) {
+          return;
+        }
+        double3 center(0);
+        for (const auto &link : links) {
+          center += local(link);
+        }
+        center /= double(links.size());
+        double radius = 1e-12;
+        for (const auto &link : links) {
+          radius = std::max(radius, math::distance(center, local(link)));
+        }
+        const auto share = [&](const auto &link) {
+          const double u = math::distance(center, local(link)) / radius;
+          return std::max(0.001, 1.0 - spec.patch.falloff * u * u);
+        };
+        double total = 0;
+        for (const auto &link : links) {
+          total += share(link);
+        }
+        for (auto &link : links) {
+          link.binding.assign(spec.patch, share(link) / total);
+        }
+      };
+      distribute(rigid.attachments.as_mutable_span().drop_front(first),
+                 [](const auto &link) { return link.local; });
+      distribute(rigid.body_attachments.as_mutable_span().drop_front(first_pair),
+                 [](const auto &link) { return link.local_a; });
+    };
     for (const int r : rigid_members.index_range()) {
       const Object &member = *rigid_members[r];
       const Mesh *mesh = reinterpret_cast<const Mesh *>(member.runtime->data_orig);
@@ -3003,7 +3079,7 @@ static void simulate(const ModifierEvalContext *ctx,
           anchors.append(math::transform_point(to_world, double3(mesh->vert_positions()[vertex])) *
                          meters_per_unit);
         }
-        bind_rigid(r, spec, anchors, member, false);
+        bind_patch(r, spec, anchors, member, false);
       }
     }
     int bone_index = rigid_members.size();
@@ -3018,7 +3094,7 @@ static void simulate(const ModifierEvalContext *ctx,
           const double3 anchor = pose.location +
                                  xpbd::rigid::rotate(rotation,
                                                      double3(0, length * spec.bone_position, 0));
-          bind_rigid(bone_index, spec, {&anchor, 1}, *rigs[a], true);
+          bind_patch(bone_index, spec, {&anchor, 1}, *rigs[a], true);
         }
         bone_index++;
       }
@@ -3160,6 +3236,7 @@ static void simulate(const ModifierEvalContext *ctx,
      * positions for output and restore the solver to its last completed tick. */
     sampled_positions = particles.positions;
     Array<double3> saved_velocities = particles.velocities;
+    const auto saved_damage = cache->save_damage();
     const auto saved_spin = cache->save_spin();
     const auto saved_plastic = cache->save_plasticity();
     Array<int> saved_faces = cache->sticking_faces;
@@ -3176,6 +3253,7 @@ static void simulate(const ModifierEvalContext *ctx,
     sample_links();
     std::swap(particles.positions, sampled_positions);
     particles.velocities = std::move(saved_velocities);
+    cache->restore_damage(saved_damage);
     cache->restore_spin(saved_spin);
     cache->restore_plasticity(saved_plastic);
     cache->sticking_faces = std::move(saved_faces);

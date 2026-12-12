@@ -937,6 +937,7 @@ struct PhysicsPinGroup {
 
 enum ePhysicsAttachmentMode : char {
   PHYSICS_ATTACHMENT_FIXED = 0,
+  PHYSICS_ATTACHMENT_WELD = 4,
   PHYSICS_ATTACHMENT_SURFACE_SLIDE = 1,
   PHYSICS_ATTACHMENT_PIVOT = 2,
   PHYSICS_ATTACHMENT_SLIDING_EYELET = 3,
@@ -958,6 +959,10 @@ struct PhysicsAttachment {
   float max_distance = 0.02f;
   /** A jiggle source's anchor along its rest bone, from head to tail. */
   float bone_position = 1.0f;
+  float patch_stiffness = 0.0f;
+  float patch_falloff = 0.0f;
+  float break_force = 0.0f;
+  float release_time = 0.0f;
   ePhysicsAttachmentMode mode = PHYSICS_ATTACHMENT_FIXED;
   char use_smooth_crossings = 1;
   char show_links = 0;

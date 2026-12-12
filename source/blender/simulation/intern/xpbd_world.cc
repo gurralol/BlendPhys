@@ -462,6 +462,14 @@ static void advance_substep(World &world,
       }
     }
     rigid->world.gravity = world.settings.gravity;
+    rigid->world.bound_pairs.clear();
+    for (const auto &link : rigid->body_attachments) {
+      if (link.binding.damage < 1.0) {
+        const auto *a = &rigid->body(link.a);
+        const auto *b = &rigid->body(link.b);
+        rigid->world.bound_pairs.append({std::min(a, b), std::max(a, b)});
+      }
+    }
     rigid->world.begin_step(dt);
     soft_rigid = find_soft_rigid_contacts(world, inputs, dt);
     for (auto &attachment : rigid->body_attachments) {
@@ -493,7 +501,8 @@ static void advance_substep(World &world,
     if (world.device_solver && body.routed_strand && !body.rod_set) {
       body.routed_strand->begin_substep();
     }
-    if (!world.device_solver || body.rod_set || (!embedded_bodies.is_empty() && embedded_bodies[b]) ||
+    if (!world.device_solver || body.rod_set || (body.attachments && body.attachments->has_patch) ||
+        (!embedded_bodies.is_empty() && embedded_bodies[b]) ||
         (body.volume && !body.volume->plastic.is_empty()))
     {
       for (std::unique_ptr<ConstraintSet> &set : body.constraints) {
@@ -562,6 +571,9 @@ static void advance_substep(World &world,
         attached_to = Array<int>(sim.positions.size(), -1);
       }
       for (const Attachment &attachment : set->attachments) {
+        if (attachment.binding.damage >= 1.0) {
+          continue;
+        }
         for (const int t : world.bodies.index_range()) {
           if (world.bodies[t].points.contains(attachment.triangle[0])) {
             attached_to[attachment.point] = t;
@@ -571,12 +583,18 @@ static void advance_substep(World &world,
       }
     }
     for (const PivotAttachment &pivot : world.pivots) {
+      if (pivot.binding.damage >= 1.0) {
+        continue;
+      }
       if (attached_to.is_empty()) {
         attached_to = Array<int>(sim.positions.size(), -1);
       }
       attached_to[pivot.point] = pivot.target_body;
     }
     for (const SurfaceSlider &slider : world.sliders) {
+      if (slider.binding.damage >= 1.0) {
+        continue;
+      }
       if (attached_to.is_empty()) {
         attached_to = Array<int>(sim.positions.size(), -1);
       }
@@ -636,7 +654,8 @@ static void advance_substep(World &world,
         /* Active plastic strain is stored on the host. Share the synchronized
          * path with embedded membranes so retries have a single history. */
         const bool plastic = body.volume && !body.volume->plastic.is_empty();
-        if (world.device_solver && !coupled && !plastic && !body.rod_set) {
+        const bool patch = body.attachments && body.attachments->has_patch;
+        if (world.device_solver && !coupled && !plastic && !body.rod_set && !patch) {
           if (!world.device_solver->solve_materials(sim,
                                                     body,
                                                     inverse_dt_squared,
@@ -851,6 +870,7 @@ static void advance_substep(World &world,
     }
   }
 
+  world.release_bindings(dt);
   for (Body &body : world.bodies) {
     if (body.rod_set) {
       body.rod_set->finish_spin(dt, body.settings.damping.base);
@@ -976,11 +996,13 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
   const bool retry = !world.rigid;
   Particles &sim = world.particles;
   Array<double3> start_positions, start_previous, start_velocities;
+  Vector<double> start_damage;
   World::SpinSnapshot start_spin;
   World::PlasticSnapshot start_plastic;
   Vector<SlideState> start_sliders;
   Vector<EyeletPosition> start_eyelets;
   if (retry) {
+    start_damage = world.save_damage();
     start_spin = world.save_spin();
     start_plastic = world.save_plasticity();
     start_sliders = world.slide_states;
@@ -1004,6 +1026,7 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
     }
     sim.positions.as_mutable_span().copy_from(start_positions);
     sim.previous.as_mutable_span().copy_from(start_previous);
+    world.restore_damage(start_damage);
     world.restore_spin(start_spin);
     world.restore_plasticity(start_plastic);
     world.slide_states = start_sliders;
