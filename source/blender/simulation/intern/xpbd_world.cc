@@ -419,7 +419,9 @@ static void advance_substep(World &world,
     if (world.device_solver && body.routed_strand) {
       body.routed_strand->begin_substep();
     }
-    if (!world.device_solver || (!embedded_bodies.is_empty() && embedded_bodies[b])) {
+    if (!world.device_solver || (!embedded_bodies.is_empty() && embedded_bodies[b]) ||
+        (body.volume && !body.volume->plastic.is_empty()))
+    {
       for (std::unique_ptr<ConstraintSet> &set : body.constraints) {
         set->begin_substep();
       }
@@ -557,7 +559,10 @@ static void advance_substep(World &world,
           }
         }
         /* Let the volume respond to surface corrections before projecting contacts. */
-        if (world.device_solver && !coupled) {
+        /* Active plastic strain is stored on the host. Share the synchronized
+         * path with embedded membranes so retries have a single history. */
+        const bool plastic = body.volume && !body.volume->plastic.is_empty();
+        if (world.device_solver && !coupled && !plastic) {
           if (!world.device_solver->solve_materials(sim,
                                                     body,
                                                     inverse_dt_squared,
@@ -757,6 +762,15 @@ static void advance_substep(World &world,
     }
   }
 
+  for (Body &body : world.bodies) {
+    if (body.volume && !body.volume->plastic.is_empty()) {
+      if (world.device_solver && !world.device_solver->host_positions(world)) {
+        return;
+      }
+      body.volume->evolve_plasticity(
+          sim, dt, body.settings.yield_strain, body.settings.recovery_rate);
+    }
+  }
   world.settle_sliders();
   if (world.device_solver) {
     if (!world.device_solver->update_velocities(world, dt)) {
@@ -870,9 +884,11 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
   const bool retry = !world.rigid;
   Particles &sim = world.particles;
   Array<double3> start_positions, start_previous, start_velocities;
+  World::PlasticSnapshot start_plastic;
   Vector<SlideState> start_sliders;
   Vector<EyeletPosition> start_eyelets;
   if (retry) {
+    start_plastic = world.save_plasticity();
     start_sliders = world.slide_states;
     start_eyelets = world.eyelet_positions;
     start_positions = sim.positions;
@@ -894,6 +910,7 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
     }
     sim.positions.as_mutable_span().copy_from(start_positions);
     sim.previous.as_mutable_span().copy_from(start_previous);
+    world.restore_plasticity(start_plastic);
     world.slide_states = start_sliders;
     world.eyelet_positions = start_eyelets;
     sim.velocities.as_mutable_span().copy_from(start_velocities);

@@ -473,6 +473,11 @@ class AddPresetTetrahedralSoftBody(AddPresetBase, Operator):
         "modifier.fiber_direction",
         "modifier.fiber_modulus",
         "modifier.fiber_contraction",
+        "modifier.skin_shear",
+        "modifier.plastic_rate",
+        "modifier.plastic_rate_max",
+        "modifier.yield_strain",
+        "modifier.recovery_rate",
         "modifier.damping",
         "modifier.self_friction",
     ]

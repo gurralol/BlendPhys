@@ -259,11 +259,17 @@ __device__ void solve_surface(Vec *world,
   if (kind == 1) {
     const Vec u = e * s.weights[0], v = e * s.weights[1] + ac * s.weights[2];
     const double xx = 0.5 * (dot(u, u) - 1.0), yy = 0.5 * (dot(v, v) - 1.0), xy = 0.5 * dot(u, v);
-    value = sqrt(xx * xx + yy * yy + 2.0 * xy * xy);
+    /* Triangle rows use the rest slot for the relative shear modulus. */
+    const double mean = 0.5 * (xx + yy);
+    const double sx = xx + (s.rest - 1.0) * (xx - mean);
+    const double sy = yy + (s.rest - 1.0) * (yy - mean);
+    const double sxy = xy * s.rest;
+    value = sqrt(fmax(0.0, xx * sx + yy * sy + 2.0 * xy * sxy));
     if (value <= 1e-12) {
       return;
     }
-    const Vec du = (u * xx + v * xy) * (1.0 / value), dv = (u * xy + v * yy) * (1.0 / value);
+    const Vec du = (u * sx + v * sxy) * (1.0 / value);
+    const Vec dv = (u * sxy + v * sy) * (1.0 / value);
     gradient[0] = du * s.weights[0] + dv * s.weights[1];
     gradient[1] = dv * s.weights[2];
     m[3] = 0.0;

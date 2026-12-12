@@ -219,3 +219,45 @@ def preset_load(name):
 
 for name in ("Fat", "Flesh", "Muscle", "Relaxed_Muscle", "Contracted_Muscle", "Gelatin", "Foam", "Silicone", "Rubber"):
     preset_load(name)
+
+
+def dent_test(yield_strain, recovery, sample=False, steps=8):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps = 60
+    scene.physics_substeps = steps
+    scene.use_gravity = False
+    bpy.ops.object.effector_add(type='WIND')
+    field = bpy.context.object.field
+    field.shape = 'PLANE'
+    field.wind_factor = field.flow = 0.0
+    for frame, value in ((1, 9.81), (31, 9.81), (32, 0)):
+        field.strength = value
+        field.keyframe_insert('strength', frame=frame)
+    obj, body, paint = make_body()
+    body.damping = 12.0
+    body.edge_compliance = body.volume_compliance = 0.001
+    body.yield_strain = yield_strain
+    body.recovery_rate = recovery
+    body.vertex_group_plasticity = paint.name
+    body.plastic_rate_max = 4
+    for frame in range(1, 122):
+        scene.frame_set(frame)
+        if sample and frame in (2, 12, 24, 31, 35, 40, 50):
+            scene.frame_set(frame, subframe=0.5)
+            positions(obj)
+    ratios = -positions(obj)[3::4, 2] / 0.125
+    scene.frame_set(1)
+    scene.frame_set(121)
+    np.testing.assert_allclose(-positions(obj)[3::4, 2] / 0.125, ratios, atol=1e-6)
+    return ratios
+
+
+
+# Vertex painting gives the three cells zero, one eighth and full flow.
+dented = dent_test(0.03, 0)
+assert abs(dented[0] - 1) < 0.001 and 0.94 < dented[1] < 0.99 and 0.7 < dented[2] < 0.85, dented
+np.testing.assert_allclose(dent_test(0.03, 0, sample=True), dented, atol=1e-6)
+np.testing.assert_allclose(dent_test(0.03, 0, steps=16), dented, atol=0.002)
+np.testing.assert_allclose(dent_test(1, 0), 1.0, atol=0.001)
+np.testing.assert_allclose(dent_test(0.03, 5), 1.0, atol=0.001)

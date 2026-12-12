@@ -612,7 +612,8 @@ static std::optional<xpbd::SkinSettings> skin_settings(const TetrahedralSoftbody
   if (!data.use_skin) {
     return std::nullopt;
   }
-  return xpbd::SkinSettings{data.skin_stretch_compliance, data.skin_bending_compliance};
+  return xpbd::SkinSettings{
+      data.skin_stretch_compliance, data.skin_bending_compliance, data.skin_shear};
 }
 
 /** Only flesh has a skin. */
@@ -769,6 +770,10 @@ static const char *read_flesh(const Mesh &mesh,
       {0.2, 0.001, 100000.0},
       {0.01, 0.0001, 1000.0, 0.0},
   };
+  r_body.settings.plasticity = material_property(
+      mesh, data.vertex_group_plasticity, data.plastic_rate, data.plastic_rate_max);
+  r_body.settings.yield_strain = data.yield_strain;
+  r_body.settings.recovery_rate = data.recovery_rate;
   r_body.settings.fiber_modulus = data.fiber_modulus;
   r_body.settings.fiber_direction = double3(float3(data.fiber_direction));
   r_body.inputs.contraction = data.fiber_contraction;
@@ -3070,10 +3075,11 @@ static void simulate(const ModifierEvalContext *ctx,
     }
   };
   if (sample_step > std::floor(cache->step_at_frame(cache->frame))) {
-    /* Only the positions and velocities carry over into the next tick. Keep the sampled
+    /* Preserve path-dependent material and contact state. Keep the sampled
      * positions for output and restore the solver to its last completed tick. */
     sampled_positions = particles.positions;
     Array<double3> saved_velocities = particles.velocities;
+    const auto saved_plastic = cache->save_plasticity();
     Array<int> saved_faces = cache->sticking_faces;
     const Vector<RigidSnapshot> saved_rigid = save_rigid(*cache);
     Vector<xpbd::RigidContents::Support> saved_supports;
@@ -3088,6 +3094,7 @@ static void simulate(const ModifierEvalContext *ctx,
     sample_links();
     std::swap(particles.positions, sampled_positions);
     particles.velocities = std::move(saved_velocities);
+    cache->restore_plasticity(saved_plastic);
     cache->sticking_faces = std::move(saved_faces);
     rigid_output = rigid_transforms(*cache, meters_per_unit);
     restore_rigid(*cache, saved_rigid);

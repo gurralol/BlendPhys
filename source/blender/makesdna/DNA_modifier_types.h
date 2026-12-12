@@ -2066,7 +2066,12 @@ struct TetrahedralSoftbodyModifierData {
   float fiber_direction[3] = {0.0f, 0.0f, 1.0f};
   float fiber_modulus = 0.0f;
   float fiber_contraction = 0.0f;
-  char _pad_fiber[4] = {};
+  float skin_shear = 1.0f;
+  float plastic_rate = 0.0f;
+  float plastic_rate_max = 3.0f;
+  float yield_strain = 0.1f;
+  float recovery_rate = 0.0f;
+  char vertex_group_plasticity[/*MAX_VGROUP_NAME*/ 64] = "";
   struct ListBaseT<PhysicsPinGroup> pin_groups = {nullptr, nullptr};
   /** Faces that belong to no tetrahedron are cloth: mass per area (kg/m^2), inverse membrane
    * modulus (m/N) and inverse bending rigidity (1/(N m)). Zero in older files. */

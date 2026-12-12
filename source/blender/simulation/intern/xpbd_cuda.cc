@@ -880,7 +880,7 @@ class CudaSolver final : public DeviceSolver {
         const SkinTriangle &t = stretch.triangles[stretch.coloring.order[i]];
         packed[i] = {{t.vertices[0], t.vertices[1], t.vertices[2], t.vertices[0]},
                      {t.inv_x, t.inv_xy, t.inv_y},
-                     0,
+                     t.shear,
                      t.compliance,
                      {}};
       }

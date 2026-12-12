@@ -139,6 +139,11 @@ class ConstraintSet {
   virtual void solve(Particles &particles, double inverse_dt_squared) = 0;
 };
 
+struct PlasticStrain {
+  double3x3 deviator = double3x3::zero();
+  double dilation = 0.0;
+};
+
 struct Tetrahedron {
   std::array<int, 4> vertices;
   double inverse_rest_determinant;
@@ -151,6 +156,7 @@ struct Tetrahedron {
   double3 fiber = double3(0);
   double fiber_compliance = 0.0;
   double fiber_lambda = 0.0;
+  double plastic_rate = 0.0;
 };
 
 /** The volume of a tetrahedral body: shear and volume constraints for each cell. */
@@ -158,6 +164,8 @@ class TetrahedronSet final : public ConstraintSet {
  public:
   Kind kind() const override { return Kind::Volume; }
   Array<Tetrahedron> cells;
+  Array<PlasticStrain> plastic;
+  void evolve_plasticity(const Particles &particles, double dt, double yield, double recovery);
   double contraction = 0.0;
   Coloring coloring;
   /** Cells protected from inversion by membrane or sliding attachment forces. */
@@ -176,6 +184,7 @@ class TetrahedronSet final : public ConstraintSet {
 struct SkinSettings {
   double stretch_compliance;
   double bending_compliance;
+  double shear = 1.0;
 
   bool operator==(const SkinSettings &) const = default;
 };
@@ -184,6 +193,7 @@ struct SkinTriangle {
   std::array<int, 3> vertices;
   /** Nonzero entries of the inverse rest edge matrix in a local tangent frame. */
   double inv_x, inv_xy, inv_y;
+  double shear = 1.0;
   double compliance;
   double lambda = 0.0;
 };
@@ -440,6 +450,9 @@ struct BodySettings {
   Array<double> pin_damping;
   double3 fiber_direction = double3(0, 0, 1);
   double fiber_modulus = 0.0;
+  MaterialProperty plasticity{0.0, {}};
+  double yield_strain = 0.1;
+  double recovery_rate = 0.0;
 
   bool operator==(const BodySettings &) const = default;
 };
@@ -799,6 +812,29 @@ struct World {
     return (sample_frame - settings.start_frame) * steps_per_frame;
   }
 
+  using PlasticSnapshot = Vector<Array<PlasticStrain>>;
+
+  PlasticSnapshot save_plasticity() const
+  {
+    PlasticSnapshot snapshot;
+    for (const Body &body : bodies) {
+      if (body.volume && !body.volume->plastic.is_empty()) {
+        snapshot.append(body.volume->plastic);
+      }
+    }
+    return snapshot;
+  }
+
+  void restore_plasticity(const PlasticSnapshot &snapshot)
+  {
+    int i = 0;
+    for (Body &body : bodies) {
+      if (body.volume && !body.volume->plastic.is_empty()) {
+        body.volume->plastic = snapshot[i++];
+      }
+    }
+  }
+
   /** Return every body to its rest pose at the start frame. */
   void reset()
   {
@@ -808,6 +844,11 @@ struct World {
     particles.positions.as_mutable_span().copy_from(particles.rest);
     particles.velocities.fill(double3(0));
     sticking_faces = {};
+    for (Body &body : bodies) {
+      if (body.volume) {
+        body.volume->plastic.fill(PlasticStrain{});
+      }
+    }
     reset_sliders();
     eyelet_positions.clear();
     for (const StrandEyelet &eyelet : eyelets) {

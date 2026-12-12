@@ -116,7 +116,8 @@ static std::array<double3, 4> tet_gradients(const double3x3 &gradient)
 static void solve_material(Particles &sim,
                            Tetrahedron &tet,
                            const double inverse_dt_squared,
-                           const double contraction)
+                           const double contraction,
+                           const PlasticStrain *plastic)
 {
   /* Green strain E = (F^T F - I)/2. The small-strain shear energy is G V0 ||dev(E)||^2.
    * With C = ||dev(F^T F)|| this gives an XPBD compliance of 2 / (G V0). */
@@ -125,6 +126,9 @@ static void solve_material(Particles &sim,
   const double mean = (deviator[0][0] + deviator[1][1] + deviator[2][2]) / 3.0;
   for (const int i : IndexRange(3)) {
     deviator[i][i] -= mean;
+  }
+  if (plastic) {
+    deviator -= plastic->deviator;
   }
   const double shear = std::sqrt(math::length_squared(deviator[0]) +
                                  math::length_squared(deviator[1]) +
@@ -176,7 +180,8 @@ static void solve_material(Particles &sim,
   project_constraint(sim,
                      tet.vertices,
                      tet_gradients(gradient * bulk.slope),
-                     (bulk.value + gamma * delta) / (1.0 + gamma),
+                     (bulk.value - (plastic ? plastic->dilation : 0.0) + gamma * delta) /
+                         (1.0 + gamma),
                      tet.volume_compliance * inverse_dt_squared / (1.0 + gamma),
                      tet.volume_lambda);
 }
@@ -199,17 +204,20 @@ static void solve_skin_stretch(Particles &sim,
   const double3 ac = sim.positions[c] - sim.positions[a];
   const double3 u = ab * tri.inv_x;
   const double3 v = ab * tri.inv_xy + ac * tri.inv_y;
-  /* Frobenius norm of the in-plane Green strain. Its rest-area-weighted squared energy
-   * penalizes stretch and shear equally in every orientation of the tangent frame. */
+  /* Weight the trace-free part independently of the orientation of the tangent frame. */
   const double xx = 0.5 * (math::dot(u, u) - 1.0);
   const double yy = 0.5 * (math::dot(v, v) - 1.0);
   const double xy = 0.5 * math::dot(u, v);
-  const double strain = std::sqrt(xx * xx + yy * yy + 2.0 * xy * xy);
+  const double mean = 0.5 * (xx + yy);
+  const double sx = xx + (tri.shear - 1.0) * (xx - mean);
+  const double sy = yy + (tri.shear - 1.0) * (yy - mean);
+  const double sxy = xy * tri.shear;
+  const double strain = std::sqrt(std::max(0.0, xx * sx + yy * sy + 2.0 * xy * sxy));
   if (strain <= 1e-12) {
     return;
   }
-  const double3 du = (xx * u + xy * v) / strain;
-  const double3 dv = (xy * u + yy * v) / strain;
+  const double3 du = (sx * u + sxy * v) / strain;
+  const double3 dv = (sxy * u + sy * v) / strain;
   const double3 gb = du * tri.inv_x + dv * tri.inv_xy;
   const double3 gc = dv * tri.inv_y;
   project_constraint(sim,
@@ -326,8 +334,61 @@ void TetrahedronSet::begin_substep()
 void TetrahedronSet::solve(Particles &particles, const double inverse_dt_squared)
 {
   this->coloring.for_each([&](const int i) {
-    solve_material(particles, this->cells[i], inverse_dt_squared, this->contraction);
+    solve_material(particles,
+                   this->cells[i],
+                   inverse_dt_squared,
+                   this->contraction,
+                   plastic.is_empty() ? nullptr : &plastic[i]);
   });
+}
+
+/* Update stress-free strain once per tick, never once per iteration. Store the
+ * deviator of twice Green strain in material coordinates so a rigid rotation
+ * transports the dent. Limit permanent changes to keep a positive rest metric. */
+void TetrahedronSet::evolve_plasticity(const Particles &particles,
+                                       const double dt,
+                                       const double yield,
+                                       const double recovery)
+{
+  const double retention = std::exp(-dt * recovery);
+  const auto norm = [](const double3x3 &m) {
+    return std::sqrt(math::length_squared(m[0]) + math::length_squared(m[1]) +
+                     math::length_squared(m[2]));
+  };
+  for (const int i : cells.index_range()) {
+    const Tetrahedron &tet = cells[i];
+    if (tet.plastic_rate == 0.0) {
+      continue;
+    }
+    PlasticStrain &state = plastic[i];
+    state.deviator *= retention;
+    state.dilation *= retention;
+    const double3x3 f = edge_matrix(particles.positions, tet.vertices) * tet.rest_inverse;
+    const double ratio = math::dot(f[0], math::cross(f[1], f[2]));
+    if (ratio <= 0.0) {
+      continue;
+    }
+    const double flow = -std::expm1(-dt * tet.plastic_rate);
+    double3x3 diff = math::transpose(f) * f;
+    const double mean = (diff[0][0] + diff[1][1] + diff[2][2]) / 3.0;
+    for (const int j : IndexRange(3)) {
+      diff[j][j] -= mean;
+    }
+    diff -= state.deviator;
+    const double shear = norm(diff) * 0.5;
+    if (shear > yield) {
+      state.deviator += diff * (flow * (1.0 - yield / shear));
+      const double magnitude = norm(state.deviator);
+      if (magnitude > 0.5) {
+        state.deviator *= 0.5 / magnitude;
+      }
+    }
+    const double volume = ratio - 1.0 - state.dilation;
+    state.dilation = std::clamp(state.dilation +
+                                    flow * (volume - std::clamp(volume, -yield, yield)),
+                                -0.4,
+                                0.4);
+  }
 }
 
 void TetrahedronSet::preserve_orientation(Particles &particles) const
@@ -505,6 +566,10 @@ static bool lump_volume(Particles &sim, const Body &body, TetrahedronSet &set)
     tet.shear_compliance = 2.0 * body.settings.shear_compliance.cell_mean(local_vertices) /
                            volume;
     tet.volume_compliance = body.settings.volume_compliance.cell_mean(local_vertices) / volume;
+    tet.plastic_rate = body.settings.plasticity.cell_mean(local_vertices);
+    if (tet.plastic_rate > 0.0 && set.plastic.is_empty()) {
+      set.plastic = Array<PlasticStrain>(set.cells.size(), PlasticStrain{});
+    }
     tet.rest_inverse = math::transpose(double3x3(
                            bc, math::cross(edges[2], edges[0]), math::cross(edges[0], edges[1]))) *
                        tet.inverse_rest_determinant;
@@ -965,6 +1030,9 @@ void set_skin(World &world, Body &body, const std::optional<SkinSettings> &setti
   auto bending = std::make_unique<HingeBendingSet>();
   build_membrane(
       sim, boundary, settings->stretch_compliance, settings->bending_compliance, *stretch, *bending);
+  for (SkinTriangle &tri : stretch->triangles) {
+    tri.shear = settings->shear;
+  }
   volume.update_coloring();
   replace_skin(body, std::move(stretch), std::move(bending));
 }

@@ -1141,6 +1141,7 @@ RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_density);
 RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_shear);
 RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_volume);
 RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_damping);
+RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_plasticity);
 RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_object_collisions);
 RNA_MOD_VGROUP_NAME_SET(TetrahedralSoftbody, vertex_group_self_collisions);
 RNA_MOD_VGROUP_NAME_SET(Strand, vertex_group_object_collisions);
@@ -8020,6 +8021,41 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
   weight_group("vertex_group_damping",
                "Damping Group",
                "rna_TetrahedralSoftbodyModifier_vertex_group_damping_set");
+  weight_group("vertex_group_plasticity",
+               "Plasticity Group",
+               "rna_TetrahedralSoftbodyModifier_vertex_group_plasticity_set");
+
+  for (const bool weighted : {false, true}) {
+    prop = RNA_def_property(
+        srna, weighted ? "plastic_rate_max" : "plastic_rate", PROP_FLOAT, PROP_NONE);
+    RNA_def_property_range(prop, 0.0f, 100.0f);
+    RNA_def_property_ui_range(prop, 0.0f, 10.0f, 0.1f, 2);
+    RNA_def_property_ui_text(prop,
+                             weighted ? "Plastic Flow at Weight 1" : "Plastic Flow",
+                             "Rate per second at which strain beyond yield becomes permanent");
+    RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+    RNA_def_property_update(prop, 0, "rna_Modifier_update");
+  }
+
+  prop = RNA_def_property(srna, "yield_strain", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Yield Strain", "Elastic strain tolerated before plastic flow");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "recovery_rate", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 100.0f);
+  RNA_def_property_ui_range(prop, 0.0f, 10.0f, 0.1f, 2);
+  RNA_def_property_ui_text(prop, "Recovery", "Rate per second of return to the original rest shape");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "skin_shear", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 100.0f);
+  RNA_def_property_ui_range(prop, 0.0f, 5.0f, 0.1f, 2);
+  RNA_def_property_ui_text(prop, "Shear Stiffness", "Multiplier for distortion at fixed mean strain");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
   prop = RNA_def_property(srna, "use_skin", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_ui_text(

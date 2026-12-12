@@ -127,6 +127,12 @@ def check_pad():
     skin_pose = indent(pad, cells, rest_volumes)
     skinned, flexible_bend = measure(skin_pose)
     assert skinned < 0.85 * bare
+    assert body.skin_shear == 1
+    body.skin_shear = 0.1
+    flexible = points(pad)
+    assert np.max(np.abs(flexible - skin_pose)) > 1e-5
+    body.skin_shear = 1
+    np.testing.assert_allclose(points(pad), skin_pose, atol=1e-7)
     # Toggling at the indented frame must replay the moving sphere from its initial pose.
     body.use_skin = False
     np.testing.assert_allclose(points(pad), bare_pose, atol=1e-7)

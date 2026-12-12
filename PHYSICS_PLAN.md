@@ -1186,7 +1186,10 @@ solver settings. Preview is explicit and has its own disposable cache.
   Check the fat, flesh, muscle, gelatin, foam, silicone and rubber presets
   against axial loading. All nine presets matched to within 0.1% on CPU.
   The rotation, replay and load checks also passed on CUDA.
-- [ ] **14.2b** Add skin shear, painted plasticity, yield and recovery.
+- [x] **14.2b** Add skin shear, painted plasticity, yield and recovery.
+  At zero, one eighth and full flow, residual compression measured 0%, 2.8%
+  and 21.7%. Recovery, replay, 8 vs 16 substeps and skin edits passed on CPU
+  and CUDA. Active plastic material constraints synchronize with the host.
 
 ### Phase 15 — Fabric
 

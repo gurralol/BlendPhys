@@ -134,7 +134,8 @@ static void required_data_mask(ModifierData *md, CustomData_MeshMasks *mask)
   const bool has_attachment = !BLI_listbase_is_empty(&data->attachments);
   if (has_pin_group || has_attachment || data->vertex_group_object_collisions[0] ||
       data->vertex_group_self_collisions[0] || data->vertex_group_density[0] ||
-      data->vertex_group_shear[0] || data->vertex_group_volume[0] || data->vertex_group_damping[0])
+      data->vertex_group_shear[0] || data->vertex_group_volume[0] ||
+      data->vertex_group_damping[0] || data->vertex_group_plasticity[0])
   {
     mask->vmask |= CD_MASK_MDEFORMVERT;
   }

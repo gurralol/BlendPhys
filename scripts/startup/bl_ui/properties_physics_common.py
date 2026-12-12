@@ -534,6 +534,12 @@ class PHYSICS_PT_tetrahedral_soft_body_physical_properties(TetrahedralSoftBodyPa
             column.prop(modifier, "fiber_direction")
             column.use_property_decorate = True
             column.prop(modifier, "fiber_contraction")
+        header, plastic = layout.panel("tetrahedral_plasticity", default_closed=True)
+        header.label(text="Plasticity")
+        if plastic:
+            plastic.prop(modifier, "plastic_rate")
+            plastic.prop(modifier, "yield_strain")
+            plastic.prop(modifier, "recovery_rate")
 
 
 class PHYSICS_PT_tetrahedral_soft_body_skin(TetrahedralSoftBodyPanel, Panel):
@@ -553,6 +559,7 @@ class PHYSICS_PT_tetrahedral_soft_body_skin(TetrahedralSoftBodyPanel, Panel):
         layout.use_property_decorate = False
         layout.active = modifier.use_skin and not physics_group(context.scene, context.object).point_cache.is_baked
         layout.prop(modifier, "skin_stretch_compliance")
+        layout.prop(modifier, "skin_shear")
         layout.prop(modifier, "skin_bending_compliance")
 
 
@@ -574,6 +581,7 @@ class PHYSICS_PT_tetrahedral_soft_body_property_weights(TetrahedralSoftBodyPanel
                 ("vertex_group_shear", "shear_compliance_max"),
                 ("vertex_group_volume", "volume_compliance_max"),
                 ("vertex_group_damping", "damping_max"),
+                ("vertex_group_plasticity", "plastic_rate_max"),
         ):
             col = flow.column()
             col.prop_search(modifier, group, physics_vertex_group_source(context, modifier), "vertex_groups")

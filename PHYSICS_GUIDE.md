@@ -351,6 +351,26 @@ The muscle presets use an axial stiffness of 80 kPa. Contracted Muscle starts
 at 25% contraction. Relaxed Muscle and Muscle start at zero. Built-in presets
 keep the direction you chose. Other materials turn fibers off.
 
+### Dents and recovery
+
+Set **Plastic Flow** above zero to let a loaded body retain a dent. Set
+**Yield Strain** to the elastic strain the material can tolerate before it
+starts to flow. Both shape distortion and volume change can cross the
+threshold. **Recovery** lets a dent fade when the load is removed. Flow and
+recovery are rates per second. At zero recovery a dent persists until the
+simulation resets. Paint **Plasticity Group** under Property Weights to vary
+flow between the base and full-weight settings.
+
+The model limits permanent volume change to 40% and caps the norm of the
+permanent deviatoric Green strain at 0.25. It skips flow in inverted cells.
+In a CUDA world, a body with active plasticity solves its material constraints
+on the CPU and synchronizes positions each pass. This can slow playback.
+
+With **Use Skin** enabled, **Shear Stiffness** scales the skin's resistance
+to changes of shape at fixed mean strain. A multiplier of one gives the
+original isotropic response. Lower it to let the surface distort more easily
+while retaining resistance to uniform stretching.
+
 ## Inspecting a live solve
 
 Open Simulation Statistics in the scene's Physics Groups panel. Play forward
