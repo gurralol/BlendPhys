@@ -492,7 +492,9 @@ static void step(const Setup &setup, const Inputs &from, const Inputs &to, State
           springs.append({own_of(b),
                           anchor_of(b),
                           setup.bones[b].settings.stiffness,
-                          rigid::spring_weight(state.bodies[b]),
+                          rigid::swing_weight(state.bodies[b],
+                                              setup.bones[b].length,
+                                              setup.bones[b].settings.use_frequency),
                           &turned[b]});
         }
       }
@@ -516,6 +518,8 @@ static void step(const Setup &setup, const Inputs &from, const Inputs &to, State
         }
         else {
           rigid::solve_swing_limit(body, own, anchor, bone.settings.max_angle, lambdas[b * 2]);
+          rigid::solve_twist_limit(
+              body, own, anchor, bone.settings.max_twist, lambdas[b * 2 + 1]);
         }
       }
       const auto capsule = [&](const int b) {
@@ -620,6 +624,10 @@ static Setup make_setup(const Scene &scene,
     bone.moved_index = i;
     bone.parent = moved[i]->parent ? bone_index.lookup_default(moved[i]->parent, -1) : -1;
     bone.settings = *data;
+    if (data->use_frequency) {
+      bone.settings.stiffness = rigid::swing_strength(data->frequency);
+      bone.settings.damping = rigid::swing_damping(data->frequency, data->damping_ratio);
+    }
     /* Outgoing attachments belong to the scene group, not the standalone pose solver. */
     bone.settings.attachments = {nullptr, nullptr};
     bone.length = std::max(double(rest ? rest->length : 1.0f) * scale, 1e-6);

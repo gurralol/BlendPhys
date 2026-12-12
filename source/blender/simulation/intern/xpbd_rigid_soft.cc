@@ -696,7 +696,8 @@ void solve_jiggle_links(World &world, const double inverse_dt_squared)
       springs.append({own_of(link),
                       anchor_of(link),
                       link.stiffness,
-                      rigid::spring_weight(rigid.body(link.member).state),
+                      rigid::swing_weight(
+                          rigid.body(link.member).state, link.length, link.use_frequency),
                       &link.turned});
     }
   }
@@ -720,6 +721,7 @@ void solve_jiggle_links(World &world, const double inverse_dt_squared)
     }
     else {
       rigid::solve_swing_limit(body.state, own, anchor, link.max_angle, link.lambdas[0]);
+      rigid::solve_twist_limit(body.state, own, anchor, link.max_twist, link.lambdas[1]);
     }
   }
 }

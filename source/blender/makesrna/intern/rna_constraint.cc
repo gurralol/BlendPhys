@@ -1760,6 +1760,29 @@ static void rna_def_constraint_jiggle(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Gravity", "How strongly the scene's gravity pulls the bone");
   RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
 
+  prop = RNA_def_property(srna, "use_frequency", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_ui_text(
+      prop, "Use Frequency", "Set the swing response in physical units");
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
+
+  prop = RNA_def_property(srna, "frequency", PROP_FLOAT, PROP_FREQUENCY);
+  RNA_def_property_range(prop, 0.0f, 120.0f);
+  RNA_def_property_ui_text(
+      prop, "Frequency", "Natural swing frequency of an isolated bone in hertz");
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
+
+  prop = RNA_def_property(srna, "damping_ratio", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 5.0f);
+  RNA_def_property_ui_text(
+      prop, "Damping Ratio", "One gives critical damping for small swings");
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
+
+  prop = RNA_def_property(srna, "max_twist", PROP_FLOAT, PROP_ANGLE);
+  RNA_def_property_range(prop, 0.0f, M_PI);
+  RNA_def_property_ui_text(
+      prop, "Max Twist", "Limit rotation around the animated bone axis in either direction");
+  RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
+
   prop = RNA_def_property(srna, "mass", PROP_FLOAT, PROP_MASS);
   RNA_def_property_range(prop, 0.001f, FLT_MAX);
   RNA_def_property_ui_range(prop, 0.01f, 100.0f, 10, 3);

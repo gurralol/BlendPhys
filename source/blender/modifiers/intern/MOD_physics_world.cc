@@ -2805,14 +2805,20 @@ static void simulate(const ModifierEvalContext *ctx,
           body.angular_damping = 0.0;
           body.gravity_factor = settings.gravity;
           /* At full stiffness the bone follows its animation, placed by its link. */
-          body.kinematic = settings.stiffness >= 1.0f;
+          body.kinematic = !settings.use_frequency && settings.stiffness >= 1.0f;
           xpbd::JiggleLink link;
           link.member = rigid.members.size();
           link.parent = key.parents[b] >= 0 ? first_link + key.parents[b] : -1;
           link.length = length;
           link.stiffness = settings.stiffness;
           link.damping = settings.damping;
+          link.use_frequency = settings.use_frequency;
+          if (link.use_frequency) {
+            link.stiffness = xpbd::rigid::swing_strength(settings.frequency);
+            link.damping = xpbd::rigid::swing_damping(settings.frequency, settings.damping_ratio);
+          }
           link.max_angle = settings.max_angle;
+          link.max_twist = settings.max_twist;
           link.hinge = settings.joint == JIGGLE_JOINT_HINGE;
           rigid.members.append(member);
           rigid.world.add_body(body);

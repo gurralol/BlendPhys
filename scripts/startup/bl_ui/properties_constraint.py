@@ -498,14 +498,21 @@ class ConstraintButtonsPanel:
 
         if context.mode == 'POSE':
             layout.operator("constraint.jiggle_selected")
-        layout.prop(con, "stiffness", slider=True)
-        layout.prop(con, "damping")
+        layout.prop(con, "use_frequency")
+        if con.use_frequency:
+            layout.prop(con, "frequency")
+            layout.prop(con, "damping_ratio")
+        else:
+            layout.prop(con, "stiffness", slider=True)
+            layout.prop(con, "damping")
         layout.prop(con, "gravity")
         layout.prop(con, "mass")
 
         layout.separator()
         layout.prop(con, "joint")
         layout.prop(con, "max_angle")
+        if con.joint == 'BALL':
+            layout.prop(con, "max_twist")
 
         layout.separator()
         col = layout.column(heading="Collisions")

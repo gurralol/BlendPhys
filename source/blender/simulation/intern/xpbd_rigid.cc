@@ -625,6 +625,49 @@ double spring_weight(const Body &body)
   return across / body.inverse_mass / spring_reference_mass;
 }
 
+double swing_strength(const double frequency)
+{
+  /* Invert strength_compliance for k = inertia * omega squared. */
+  const double omega = 2.0 * M_PI * frequency;
+  return omega * omega / (60.0 * 60.0 + omega * omega);
+}
+
+double swing_damping(const double frequency, const double ratio)
+{
+  return 4.0 * M_PI * frequency * ratio;
+}
+
+double swing_weight(const Body &body, const double length, const bool use_frequency)
+{
+  if (!use_frequency) {
+    return spring_weight(body);
+  }
+  /* Both capsule conventions (Y or Z long axis) swing about local X. */
+  return body.is_dynamic() ?
+             1.0 / (1.0 / body.inverse_inertia.x + 0.25 * length * length / body.inverse_mass) :
+             0.0;
+}
+
+void solve_twist_limit(
+    Body &a, const JointFrame &frame_a, const JointFrame &b, const double max_twist, double &lambda)
+{
+  if (max_twist >= M_PI) {
+    return;
+  }
+  /* The twist part of the swing-twist decomposition about the local Y axis
+   * is undefined at a half-turn of swing. */
+  const Rotation relative = conjugate(b.world_rotation()) * frame_a.world_rotation();
+  if (relative.w * relative.w + relative.y * relative.y < 1e-20) {
+    return;
+  }
+  const double angle = std::remainder(2.0 * std::atan2(relative.y, relative.w), 2.0 * M_PI);
+  if (std::abs(angle) > max_twist) {
+    const double3 axis = rotate(frame_a.world_rotation(), double3(0, 1, 0));
+    const double change = std::clamp(angle, -max_twist, max_twist) - angle;
+    correct_rotation(a, b.body, axis * change, 0.0, lambda);
+  }
+}
+
 static double3 any_perpendicular(const double3 &v)
 {
   const double3 other = std::abs(v.x) < 0.9 ? double3(1, 0, 0) : double3(0, 1, 0);

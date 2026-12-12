@@ -163,6 +163,14 @@ constexpr double spring_reference_mass = 0.5;
  */
 double spring_weight(const Body &body);
 
+/** Swing about the head of a single bone, with inertia measured at that pivot. */
+double swing_strength(double frequency);
+double swing_damping(double frequency, double ratio);
+double swing_weight(const Body &body, double length, bool use_frequency);
+
+void solve_twist_limit(
+    Body &a, const JointFrame &frame_a, const JointFrame &b, double max_twist, double &lambda);
+
 /**
  * Slow \a body's motion relative to its animated motion, as if a damper held it to its animated
  * pose: the body's swinging dies out, while what the animation carries it along with goes on.

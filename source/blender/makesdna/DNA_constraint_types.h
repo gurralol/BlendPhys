@@ -1004,6 +1004,11 @@ struct bJiggleConstraint {
   /** For a ball joint, the most the bone swings from its animated direction. For a hinge, how
    * far it turns either way. In radians, pi for no limit. */
   float max_angle = 3.14159265f;
+  float frequency = 3.0f;
+  float damping_ratio = 0.7f;
+  float max_twist = 3.14159265f;
+  char use_frequency = 0;
+  char _pad_frequency[3] = {};
   /** The bone's radius for collisions, in the armature's units. */
   float radius = 0.02f;
   /** Solver steps per 1/60 second. */

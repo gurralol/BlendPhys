@@ -1217,7 +1217,9 @@ solver settings. Preview is explicit and has its own disposable cache.
 - [x] **16.2a** J.6 in JIGGLE_PLAN.md. Verify the stability map, hand posing,
   skipped frames, repeated evaluation, scrub and replay in a shared world.
 - [x] **16.2b** J.7 in JIGGLE_PLAN.md. Support length compensation for jiggle rigs.
-- [ ] **16.2c** Add frequency, damping ratio, angular limits and twist controls.
+- [x] **16.2c** Add frequency, damping ratio, angular limits and twist controls.
+  Standalone and world bones track 2 and 4 Hz, preserve swing timing under
+  a tenfold mass change and respect twist limits. All 35 CPU checks passed.
 
 ### Phase 17 — Rigid bodies and attachments
 

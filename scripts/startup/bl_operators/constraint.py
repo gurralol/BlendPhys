@@ -143,8 +143,11 @@ class CONSTRAINT_OT_jiggle_selected(Operator):
             if bone.id_data != source.id_data or any(c.type == 'JIGGLE' for c in bone.constraints):
                 continue
             con = bone.constraints.new('JIGGLE')
-            for name in ("damping", "gravity", "mass", "use_world", "joint", "max_angle"):
+            for name in ("damping", "gravity", "mass", "use_world", "joint", "max_angle",
+                         "use_frequency", "frequency", "damping_ratio", "max_twist"):
                 setattr(con, name, getattr(source, name))
+            if source.use_frequency and self.match_sag and bone.bone.length > 0.0:
+                con.frequency *= (reference / bone.bone.length) ** 0.5
             strength = source.stiffness
             if self.match_sag and 0.0 < strength < 1.0 and reference > 0.0:
                 # The spring scales as length squared times s / (1 - s),

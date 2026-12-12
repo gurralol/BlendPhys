@@ -448,8 +448,8 @@ The range check compares endpoints. The bake itself checks each input frame.
 
 In Pose Mode, select the bones, making a bone with a Jiggle constraint
 active last. In that constraint choose **Add Jiggle to Selected Bones**.
-The new constraints copy stiffness, mass, damping, gravity, joint type,
-angle limit and World. Existing Jiggle constraints are skipped. Attachments
+The new constraints copy spring settings, mass, damping, gravity, joint type,
+swing and twist limits and World. Existing Jiggle constraints are skipped. Attachments
 and collisions stay individual.
 
 Under gravity, a shorter bone sags more at the same stiffness. Leave
@@ -457,7 +457,18 @@ Under gravity, a shorter bone sags more at the same stiffness. Leave
 the constraints. For example, a horizontal 1 m bone at stiffness 0.1
 and an unloaded 20 cm bone at about 0.357 both settled near 8 degrees
 in the test. A chain carries its children, so roots may need more stiffness.
-Turn compensation off to copy the active bone's stiffness exactly.
+Turn compensation off to copy the active bone's stiffness or frequency exactly.
+
+Enable **Use Frequency** for a swing rate in hertz. At 2 Hz an isolated
+bone takes about half a second per small swing cycle. **Damping Ratio** of
+zero allows oscillation. One targets critical damping. Chains, contacts
+and large rotations will change the response. Length compensation scales
+the frequency by the square root of the reference-to-new length ratio.
+
+For ball joints, **Max Angle** limits swing and **Max Twist** limits roll
+in either direction relative to the animated pose. Zero locks that motion.
+Hinges use **Max Angle** around the local X axis. These controls work with
+**World** on or off.
 
 ## Checking material consistency
 

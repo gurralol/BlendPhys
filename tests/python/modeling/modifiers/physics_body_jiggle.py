@@ -314,8 +314,71 @@ def check_batch_jiggle():
     with bpy.context.temp_override(constraint=con):
         assert bpy.ops.constraint.jiggle_selected(match_sag=False) == {'FINISHED'}
     assert short[0].stiffness == con.stiffness
+    short.remove(short[0])
+    con.use_frequency = True
+    con.frequency = 2.0
+    con.damping_ratio = 0.6
+    con.max_twist = 0.3
+    with bpy.context.temp_override(constraint=con):
+        assert bpy.ops.constraint.jiggle_selected(match_sag=True) == {'FINISHED'}
+    assert short[0].use_frequency and abs(short[0].frequency - 2 * math.sqrt(5)) < 1e-5
+    assert short[0].max_twist == con.max_twist and short[0].damping_ratio == con.damping_ratio
 
 
+def response(world, frequency, ratio, mass=0.5, twist=None):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.context.scene.render.fps = 60
+    obj = rig([("Bone", (0, 0, 0), (0, 0.2, 0), None)])
+    bone = obj.pose.bones["Bone"]
+    con = bone.constraints.new('JIGGLE')
+    con.gravity = 0
+    con.stiffness = 1
+    con.use_frequency = True
+    con.frequency = frequency
+    con.damping_ratio = ratio
+    con.mass = mass
+    if twist is not None:
+        con.max_twist = twist
+    bone.rotation_mode = 'XYZ'
+    bone.keyframe_insert("rotation_euler", frame=1)
+    bone.rotation_euler[1 if twist is not None else 0] = 0.2
+    bone.keyframe_insert("rotation_euler", frame=2)
+    if world:
+        con.use_world = True
+        bpy.ops.mesh.primitive_cube_add(size=0.1, location=(5, 0, 0))
+        pad = bpy.context.object
+        pad.modifiers.new("Cells", 'TETRAHEDRALIZE').target_size = 0.1
+        body = pad.modifiers.new("Flesh", 'TETRAHEDRAL_SOFT_BODY')
+        body.use_collision = False
+        body.iterations = 1
+    poses = np.array([matrix(obj, "Bone", f) for f in range(1, 33)])
+    if twist is not None:
+        return np.arctan2(poses[:, 0, 2], poses[:, 0, 0])
+    return np.arctan2(poses[:, 2, 1], poses[:, 1, 1])
+
+
+def check_frequency():
+    """At 60 fps a half cycle takes 15 frames at 2 Hz, 7.5 at 4 Hz."""
+    for world in (False, True):
+        slow = response(world, 2, 0)
+        np.testing.assert_allclose(response(world, 2, 0, mass=5), slow, atol=1e-5)
+        assert abs(slow.argmax() - 15) <= 1 and slow.max() > 0.35, slow
+        fast = response(world, 4, 0)
+        assert abs(fast.argmax() - 8) <= 1, fast
+        damped = response(world, 2, 1)
+        assert abs(damped[-1] - 0.2) < 0.005 and damped.max() < 0.24, damped
+        if not world:
+            standalone = damped
+        else:
+            np.testing.assert_allclose(damped, standalone, atol=0.001)
+        free = response(world, 0, 0, twist=math.pi)
+        np.testing.assert_allclose(free, 0, atol=1e-5)
+        limited = response(world, 0, 0, twist=0.05)
+        assert np.max(np.abs(limited[1:] - 0.2)) < 0.0501, limited
+        np.testing.assert_allclose(response(world, 0, 0, twist=0)[1:], 0.2, atol=1e-5)
+
+
+check_frequency()
 check_batch_jiggle()
 check_graph_rebuild()
 check_graph_isolation()

@@ -454,8 +454,8 @@ static void advance_substep(World &world,
         const double3 head = math::interpolate(a.location, b.location, target_fraction);
         const rigid::Rotation rotation = rigid::slerp(
             to_rotation(a.rotation), to_rotation(b.rotation), target_fraction);
-        link.previous_head = link.has_previous ? link.head : head;
-        link.previous_rotation = link.has_previous ? link.rotation : rotation;
+        link.previous_head = link.has_previous ? link.head : a.location;
+        link.previous_rotation = link.has_previous ? link.rotation : to_rotation(a.rotation);
         link.head = head;
         link.rotation = rotation;
         link.has_previous = true;

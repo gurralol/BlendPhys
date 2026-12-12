@@ -656,6 +656,8 @@ struct JiggleLink {
   double length = 0.0;
   double stiffness = 0.0;
   double max_angle = M_PI;
+  double max_twist = M_PI;
+  bool use_frequency = false;
   bool hinge = false;
   /** Per second, see #rigid::damp_swing. */
   double damping = 0.0;
