@@ -1156,8 +1156,10 @@ solver settings. Preview is explicit and has its own disposable cache.
 
 - [ ] **16.1** Add oriented rods with twist, rest curls, taper, anisotropic bending,
   root profiles and guide clumping. Test ropes, ribbons and hair at rest and in motion.
-- [ ] **16.2** Complete J.6 and J.7 in JIGGLE_PLAN.md with frequency, damping ratio,
-  angular limits and twist controls. Verify scrub and replay.
+- [x] **16.2a** J.6 in JIGGLE_PLAN.md. Verify the stability map, hand posing,
+  skipped frames, repeated evaluation, scrub and replay in a shared world.
+- [ ] **16.2b** J.7 in JIGGLE_PLAN.md. Support length compensation for jiggle rigs.
+- [ ] **16.2c** Add frequency, damping ratio, angular limits and twist controls.
 
 ### Phase 17 — Rigid bodies and attachments
 

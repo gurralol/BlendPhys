@@ -90,7 +90,55 @@ def check(label, obj, names):
     assert gap < 0.001, (label, "comes apart", gap)
 
 
-def check_stability_map():
+def join_world(obj, names):
+    for name in names:
+        obj.pose.bones[name].constraints[0].use_world = True
+    bpy.ops.mesh.primitive_cube_add(size=0.1, location=(5, 0, 0))
+    pad = bpy.context.object
+    pad.modifiers.new("Cells", 'TETRAHEDRALIZE').target_size = 0.1
+    # Keep the distant pad cheap. Only the rig is under test.
+    body = pad.modifiers.new("Flesh", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_collision = False
+    body.use_floor = False
+    body.iterations = 1
+
+
+def check_world_playback():
+    obj, names = chain(2, gravity=0.0)
+    join_world(obj, names)
+    scene = bpy.context.scene
+
+    def sample(frame):
+        scene.frame_set(frame)
+        graph = bpy.context.evaluated_depsgraph_get()
+        group = graph.scene_eval.physics_groups[0]
+        if frame > 1:
+            assert group.rigid_bodies == len(names) and group.tetrahedra > 0
+        pose = obj.evaluated_get(graph).pose
+        return np.array([pose.bones[name].matrix for name in names])
+
+    poses = [sample(frame) for frame in range(1, 62, 2)]
+    np.testing.assert_array_equal(sample(61), poses[-1])
+    np.testing.assert_allclose(sample(11), poses[5], rtol=0, atol=1e-7)
+    np.testing.assert_allclose(sample(61), poses[-1], rtol=0, atol=1e-7)
+    for a, b in zip(poses, poses[1:]):
+        for left, right in zip(a, b):
+            cosine = np.dot(left[:3, 1], right[:3, 1])
+            assert math.degrees(math.acos(np.clip(cosine, -1, 1))) < MAX_TURN
+
+    # Pose the root by hand. The first joint follows, while its tail lags behind.
+    obj.animation_data_clear()
+    root = obj.pose.bones["Bone"]
+    root.location.x = 0.0
+    sample(1)
+    for frame in range(2, 11):
+        root.location.x += 0.03
+        current = sample(frame)
+    assert abs(current[0, 0, 3] - 0.27) < 0.001
+    assert current[0, 0, 1] < -0.02
+
+
+def check_stability_map(world=False):
     """Chains of one to three jiggle bones, up and sideways, with and without gravity, from soft to
     nearly rigid."""
     for axis in ((0, 0, 1), (1, 0, 0)):
@@ -98,7 +146,9 @@ def check_stability_map():
             for jiggles in (1, 2, 3):
                 for stiffness in (0.1, 0.3, 0.5, 0.7, 0.9):
                     obj, names = chain(jiggles, axis, stiffness=stiffness, gravity=gravity)
-                    check((axis, gravity, jiggles, stiffness), obj, names)
+                    if world:
+                        join_world(obj, names)
+                    check((world, axis, gravity, jiggles, stiffness), obj, names)
 
 
 def check_reported_rig():
@@ -336,6 +386,8 @@ def check_twisting_chain_calms():
 
 check_reported_rig()
 check_stability_map()
+check_stability_map(world=True)
+check_world_playback()
 check_mixed_masses()
 check_heavy_bone_weighs_down_its_parent()
 check_heavier_chains_sag_more()

@@ -242,12 +242,12 @@ parent's tail.
   - **Tests.** `check_free_spin` in `physics_rigid_body.py`, and `check_energy_never_grows`
     (one and two bones, damping 0 and 2) and `check_twisting_chain_calms` in
     `physics_body_jiggle_stability.py`, which runs in 37 s.
-- [ ] **J.6** World mode and viewport conditions.
+- [x] **J.6** World mode and viewport conditions.
   Run the stability map with World on, in a world that a flesh body makes. Lock in what
   already measures right: re-evaluating a frame changes nothing, playing every other frame
   stays stable, scrubbing back replays exactly, and a root posed by hand without keyframes
   still drives the chain.
-  *Done when:* those checks pass in `physics_body_jiggle_stability.py`.
+  Passed the 60-case World sweep and playback checks in `physics_body_jiggle_stability.py`.
 - [ ] **J.7** Bone size and stiffness. Decide with the user between documenting it (the
   guide and the Stiffness tooltip: short bones droop more at the same stiffness) and a
   size-aware option. Then do the chosen one. This is the same question as J.3, for length
