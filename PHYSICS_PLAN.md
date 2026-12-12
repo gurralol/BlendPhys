@@ -1136,8 +1136,11 @@ solver settings. Preview is explicit and has its own disposable cache.
 
 ### Phase 14 — Soft materials
 
-- [ ] **14.1** Add inversion-resistant hyperelastic response, Young's modulus,
-  Poisson's ratio, nonlinear stiffening and internal damping. Test recovery and volume.
+- [x] **14.1a** Expose Young's modulus and Poisson's ratio, retain advanced
+  compliance ranges and verify conversion and painted endpoints. Add starting
+  presets for muscle, foam, gelatin and silicone and tune Flesh settling.
+- [ ] **14.1b** Add inversion-resistant hyperelastic response, nonlinear stiffening
+  and internal damping. Test recovery and volume.
 - [ ] **14.2** Add fiber direction and contraction, skin shear, painted plasticity,
   yield and recovery. Calibrate fat, flesh, muscle, gelatin, foam, silicone and rubber.
 

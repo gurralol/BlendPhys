@@ -75,6 +75,19 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 assert hasattr(bpy.types, "PHYSICS_PT_tetrahedral_soft_body_property_weights")
 bpy.context.scene.gravity = (4, 0, -9.81)
 obj, body, paint = make_body()
+# Physical and advanced controls edit a single isotropic material. The two
+# weighted endpoints remain independent when the base material changes.
+initial = body.edge_compliance, body.volume_compliance
+weighted = body.shear_compliance_max, body.volume_compliance_max
+for modulus, ratio in ((10000, 0.3), (25000, 0.49), (3000, -0.2), (40000, 0.5)):
+    body.young_modulus = modulus
+    body.poisson_ratio = ratio
+    np.testing.assert_allclose((body.young_modulus, body.poisson_ratio), (modulus, ratio), rtol=2e-6)
+    np.testing.assert_allclose((body.edge_compliance, body.volume_compliance),
+                               (2 * (1 + ratio) / modulus, 3 * (1 - 2 * ratio) / modulus), rtol=2e-6)
+    assert (body.shear_compliance_max, body.volume_compliance_max) == weighted
+body.edge_compliance, body.volume_compliance = initial
+np.testing.assert_allclose(body.young_modulus, 9 / (3 * initial[0] + initial[1]), rtol=1e-6)
 bpy.context.scene.frame_set(4)
 channels = (
     ("density", "vertex_group_density", "density_max", 250.0, False),

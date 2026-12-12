@@ -279,3 +279,15 @@ A resting contact resists up to 25% more force before sliding. The solver
 tracks the load during one contact pass. For volumes it can refresh contact
 more often as material iterations increase. Use a single collision pass or
 a displacement clamp to retain the specified pass count.
+
+## Tetrahedral soft body materials
+
+Start with a material preset. Under Physical Properties, raise Stiffness (Pa)
+to resist stretching. A Poisson's Ratio near 0.5 keeps volume under load.
+The default bulk modulus is 200 kPa. Advanced Elasticity exposes the same
+material as shear and volume compliance. Changing either representation updates
+the other. For painted properties the controls edit the zero-weight endpoint,
+leaving the full-weight endpoint independent.
+
+The presets are artistic starting points. Contracted Muscle is stiffer than
+Relaxed Muscle. It does not shorten fibers or drive an animation.

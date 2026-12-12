@@ -1424,6 +1424,44 @@ static void rna_PhysicsPinGroup_vertex_group_set(PointerRNA *ptr, const char *va
   rna_object_vgroup_name_set(ptr, value, pin->vertex_group, sizeof(pin->vertex_group));
 }
 
+/* Small-strain isotropic elasticity. Keep the two compliances as the only
+ * stored representation, including for presets, painted ranges and cache keys. */
+static float rna_TetrahedralSoftbodyModifier_young_get(PointerRNA *ptr)
+{
+  const auto &data = *static_cast<const TetrahedralSoftbodyModifierData *>(ptr->data);
+  const double denominator = 3.0 * data.edge_compliance + data.volume_compliance;
+  return float(9.0 / std::max(denominator, 9.0e-12));
+}
+
+static float rna_TetrahedralSoftbodyModifier_poisson_get(PointerRNA *ptr)
+{
+  const auto &data = *static_cast<const TetrahedralSoftbodyModifierData *>(ptr->data);
+  const double shear = 3.0 * data.edge_compliance;
+  const double bulk = data.volume_compliance;
+  return shear + bulk > 0.0 ? float((0.5 * shear - bulk) / (shear + bulk)) : 0.5f;
+}
+
+static void set_isotropic_elasticity(PointerRNA *ptr, const double young, const double poisson)
+{
+  auto &data = *static_cast<TetrahedralSoftbodyModifierData *>(ptr->data);
+  /* Keep the requested ratio when the minimum shear or bulk modulus is reached. */
+  const double shear = 2.0 * (1.0 + poisson);
+  const double bulk = 3.0 * (1.0 - 2.0 * poisson);
+  const double modulus = std::max({young, shear, bulk});
+  data.edge_compliance = float(shear / modulus);
+  data.volume_compliance = float(bulk / modulus);
+}
+
+static void rna_TetrahedralSoftbodyModifier_young_set(PointerRNA *ptr, float value)
+{
+  set_isotropic_elasticity(ptr, value, rna_TetrahedralSoftbodyModifier_poisson_get(ptr));
+}
+
+static void rna_TetrahedralSoftbodyModifier_poisson_set(PointerRNA *ptr, float value)
+{
+  set_isotropic_elasticity(ptr, rna_TetrahedralSoftbodyModifier_young_get(ptr), value);
+}
+
 /* Retain the original Python property as an alias for the first entry. */
 static void rna_TetrahedralSoftbodyModifier_pin_vertex_group_get(PointerRNA *ptr, char *value)
 {
@@ -7825,6 +7863,37 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
   RNA_def_property_flag(prop, PROP_NEVER_NULL);
   RNA_def_property_ui_text(prop, "Point Cache", "");
 
+  const TetrahedralSoftbodyModifierData defaults{};
+  const double shear = 3.0 * defaults.edge_compliance;
+  const double bulk = defaults.volume_compliance;
+  prop = RNA_def_property(srna, "young_modulus", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_float_funcs(prop,
+                               "rna_TetrahedralSoftbodyModifier_young_get",
+                               "rna_TetrahedralSoftbodyModifier_young_set",
+                               nullptr);
+  RNA_def_property_range(prop, 2.25f, 1.0e12f);
+  RNA_def_property_ui_range(prop, 100.0f, 1000000.0f, 100.0f, 2);
+  RNA_def_property_float_default(prop, float(9.0 / (shear + bulk)));
+  RNA_def_property_ui_text(prop,
+                           "Young's Modulus",
+                           "Small-strain stiffness in pascals. Higher values resist stretching");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "poisson_ratio", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_float_funcs(prop,
+                               "rna_TetrahedralSoftbodyModifier_poisson_get",
+                               "rna_TetrahedralSoftbodyModifier_poisson_set",
+                               nullptr);
+  RNA_def_property_range(prop, -1.0f, 0.5f);
+  RNA_def_property_ui_range(prop, 0.0f, 0.5f, 0.01f, 5);
+  RNA_def_property_float_default(prop, float((0.5 * shear - bulk) / (shear + bulk)));
+  RNA_def_property_ui_text(prop,
+                           "Poisson's Ratio",
+                           "Sideways expansion under compression. Values near 0.5 preserve volume");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
   /* Both ends of a painted range use the same units, limits and precision. */
   for (const bool weighted : {false, true}) {
     prop = RNA_def_property(srna, weighted ? "density_max" : "density", PROP_FLOAT, PROP_NONE);
@@ -7832,7 +7901,7 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
     RNA_def_property_ui_range(prop, 1.0f, 10000.0f, 1.0f, 3);
     RNA_def_property_ui_text(prop,
                              weighted ? "Density at Weight 1" : "Density",
-                             "Mass per unit of undeformed volume in kg/mÂ³");
+                             "Mass per unit of undeformed volume in kg/m³");
     RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
     RNA_def_property_update(prop, 0, "rna_Modifier_update");
 

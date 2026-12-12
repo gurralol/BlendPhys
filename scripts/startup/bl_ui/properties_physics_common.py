@@ -517,9 +517,14 @@ class PHYSICS_PT_tetrahedral_soft_body_physical_properties(TetrahedralSoftBodyPa
         layout.use_property_decorate = False
         layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
         layout.prop(modifier, "density", text="Density (kg/m³)")
-        layout.prop(modifier, "edge_compliance")
-        layout.prop(modifier, "volume_compliance")
+        layout.prop(modifier, "young_modulus", text="Stiffness (Pa)")
+        layout.prop(modifier, "poisson_ratio")
         layout.prop(modifier, "damping")
+        header, advanced = layout.panel("tetrahedral_compliance", default_closed=True)
+        header.label(text="Advanced Elasticity")
+        if advanced:
+            advanced.prop(modifier, "edge_compliance")
+            advanced.prop(modifier, "volume_compliance")
 
 
 class PHYSICS_PT_tetrahedral_soft_body_skin(TetrahedralSoftBodyPanel, Panel):
