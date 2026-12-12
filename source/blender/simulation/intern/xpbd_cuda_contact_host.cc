@@ -530,11 +530,9 @@ class Contacts final : public CudaContacts {
         const bool closed = !s.outward_faces.is_empty();
         ranges[b] = batch.add_faces(closed ? s.outward_faces.as_span() : s.object_faces.as_span(),
                                     closed);
-        if (!closed) {
-          const Array<int> weights = contact::face_area_weights(s.object_faces, world.particles.rest);
-          for (const int i : weights.index_range()) {
-            batch.faces[ranges[b].start() + i].area_weight = weights[i];
-          }
+        const Array<int> weights = contact::face_area_weights(s.object_faces, world.particles.rest);
+        for (const int i : weights.index_range()) {
+          batch.faces[ranges[b].start() + i].area_weight = weights[i];
         }
         margin = std::max(margin, inputs.bodies[b].collision.distance);
       }

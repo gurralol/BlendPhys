@@ -1160,10 +1160,11 @@ solver settings. Preview is explicit and has its own disposable cache.
 - [x] **13.2d** Persist loaded rigid samples on their deformable support faces.
   Release on separation and reset. The box and pad matched exactly with and
   without intermediate subframe samples on both CPU and CUDA.
+- [x] **13.2e** Extend pressure weighting to overlapping parallel faces
+  on closed volumes. Keep separate constraints where normals differ. The
+  cloth draped 20.67 mm below the pad top on CPU and also passed the
+  original 20 mm requirement on CUDA.
 - [ ] **13.2f** Persist deformable contact manifolds across ticks and verify replay.
-- [ ] **13.2e** Extend pressure weighting to closed volumes without losing
-  drape depth. Applying open-sheet weights to closed faces reduced the drape
-  below the original 20 mm requirement, so closed pairs still use equal weights.
 - [ ] **13.3** Expose collision layers, exclusion groups and pair overrides.
 
 ### Phase 14 — Soft materials

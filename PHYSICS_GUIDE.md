@@ -289,6 +289,12 @@ Use the separate attachment regression for the original vertex-based thresholds.
 
 ## Contact between deformable bodies
 
+For open sheets, the solver weights contacts by the area of each triangle in
+the rest pose. On a closed volume, it applies the same weighting to parallel
+overlapping faces. Contacts at creases keep separate directions. In mixed
+scenes, a loaded rigid sample retains its supporting triangle across ticks
+while it stays close and another face is no closer within tolerance.
+
 Set **Dynamic Friction** in Collisions on Cloth, Strand or Tetrahedral Soft Body.
 By default a resting contact resists 25% more tangential force before sliding.
 Enable **Custom Static Friction** to set the threshold separately. The solver

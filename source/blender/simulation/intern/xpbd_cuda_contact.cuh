@@ -393,7 +393,7 @@ __device__ void search_tiles(const Vec *p,
   Candidate mine;
   if (candidate(meta, faces, boxes, g, pair, mine)) {
     Candidate &c = mine;
-    if (!g.external && !g.self && !c.held && !faces[c.a].closed && !faces[c.b].closed) {
+    if (!g.external && !g.self && !c.held) {
       const CudaFace &a = faces[c.a], &b = faces[c.b];
       const auto normal = [&](const CudaFace &f) {
         return cross(p[f.v[1]] - p[f.v[0]], p[f.v[2]] - p[f.v[0]]);
@@ -433,7 +433,7 @@ __device__ void search_tiles(const Vec *p,
       const unsigned long long slot = atomicAdd(count, 1ull);
       if (slot < capacity) {
         const int a = faces[c.a].area_weight, b = faces[c.b].area_weight;
-        out.area_weight = any_closed && !g.external && !g.self ? 32 :
+        out.area_weight = any_closed && !c.covered && !g.external && !g.self ? 32 :
                           edges ? max(1, (a * b + 16) / 32) : (feature % 5 == 0 ? a : b);
         if (!g.external && !g.self && !any_closed && !edges &&
             fmin(-out.weights[1], fmin(-out.weights[2], -out.weights[3])) <= 1e-9)

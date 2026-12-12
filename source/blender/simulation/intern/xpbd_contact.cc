@@ -742,7 +742,7 @@ struct ContactPass {
     /* Parallel overlapping sheets already have a point-face manifold. Do
      * not count a triangulation diagonal again for each incident edge. */
     covered_edges = false;
-    if (body_a >= 0 && !closed_a && !closed_b && !held(a.x, body_b) &&
+    if (body_a >= 0 && !held(a.x, body_b) &&
         !held(a.y, body_b) && !held(a.z, body_b) && !held(b.x, body_a) &&
         !held(b.y, body_a) && !held(b.z, body_a))
     {
@@ -766,13 +766,16 @@ struct ContactPass {
         }
       }
     }
+    /* At a volume's crease, distinct normals constrain different directions.
+     * Reserve area integration for face patches and keep those constraints separate. */
+    const bool patch = body_a < 0 || covered_edges || (!closed_a && !closed_b);
     for (const int i : IndexRange(3)) {
       if (!held(a[i], body_b) && !b_held) {
-        area_weight = area_a;
+        area_weight = patch ? area_a : 32;
         feature(body, other, int4(a[i], b.x, b.y, b.z), false, closed_b);
       }
       if (!held(b[i], body_a) && !a_held) {
-        area_weight = area_b;
+        area_weight = patch ? area_b : 32;
         feature(other, body, int4(b[i], a.x, a.y, a.z), false, closed_a);
       }
       if (a[i] == a[(i + 1) % 3]) {
@@ -785,7 +788,8 @@ struct ContactPass {
       }
       for (const int j : IndexRange(3)) {
         if (b[j] != b[(j + 1) % 3] && !(held(b[j], body_a) && held(b[(j + 1) % 3], body_a))) {
-          area_weight = body_a >= 0 ? std::max(1, (area_a * area_b + 16) / 32) : 1;
+          area_weight = body_a < 0 ? 1 :
+                        patch ? std::max(1, (area_a * area_b + 16) / 32) : 32;
           feature(body, other, int4(a[i], a[(i + 1) % 3], b[j], b[(j + 1) % 3]), true);
         }
       }
@@ -997,12 +1001,7 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
     return;
   }
   for (const BodyFaces &body : bodies) {
-    if (body.outward.is_empty()) {
-      weights.extend(face_area_weights(body.faces, rest).as_span());
-    }
-    else {
-      weights.append_n_times(32, body.faces.size());
-    }
+    weights.extend(face_area_weights(body.faces, rest).as_span());
   }
   /* A tree for each body, so that only the faces of different bodies are paired. */
   Array<int> first_face(bodies.size() + 1);
@@ -1075,8 +1074,8 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
     }
     /* Each incident triangle samples its three corners. Use the source
      * triangle's area for a point and both incident areas for edge crossings. */
-    local.area_a = a.outward.is_empty() && b.outward.is_empty() ? weights[pair.indexA] : 32;
-    local.area_b = a.outward.is_empty() && b.outward.is_empty() ? weights[pair.indexB] : 32;
+    local.area_a = weights[pair.indexA];
+    local.area_b = weights[pair.indexB];
     local.distance = std::max(a.distance, b.distance);
     local.friction = mix_friction(a.friction, b.friction);
     local.static_friction = mix_friction(a.static_friction, b.static_friction);
