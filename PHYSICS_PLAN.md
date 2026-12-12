@@ -1179,7 +1179,9 @@ solver settings. Preview is explicit and has its own disposable cache.
 
 - [ ] **19.1** Complete E.0–E.4 in EVALUATION_SPLIT_PLAN.md for single evaluation
   of body inputs and a single animated and simulated armature.
-- [ ] **19.2** Show world membership and dependencies. Add checkpoints, cache
+- [x] **19.2a** Link source and receiving groups next to assigned objects.
+  Warn about stale, missing, disabled and short source bakes before evaluation.
+- [ ] **19.2b** Include implicit default world members. Add checkpoints, cache
   versions and per-group partial rebaking with explicit invalidation reasons.
 
 ### Phase 20 — Performance

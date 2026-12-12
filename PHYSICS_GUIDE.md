@@ -300,3 +300,12 @@ solver advancement and fractional sampling in milliseconds. It excludes
 mesh preparation, drawing and the rest of the dependency graph. A cached frame
 may require no solver work. From Python, read these properties on the evaluated
 scene's physics group.
+
+## Following bake dependencies
+
+In Physics Groups, expand Bake Dependencies and click a group name to
+inspect its settings. Uses Motion From leads to the source. Provides Motion
+To lists direct consumers. Check the warnings above the bake controls for
+a missing recording, a short range or a disabled source. A disabled source
+can affect live playback even when a baked receiver still plays correctly.
+The range check compares endpoints. The bake itself checks each input frame.

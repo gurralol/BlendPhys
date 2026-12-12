@@ -408,6 +408,22 @@ class SCENE_UL_physics_groups(UIList):
         toggle.prop(group, "enabled", text="")
 
 
+def physics_bake_warning(group):
+    source = group.baked_source
+    if source is None:
+        return None
+    if source.needs_rebake:
+        return iface_("Rebake %s first") % source.name
+    cache = source.point_cache
+    if not cache.is_baked:
+        return iface_("Bake %s first") % source.name
+    if cache.frame_start > group.effective_frame_start or cache.frame_end < group.effective_frame_end:
+        return iface_("%s only covers frames %d – %d") % (source.name, cache.frame_start, cache.frame_end)
+    if not source.enabled:
+        return iface_("Enable %s for live playback") % source.name
+    return None
+
+
 class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
     bl_label = "Physics Groups"
     bl_parent_id = "SCENE_PT_simulation"
@@ -502,8 +518,32 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
                     if getattr(evaluated, name):
                         stats.prop(evaluated, name)
 
+        source = group.baked_source
+        receivers = [(i, g) for i, g in enumerate(scene.physics_groups) if g.baked_source == group]
+        if source or receivers:
+            header, links = layout.panel("physics_bake_links", default_closed=False)
+            header.label(text="Bake Dependencies")
+            if links:
+                def link(index, other):
+                    row = links.row(align=True)
+                    icon = 'ERROR' if other.needs_rebake else 'CHECKMARK' if other.point_cache.is_baked else 'TIME'
+                    op = row.operator("wm.context_set_int", text=other.name, icon=icon, translate=False)
+                    op.data_path = "scene.active_physics_group_index"
+                    op.value = index
+
+                if source:
+                    links.label(text="Uses Motion From")
+                    link(scene.physics_groups.find(source.name), source)
+                if receivers:
+                    links.label(text="Provides Motion To")
+                    for i, receiver in receivers:
+                        link(i, receiver)
+
         layout.separator()
         layout.label(text="Bake")
+        warning = physics_bake_warning(group)
+        if warning:
+            layout.label(text=warning, translate=False, icon='ERROR')
         if group.needs_rebake:
             layout.label(text="This group needs a new bake.", icon='ERROR')
         cache = group.point_cache

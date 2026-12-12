@@ -6,6 +6,7 @@
 
 import bpy
 import numpy as np
+from bl_ui.properties_scene import physics_bake_warning
 
 
 def points(obj, frame):
@@ -90,6 +91,7 @@ assert source.baked_source is None
 
 receiver.override_frame_range = True
 receiver.point_cache.frame_end = 17
+assert physics_bake_warning(receiver) and physics_bake_warning(independent) is None
 try:
     bake(receiver)
 except RuntimeError as error:
@@ -97,11 +99,13 @@ except RuntimeError as error:
 else:
     raise AssertionError("A bake with a missing source frame was accepted")
 receiver.point_cache.frame_end = 16
+assert physics_bake_warning(receiver) is None
 bake(receiver)
 assert points(coat, 16)[:, 2].min() >= expected[16][:, 2].max() - 0.003
 assert points(tag, 16)[:, 2].mean() > points(tag, 1)[:, 2].mean() + 0.03
 recorded_coat = points(coat, 16)
 source.enabled = False
+assert physics_bake_warning(receiver)
 assert points(pad, 16)[:, 2].max() < expected[16][:, 2].max() - 0.03
 np.testing.assert_array_equal(points(coat, 16), recorded_coat)
 free(receiver)
@@ -120,6 +124,7 @@ pad.location.x = 2.0
 bake(receiver)
 assert points(coat, 16)[:, 2].min() >= expected[16][:, 2].max() - 0.003
 free(source)
+assert physics_bake_warning(receiver)
 assert receiver.needs_rebake and not independent.needs_rebake
 bake(source)
 assert receiver.needs_rebake
