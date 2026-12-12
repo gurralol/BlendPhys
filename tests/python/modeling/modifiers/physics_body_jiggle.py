@@ -289,6 +289,34 @@ def check_graph_rebuild():
     np.testing.assert_array_equal(simulate(False), simulate(True))
 
 
+def check_batch_jiggle():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    obj = rig([("Long", (0, 0, 0), (1, 0, 0), None),
+               ("Short", (0, 1, 0), (0.2, 1, 0), None),
+               ("Existing", (0, 2, 0), (1, 2, 0), None)])
+    bpy.ops.object.mode_set(mode='POSE')
+    obj.data.bones.active = obj.data.bones["Long"]
+    bpy.ops.pose.select_all(action='SELECT')
+    con = obj.pose.bones["Long"].constraints.new('JIGGLE')
+    con.stiffness = 0.1
+    con.gravity = 1.0
+    existing = obj.pose.bones["Existing"].constraints
+    existing.new('JIGGLE').stiffness = 0.9
+    with bpy.context.temp_override(constraint=con):
+        assert bpy.ops.constraint.jiggle_selected(match_sag=True) == {'FINISHED'}
+    assert len(existing) == 1 and abs(existing[0].stiffness - 0.9) < 1e-6
+    short = obj.pose.bones["Short"].constraints
+    assert abs(short[0].stiffness - 5 / 14) < 1e-6
+    play(300)
+    sag = [angle(direction(obj, name, 300), (1, 0, 0)) for name in ("Long", "Short")]
+    assert min(sag) > 5 and abs(sag[0] - sag[1]) < 0.5, sag
+    short.remove(short[0])
+    with bpy.context.temp_override(constraint=con):
+        assert bpy.ops.constraint.jiggle_selected(match_sag=False) == {'FINISHED'}
+    assert short[0].stiffness == con.stiffness
+
+
+check_batch_jiggle()
 check_graph_rebuild()
 check_graph_isolation()
 check_subframe()

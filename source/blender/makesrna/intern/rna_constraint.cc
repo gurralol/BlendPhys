@@ -1740,8 +1740,8 @@ static void rna_def_constraint_jiggle(BlenderRNA *brna)
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop,
                            "Stiffness",
-                           "How firmly the bone follows its animation: 0 swings freely, 1 "
-                           "matches the keyframes");
+                           "At 0 the bone swings freely and at 1 it matches the keyframes. "
+                           "Shorter bones sag more under gravity at the same stiffness");
   RNA_def_property_update(prop, NC_OBJECT | ND_CONSTRAINT, "rna_Constraint_update");
 
   prop = RNA_def_property(srna, "damping", PROP_FLOAT, PROP_NONE);

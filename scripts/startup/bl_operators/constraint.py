@@ -8,6 +8,7 @@ from bpy.types import (
     Operator,
 )
 from bpy.props import (
+    BoolProperty,
     IntProperty,
 )
 
@@ -113,7 +114,52 @@ class CONSTRAINT_OT_disable_keep_transform(Operator):
         return {'FINISHED'}
 
 
+class CONSTRAINT_OT_jiggle_selected(Operator):
+    """Copy motion settings to selected bones on this rig, skipping bones that already have Jiggle"""
+    bl_idname = "constraint.jiggle_selected"
+    bl_label = "Add Jiggle to Selected Bones"
+    bl_options = {'UNDO'}
+
+    match_sag: BoolProperty(
+        name="Compensate for Bone Length",
+        description="Adjust stiffness to give unloaded bones similar sag under gravity",
+        default=True,
+    )
+
+    @classmethod
+    def poll(cls, context):
+        con = getattr(context, "constraint", None)
+        return (context.mode == 'POSE' and con is not None and con.type == 'JIGGLE' and
+                context.active_pose_bone is not None and con in context.active_pose_bone.constraints[:])
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self)
+
+    def execute(self, context):
+        source = context.constraint
+        reference = context.active_pose_bone.bone.length
+        count = 0
+        for bone in context.selected_pose_bones or ():
+            if bone.id_data != source.id_data or any(c.type == 'JIGGLE' for c in bone.constraints):
+                continue
+            con = bone.constraints.new('JIGGLE')
+            for name in ("damping", "gravity", "mass", "use_world", "joint", "max_angle"):
+                setattr(con, name, getattr(source, name))
+            strength = source.stiffness
+            if self.match_sag and 0.0 < strength < 1.0 and reference > 0.0:
+                # The spring scales as length squared times s / (1 - s),
+                # while the torque from gravity scales linearly with length.
+                strength /= strength + (1.0 - strength) * bone.bone.length / reference
+            con.stiffness = strength
+            count += 1
+        if not count:
+            self.report({'WARNING'}, "Select other bones without Jiggle on this armature")
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
 classes = (
+    CONSTRAINT_OT_jiggle_selected,
     CONSTRAINT_OT_add_target,
     CONSTRAINT_OT_remove_target,
     CONSTRAINT_OT_normalize_target_weights,

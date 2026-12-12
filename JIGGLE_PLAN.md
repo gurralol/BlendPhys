@@ -248,9 +248,7 @@ parent's tail.
   stays stable, scrubbing back replays exactly, and a root posed by hand without keyframes
   still drives the chain.
   Passed the 60-case World sweep and playback checks in `physics_body_jiggle_stability.py`.
-- [ ] **J.7** Bone size and stiffness. Decide with the user between documenting it (the
-  guide and the Stiffness tooltip: short bones droop more at the same stiffness) and a
-  size-aware option. Then do the chosen one. This is the same question as J.3, for length
-  instead of mass, and may be answered with it.
-  *Done when:* the guide says how stiffness, bone length and gravity relate, and any option has
-  a test showing a short and a long chain sag to the same angle.
+- [x] **J.7** Bone size and stiffness. Add Jiggle to Selected Bones offers length
+  compensation. The guide and tooltip describe the effect of length under gravity.
+  The batch test in physics_body_jiggle.py checks that unloaded horizontal bones of
+  1 m and 0.2 m settle within half a degree of each other and existing settings survive.

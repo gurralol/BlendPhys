@@ -496,6 +496,8 @@ class ConstraintButtonsPanel:
         layout.use_property_split = True
         layout.use_property_decorate = True
 
+        if context.mode == 'POSE':
+            layout.operator("constraint.jiggle_selected")
         layout.prop(con, "stiffness", slider=True)
         layout.prop(con, "damping")
         layout.prop(con, "gravity")

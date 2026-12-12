@@ -1158,7 +1158,7 @@ solver settings. Preview is explicit and has its own disposable cache.
   root profiles and guide clumping. Test ropes, ribbons and hair at rest and in motion.
 - [x] **16.2a** J.6 in JIGGLE_PLAN.md. Verify the stability map, hand posing,
   skipped frames, repeated evaluation, scrub and replay in a shared world.
-- [ ] **16.2b** J.7 in JIGGLE_PLAN.md. Support length compensation for jiggle rigs.
+- [x] **16.2b** J.7 in JIGGLE_PLAN.md. Support length compensation for jiggle rigs.
 - [ ] **16.2c** Add frequency, damping ratio, angular limits and twist controls.
 
 ### Phase 17 — Rigid bodies and attachments

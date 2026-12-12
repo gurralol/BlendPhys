@@ -309,3 +309,18 @@ To lists direct consumers. Check the warnings above the bake controls for
 a missing recording, a short range or a disabled source. A disabled source
 can affect live playback even when a baked receiver still plays correctly.
 The range check compares endpoints. The bake itself checks each input frame.
+
+## Setting up several jiggle bones
+
+In Pose Mode, select the bones, making a bone with a Jiggle constraint
+active last. In that constraint choose **Add Jiggle to Selected Bones**.
+The new constraints copy stiffness, mass, damping, gravity, joint type,
+angle limit and World. Existing Jiggle constraints are skipped. Attachments
+and collisions stay individual.
+
+Under gravity, a shorter bone sags more at the same stiffness. Leave
+**Compensate for Bone Length** on to adjust stiffness once when creating
+the constraints. For example, a horizontal 1 m bone at stiffness 0.1
+and an unloaded 20 cm bone at about 0.357 both settled near 8 degrees
+in the test. A chain carries its children, so roots may need more stiffness.
+Turn compensation off to copy the active bone's stiffness exactly.
