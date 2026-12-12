@@ -28,6 +28,7 @@ struct Settings {
   int quality;
   double distance, impulse_clamp;
   double self_distance, self_friction, self_impulse_clamp;
+  double static_friction;
   bool operator==(const Settings &) const = default;
 };
 
@@ -107,7 +108,7 @@ struct BodyFaces {
   /** In world point indices. */
   Span<int3> faces;
   double distance;
-  double friction;
+  double friction, static_friction;
   /** The same faces wound outward, for a closed volume, else empty. */
   Span<int3> outward = {};
 };

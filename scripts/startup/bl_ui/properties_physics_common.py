@@ -602,6 +602,16 @@ class PHYSICS_PT_tetrahedral_soft_body_attachments(TetrahedralSoftBodyPanel, Pan
         attachments_ui(self.layout, context, tetrahedral_soft_body_modifier(context.object))
 
 
+def body_friction_ui(layout, modifier):
+    settings = modifier.collision_settings if modifier.type == 'CLOTH' else modifier
+    layout.prop(settings, "self_friction", text="Dynamic Friction (%)")
+    layout.prop(modifier, "use_custom_static_friction")
+    if modifier.use_custom_static_friction:
+        layout.prop(modifier, "static_friction", text="Static Friction (%)")
+        if modifier.static_friction < settings.self_friction:
+            layout.label(text="Static friction limited to dynamic friction", icon='INFO')
+
+
 class PHYSICS_PT_tetrahedral_soft_body_collisions(TetrahedralSoftBodyPanel, Panel):
     bl_label = "Collisions"
     bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
@@ -613,6 +623,7 @@ class PHYSICS_PT_tetrahedral_soft_body_collisions(TetrahedralSoftBodyPanel, Pane
         layout.use_property_split = True
         layout.active = not physics_group(context.scene, context.object).point_cache.is_baked and (modifier.use_collision or modifier.use_self_collision)
         layout.prop(modifier, "collision_quality")
+        body_friction_ui(layout, modifier)
 
 
 class PHYSICS_PT_tetrahedral_soft_body_object_collision(TetrahedralSoftBodyPanel, Panel):
@@ -630,8 +641,6 @@ class PHYSICS_PT_tetrahedral_soft_body_object_collision(TetrahedralSoftBodyPanel
         layout.use_property_split = True
         layout.active = not physics_group(context.scene, context.object).point_cache.is_baked and modifier.use_collision
         layout.prop(modifier, "distance_min")
-        # Contacts with other physics bodies use the self collision friction.
-        layout.prop(modifier, "self_friction", text="Body Friction")
         layout.prop(modifier, "impulse_clamp")
         layout.prop_search(modifier, "vertex_group_object_collisions", physics_vertex_group_source(context, modifier), "vertex_groups")
 
@@ -650,7 +659,6 @@ class PHYSICS_PT_tetrahedral_soft_body_self_collision(TetrahedralSoftBodyPanel, 
         layout = self.layout
         layout.use_property_split = True
         layout.active = not physics_group(context.scene, context.object).point_cache.is_baked and modifier.use_self_collision
-        layout.prop(modifier, "self_friction")
         layout.prop(modifier, "self_distance_min")
         layout.prop(modifier, "self_impulse_clamp")
         layout.prop_search(modifier, "vertex_group_self_collisions", physics_vertex_group_source(context, modifier), "vertex_groups")
@@ -763,6 +771,7 @@ class PHYSICS_PT_strand_collisions(StrandPanel, Panel):
         layout.use_property_split = True
         layout.active = not physics_group(context.scene, context.object).point_cache.is_baked and (modifier.use_collision or modifier.use_self_collision)
         layout.prop(modifier, "collision_quality")
+        body_friction_ui(layout, modifier)
 
 
 class PHYSICS_PT_strand_object_collision(StrandPanel, Panel):
@@ -780,8 +789,6 @@ class PHYSICS_PT_strand_object_collision(StrandPanel, Panel):
         layout.use_property_split = True
         layout.active = not physics_group(context.scene, context.object).point_cache.is_baked and modifier.use_collision
         layout.prop(modifier, "distance_min")
-        # Contacts with other physics bodies use the self collision friction.
-        layout.prop(modifier, "self_friction", text="Body Friction")
         layout.prop(modifier, "impulse_clamp")
         if context.object.type == 'MESH':
             layout.prop_search(modifier, "vertex_group_object_collisions", context.object, "vertex_groups")
@@ -808,7 +815,6 @@ class PHYSICS_PT_strand_self_collision(StrandPanel, Panel):
         layout = self.layout
         layout.use_property_split = True
         layout.active = not physics_group(context.scene, context.object).point_cache.is_baked and modifier.use_self_collision
-        layout.prop(modifier, "self_friction")
         layout.prop(modifier, "self_distance_min")
         layout.prop(modifier, "self_impulse_clamp")
         if context.object.type == 'MESH':

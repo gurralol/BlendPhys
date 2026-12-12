@@ -319,7 +319,7 @@ struct KeptContact {
   double4 weights;
   double3 normal;
   double clearance;
-  double friction;
+  double friction, static_friction;
   double share;
   /* Accumulated multipliers times inverse effective mass, in meters. */
   double load = 0.0;
@@ -335,7 +335,7 @@ struct PinchedContact {
   int4 indices;
   double4 weights;
   double3 normal;
-  double friction;
+  double friction, static_friction;
   double clearance;
   /** Its signed distance to the face, below zero. */
   double depth;
@@ -347,7 +347,7 @@ struct ContactPass {
   Span<int> pieces;
   MutableSpan<double3> corrections;
   MutableSpan<int> counts;
-  double distance, friction;
+  double distance, friction, static_friction;
   bool self;
   /** How far a self contact between pieces may widen its gap in one tick. */
   double push_out = 0.0;
@@ -488,11 +488,13 @@ struct ContactPass {
       return;
     }
     if (found) {
-      found->append({&a, &b, first_count, indices, w, normal, clearance, friction, share});
+      found->append(
+          {&a, &b, first_count, indices, w, normal, clearance, friction, static_friction, share});
       return;
     }
     if (kept) {
-      kept->append({&a, &b, first_count, indices, w, normal, clearance, friction, share});
+      kept->append(
+          {&a, &b, first_count, indices, w, normal, clearance, friction, static_friction, share});
       state = &kept->last();
     }
     const double3 delta = separation(now, w);
@@ -509,7 +511,8 @@ struct ContactPass {
     const double3 trial = previous - slip;
     const double length = math::length(trial);
     const double limit = friction * (load + depth);
-    const double3 tangent = length > 1.25 * limit ? trial * (limit / length) : trial;
+    const double threshold = static_friction * (load + depth);
+    const double3 tangent = length > threshold ? trial * (limit / length) : trial;
     const double3 correction = normal * depth + (tangent - previous);
     if (state) {
       state->load = load + depth;
@@ -539,6 +542,7 @@ struct ContactPass {
         masses[i] = mesh.inverse_masses.is_empty() ? 0.0 : mesh.inverse_masses[contact.indices[i]];
       }
       friction = contact.friction;
+      static_friction = contact.static_friction;
       this->project(*contact.a,
                     *contact.b,
                     contact.first_count,
@@ -559,6 +563,7 @@ struct ContactPass {
   {
     for (const PinchedContact &contact : pinched.values()) {
       friction = contact.friction;
+      static_friction = contact.static_friction;
       this->project(*contact.a,
                     *contact.b,
                     1,
@@ -655,6 +660,7 @@ struct ContactPass {
                                    w,
                                    normal,
                                    friction,
+                                   static_friction,
                                    this->clearance_from(0.0),
                                    signed_now};
       pinched.add_or_modify(
@@ -810,7 +816,7 @@ void Frame::solve(const Surface &surface,
                                                                   int(positions.size())) :
                                                     Array<double3>();
   const ContactMesh body{previous, positions, inverse_masses, body_normals};
-  ContactPass pass{body, rest, pieces, corrections, counts, settings.distance, 0.0, false};
+  ContactPass pass{body, rest, pieces, corrections, counts, settings.distance, 0.0, 0.0, false};
   if (objects) {
     const Span<int3> body_faces = body_closed ? surface.outward_faces.as_span() :
                                                 surface.object_faces.as_span();
@@ -841,6 +847,7 @@ void Frame::solve(const Surface &surface,
                                                           collider.faces->as_span();
       pass.distance = settings.distance + collider.thickness;
       pass.friction = collider.friction;
+      pass.static_friction = 1.25 * collider.friction;
       pass.closed_a = body_closed;
       pass.closed_b = collider_closed;
       find_and_project(pass, count, [&](ContactPass &local, const int64_t p) {
@@ -867,6 +874,7 @@ void Frame::solve(const Surface &surface,
     pass.self = true;
     pass.distance = settings.self_distance;
     pass.friction = settings.self_friction;
+    pass.static_friction = settings.static_friction;
     pass.push_out = push_out_speed * dt;
     find_and_project(pass, count, [&](ContactPass &local, const int64_t p) {
       local.triangles(
@@ -960,7 +968,7 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
                                      point_normals(closed_faces, positions, int(positions.size()));
   const ContactMesh body{previous, positions, inverse_masses, normals};
   /* Different bodies never share a piece, so these contacts keep the full gap. */
-  ContactPass pass{body, rest, pieces, corrections, counts, 0.0, 0.0, true};
+  ContactPass pass{body, rest, pieces, corrections, counts, 0.0, 0.0, 0.0, true};
   pass.push_out = push_out_speed * dt;
   pass.attached_to = attached_to;
   Vector<KeptContact> kept;
@@ -974,6 +982,7 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
     }
     local.distance = std::max(a.distance, b.distance);
     local.friction = mix_friction(a.friction, b.friction);
+    local.static_friction = mix_friction(a.static_friction, b.static_friction);
     local.body_a = owners[pair.indexA];
     local.body_b = owners[pair.indexB];
     local.closed_a = !a.outward.is_empty();

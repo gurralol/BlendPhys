@@ -442,8 +442,11 @@ static void advance_substep(World &world,
   for (const int b : world.bodies.index_range()) {
     const contact::Surface &surface = world.bodies[b].surface;
     const contact::Settings &collision = inputs.bodies[b].collision;
-    between.append(
-        {surface.object_faces, collision.distance, collision.self_friction, surface.outward_faces});
+    between.append({surface.object_faces,
+                    collision.distance,
+                    collision.self_friction,
+                    collision.static_friction,
+                    surface.outward_faces});
     if (!surface.object_faces.is_empty()) {
       between_quality = std::max(between_quality, collision.quality);
     }
@@ -997,6 +1000,7 @@ static void update_static_body_inputs(World &world,
     update_channel(&contact::Settings::impulse_clamp);
     update_channel(&contact::Settings::self_distance);
     update_channel(&contact::Settings::self_friction);
+    update_channel(&contact::Settings::static_friction);
     update_channel(&contact::Settings::self_impulse_clamp);
     world.reset();
   }

@@ -193,8 +193,8 @@ the presets, or about 50 for skin and fabric.
 - **Distance** (Object Collisions) is the clearance kept from colliders, on top of their outer
   thickness, and from other bodies. The default 1.5 cm suits human-sized bodies; small props
   want a few millimeters.
-- **Body Friction** is the friction against other physics bodies (it is the self collision
-  friction). Against Collision objects, the collider's own friction applies.
+- **Dynamic Friction** controls sliding against other deformable bodies and at
+  self contacts. Against Collision objects, the collider's own friction applies.
 - **Collision Quality** is how many of the iterations project contacts. Raise it when heavy
   bodies press on light ones.
 - Flesh and closed Collision meshes are treated as volumes: a point pushed inside comes back
@@ -287,10 +287,16 @@ Use the separate attachment regression for the original vertex-based thresholds.
 
 ## Contact between deformable bodies
 
-Self Friction on the two bodies controls sliding. The more slippery surface
-has more influence. Zero on either surface disables friction for the pair.
-A resting contact resists up to 25% more force before sliding. The solver
-tracks the load during one contact pass. For volumes it can refresh contact
+Set **Dynamic Friction** in Collisions on Cloth, Strand or Tetrahedral Soft Body.
+By default a resting contact resists 25% more tangential force before sliding.
+Enable **Custom Static Friction** to set the threshold separately. The solver
+keeps it at least as high as dynamic friction. For example, 60% static and
+20% dynamic gives a high initial grip followed by easier sliding.
+
+The solver combines each coefficient separately, giving the more slippery
+surface more influence. Zero dynamic friction on one side permits free sliding.
+Set both values to zero to disable sticking too. The solver tracks the load
+during one contact pass. For volumes it can refresh contact
 more often as material iterations increase. Use a single collision pass or
 a displacement clamp to retain the specified pass count.
 

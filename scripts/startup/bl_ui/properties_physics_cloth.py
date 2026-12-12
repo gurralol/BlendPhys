@@ -10,6 +10,7 @@ from bl_ui.utils import PresetPanel
 from bl_ui.properties_physics_common import (
     BuiltInFloorPanel,
     attachments_ui,
+    body_friction_ui,
     physics_group,
     physics_group_ui,
 )
@@ -177,6 +178,7 @@ class PHYSICS_PT_cloth_collision(PhysicButtonsPanel, Panel):
 
         col = flow.column()
         col.prop(cloth, "collision_quality", text="Quality")
+        body_friction_ui(layout, md)
 
 
 class PHYSICS_PT_cloth_object_collision(PhysicButtonsPanel, Panel):
@@ -208,10 +210,6 @@ class PHYSICS_PT_cloth_object_collision(PhysicButtonsPanel, Panel):
 
         col = flow.column()
         col.prop(cloth, "distance_min", slider=True, text="Distance")
-
-        # Contacts with other physics bodies use the self collision friction.
-        col = flow.column()
-        col.prop(cloth, "self_friction", text="Body Friction")
 
         col = flow.column()
         col.prop(cloth, "impulse_clamp")
@@ -247,9 +245,6 @@ class PHYSICS_PT_cloth_self_collision(PhysicButtonsPanel, Panel):
         layout.active = cloth.use_self_collision and cloth_panel_enabled(context)
 
         flow = layout.grid_flow(row_major=False, columns=0, even_columns=True, even_rows=False, align=True)
-
-        col = flow.column()
-        col.prop(cloth, "self_friction", text="Friction")
 
         col = flow.column()
         col.prop(cloth, "self_distance_min", slider=True, text="Distance")

@@ -637,7 +637,8 @@ extern "C" __global__ void xpbd_contact_project(const Vec *pos,
     const double length = sqrt(dot(trial, trial));
     c.load += depth;
     const double limit = c.friction * c.load;
-    const Vec tangent = length > 1.25 * limit ? trial * (limit / length) : trial;
+    const double threshold = groups[c.group].static_friction * c.load;
+    const Vec tangent = length > threshold ? trial * (limit / length) : trial;
     const Vec step = c.normal * depth + (tangent - c.tangent);
     c.tangent = tangent;
     if (!(dot(step, step) > 0)) {

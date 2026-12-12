@@ -636,6 +636,7 @@ struct ModifierSettings {
   double impulse_clamp = 0.0;
   double self_distance_min = 0.0;
   double self_friction = 0.0;
+  double static_friction = 0.0;
   double self_impulse_clamp = 0.0;
   int substeps = 8;
   /** A copy of this body deformed by its rig. Pins follow it instead of the body's mesh. */
@@ -647,6 +648,13 @@ struct ModifierSettings {
   const ListBaseT<PhysicsAttachment> *attachments = nullptr;
   PointCache *point_cache = nullptr;
 };
+
+template<typename Modifier>
+static double sticking_threshold(const Modifier &data, const double sliding)
+{
+  return data.use_custom_static_friction ? std::max(double(data.static_friction), sliding) :
+                                           1.25 * sliding;
+}
 
 static ModifierSettings modifier_settings(const ModifierData &md)
 {
@@ -663,6 +671,7 @@ static ModifierSettings modifier_settings(const ModifierData &md)
     result.impulse_clamp = data.impulse_clamp;
     result.self_distance_min = data.self_distance_min;
     result.self_friction = data.self_friction;
+    result.static_friction = sticking_threshold(data, result.self_friction);
     result.self_impulse_clamp = data.self_impulse_clamp;
     result.substeps = data.substeps;
     result.driver_object = data.driver_object;
@@ -682,6 +691,7 @@ static ModifierSettings modifier_settings(const ModifierData &md)
     result.impulse_clamp = data.impulse_clamp;
     result.self_distance_min = data.self_distance_min;
     result.self_friction = data.self_friction;
+    result.static_friction = sticking_threshold(data, result.self_friction);
     result.self_impulse_clamp = data.self_impulse_clamp;
     result.substeps = data.substeps;
     result.pin_groups = &data.pin_groups;
@@ -699,6 +709,7 @@ static ModifierSettings modifier_settings(const ModifierData &md)
     result.impulse_clamp = collision.clamp;
     result.self_distance_min = collision.selfepsilon;
     result.self_friction = collision.self_friction;
+    result.static_friction = sticking_threshold(cloth, result.self_friction);
     result.self_impulse_clamp = collision.self_clamp;
     result.substeps = cloth.sim_parms->stepsPerFrame;
     result.weighted_pin_group = cloth.sim_parms->vgroup_mass;
@@ -1015,7 +1026,11 @@ static const char *read_body(const Depsgraph &depsgraph,
                                                      r_body.key.strands);
     r_body.inputs.collision = {std::clamp(settings.collision_quality, 1, 32),
                                settings.distance_min * meters_per_unit,
-                               settings.impulse_clamp, 0, 0, 0};
+                               settings.impulse_clamp,
+                               0,
+                               settings.self_friction * 0.01,
+                               0,
+                               settings.static_friction * 0.01};
     return nullptr;
   }
   Array<double> &strengths = r_body.strengths;
@@ -1242,7 +1257,8 @@ static const char *read_body(const Depsgraph &depsgraph,
                              settings.impulse_clamp,
                              settings.self_distance_min * meters_per_unit + radius,
                              settings.self_friction * 0.01,
-                             settings.self_impulse_clamp};
+                             settings.self_impulse_clamp,
+                             settings.static_friction * 0.01};
   return nullptr;
 }
 

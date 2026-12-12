@@ -4233,6 +4233,23 @@ static void rna_def_modifier_hook(BlenderRNA *brna)
   RNA_define_lib_overridable(false);
 }
 
+static void rna_def_modifier_static_friction(StructRNA *srna)
+{
+  PropertyRNA *prop = RNA_def_property(srna, "use_custom_static_friction", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_ui_text(prop,
+                           "Custom Static Friction",
+                           "Set the sticking threshold separately. Otherwise use 125% of dynamic friction");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "static_friction", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 100.0f);
+  RNA_def_property_ui_text(prop,
+                           "Static Friction",
+                           "Resistance before sliding at body and self contacts, in percent. "
+                           "The solver uses at least the dynamic friction value");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+}
+
 static void rna_def_modifier_floor(StructRNA *srna)
 {
   PropertyRNA *prop = RNA_def_property(srna, "use_floor", PROP_BOOLEAN, PROP_NONE);
@@ -5472,6 +5489,7 @@ static void rna_def_modifier_cloth(BlenderRNA *brna)
   srna = RNA_def_struct(brna, "ClothModifier", "Modifier");
   RNA_def_struct_ui_text(srna, "Cloth Modifier", "Cloth simulation modifier");
   RNA_def_struct_sdna(srna, "ClothModifierData");
+  rna_def_modifier_static_friction(srna);
   rna_def_modifier_floor(srna);
   rna_def_physics_active_device(srna);
   RNA_def_struct_ui_icon(srna, ICON_MOD_CLOTH);
@@ -8030,6 +8048,7 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
+  rna_def_modifier_static_friction(srna);
   rna_def_modifier_floor(srna);
 
   prop = RNA_def_property(srna, "pin_vertex_group", PROP_STRING, PROP_NONE);
@@ -8117,7 +8136,7 @@ static void rna_def_modifier_tetrahedral_softbody(BlenderRNA *brna)
 
   prop = RNA_def_property(srna, "self_friction", PROP_FLOAT, PROP_NONE);
   RNA_def_property_range(prop, 0.0f, 80.0f);
-  RNA_def_property_ui_text(prop, "Friction", "Resistance to sliding at self contacts");
+  RNA_def_property_ui_text(prop, "Friction", "Sliding resistance at body and self contacts, in percent");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
   prop = RNA_def_property(srna, "self_impulse_clamp", PROP_FLOAT, PROP_NONE);
@@ -8144,6 +8163,7 @@ static void rna_def_modifier_strand(BlenderRNA *brna)
   RNA_def_struct_ui_text(
       srna, "Strand Modifier", "Simulate strings and hair with the other physics bodies");
   RNA_def_struct_sdna(srna, "StrandModifierData");
+  rna_def_modifier_static_friction(srna);
   rna_def_modifier_floor(srna);
   rna_def_physics_active_device(srna);
   RNA_def_struct_ui_icon(srna, ICON_STRANDS);
@@ -8274,7 +8294,7 @@ static void rna_def_modifier_strand(BlenderRNA *brna)
 
   prop = RNA_def_property(srna, "self_friction", PROP_FLOAT, PROP_NONE);
   RNA_def_property_range(prop, 0.0f, 80.0f);
-  RNA_def_property_ui_text(prop, "Friction", "Resistance to sliding at self contacts");
+  RNA_def_property_ui_text(prop, "Friction", "Sliding resistance at body and self contacts, in percent");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
   prop = RNA_def_property(srna, "self_impulse_clamp", PROP_FLOAT, PROP_NONE);

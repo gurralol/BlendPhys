@@ -62,7 +62,7 @@ def edges(positions, obj):
                      for e in obj.data.edges])
 
 
-def slide_distance(pad_friction, cloth_friction):
+def slide_distance(pad_friction, cloth_friction, static=None):
     # Tilt gravity 11.5 degrees relative to a pinned horizontal pad.
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.scene.gravity = (1.96, 0, -9.61)
@@ -71,9 +71,20 @@ def slide_distance(pad_friction, cloth_friction):
     obj = sheet(0.04, 3, (0, 0, 0.058))
     cloth = add_cloth(obj)
     cloth.collision_settings.self_friction = cloth_friction
+    for modifier in (body, cloth):
+        assert not modifier.use_custom_static_friction
+        if static is not None:
+            modifier.use_custom_static_friction = True
+            modifier.static_friction = static
     cloth.settings.air_damping = 0.0
     final = play([obj], 5)[0]
     assert final[:, 2].min() > 0.04
+    if static == 5:
+        # Editing the sticking threshold at the current frame must replay the load.
+        body.static_friction = cloth.static_friction = 80
+        assert world_coords(obj, 5)[:, 0].mean() < 0.001
+        body.static_friction = cloth.static_friction = static
+        np.testing.assert_array_equal(world_coords(obj, 5), final)
     return final[:, 0].mean()
 
 
@@ -86,6 +97,10 @@ def check_incline():
     assert abs(resting) < 0.001, resting
     assert abs(slide_distance(60, 0) - free) < 1e-5
     assert abs(slide_distance(60, 5) - sliding) < 1e-5
+    # Hold the sliding coefficient fixed while varying the breakaway threshold.
+    assert slide_distance(5, 5, static=80) < 0.001
+    assert slide_distance(5, 5, static=5) > 0.015
+    assert abs(slide_distance(60, 60, static=1) - resting) < 1e-5
 
 
 def check_hanging():

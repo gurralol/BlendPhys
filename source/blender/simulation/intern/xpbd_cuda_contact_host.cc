@@ -91,6 +91,7 @@ struct Batch {
             double broad,
             double distance,
             double friction,
+            double static_friction,
             double dt)
   {
     if (a.is_empty() || b.is_empty()) {
@@ -112,6 +113,7 @@ struct Batch {
                    broad,
                    distance,
                    friction,
+                   static_friction,
                    0.1 * dt});
     pair_offsets.append(pair_offsets.last() + tile_count(a) * tile_count(b));
   }
@@ -554,6 +556,7 @@ class Contacts final : public CudaContacts {
                      margin,
                      std::max(ca.distance, cb.distance),
                      contact::mix_friction(ca.self_friction, cb.self_friction),
+                     contact::mix_friction(ca.static_friction, cb.static_friction),
                      dt);
         }
       }
@@ -577,7 +580,7 @@ class Contacts final : public CudaContacts {
                                                      c.positions.as_span());
         batch.meta.append_n_times(CudaPointMeta{{}, 0, -1, -1}, c.positions.size());
         const double dist = settings.distance + c.thickness;
-        batch.pair(a, b, -1, -1, true, false, dist, dist, c.friction, dt);
+        batch.pair(a, b, -1, -1, true, false, dist, dist, c.friction, 1.25 * c.friction, dt);
       }
       const CUresult status = run(
           batch, topologies[{1, body}], positions, previous, masses, deferred);
@@ -600,6 +603,7 @@ class Contacts final : public CudaContacts {
                  settings.self_distance,
                  settings.self_distance,
                  settings.self_friction,
+                 settings.static_friction,
                  dt);
       return run(batch, topologies[{2, body}], positions, previous, masses, deferred);
     }

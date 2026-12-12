@@ -29,7 +29,7 @@ struct CudaFacePairGroup {
   int tile_a, tiles_a, tile_b, tiles_b;
   int owner_a, owner_b;
   int external, self;
-  double broad_margin, distance, friction, push_out;
+  double broad_margin, distance, friction, static_friction, push_out;
 };
 
 /** Tiles of one group whose boxes overlap, so their faces are tested pair by pair. */

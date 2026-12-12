@@ -1139,7 +1139,8 @@ solver settings. Preview is explicit and has its own disposable cache.
   wall limits and dressed hugs. Static friction is 1.25 times sliding friction.
 - [x] **13.1b** Test an incline with frictionless, sliding and sticking pairs
   in both material orders on CPU and CUDA. Recheck the rigid stack regression.
-- [ ] **13.1c** Expose independent static and dynamic friction.
+- [x] **13.1c** Expose independent static and dynamic friction. The CPU incline
+  and replay checks passed. The CUDA kernel compiled. Device validation is pending.
 - [ ] **13.2** Use persistent manifolds, area weighting and swept tests for fast
   motion. Verify recovery after pinches, thin cloth crossings and mixed rigid contacts.
 - [ ] **13.3** Expose collision layers, exclusion groups and pair overrides.
