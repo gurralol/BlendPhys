@@ -3038,6 +3038,10 @@ static void simulate(const ModifierEvalContext *ctx,
     sampled_positions = particles.positions;
     Array<double3> saved_velocities = particles.velocities;
     const Vector<RigidSnapshot> saved_rigid = save_rigid(*cache);
+    Vector<xpbd::RigidContents::Support> saved_supports;
+    if (cache->rigid) {
+      saved_supports = cache->rigid->supports;
+    }
     Vector<xpbd::EyeletPosition> saved_eyelets = cache->eyelet_positions;
     Vector<xpbd::SlideState> saved_sliders = cache->slide_states;
     const double sample_start = BLI_time_now_seconds();
@@ -3048,6 +3052,9 @@ static void simulate(const ModifierEvalContext *ctx,
     particles.velocities = std::move(saved_velocities);
     rigid_output = rigid_transforms(*cache, meters_per_unit);
     restore_rigid(*cache, saved_rigid);
+    if (cache->rigid) {
+      cache->rigid->supports = std::move(saved_supports);
+    }
     cache->slide_states = std::move(saved_sliders);
     cache->eyelet_positions = std::move(saved_eyelets);
   }

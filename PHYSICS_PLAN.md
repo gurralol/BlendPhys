@@ -1157,7 +1157,10 @@ solver settings. Preview is explicit and has its own disposable cache.
   Both the single triangle and the triangulated sheet stayed within 1 µm of
   center under equal pressure with 1× to 8× unilateral fan subdivision.
   A one-sided patch still moved the sheet by over 1 mm.
-- [ ] **13.2d** Persist contact manifolds and verify recovery and replay.
+- [x] **13.2d** Persist loaded rigid samples on their deformable support faces.
+  Release on separation and reset. The box and pad matched exactly with and
+  without intermediate subframe samples on both CPU and CUDA.
+- [ ] **13.2f** Persist deformable contact manifolds across ticks and verify replay.
 - [ ] **13.2e** Extend pressure weighting to closed volumes without losing
   drape depth. Applying open-sheet weights to closed faces reduced the drape
   below the original 20 mm requirement, so closed pairs still use equal weights.

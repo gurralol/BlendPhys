@@ -53,6 +53,7 @@ rigid::RigidBody &RigidContents::body(const int member) const
 
 void reset_rigid(RigidContents &rigid)
 {
+  rigid.supports.clear();
   for (const int i : rigid.members.index_range()) {
     const RigidMember &member = rigid.members[i];
     rigid::RigidBody &body = rigid.body(i);
@@ -235,6 +236,7 @@ Vector<SoftRigidContact> find_soft_rigid_contacts(World &world,
                                                   const double dt)
 {
   Vector<SoftRigidContact> contacts;
+  int64_t cursor = 0;
   RigidContents &rigid = *world.rigid;
   const Particles &sim = world.particles;
   if (rigid.contact_points.size() != world.bodies.size()) {
@@ -313,6 +315,35 @@ Vector<SoftRigidContact> find_soft_rigid_contacts(World &world,
         BVHTreeNearest nearest;
         nearest.index = -1;
         nearest.dist_sq = float(limit * limit);
+        /* Stable ties at seams. Seed the search with the previous supporting
+         * face and let any materially closer face replace it. A moving or
+         * separating sample outside the contact band starts a new search. */
+        const std::array<int, 3> key = {b, m, s};
+        while (cursor < rigid.supports.size() && rigid.supports[cursor].key < key) {
+          cursor++;
+        }
+        int retained = -1;
+        if (cursor < rigid.supports.size() && rigid.supports[cursor].key == key) {
+          const RigidContents::Support &support = rigid.supports[cursor];
+          const int3 f = faces[support.face];
+          const double3 n = face_normal(sim.positions, f) * support.side;
+          double3 w;
+          const double3 closest = closest_on_triangle(
+              point, sim.positions[f.x], sim.positions[f.y], sim.positions[f.z], w);
+          const double gap = length(point - closest);
+          const double band = distance + radii[s] + contact_margin;
+          if (gap <= band && dot(point - closest, n) >= -contact_margin) {
+            retained = support.face;
+            data.face = retained;
+            const double tolerance = std::min(0.05 * contact_margin, 0.01 * gap);
+            data.distance_squared = (gap - tolerance) * (gap - tolerance);
+            nearest.index = retained;
+            nearest.dist_sq = float(data.distance_squared);
+            for (const int axis : IndexRange(3)) {
+              nearest.co[axis] = float(closest[axis]);
+            }
+          }
+        }
         BLI_bvhtree_find_nearest(tree.get(), float3(point), &nearest, nearest_face_callback, &data);
         if (data.face < 0) {
           continue;
@@ -335,7 +366,7 @@ Vector<SoftRigidContact> find_soft_rigid_contacts(World &world,
         contact.sample = s;
         contact.distance = distance;
         contact.friction = friction;
-        contact.side = side;
+        contact.side = data.face == retained ? rigid.supports[cursor].side : side;
         contacts.append(contact);
       }
     }
@@ -474,6 +505,7 @@ void solve_soft_rigid_velocities(World &world, const Span<SoftRigidContact> cont
 {
   RigidContents &rigid = *world.rigid;
   Particles &sim = world.particles;
+  rigid.supports.clear();
   for (const SoftRigidContact &c : contacts) {
     if (c.lambda_normal <= 0.0) {
       continue;
@@ -496,6 +528,7 @@ void solve_soft_rigid_velocities(World &world, const Span<SoftRigidContact> cont
       rigid::apply_velocity_impulse(body, normal * impulse, arm);
       continue;
     }
+    rigid.supports.append({{c.body, c.member, c.sample}, c.face, c.side});
     const int3 &face = world.bodies[c.body].surface.object_faces[c.face];
     const double3 point = state.to_world(rigid::surface_points(body)[c.sample]);
     double3 weights;

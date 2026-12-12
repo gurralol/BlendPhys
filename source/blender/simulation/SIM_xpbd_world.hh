@@ -613,6 +613,14 @@ struct RigidContents {
   Vector<int2> no_contact;
   /** The points of each deformable body that can touch a rigid body, found on first use. */
   Vector<Vector<int>> contact_points;
+  /** Loaded rigid samples in (body, member, sample) traversal order. Retain the
+   * supporting face and its side while the sample stays in its contact patch. */
+  struct Support {
+    std::array<int, 3> key;
+    int face;
+    double side;
+  };
+  Vector<Support> supports;
 
   RigidContents() = default;
   RigidContents(const RigidContents &) = delete;

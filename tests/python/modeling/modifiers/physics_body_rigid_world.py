@@ -183,6 +183,26 @@ def check_rigid_stack_on_pad():
     assert box_bottom(lower, 48) > 0.03, box_bottom(lower, 48)
 
 
+def check_contact_subframes():
+    """Sampling between ticks must not change the supporting faces for the next tick."""
+    def drop(sample):
+        reset()
+        pad, _ = soft_pad()
+        box = rigid_box((0.002, 0.001, 0.065))
+        scene = bpy.context.scene
+        history = []
+        for frame in range(1, 21):
+            history.append(transform(box, frame))
+            if sample and frame >= 6:
+                scene.frame_set(frame, subframe=0.37)
+        return np.array(history), coords(pad, 21)
+
+    reference = drop(False)
+    sampled = drop(True)
+    for expected, actual in zip(reference, sampled):
+        np.testing.assert_array_equal(actual, expected)
+
+
 def check_scrubbing():
     """Going back replays the rigid bodies of a world exactly."""
     reset()
@@ -254,6 +274,7 @@ check_cloth_on_rigid_box()
 check_ball_on_held_cloth()
 check_strand_on_rigid_box()
 check_rigid_stack_on_pad()
+check_contact_subframes()
 check_scrubbing()
 check_separate_world_unchanged()
 print("Rigid world checks passed")
