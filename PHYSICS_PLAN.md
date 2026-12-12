@@ -1164,7 +1164,10 @@ solver settings. Preview is explicit and has its own disposable cache.
   on closed volumes. Keep separate constraints where normals differ. The
   cloth draped 20.67 mm below the pad top on CPU and also passed the
   original 20 mm requirement on CUDA.
-- [ ] **13.2f** Persist deformable contact manifolds across ticks and verify replay.
+- [x] **13.2f** Persist a sticking point-face anchor per deformable particle.
+  Release sliding or separated contacts. The incline replay with intermediate
+  subframes and forced CUDA buffer retries matched exactly. Edge contacts
+  remain local to each pass.
 - [ ] **13.3** Expose collision layers, exclusion groups and pair overrides.
 
 ### Phase 14 — Soft materials

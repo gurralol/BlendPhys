@@ -176,6 +176,8 @@ class Contacts final : public CudaContacts {
     PinchTies,
     Sums,
     Counts,
+    Supports,
+    NextSupports,
     SlotCount
   };
   std::array<Buffer, SlotCount> buffers{};
@@ -194,6 +196,7 @@ class Contacts final : public CudaContacts {
   unsigned capacity = 0, pair_capacity = 0;
   /** The least room for hits and tile pairs. */
   unsigned start_room = 65536;
+  int active_particles = 0;
 
   ~Contacts() override
   {
@@ -309,7 +312,8 @@ class Contacts final : public CudaContacts {
                CUdeviceptr world_positions,
                CUdeviceptr world_previous,
                CUdeviceptr world_masses,
-               bool deferred)
+               bool deferred,
+               const Array<int> *sticking_faces = nullptr)
   {
     if (batch.groups.is_empty()) {
       return CUDA_SUCCESS;
@@ -457,7 +461,26 @@ class Contacts final : public CudaContacts {
     launch(pick, stride_grid, 128, hits, hit_count, capacity, groups, vertices, depths, ties);
     CUdeviceptr sums = reserve_zeroed(Sums, size_t(particles) * 3 * sizeof(unsigned long long));
     CUdeviceptr counts = reserve_zeroed(Counts, size_t(particles) * sizeof(int));
+    /* Keep anchors resident. The host copy still describes the frame start
+     * until the overflow check commits a successful solve. */
+    CUdeviceptr supports = 0, next = 0;
+    if (sticking_faces) {
+      const size_t bytes = size_t(particles) * sizeof(int);
+      supports = reserve(Supports, bytes);
+      next = reserve(NextSupports, bytes);
+      if (!active_particles) {
+        if (sticking_faces->size() == particles) {
+          write(supports, sticking_faces->data(), bytes);
+        }
+        else {
+          memset(supports, 0, bytes);
+        }
+        active_particles = particles;
+      }
+      memset(next, 0, bytes);
+    }
     for (int i = 0; i < batch.sweeps; i++) {
+      CUdeviceptr output = i == batch.sweeps - 1 ? next : 0;
       launch(project,
              stride_grid,
              128,
@@ -472,8 +495,13 @@ class Contacts final : public CudaContacts {
              ties,
              particles,
              sums,
-             counts);
+             counts,
+             supports,
+             output);
       launch(apply, blocks(particles, 128), 128, p, meta, sums, counts, particles);
+    }
+    if (sticking_faces) {
+      std::swap(buffers[Supports], buffers[NextSupports]);
     }
     if (p != world_positions) {
       copy(world_positions, p, size_t(particles) * sizeof(double3));
@@ -481,7 +509,7 @@ class Contacts final : public CudaContacts {
     return status;
   }
 
-  CUresult overflowed(bool &result) override
+  CUresult overflowed(bool &result, Array<int> &sticking_faces) override
   {
     result = false;
     const CUdeviceptr counters = buffers[Counters].ptr;
@@ -492,12 +520,23 @@ class Contacts final : public CudaContacts {
     uint64_t read[3] = {0, 0, 0};
     const CUdeviceptr stats = counters + MostHits * sizeof(uint64_t);
     status = cuMemcpyDtoHAsync(read, stats, sizeof(read), stream);
+    Array<int> completed(active_particles);
+    if (active_particles && status == CUDA_SUCCESS) {
+      status = cuMemcpyDtoHAsync(completed.data(),
+                                 buffers[Supports].ptr,
+                                 size_t(active_particles) * sizeof(int),
+                                 stream);
+    }
+    active_particles = 0;
     sync();
     memset(stats, 0, sizeof(read));
     if (status != CUDA_SUCCESS) {
       return status;
     }
     result = read[2] != 0;
+    if (!result) {
+      sticking_faces = std::move(completed);
+    }
     if (read[0] >= UINT_MAX / 2 || read[1] >= UINT_MAX / 2) {
       return CUDA_ERROR_OUT_OF_MEMORY;
     }
@@ -564,7 +603,8 @@ class Contacts final : public CudaContacts {
                      dt);
         }
       }
-      return run(batch, topologies[{0, -1}], positions, previous, masses, deferred);
+      return run(batch, topologies[{0, -1}], positions, previous, masses, deferred,
+                 &world.sticking_faces);
     }
     const auto &surface = world.bodies[body].surface;
     const auto &settings = inputs.bodies[body].collision;

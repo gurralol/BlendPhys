@@ -3037,6 +3037,7 @@ static void simulate(const ModifierEvalContext *ctx,
      * positions for output and restore the solver to its last completed tick. */
     sampled_positions = particles.positions;
     Array<double3> saved_velocities = particles.velocities;
+    Array<int> saved_faces = cache->sticking_faces;
     const Vector<RigidSnapshot> saved_rigid = save_rigid(*cache);
     Vector<xpbd::RigidContents::Support> saved_supports;
     if (cache->rigid) {
@@ -3050,6 +3051,7 @@ static void simulate(const ModifierEvalContext *ctx,
     sample_links();
     std::swap(particles.positions, sampled_positions);
     particles.velocities = std::move(saved_velocities);
+    cache->sticking_faces = std::move(saved_faces);
     rigid_output = rigid_transforms(*cache, meters_per_unit);
     restore_rigid(*cache, saved_rigid);
     if (cache->rigid) {

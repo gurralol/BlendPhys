@@ -320,6 +320,7 @@ struct KeptContact {
   double share;
   int area_weight;
   double denominator;
+  int face = 0;
   /* Accumulated multipliers times inverse effective mass, in meters. */
   double load = 0.0;
   double3 tangent = double3(0);
@@ -352,6 +353,9 @@ struct ContactPass {
   int area_weight = 1;
   int area_a = 1, area_b = 1;
   bool covered_edges = false;
+  int face_a = 0, face_b = 0, support = 0;
+  Span<int> previous_supports;
+  MutableSpan<int> next_supports;
   /** How far a self contact between pieces may widen its gap in one tick. */
   double push_out = 0.0;
   /** Whether the two triangles of the current self contact belong to one connected piece. */
@@ -514,7 +518,7 @@ struct ContactPass {
     if (found || kept) {
       const KeptContact contact{
           &a, &b, first_count, indices, w, normal, clearance, friction, static_friction, share,
-          area_weight, denominator};
+          area_weight, denominator, state ? state->face : support};
       if (found) {
         found->append(contact);
         return;
@@ -528,7 +532,19 @@ struct ContactPass {
     if (depth == 0.0 && load == 0.0) {
       return;
     }
-    const double3 motion = delta - separation(old, w);
+    double3 motion = delta - separation(old, w);
+    /* A sticking point follows the same material place on a moving face.
+     * Reconstruct that place in the previous triangle. Its old separation
+     * is normal to the old face, so it contributes no tangential motion. */
+    const int face = state && first_count == 1 && share == 1.0 ? state->face : 0;
+    if (face && !previous_supports.is_empty() && previous_supports[indices[0]] == face) {
+      double4 anchor;
+      if (face_weights(old, anchor) &&
+          math::length_squared(separation(old, anchor)) <= 1.21 * clearance * clearance)
+      {
+        motion = separation(now, anchor);
+      }
+    }
     const double3 slip = motion - normal * math::dot(motion, normal);
     /* Project the total tangential multiplier into the Coulomb cone. A resting
      * contact still supports friction when the last sweep already closed the gap. */
@@ -537,6 +553,10 @@ struct ContactPass {
     const double length = math::length(trial);
     const double limit = friction * (load + depth);
     const double threshold = static_friction * (load + depth);
+    if (face && threshold > 0 && length <= threshold && !next_supports.is_empty()) {
+      int &slot = next_supports[indices[0]];
+      slot = std::max(slot, face);
+    }
     const double3 tangent = length > threshold ? trial * (limit / length) : trial;
     const double3 correction = normal * depth + (tangent - previous);
     if (state) {
@@ -771,10 +791,12 @@ struct ContactPass {
     const bool patch = body_a < 0 || covered_edges || (!closed_a && !closed_b);
     for (const int i : IndexRange(3)) {
       if (!held(a[i], body_b) && !b_held) {
+        support = face_b;
         area_weight = patch ? area_a : 32;
         feature(body, other, int4(a[i], b.x, b.y, b.z), false, closed_b);
       }
       if (!held(b[i], body_a) && !a_held) {
+        support = face_a;
         area_weight = patch ? area_b : 32;
         feature(other, body, int4(b[i], a.x, a.y, a.z), false, closed_a);
       }
@@ -980,6 +1002,7 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
                           const Span<double> inverse_masses,
                           const Span<int> pieces,
                           const Span<int> attached_to,
+                          Array<int> &sticking_faces,
                           MutableSpan<double3> positions,
                           const double dt,
                           const ApplyCorrections apply)
@@ -1063,6 +1086,8 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
   ContactPass pass{body, rest, pieces, corrections, counts, 0.0, 0.0, 0.0, true};
   pass.push_out = push_out_speed * dt;
   pass.attached_to = attached_to;
+  pass.previous_supports = sticking_faces;
+  Array<int> next(positions.size(), 0);
   Vector<KeptContact> kept;
   pass.kept = &kept;
   find_and_project(pass, count, [&](ContactPass &local, const int64_t p) {
@@ -1074,6 +1099,8 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
     }
     /* Each incident triangle samples its three corners. Use the source
      * triangle's area for a point and both incident areas for edge crossings. */
+    local.face_a = pair.indexA + 1;
+    local.face_b = pair.indexB + 1;
     local.area_a = weights[pair.indexA];
     local.area_b = weights[pair.indexB];
     local.distance = std::max(a.distance, b.distance);
@@ -1094,9 +1121,13 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
   apply(corrections, counts, 0.0);
   pass.kept = nullptr;
   for (int sweep = 1; sweep < between_sweeps; sweep++) {
+    if (sweep == between_sweeps - 1) {
+      pass.next_supports = next;
+    }
     pass.project_kept(kept);
     apply(corrections, counts, 0.0);
   }
+  sticking_faces = std::move(next);
 }
 
 }  // namespace blender::xpbd::contact

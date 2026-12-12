@@ -660,7 +660,7 @@ class CudaSolver final : public DeviceSolver {
     ContextScope current(context);
     CUresult status = current.active ? flush() : CUDA_ERROR_INVALID_CONTEXT;
     if (status == CUDA_SUCCESS) {
-      status = contact_solver->overflowed(overflowed);
+      status = contact_solver->overflowed(overflowed, world.sticking_faces);
     }
     return check(status, world.device_error);
   }

@@ -657,7 +657,9 @@ extern "C" __global__ void xpbd_contact_project(const Vec *pos,
                                                 const unsigned long long *ties,
                                                 int particles,
                                                 unsigned long long *sums,
-                                                int *counts)
+                                                int *counts,
+                                                const int *supports,
+                                                int *next)
 {
   const unsigned kept = unsigned(min(*count, (unsigned long long)capacity));
   for (unsigned i = blockIdx.x * blockDim.x + threadIdx.x; i < kept; i += gridDim.x * blockDim.x) {
@@ -675,13 +677,27 @@ extern "C" __global__ void xpbd_contact_project(const Vec *pos,
     if (depth == 0 && c.load == 0) {
       continue;
     }
-    const Vec motion = delta - sep(old, c.weights);
+    Vec motion = delta - sep(old, c.weights);
+    const int kind = c.feature % 5;
+    const int face = supports && kind < 2 && c.share == 1.0 ?
+                         (kind == 0 ? c.face_b : c.face_a) + 1 : 0;
+    if (face && supports[c.vertex[0]] == face) {
+      double anchor[4];
+      if (face_weights(old, anchor) &&
+          dot(sep(old, anchor), sep(old, anchor)) <= 1.21 * c.clearance * c.clearance)
+      {
+        motion = sep(p, anchor);
+      }
+    }
     const Vec slip = motion - c.normal * dot(motion, c.normal);
     const Vec trial = c.tangent - slip;
     const double length = sqrt(dot(trial, trial));
     c.load += depth;
     const double limit = c.friction * c.load;
     const double threshold = groups[c.group].static_friction * c.load;
+    if (face && next && threshold > 0 && length <= threshold) {
+      atomicMax(&next[c.vertex[0]], face);
+    }
     const Vec tangent = length > threshold ? trial * (limit / length) : trial;
     const Vec step = c.normal * depth + (tangent - c.tangent);
     c.tangent = tangent;

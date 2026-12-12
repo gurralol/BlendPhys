@@ -79,6 +79,18 @@ def slide_distance(pad_friction, cloth_friction, static=None):
     cloth.settings.air_damping = 0.0
     final = play([obj], 5)[0]
     assert final[:, 2].min() > 0.04
+    if static == 80:
+        # Force a replay from rest with interleaved output samples. Sampling a
+        # partial tick must not overwrite the next tick's sticking contacts.
+        scene = bpy.context.scene
+        fps = scene.render.fps
+        scene.render.fps = fps + 1
+        world_coords(obj, 1)
+        scene.render.fps = fps
+        for frame in range(1, 5):
+            scene.frame_set(frame)
+            scene.frame_set(frame, subframe=0.37)
+        np.testing.assert_array_equal(world_coords(obj, 5), final)
     if static == 5:
         # Editing the sticking threshold at the current frame must replay the load.
         body.static_friction = cloth.static_friction = 80

@@ -32,7 +32,7 @@ class CudaContacts {
    * Whether a deferred search since the last call dropped hits, so that its frame must be solved
    * again. Grows the buffer to hold the most hits any search found. Waits for the device.
    */
-  virtual CUresult overflowed(bool &result) = 0;
+  virtual CUresult overflowed(bool &result, Array<int> &sticking_faces) = 0;
 };
 
 std::unique_ptr<CudaContacts> create_cuda_contacts(CUmodule module,

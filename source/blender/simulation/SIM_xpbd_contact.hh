@@ -130,6 +130,7 @@ void solve_between_bodies(Span<BodyFaces> bodies,
                           Span<double> inverse_masses,
                           Span<int> pieces,
                           Span<int> attached_to,
+                          Array<int> &sticking_faces,
                           MutableSpan<double3> positions,
                           double dt,
                           ApplyCorrections apply);

@@ -757,6 +757,9 @@ struct World {
   std::unique_ptr<RigidContents> rigid;
   /** Points held rigidly to triangles, from the attachments at full strength. */
   Vector<Embedding> embeddings;
+  /** One persistent sticking face per particle, in world face order plus one.
+   * Zero releases the anchor. A contact pass rebuilds the active set. */
+  Array<int> sticking_faces;
   /** Derived from the rest bindings. Built once after all attachments have been added. */
   Array<int> membrane_bindings;
   Array<bool> embedded_membranes;
@@ -795,6 +798,7 @@ struct World {
     }
     particles.positions.as_mutable_span().copy_from(particles.rest);
     particles.velocities.fill(double3(0));
+    sticking_faces = {};
     reset_sliders();
     eyelet_positions.clear();
     for (const StrandEyelet &eyelet : eyelets) {
