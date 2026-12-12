@@ -103,6 +103,49 @@ def check_incline():
     assert abs(slide_distance(60, 60, static=1) - resting) < 1e-5
 
 
+def moving_sheet(y_offset):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps = 60
+    scene.physics_substeps = 1
+    scene.use_gravity = False
+
+    def face(t):
+        return [(u + 0.08 * (t - 0.5), y, u * t + 0.08 * (0.5 * t - 0.1875))
+                for u, y in ((0.005, -0.02), (0.035, -0.02), (0.02, 0.02))]
+
+    mesh = bpy.data.meshes.new("Moving triangle")
+    mesh.from_pydata(face(0), [], [(0, 1, 2)])
+    wall = bpy.data.objects.new("Wall", mesh)
+    bpy.context.collection.objects.link(wall)
+    wall.shape_key_add(name="Basis")
+    end = wall.shape_key_add(name="End")
+    for v, p in zip(end.data, face(1)):
+        v.co = p
+    for frame, value in ((1, 0.0), (2, 1.0)):
+        end.value = value
+        end.keyframe_insert("value", frame=frame)
+    wall.modifiers.new("Wall", 'COLLISION')
+    wall.collision.thickness_outer = 0.0005
+    bpy.ops.mesh.primitive_plane_add(size=0.002, location=(0, y_offset, 0))
+    cloth = bpy.context.object
+    body = cloth.modifiers.new("Sheet", 'CLOTH')
+    body.collision_settings.distance_min = 0.0005
+    body.collision_settings.collision_quality = 1
+    scene.frame_set(1)
+    scene.frame_set(2)
+    result = cloth.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    return np.array([v.co.z for v in result.data.vertices])
+
+
+def check_rotating_sweep():
+    # At x=0 the plane height is -0.08(t-0.25)(t-0.75). Both endpoints
+    # are below the cloth. Only the first crossing is inside the triangle.
+    height = moving_sheet(0)
+    assert height.min() > 0.01, height
+    np.testing.assert_allclose(moving_sheet(0.1), 0.0, atol=1e-7)
+
+
 def check_hanging():
     """A flat sheet held along one edge by its pin group swings down and hangs without
     stretching much."""
@@ -423,6 +466,7 @@ def check_fitted_dress():
           f"waist-to-hem length {lengths.mean() / height:.1%}, minimum clearance {1000 * clearance.min():.2f} mm")
 
 
+check_rotating_sweep()
 check_incline()
 check_hanging()
 check_floor_plane()

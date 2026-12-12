@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "xpbd_cuda_contact_types.hh"
+#include "xpbd_sweep.hh"
 
 namespace {
 
@@ -56,48 +57,45 @@ __device__ double oriented(const Vec p[4])
   return dot(p[0] - p[1], cross(p[2] - p[1], p[3] - p[1]));
 }
 
-__device__ bool swept(const Vec old[4], const Vec p[4], bool edges, double w[4], Vec &normal)
+__device__ bool swept(const Vec old[4], const Vec now[4], bool edges, double w[4], Vec &normal)
 {
-  const double a = oriented(old), b = oriented(p);
-  if ((a > 0) == (b > 0) || a == b) {
-    return false;
-  }
-  double lo = 0, hi = 1, t = a / (a - b);
-  Vec hit[4];
-  for (int k = 0; k < 24; k++) {
+  const Vec q0 = old[0] - old[1], q1 = now[0] - now[1];
+  const Vec u0 = old[2] - old[1], u1 = now[2] - now[1];
+  const Vec v0 = old[3] - old[1], v1 = now[3] - now[1];
+  const Vec n0 = cross(u0, v0), n1 = cross(u1, v1);
+  const Vec mixed = cross(u0, v1) + cross(u1, v0);
+  const auto roots = blender::xpbd::sweep::crossings(dot(q0, n0),
+                                                     dot(q1, n0) + dot(q0, mixed),
+                                                     dot(q0, n1) + dot(q1, mixed),
+                                                     dot(q1, n1));
+  for (int root = 0; root < roots.count; root++) {
+    const double t = roots.time[root];
+    Vec hit[4];
     for (int j = 0; j < 4; j++) {
-      hit[j] = old[j] * (1 - t) + p[j] * t;
+      hit[j] = old[j] * (1 - t) + now[j] * t;
     }
-    const double v = oriented(hit);
-    if (fabs(v) <= 1e-12 * (fabs(a) + fabs(b))) {
-      break;
-    }
-    if ((v > 0) == (a > 0)) {
-      lo = t;
+    if (edges) {
+      edge_weights(hit, w);
+      const Vec u = hit[1] - hit[0], v = hit[3] - hit[2], d = sep(hit, w);
+      if (dot(d, d) > 1e-12 * (dot(u, u) + dot(v, v))) {
+        continue;
+      }
+      normal = unit(cross(u, v));
     }
     else {
-      hi = t;
+      if (!face_weights(hit, w)) {
+        continue;
+      }
+      normal = unit(cross(hit[2] - hit[1], hit[3] - hit[1]));
     }
-    t = (lo + hi) * 0.5;
-  }
-  if (edges) {
-    edge_weights(hit, w);
-    const Vec u = hit[1] - hit[0], v = hit[3] - hit[2], d = sep(hit, w);
-    if (dot(d, d) > 1e-12 * (dot(u, u) + dot(v, v))) {
-      return false;
+    if (dot(sep(old, w) - sep(now, w), normal) < 0) {
+      normal = normal * -1;
     }
-    normal = unit(cross(u, v));
-  }
-  else {
-    if (!face_weights(hit, w)) {
-      return false;
+    if (dot(normal, normal) > 0) {
+      return true;
     }
-    normal = unit(cross(hit[2] - hit[1], hit[3] - hit[1]));
   }
-  if (dot(sep(old, w) - sep(p, w), normal) < 0) {
-    normal = normal * -1;
-  }
-  return dot(normal, normal) > 0;
+  return false;
 }
 
 __device__ bool find_feature(CudaContact &out,
@@ -339,7 +337,7 @@ __device__ bool feature_points(const Candidate &c,
   return true;
 }
 
-/** Whether the feature's points crossed the plane they span, so that #swept searches for when. */
+/* Scheduling hint only. The full sweep also checks for two crossings in a tick. */
 __device__ bool crosses(const CudaContact &out, const Vec *p, const Vec *old)
 {
   Vec now[4], before[4];

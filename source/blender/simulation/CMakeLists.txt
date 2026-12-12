@@ -31,6 +31,7 @@ set(SRC
   intern/ConstrainedConjugateGradient.h
   intern/eigen_utils.h
   intern/implicit.h
+  intern/xpbd_sweep.hh
 
   SIM_mass_spring.h
   SIM_xpbd_contact.hh
@@ -65,7 +66,7 @@ if(WITH_XPBD_CUDA)
             --fmad=false --compiler-bindir "${_xpbd_host_compiler}"
             "${CMAKE_CURRENT_SOURCE_DIR}/intern/xpbd_kernel.cu" -o "${kernel}"
     DEPENDS intern/xpbd_kernel.cu intern/xpbd_cuda_material.hh intern/xpbd_cuda_strand.cuh
-            intern/xpbd_cuda_contact_types.hh intern/xpbd_cuda_contact.cuh
+            intern/xpbd_cuda_contact_types.hh intern/xpbd_cuda_contact.cuh intern/xpbd_sweep.hh
     VERBATIM
   )
   data_to_c("${kernel}" "${kernel}.c" SRC xpbd_kernel_ptx)

@@ -16,6 +16,7 @@
 #include "MEM_guardedalloc.h"
 
 #include "SIM_xpbd_contact.hh"
+#include "xpbd_sweep.hh"
 
 namespace blender::xpbd::contact {
 
@@ -209,11 +210,6 @@ static double3 separation(const Points &p, const double4 &weights)
   return (p[1] - p[0]) * weights[1] + (p[2] - p[0]) * weights[2] + (p[3] - p[0]) * weights[3];
 }
 
-static double oriented_volume(const Points &p)
-{
-  return math::dot(p[0] - p[1], math::cross(p[2] - p[1], p[3] - p[1]));
-}
-
 static bool face_weights(const Points &p, double4 &w)
 {
   const double3 u = p[2] - p[1], v = p[3] - p[1], q = p[0] - p[1];
@@ -248,50 +244,45 @@ static double4 edge_weights(const Points &p)
  * collider passing through a stationary body between two displayed frames. */
 static bool crossing(const Points &old, const Points &now, bool edges, double4 &w, double3 &normal)
 {
-  const double start = oriented_volume(old), end = oriented_volume(now);
-  if ((start > 0.0) == (end > 0.0) || start == end) {
-    return false;
-  }
-  double lo = 0.0, hi = 1.0;
-  Points hit;
-  /* The first estimate is exact for pure translation; bisect for rotating/deforming features. */
-  double t = start / (start - end);
-  for (int i = 0; i < 24; i++) {
-    for (const int j : IndexRange(4)) {
+  const double3 q0 = old[0] - old[1], q1 = now[0] - now[1];
+  const double3 u0 = old[2] - old[1], u1 = now[2] - now[1];
+  const double3 v0 = old[3] - old[1], v1 = now[3] - now[1];
+  const double3 n0 = math::cross(u0, v0), n1 = math::cross(u1, v1);
+  const double3 mixed = math::cross(u0, v1) + math::cross(u1, v0);
+  const auto roots = blender::xpbd::sweep::crossings(math::dot(q0, n0),
+                                                     math::dot(q1, n0) + math::dot(q0, mixed),
+                                                     math::dot(q0, n1) + math::dot(q1, mixed),
+                                                     math::dot(q1, n1));
+  for (int root = 0; root < roots.count; root++) {
+    const double t = roots.time[root];
+    Points hit;
+    for (int j = 0; j < 4; j++) {
       hit[j] = math::interpolate(old[j], now[j], t);
     }
-    const double value = oriented_volume(hit);
-    if (std::abs(value) <= 1e-12 * (std::abs(start) + std::abs(end))) {
-      break;
-    }
-    if ((value > 0.0) == (start > 0.0)) {
-      lo = t;
+    if (edges) {
+      w = edge_weights(hit);
+      const double3 a = hit[1] - hit[0], b = hit[3] - hit[2];
+      if (math::length_squared(separation(hit, w)) >
+          1e-12 * (math::length_squared(a) + math::length_squared(b)))
+      {
+        continue;
+      }
+      normal = math::normalize(math::cross(a, b));
     }
     else {
-      hi = t;
+      if (!face_weights(hit, w)) {
+        continue;
+      }
+      normal = math::normalize(math::cross(hit[2] - hit[1], hit[3] - hit[1]));
     }
-    t = (lo + hi) * 0.5;
-  }
-  if (edges) {
-    w = edge_weights(hit);
-    const double3 a = hit[1] - hit[0], b = hit[3] - hit[2];
-    if (math::length_squared(separation(hit, w)) >
-        1e-12 * (math::length_squared(a) + math::length_squared(b)))
-    {
-      return false;
+    if (math::dot(separation(old, w) - separation(now, w), normal) < 0.0) {
+      normal = -normal;
     }
-    normal = math::normalize(math::cross(a, b));
-  }
-  else {
-    if (!face_weights(hit, w)) {
-      return false;
+    if (!math::is_zero(normal)) {
+      return true;
     }
-    normal = math::normalize(math::cross(hit[2] - hit[1], hit[3] - hit[1]));
   }
-  if (math::dot(separation(old, w) - separation(now, w), normal) < 0.0) {
-    normal = -normal;
-  }
-  return !math::is_zero(normal);
+  return false;
 }
 
 /** The speed in m/s at which pieces that overlap the contact distance are separated. */

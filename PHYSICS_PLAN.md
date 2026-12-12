@@ -1141,8 +1141,12 @@ solver settings. Preview is explicit and has its own disposable cache.
   in both material orders on CPU and CUDA. Recheck the rigid stack regression.
 - [x] **13.1c** Expose independent static and dynamic friction. The CPU incline
   and replay checks passed. The CUDA kernel compiled. Device validation is pending.
-- [ ] **13.2** Use persistent manifolds, area weighting and swept tests for fast
-  motion. Verify recovery after pinches, thin cloth crossings and mixed rigid contacts.
+- [x] **13.2a** Check multiple coplanar times in one tick for moving open
+  triangles and edges. The moving sheet and near-miss regressions passed on CPU.
+  The shared cubic solver also compiled into the CUDA contact kernel.
+- [ ] **13.2b** Verify the new friction and sweep paths on CUDA, including retries.
+  Add persistent manifolds, area weighting and swept tests for fast closed and
+  mixed rigid contacts. Verify recovery after pinches and thin cloth crossings.
 - [ ] **13.3** Expose collision layers, exclusion groups and pair overrides.
 
 ### Phase 14 — Soft materials
