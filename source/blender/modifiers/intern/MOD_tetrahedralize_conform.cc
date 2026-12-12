@@ -8,10 +8,13 @@
 #include <memory>
 #include <mutex>
 #include <numbers>
+#include <queue>
 
 #include "BLI_array.hh"
 #include "BLI_index_mask.hh"
+#include "BLI_map.hh"
 #include "BLI_math_matrix.hh"
+#include "BLI_math_geom_c.hh"
 #include "BLI_math_vector.hh"
 #include "BLI_ordered_edge.hh"
 #include "BLI_rand.hh"
@@ -19,6 +22,8 @@
 #include "BLI_vector_set.hh"
 
 #include "BKE_attribute.hh"
+#include "BKE_deform.hh"
+#include "DNA_modifier_types.h"
 #include "BKE_bvhutils.hh"
 #include "BKE_mesh.h"
 #include "BKE_mesh.hh"
@@ -816,7 +821,7 @@ static Mesh *fill_star(const Mesh &surface,
 /* Express the world metric in a frame aligned with the object's first axis and XY plane.
  * The upper triangular factor retains shear as well as scale. Rigid rotations/reflections
  * do not affect any length, volume magnitude, or empty-sphere test. */
-static double3x3 meshing_frame(const Object &object)
+double3x3 meshing_frame(const Object &object)
 {
   float3x3 local_transform;
   BKE_object_to_mat3(&object, local_transform.ptr());
@@ -925,14 +930,432 @@ static bool seed_interior(const Mesh &surface,
   return true;
 }
 
+/* Sizing samples live in the same world metric as the tetrahedralization. The
+ * closest surface supplies a local scale, growing back towards the bulk spacing. */
+class SizingField {
+  const TetrahedralizeModifierData &settings_;
+  Span<int3> facets_;
+  Array<float3> points_;
+  Array<float> sizes_;
+  bke::BVHTreeFromMesh tree_;
+  bool reflected_;
+  bool fixed_;
+
+ public:
+  double3 lo = double3(0);
+  double3 hi = double3(0);
+
+  SizingField(const Mesh &mesh,
+              const Span<int3> facets,
+              const double3x3 &frame,
+              const double3 &origin,
+              const TetrahedralizeModifierData &settings,
+              const bool fixed)
+      : settings_(settings),
+        facets_(facets),
+        points_(mesh.verts_num),
+        reflected_(math::determinant(frame) < 0),
+        fixed_(fixed)
+  {
+    for (const int i : points_.index_range()) {
+      const double3 p = frame * (double3(mesh.vert_positions()[i]) - origin);
+      points_[i] = float3(p);
+      lo = math::min(lo, p);
+      hi = math::max(hi, p);
+    }
+    tree_ = bke::bvhtree_from_mesh_corner_tris_ex(points_,
+                                                 mesh.faces(),
+                                                 mesh.corner_verts(),
+                                                 mesh.corner_tris(),
+                                                 IndexMask(IndexRange(mesh.faces_num)));
+    if (settings.sizing != MOD_TETRAHEDRALIZE_ADAPTIVE) {
+      return;
+    }
+    const float h = settings.target_size;
+    const float minimum = h * settings.min_tet_size;
+    const int group = BKE_defgroup_name_index(&mesh.vertex_group_names, settings.size_vertex_group);
+    const Span<MDeformVert> weights = mesh.deform_verts();
+    sizes_.reinitialize(points_.size());
+    sizes_.fill(h);
+    Array<float3> normals(points_.size(), float3(0));
+    for (const int3 &t : facets_) {
+      const float3 n = math::normalize(math::cross(points_[t.y] - points_[t.x],
+                                                   points_[t.z] - points_[t.x]));
+      for (int j = 0; j < 3; j++) {
+        normals[t[j]] += n;
+      }
+    }
+    for (const int i : normals.index_range()) {
+      normals[i] = math::normalize(normals[i]);
+      if (group >= 0 && !weights.is_empty()) {
+        const float weight = std::clamp(BKE_defvert_find_weight(&weights[i], group), 0.0f, 1.0f);
+        sizes_[i] = h + (minimum - h) * weight;
+      }
+    }
+    for (const int3 &t : facets_) {
+      const float3 &a = points_[t.x], &b = points_[t.y], &c = points_[t.z];
+      const float3 n = math::normalize(math::cross(b - a, c - a));
+      const float3 inward = reflected_ ? n : -n;
+      const float epsilon = 1e-4f * h;
+      const float3 start = (a + b + c) / 3.0f + epsilon * inward;
+      BVHTreeRayHit hit{};
+      hit.index = -1;
+      hit.dist = 2 * h;
+      BLI_bvhtree_ray_cast(tree_.tree, start, inward, 0, &hit, tree_.raycast_callback, &tree_);
+      for (int j = 0; j < 3; j++) {
+        const int v = t[j];
+        const float curvature = math::length(normals[v] - n);
+        const float edge = math::distance(points_[v], points_[t[(j + 1) % 3]]);
+        /* Broad planar facets should not become dense simply because they meet at a corner. */
+        const float detail = edge / std::max(0.01f, 2 * curvature);
+        const float desired = std::clamp(std::min(detail, 0.5f * (hit.dist + epsilon)), minimum, h);
+        sizes_[v] = std::min(sizes_[v], h + settings.adaptivity * (desired - h));
+      }
+    }
+    /* Propagate the fine spacing over the surface, including across triangle diagonals. */
+    Vector<Vector<int>> neighbors(points_.size());
+    for (const int2 edge : mesh.edges()) {
+      neighbors[edge.x].append(edge.y);
+      neighbors[edge.y].append(edge.x);
+    }
+    using Entry = std::pair<float, int>;
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
+    for (const int i : sizes_.index_range()) {
+      if (sizes_[i] < h) {
+        queue.emplace(sizes_[i], i);
+      }
+    }
+    while (!queue.empty()) {
+      const auto [size, i] = queue.top();
+      queue.pop();
+      if (size > sizes_[i]) {
+        continue;
+      }
+      for (const int j : neighbors[i]) {
+        const float next = size + (settings.growth_rate - 1) * math::distance(points_[i], points_[j]);
+        if (next < sizes_[j]) {
+          sizes_[j] = next;
+          queue.emplace(next, j);
+        }
+      }
+    }
+  }
+
+  double sample(const double3 &point, double &distance, bool &inside)
+  {
+    BVHTreeNearest hit{};
+    hit.index = -1;
+    hit.dist_sq = FLT_MAX;
+    BLI_bvhtree_find_nearest(tree_.tree, float3(point), &hit, tree_.nearest_callback, &tree_);
+    distance = std::sqrt(hit.dist_sq);
+    inside = hit.index >= 0 &&
+             ((math::dot(point - double3(hit.co), double3(hit.no)) < 0) != reflected_);
+    if (hit.index < 0) {
+      return settings_.target_size;
+    }
+    const int3 t = facets_[hit.index];
+    if (fixed_) {
+      /* A large immutable facet needs depth for its incident cell. */
+      const double edge = std::max({math::distance(points_[t.x], points_[t.y]),
+                                    math::distance(points_[t.y], points_[t.z]),
+                                    math::distance(points_[t.z], points_[t.x])});
+      inside &= distance >= std::min(0.18 * edge, 2.0 * settings_.target_size);
+    }
+    if (sizes_.is_empty()) {
+      return settings_.target_size;
+    }
+    float bary[3];
+    interp_weights_tri_v3(bary, points_[t.x], points_[t.y], points_[t.z], hit.co);
+    double size = 0;
+    for (int j = 0; j < 3; j++) {
+      size += bary[j] * sizes_[t[j]];
+    }
+    return std::clamp(size + distance * (settings_.growth_rate - 1),
+                      double(settings_.target_size * settings_.min_tet_size),
+                      double(settings_.target_size));
+  }
+};
+
+/* Two interleaved cubic grids give disphenoids of volume step^3 / 12. Refine
+ * only the boxes approaching a smaller local spacing. Discard samples outside
+ * the shell and near its facets; TetGen recovers the constrained transition. */
+static bool seed_lattice(SizingField &field, const double target, tetgenio &input)
+{
+  /* Leave room under the regular-tet volume ceiling for the larger transition
+   * cells next to the boundary. */
+  const double step = 0.96 * target;
+  const double3 dims = math::ceil((field.hi - field.lo) / step);
+  if (dims.x * dims.y * dims.z > 8 * max_cells || math::reduce_max(dims) > max_cells) {
+    return false;
+  }
+  const int3 count(dims);
+  const double3 base = (field.lo + field.hi - dims * step) * 0.5;
+  VectorSet<double3> seeds;
+  struct Box {
+    double3 center;
+    double width;
+  };
+  Vector<Box> boxes;
+  int visits = 0;
+  for (int z = 0; z < count.z; z++) {
+    for (int y = 0; y < count.y; y++) {
+      for (int x = 0; x < count.x; x++) {
+        boxes.append({base + (double3(x, y, z) + 0.5) * step, step});
+        while (!boxes.is_empty()) {
+          if (++visits > 8 * max_cells) {
+            return false;
+          }
+          const Box box = boxes.pop_last();
+          double distance;
+          bool inside;
+          const double size = field.sample(box.center, distance, inside);
+          if (!inside && distance > 0.867 * box.width) {
+            continue;
+          }
+          const bool refine = box.width > 1.48 * size;
+          if (!refine && inside && distance >= 0.25 * size) {
+            seeds.add(box.center);
+          }
+          for (int i = 0; i < 8; i++) {
+            const double3 sign(i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1);
+            if (refine) {
+              boxes.append({box.center + sign * (0.25 * box.width), box.width * 0.5});
+              continue;
+            }
+            const double3 corner = box.center + sign * (0.5 * box.width);
+            const double local_size = field.sample(corner, distance, inside);
+            if (inside && distance >= 0.25 * local_size) {
+              /* Snap to a shared dyadic grid before deduplicating neighboring boxes. */
+              const double3 q = (corner - base) * (64.0 / step);
+              seeds.add(base + double3(std::round(q.x), std::round(q.y), std::round(q.z)) *
+                                   (step / 64.0));
+            }
+          }
+          if (seeds.size() > max_cells / 5) {
+            return false;
+          }
+        }
+      }
+    }
+  }
+  if (!seeds.is_empty()) {
+    double *all = new double[3 * (input.numberofpoints + seeds.size())];
+    std::copy_n(input.pointlist, 3 * input.numberofpoints, all);
+    for (const double3 &seed : seeds) {
+      std::copy_n(&seed.x, 3, all + 3 * input.numberofpoints++);
+    }
+    delete[] input.pointlist;
+    input.pointlist = all;
+  }
+  return true;
+}
+
+/* Each original triangle is a constraint. Bisect its longest oversized edge,
+ * sharing the midpoint ID with the neighboring triangle. Keep source markers for
+ * exact coverage checks and attribute interpolation after recovery. */
+static bool refine_boundary(const tetgenio &input,
+                            const Span<int3> facets,
+                            const int surface_count,
+                            SizingField &field,
+                            tetgenio &refined)
+{
+  Vector<double3> points;
+  for (int i = 0; i < surface_count; i++) {
+    points.append(double3(input.pointlist + 3 * i));
+  }
+  Map<OrderedEdge, int> splits;
+  Vector<int3> triangles;
+  Vector<int> markers;
+  for (const int face : facets.index_range()) {
+    Vector<int3> pending = {facets[face]};
+    while (!pending.is_empty()) {
+      if (triangles.size() + pending.size() > 2 * max_cells || points.size() > max_cells) {
+        return false;
+      }
+      const int3 t = pending.pop_last();
+      int longest = -1;
+      double ratio = 1.45;
+      for (int j = 0; j < 3; j++) {
+        const double3 a = points[t[j]], b = points[t[(j + 1) % 3]];
+        bool inside;
+        double distance;
+        const double size = field.sample((a + b) * 0.5, distance, inside);
+        const double length = math::distance(a, b) / size;
+        if (length > ratio) {
+          longest = j;
+          ratio = length;
+        }
+      }
+      if (longest < 0) {
+        triangles.append(t);
+        markers.append(face + 1);
+        continue;
+      }
+      const int a = t[longest], b = t[(longest + 1) % 3], c = t[(longest + 2) % 3];
+      const int mid = splits.lookup_or_add_cb(OrderedEdge(a, b), [&]() {
+        const double3 p = (points[a] + points[b]) * 0.5;
+        points.append(p);
+        return int(points.size() - 1);
+      });
+      if (points[mid] == points[a] || points[mid] == points[b]) {
+        return false;
+      }
+      pending.append(int3(a, mid, c));
+      pending.append(int3(mid, b, c));
+    }
+  }
+  for (int i = surface_count; i < input.numberofpoints; i++) {
+    points.append(double3(input.pointlist + 3 * i));
+  }
+  refined.numberofpoints = points.size();
+  refined.pointlist = new double[3 * points.size()];
+  for (const int i : points.index_range()) {
+    std::copy_n(&points[i].x, 3, refined.pointlist + 3 * i);
+  }
+  set_facets(refined, triangles, markers);
+  return true;
+}
+
+double mean_ratio(const std::array<double3, 4> &p)
+{
+  double sum = 0;
+  for (int i = 1; i < 4; i++) {
+    for (int j = 0; j < i; j++) {
+      sum += math::distance_squared(p[i], p[j]);
+    }
+  }
+  const double det = math::dot(p[1] - p[0], math::cross(p[2] - p[0], p[3] - p[0]));
+  const double scale = std::cbrt(0.5 * std::abs(det));
+  return sum > 0 ? 12 * scale * scale / sum : 0;
+}
+
+/* Move only interior points. Every accepted move preserves the orientation of its
+ * entire star and the exact local empty-sphere condition on all affected faces.
+ * Test rounded object coordinates, including when the object's transform is sheared. */
+static void optimize_interior(const tetgenio &out,
+                              MutableSpan<float3> local,
+                              MutableSpan<double3> world,
+                              const double3x3 &linear,
+                              const double3 &origin,
+                              const double max_volume,
+                              const bool fixed,
+                              const int iterations)
+{
+  if (iterations == 0) {
+    return;
+  }
+  const double3x3 inverse = math::invert(linear);
+  Array<bool> boundary(local.size(), false);
+  for (int v : Span<int>(out.trifacelist, out.numberoftrifaces * 3)) {
+    boundary[v] = true;
+  }
+  Vector<Vector<int>> stars(local.size());
+  for (int i = 0; i < out.numberoftetrahedra; i++) {
+    for (const int v : Span<int>(out.tetrahedronlist + 4 * i, 4)) {
+      if (!boundary[v]) {
+        stars[v].append(i);
+      }
+    }
+  }
+  for (int pass = 0; pass < iterations; pass++) {
+    int improved = 0;
+    for (const int v : stars.index_range()) {
+      if (stars[v].is_empty()) {
+        continue;
+      }
+      const double3 original = world[v];
+      double3 sum(0);
+      double worst = 1;
+      double total = 0;
+      for (const int i : stars[v]) {
+        const int *t = out.tetrahedronlist + 4 * i;
+        std::array<double3, 4> p = {world[t[0]], world[t[1]], world[t[2]], world[t[3]]};
+        const double q = mean_ratio(p);
+        worst = std::min(worst, q);
+        const double weight = 1.0 / std::max(q, 0.05);
+        sum += weight * (p[0] + p[1] + p[2] + p[3] - original);
+        total += 3 * weight;
+      }
+      if (worst > 0.9) {
+        continue;
+      }
+      const double3 move = sum / total - original;
+      for (double step : {0.8, 0.4, 0.2, 0.1}) {
+        const float3 candidate(inverse * (original + step * move) + origin);
+        world[v] = linear * (double3(candidate) - origin);
+        bool valid = true;
+        for (const int i : stars[v]) {
+          const int *t = out.tetrahedronlist + 4 * i;
+          std::array<double3, 4> p = {world[t[0]], world[t[1]], world[t[2]], world[t[3]]};
+          if (mean_ratio(p) < worst + 1e-5) {
+            valid = false;
+            break;
+          }
+          const double det = orient3d(p[0], p[1], p[2], p[3]);
+          std::array<double3, 4> old = p;
+          for (int j = 0; j < 4; j++) {
+            if (t[j] == v) {
+              old[j] = original;
+            }
+          }
+          if (det == 0 || (det > 0) != (orient3d(old[0], old[1], old[2], old[3]) > 0) ||
+              (!fixed && std::abs(det) > 6 * max_volume * (1 + 1e-5)))
+          {
+            valid = false;
+            break;
+          }
+          int neighbor;
+          const std::array<int, 4> no_neighbors = {-1, -1, -1, -1};
+          if (find_sliver_neighbor(world, Span<int>(t, 4), no_neighbors, std::abs(det), neighbor)) {
+            valid = false;
+            break;
+          }
+          if (fixed) {
+            continue;
+          }
+          for (int other : Span<int>(out.neighborlist + 4 * i, 4)) {
+            if (other < 0) {
+              continue;
+            }
+            for (const int opposite : Span<int>(out.tetrahedronlist + 4 * other, 4)) {
+              if (!Span<int>(t, 4).contains(opposite)) {
+                const double side = insphere(p[0], p[1], p[2], p[3], world[opposite]);
+                if (!std::isfinite(side) || (side != 0 && (side > 0) == (det > 0))) {
+                  valid = false;
+                }
+                break;
+              }
+            }
+          }
+          if (!valid) {
+            break;
+          }
+        }
+        if (valid) {
+          local[v] = candidate;
+          improved++;
+          break;
+        }
+        world[v] = original;
+      }
+    }
+    if (!improved) {
+      break;
+    }
+  }
+}
+
 Mesh *conform_mesh(const Mesh &surface,
                    const Object &object,
-                   const float target_size,
+                   const TetrahedralizeModifierData &settings,
                    const bool fixed_surface,
                    const Span<double3> holes,
                    const char *&error,
-                   MeshIssues *issues)
+                   MeshIssues *issues,
+                   bool &r_sizing_fallback)
 {
+  r_sizing_fallback = false;
+  const float target_size = settings.target_size;
   const double3x3 linear = meshing_frame(object);
   /* Use a shared binary exponent for the construction coordinates in a sheared frame.
    * For representable grid points this keeps sums of products exact in double, so four
@@ -994,6 +1417,7 @@ Mesh *conform_mesh(const Mesh &surface,
     return nullptr;
   }
   Array<int3> facets(corner_tris.size());
+  double surface_area = 0.0;
   double signed_volume = 0.0;
   for (const int i : facets.index_range()) {
     const int3 t = corner_tris[i];
@@ -1010,6 +1434,7 @@ Mesh *conform_mesh(const Mesh &surface,
       error = "The input surface contains a degenerate triangle";
       return nullptr;
     }
+    surface_area += 0.5 * math::length(math::cross(linear * (b - a), linear * (c - a)));
     signed_volume += math::dot(a, math::cross(b, c)) / 6.0;
   }
   if (!(signed_volume > 0.0)) {
@@ -1024,11 +1449,37 @@ Mesh *conform_mesh(const Mesh &surface,
         "More than one million tetrahedra requested. Increase Target Size or simplify the mesh";
     return nullptr;
   }
-  if (fixed_surface && target_size > 0 &&
-      !seed_interior(surface, facets, construction, origin, target_size, input))
+  const bool adaptive = settings.sizing == MOD_TETRAHEDRALIZE_ADAPTIVE;
+  const bool lattice = target_size > 0 && (settings.use_high_quality || adaptive);
+  std::optional<SizingField> field;
+  if (lattice) {
+    field.emplace(surface, facets, construction, origin, settings, fixed_surface);
+    /* A dense constrained surface can otherwise meet a nearly empty interior.
+     * Add one lattice level if the equivalent equilateral edge is below 2/3 of
+     * the requested size and the extra samples fit comfortably in the budget. */
+    const double mean_area = surface_area / facets.size();
+    const bool dense = !adaptive && mean_area < std::sqrt(3.0) / 9 * target_size * target_size &&
+                       signed_volume * std::abs(math::determinant(linear)) < max_cells * max_volume / 16;
+    if (!seed_lattice(*field, dense ? 0.5 * target_size : target_size, input)) {
+      error = "Too many interior samples. Increase Target Size or Minimum Tet Size";
+      return nullptr;
+    }
+  }
+  else if (fixed_surface && target_size > 0 &&
+           !seed_interior(surface, facets, construction, origin, target_size, input))
   {
     error = "Too many interior samples. Increase Target Size";
     return nullptr;
+  }
+  tetgenio refined;
+  if (lattice && !fixed_surface) {
+    if (!refine_boundary(input, facets, surface.verts_num, *field, refined)) {
+      error = "Too many boundary samples. Increase the requested spacing";
+      return nullptr;
+    }
+    for (double &coordinate : MutableSpan<double>(refined.pointlist, 3 * refined.numberofpoints)) {
+      coordinate /= construction_extent;
+    }
   }
   set_facets(input, facets, {});
   const double grid = std::ldexp(1.0, std::ilogb(extent) - 22);
@@ -1065,12 +1516,13 @@ Mesh *conform_mesh(const Mesh &surface,
   };
   set_holes(input, construction_extent);
   const double relative_volume = max_volume / std::pow(construction_extent, 3);
-  auto recover_volume = [&](const double initial_volume) {
+  set_holes(refined, construction_extent);
+  auto recover_volume = [&](tetgenio &plc, const double initial_volume) {
     if (issues) {
       *issues = {};
     }
     result = std::make_unique<tetgenio>();
-    error = generate(input,
+    error = generate(plc,
                      *result,
                      initial_volume,
                      fixed_surface,
@@ -1108,6 +1560,18 @@ Mesh *conform_mesh(const Mesh &surface,
           *result, world, local, max_volume, fixed_surface, bad_cells, sliver_samples, issues);
       if (error) {
         return false;
+      }
+      if (bad_cells.is_empty() && sliver_samples.is_empty() && lattice &&
+          settings.use_high_quality)
+      {
+        optimize_interior(*result,
+                          local,
+                          world,
+                          linear,
+                          origin,
+                          max_volume,
+                          fixed_surface,
+                          settings.quality_iterations);
       }
       if (bad_cells.is_empty() &&
           (sliver_samples.is_empty() ||
@@ -1169,7 +1633,7 @@ Mesh *conform_mesh(const Mesh &surface,
       }
       /* If the rounded vertices alone don't resolve a near-degenerate configuration, insert
        * representable interior samples in the affected cells before recovering their facets. */
-      if (attempt > 0 || (initial_volume == 0.0 && max_volume > 0.0)) {
+      if (attempt > 0 || (!lattice && initial_volume == 0.0 && max_volume > 0.0)) {
         for (const int cell : bad_cells) {
           double3 center(0);
           for (const int vert : Span<int>(result->tetrahedronlist + 4 * cell, 4)) {
@@ -1201,7 +1665,24 @@ Mesh *conform_mesh(const Mesh &surface,
   };
   {
     std::lock_guard lock(mesher_mutex);
-    if (!recover_volume(fixed_surface ? 0.0 : relative_volume)) {
+    bool recovered = refined.numberofpoints > 0 && recover_volume(refined, 0.0);
+    if (!recovered && adaptive && !fixed_surface && error == sliver_failure) {
+      /* Keep the locally refined boundary when the lattice causes nearly flat cells. */
+      refined.numberofpoints -= input.numberofpoints - surface.verts_num;
+      recovered = recover_volume(refined, relative_volume);
+    }
+    if (!recovered) {
+      recovered = recover_volume(input, fixed_surface ? 0.0 : relative_volume);
+    }
+    if (!recovered && lattice && input.numberofpoints > surface.verts_num &&
+        (error == constraint_failure || error == sliver_failure || error == fixed_boundary_failure))
+    {
+      /* A lattice can be cospherical with a constrained patch. Retry without the seeds. */
+      r_sizing_fallback = adaptive;
+      input.numberofpoints = surface.verts_num;
+      recovered = recover_volume(input, fixed_surface ? 0.0 : relative_volume);
+    }
+    if (!recovered) {
       /* Quality refinement can fail on a thin feature even when a valid CDT of the original
        * facets exists. Start from that CDT and refine oversized cells with the same size and
        * empty-sphere checks. Keep the original failure for memory and budget limits. */
@@ -1209,12 +1690,13 @@ Mesh *conform_mesh(const Mesh &surface,
         if (holes.is_empty() && (error == fixed_boundary_failure || error == constraint_failure ||
                                  error == sliver_failure))
         {
+          r_sizing_fallback = adaptive;
           return fill_star(surface, facets, linear, target_size, error, issues);
         }
         return nullptr;
       }
       else if (relative_volume == 0.0 ||
-               (error != constraint_failure && error != sliver_failure) || !recover_volume(0.0))
+               (error != constraint_failure && error != sliver_failure) || !recover_volume(input, 0.0))
       {
         return nullptr;
       }

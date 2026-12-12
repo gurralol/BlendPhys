@@ -7070,7 +7070,7 @@ static void rna_def_modifier_remesh(BlenderRNA *brna)
        "UNIFORM_TRIANGLES",
        0,
        "Uniform Triangles",
-       "Close openings and rebuild the surface with evenly sized triangles"},
+       "Rebuild the surface with evenly sized triangles along sharp edges and borders"},
       {0, nullptr, 0, nullptr, nullptr},
   };
 
@@ -7172,6 +7172,31 @@ static void rna_def_modifier_remesh(BlenderRNA *brna)
       "Remove shorter edges and triangles smaller in area than an equilateral "
       "triangle of this size, where the surface permits. Zero disables the "
       "minimum. A minimum above Base Size also raises the target edge length");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  static const EnumPropertyItem priority_items[] = {
+      {MOD_REMESH_UNIFORM_SIZE,
+       "UNIFORM_SIZE",
+       0,
+       "Uniform Size",
+       "Simplify small angle-detected features for more even triangles, keeping marked edges"},
+      {MOD_REMESH_PRESERVE_FEATURES,
+       "PRESERVE_FEATURES",
+       0,
+       "Preserve Features",
+       "Keep sharp details even where they require smaller triangles"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "feature_priority", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, priority_items);
+  RNA_def_property_ui_text(
+      prop, "Priority", "How to resolve conflicts between size and sharp details");
+  RNA_def_property_update(prop, 0, "rna_Modifier_update");
+
+  prop = RNA_def_property(srna, "use_fill_holes", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "fill_holes", 1);
+  RNA_def_property_ui_text(
+      prop, "Fill Holes", "Close openings and repair the surface for volume meshing");
   RNA_def_property_update(prop, 0, "rna_Modifier_update");
 
   prop = RNA_def_property(srna, "feature_angle", PROP_FLOAT, PROP_ANGLE);
@@ -8318,12 +8343,115 @@ static void rna_def_modifier_tetrahedralize(BlenderRNA *brna)
   RNA_def_property_clear_flag(method, PROP_ANIMATABLE);
   RNA_def_property_update(method, 0, "rna_Modifier_update");
 
+  static const EnumPropertyItem sizing_items[] = {
+      {MOD_TETRAHEDRALIZE_UNIFORM, "UNIFORM", 0, "Uniform", "Use one target spacing"},
+      {MOD_TETRAHEDRALIZE_ADAPTIVE, "ADAPTIVE", 0, "Adaptive", "Refine near thin or detailed surfaces"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  PropertyRNA *setting;
+  setting = RNA_def_property(srna, "sizing", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(setting, sizing_items);
+  RNA_def_property_ui_text(
+      setting, "Sizing", "Distribution of interior samples");
+  RNA_def_property_clear_flag(setting, PROP_ANIMATABLE);
+  RNA_def_property_update(setting, 0, "rna_Modifier_update");
+
+  setting = RNA_def_property(srna, "use_high_quality", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(setting, nullptr, "use_high_quality", 1);
+  RNA_def_property_ui_text(
+      setting, "High Quality", "Use regular interior samples and optimize poorly shaped cells");
+  RNA_def_property_clear_flag(setting, PROP_ANIMATABLE);
+  RNA_def_property_update(setting, 0, "rna_Modifier_update");
+
+  setting = RNA_def_property(srna, "quality_iterations", PROP_INT, PROP_NONE);
+  RNA_def_property_range(setting, 0, 20);
+  RNA_def_property_ui_text(
+      setting, "Quality Iterations", "Maximum number of interior optimization sweeps");
+  RNA_def_property_clear_flag(setting, PROP_ANIMATABLE);
+  RNA_def_property_update(setting, 0, "rna_Modifier_update");
+
+  setting = RNA_def_property(srna, "min_tet_size", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(setting, 0.05f, 1.0f);
+  RNA_def_property_ui_text(
+      setting, "Minimum Tet Size", "Smallest requested spacing as a fraction of Target Size");
+  RNA_def_property_clear_flag(setting, PROP_ANIMATABLE);
+  RNA_def_property_update(setting, 0, "rna_Modifier_update");
+
+  setting = RNA_def_property(srna, "adaptivity", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(setting, 0, 1);
+  RNA_def_property_ui_text(
+      setting, "Adaptivity", "Strength of automatic refinement near thin walls and creases");
+  RNA_def_property_clear_flag(setting, PROP_ANIMATABLE);
+  RNA_def_property_update(setting, 0, "rna_Modifier_update");
+
+  setting = RNA_def_property(srna, "growth_rate", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(setting, 1.01f, 2.0f);
+  RNA_def_property_ui_text(
+      setting, "Growth Rate", "Maximum spacing growth per local edge length away from detail");
+  RNA_def_property_clear_flag(setting, PROP_ANIMATABLE);
+  RNA_def_property_update(setting, 0, "rna_Modifier_update");
+
+  setting = RNA_def_property(srna, "size_vertex_group", PROP_STRING, PROP_NONE);
+  RNA_def_property_ui_text(
+      setting, "Size Vertex Group", "Higher weights request finer tetrahedra");
+  RNA_def_property_clear_flag(setting, PROP_ANIMATABLE);
+  RNA_def_property_update(setting, 0, "rna_Modifier_update");
+
+  setting = RNA_def_property(srna, "use_repair", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(setting, nullptr, "use_repair", 1);
+  RNA_def_property_ui_text(
+      setting, "Repair Surface", "Allow closing holes and reconstructing damaged surfaces before filling");
+  RNA_def_property_clear_flag(setting, PROP_ANIMATABLE);
+  RNA_def_property_update(setting, 0, "rna_Modifier_update");
+
+  setting = RNA_def_property(srna, "feature_angle", PROP_FLOAT, PROP_ANGLE);
+  RNA_def_property_range(setting, 0, M_PI);
+  RNA_def_property_ui_text(
+      setting, "Sharp Angle", "Preserve ridges at or above this angle during remeshing");
+  RNA_def_property_clear_flag(setting, PROP_ANIMATABLE);
+  RNA_def_property_update(setting, 0, "rna_Modifier_update");
+
+  setting = RNA_def_property(srna, "preserve_features", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(setting, nullptr, "preserve_features", 1);
+  RNA_def_property_ui_text(
+      setting, "Preserve Sharp Features", "Prioritize sharp surface details over uniform edge spacing");
+  RNA_def_property_clear_flag(setting, PROP_ANIMATABLE);
+  RNA_def_property_update(setting, 0, "rna_Modifier_update");
+
+  setting = RNA_def_property(srna, "use_voxel_cage", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(setting, nullptr, "use_voxel_cage", 1);
+  RNA_def_property_ui_text(
+      setting, "Legacy Voxel Cage", "Use the original block-shaped cage without fitting");
+  RNA_def_property_clear_flag(setting, PROP_ANIMATABLE);
+  RNA_def_property_update(setting, 0, "rna_Modifier_update");
+
+  setting = RNA_def_property(srna, "cage_padding", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(setting, 0, 2);
+  RNA_def_property_ui_text(
+      setting, "Cage Padding", "Requested clearance as a fraction of Target Size");
+  RNA_def_property_clear_flag(setting, PROP_ANIMATABLE);
+  RNA_def_property_update(setting, 0, "rna_Modifier_update");
+
+  setting = RNA_def_property(srna, "fitting_iterations", PROP_INT, PROP_NONE);
+  RNA_def_property_range(setting, 0, 20);
+  RNA_def_property_ui_text(
+      setting, "Surface Fitting Iterations", "Maximum number of cage fitting passes");
+  RNA_def_property_clear_flag(setting, PROP_ANIMATABLE);
+  RNA_def_property_update(setting, 0, "rna_Modifier_update");
+
+  setting = RNA_def_property(srna, "show_poor_cells", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(setting, nullptr, "show_poor_cells", 1);
+  RNA_def_property_ui_text(
+      setting, "Show Poor Cells", "Highlight tetrahedra with mean-ratio quality below 0.3");
+  RNA_def_property_clear_flag(setting, PROP_ANIMATABLE);
+  RNA_def_property_update(setting, 0, "rna_Modifier_update");
+
   PropertyRNA *size = RNA_def_property(srna, "target_size", PROP_FLOAT, PROP_DISTANCE);
   RNA_def_property_range(size, 0.0f, FLT_MAX);
   RNA_def_property_ui_range(size, 0.0f, 1024.0f, 0.1f, 4);
   RNA_def_property_ui_text(size,
                            "Target Size",
-                           "World-space interior spacing in Conform or voxel spacing in Embed. "
+                           "World-space tetrahedron spacing or legacy voxel size. "
                            "Allow Surface Modifications enforces a regular tetrahedron volume "
                            "limit in Conform. Zero disables Conform size refinement. "
                            "In Radial mode, zero uses the saved subdivision level");
@@ -8371,7 +8499,7 @@ static void rna_def_modifier_tetrahedralize(BlenderRNA *brna)
   RNA_def_property_range(min_size, 0.0f, FLT_MAX);
   RNA_def_property_ui_range(min_size, 0.0f, 1024.0f, 0.1f, 4);
   RNA_def_property_ui_text(min_size,
-                           "Minimum Size",
+                           "Minimum Surface Size",
                            "World-space edge length of the smallest remeshed triangles, used on "
                            "thin parts that Target Size triangles can't follow. Zero keeps every "
                            "triangle near Target Size");

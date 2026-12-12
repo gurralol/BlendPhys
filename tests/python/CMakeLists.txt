@@ -649,6 +649,11 @@ if(WITH_MOD_REMESH)
 endif()
 
 add_blender_test(
+  modifier_tetrahedralize_quality
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedralize_quality.py
+)
+
+add_blender_test(
   modifier_tetrahedralize_conform
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedralize_conform.py
 )

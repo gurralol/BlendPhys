@@ -251,6 +251,8 @@ static void panel_draw(const bContext * /*C*/, Panel *panel)
     col.prop(ptr, "target_edge_length", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     col.prop(ptr, "min_edge_length", UI_ITEM_NONE, std::nullopt, ICON_NONE);
     col.prop(ptr, "feature_angle", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    col.prop(ptr, "feature_priority", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+    col.prop(ptr, "use_fill_holes", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   }
   else if (mode == MOD_REMESH_VOXEL) {
     col.prop(ptr, "voxel_size", UI_ITEM_NONE, std::nullopt, ICON_NONE);

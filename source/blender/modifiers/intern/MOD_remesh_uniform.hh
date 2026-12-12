@@ -16,8 +16,13 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
                                RemeshModifierData &settings,
                                const ModifierEvalContext &ctx);
 
+struct UniformRemeshOptions {
+  bool fill_holes;
+  bool preserve_features;
+};
+
 /**
- * Rebuild a closed surface from even triangles of about \a base_size (object space), down to
+ * Rebuild a surface from even triangles of about \a base_size (object space), down to
  * \a min_size on thin parts, keeping edges sharper than \a feature_angle. Errors and warnings go
  * to \a report, and name the base size as \a size_name. Returns null on failure.
  */
@@ -27,6 +32,7 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
                                float feature_angle,
                                Object *ob,
                                ModifierData &report,
-                               const char *size_name);
+                               const char *size_name,
+                               UniformRemeshOptions options);
 
 }  // namespace blender

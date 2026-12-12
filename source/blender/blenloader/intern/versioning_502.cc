@@ -635,6 +635,43 @@ void blo_do_versions_502(FileData *fd, Library * /*lib*/, Main *bmain)
   }
 
   if (!DNA_struct_member_exists_with_alias(
+          fd->filesdna.get(), "TetrahedralizeModifierData", "int", "quality_iterations"))
+  {
+    const TetrahedralizeModifierData defaults{};
+    for (Object &object : bmain->objects) {
+      for (ModifierData &md : object.modifiers) {
+        if (md.type == eModifierType_Tetrahedralize) {
+          auto &tet = reinterpret_cast<TetrahedralizeModifierData &>(md);
+          tet.use_high_quality = false;
+          tet.use_voxel_cage = true;
+          tet.preserve_features = true;
+          tet.quality_iterations = defaults.quality_iterations;
+          tet.fitting_iterations = defaults.fitting_iterations;
+          tet.min_tet_size = defaults.min_tet_size;
+          tet.adaptivity = defaults.adaptivity;
+          tet.growth_rate = defaults.growth_rate;
+          tet.feature_angle = defaults.feature_angle;
+          tet.cage_padding = defaults.cage_padding;
+        }
+      }
+    }
+  }
+
+  if (!DNA_struct_member_exists_with_alias(
+          fd->filesdna.get(), "RemeshModifierData", "char", "fill_holes"))
+  {
+    for (Object &object : bmain->objects) {
+      for (ModifierData &md : object.modifiers) {
+        if (md.type == eModifierType_Remesh) {
+          auto &remesh = reinterpret_cast<RemeshModifierData &>(md);
+          remesh.fill_holes = true;
+          remesh.feature_priority = MOD_REMESH_PRESERVE_FEATURES;
+        }
+      }
+    }
+  }
+
+  if (!DNA_struct_member_exists_with_alias(
           fd->filesdna.get(), "RemeshModifierData", "float", "target_edge_length"))
   {
     const RemeshModifierData defaults{};

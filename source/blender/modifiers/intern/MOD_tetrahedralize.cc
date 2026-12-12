@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <fmt/format.h>
 
 #include "BLI_array.hh"
 #include "BLI_index_mask.hh"
@@ -26,6 +27,7 @@
 #include "BKE_bvhutils.hh"
 #include "BKE_context.hh"
 #include "BKE_customdata.hh"
+#include "BKE_deform.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_mesh.h"
 #include "BKE_mesh.hh"
@@ -38,6 +40,7 @@
 #include "GEO_join_geometries.hh"
 #include "GEO_mesh_copy_selection.hh"
 #include "GEO_mesh_triangulate.hh"
+#include "MOD_mesh_intersections.hh"
 #include "MOD_remesh_uniform.hh"
 #include "MOD_tetrahedralize.hh"
 #include "MOD_ui_common.hh"
@@ -355,13 +358,19 @@ static Mesh *tetrahedralize_domain(ModifierData *md,
   const Mesh &boundary = triangulated ? **triangulated : *mesh;
   if (data->method == MOD_TETRAHEDRALIZE_CONFORM) {
     const char *error = nullptr;
+    bool fallback;
     Mesh *conform = tetrahedralize::conform_mesh(boundary,
                                                  *ctx->object,
-                                                 data->target_size,
+                                                 *data,
                                                  data->flag & MOD_TETRAHEDRALIZE_FIXED_SURFACE,
                                                  holes,
                                                  error,
-                                                 mesh_issues(md));
+                                                 mesh_issues(md),
+                                                 fallback);
+    if (conform && fallback) {
+      BKE_modifier_set_warning(
+          ctx->object, md, "Could not recover adaptive samples. Using uniform sizing");
+    }
     if (triangulated) {
       BKE_id_free(nullptr, *triangulated);
     }
@@ -487,8 +496,7 @@ static bool is_tetrahedral_input(const Mesh &mesh,
 static constexpr char input_error[] =
     "Expected closed, consistently wound surfaces without existing tetrahedra";
 
-/* The Remesh modifier's default. Creases sharper than this are kept as edges. */
-static constexpr float remesh_feature_angle = DEG2RADF(45.0f);
+static void transform_points(Mesh &mesh, const double3x3 &transform);
 
 /**
  * Give a remeshed surface the attributes of the surface it was built from, sampled at the
@@ -555,6 +563,27 @@ static void transfer_surface_attributes(const Mesh &src, Mesh &dst)
     }
   });
 
+  /* The voxel envelope has no groups. Transfer them before the sizing field
+   * is built, so painted resolution remains available on fitted cages. */
+  if (dst.vertex_group_names.is_empty() && !src.vertex_group_names.is_empty()) {
+    BKE_defgroup_copy_list(&dst.vertex_group_names, &src.vertex_group_names);
+    const Span<MDeformVert> source_weights = src.deform_verts();
+    if (!source_weights.is_empty()) {
+      MutableSpan<MDeformVert> weights = dst.deform_verts_for_write();
+      for (const int i : positions.index_range()) {
+        const int3 t = src_tris[point_tris[i]];
+        for (int j = 0; j < 3; j++) {
+          const MDeformVert &dv = source_weights[src_corner_verts[t[j]]];
+          for (const MDeformWeight &weight : Span(dv.dw, dv.totweight)) {
+            const float value = point_weights[i][j] * weight.weight;
+            if (value > 0) {
+              BKE_defvert_ensure_index(&weights[i], weight.def_nr)->weight += value;
+            }
+          }
+        }
+      }
+    }
+  }
   bke::MutableAttributeAccessor attributes = dst.attributes_for_write();
   src.attributes().foreach_attribute([&](const bke::AttributeIter &iter) {
     if (iter.name == "position" || iter.name.startswith(".") ||
@@ -607,31 +636,40 @@ static Mesh *remesh_surface(ModifierData *md,
     BKE_modifier_set_error(ctx->object, md, "Remesh needs a Target Size above zero");
     return nullptr;
   }
-  /* The sizes are in world space, the remesher works in object space. */
-  const float scale = std::cbrt(
-      std::abs(math::determinant(float3x3(ctx->object->object_to_world()))));
-  if (!(scale > 0.0f) || !std::isfinite(scale)) {
-    BKE_modifier_set_error(ctx->object, md, "Remesh needs an object scale above zero");
+  double3x3 frame = tetrahedralize::meshing_frame(*ctx->object);
+  if (math::determinant(frame) < 0) {
+    frame[2] *= -1;
+  }
+  bool invertible;
+  const double3x3 inverse = math::invert(frame, invertible);
+  if (!invertible || !std::isfinite(math::determinant(frame))) {
+    BKE_modifier_set_error(ctx->object, md, "Remesh needs an invertible transform");
     return nullptr;
   }
-  const float base_size = data->target_size / scale;
+  const float base_size = data->target_size;
   Mesh *input = BKE_mesh_copy_for_eval(mesh);
   /* Keep the rim of each cap a crease, so that it stays on its plane. */
   tetrahedralize::mark_cap_rims_sharp(*input, axes);
+  transform_points(*input, frame);
   Mesh *remeshed = remesh_uniform_triangles(*input,
                                             base_size,
-                                            data->min_size / scale,
-                                            remesh_feature_angle,
+                                            data->min_size,
+                                            data->feature_angle,
                                             ctx->object,
                                             *md,
-                                            "Target Size");
+                                            "Target Size",
+                                            {.fill_holes = true, .preserve_features = bool(data->preserve_features)});
   BKE_id_free(nullptr, input);
   if (!remeshed) {
     return nullptr;
   }
+  transform_points(*remeshed, inverse);
   if (!axes.is_empty()) {
     /* Relaxation projects the cap points onto the caps, up to rounding. */
-    tetrahedralize::snap_faces_to_planes(*remeshed, axes, 1e-3f * base_size);
+    for (const int axis : axes) {
+      const float tolerance = 1e-3f * base_size * math::length(math::transpose(inverse)[axis]);
+      tetrahedralize::snap_faces_to_planes(*remeshed, Span<int>(&axis, 1), tolerance);
+    }
     if (!tetrahedralize::is_on_positive_side(*remeshed, axes)) {
       BKE_id_free(nullptr, remeshed);
       BKE_modifier_set_error(ctx->object,
@@ -640,7 +678,7 @@ static Mesh *remesh_surface(ModifierData *md,
                              "Target Size");
       return nullptr;
     }
-    tetrahedralize::set_mirror_seam_sharpness(*remeshed, axes, remesh_feature_angle);
+    tetrahedralize::set_mirror_seam_sharpness(*remeshed, axes, data->feature_angle);
   }
   transfer_surface_attributes(mesh, *remeshed);
   return remeshed;
@@ -911,19 +949,23 @@ static Mesh *symmetric_volume(ModifierData *md,
 static Mesh *embed_mesh(const Mesh &src,
                         const Object &object,
                         const float spacing,
+                        const bool voxel_cage,
                         const char *&error,
                         MeshIssues *issues)
 {
-  const double3x3 linear(object.object_to_world());
+  /* Keep the legacy grid placement for saved voxel cages. Anchor fitted cages to
+   * the bounds so vertex order and rigid object motion do not perturb the fit. */
+  const double3x3 linear = voxel_cage ? double3x3(object.object_to_world()) :
+                                       tetrahedralize::meshing_frame(object);
   bool invertible;
   const double3x3 inverse = math::invert(linear, invertible);
   if (!invertible || !(spacing > 0) || !std::isfinite(spacing)) {
     error = "Embed requires a positive Target Size and an invertible transform";
     return nullptr;
   }
-  const double3 origin(src.vert_positions()[0]);
+  const double3 origin(voxel_cage ? src.vert_positions()[0] : src.bounds_min_max()->min);
   Array<float3> grid_points(src.verts_num);
-  float3 lo(0), hi(0);
+  float3 lo(FLT_MAX), hi(-FLT_MAX);
   for (const int i : grid_points.index_range()) {
     grid_points[i] = float3(linear * (double3(src.vert_positions()[i]) - origin) /
                             double(spacing));
@@ -1054,37 +1096,270 @@ static Mesh *embed_mesh(const Mesh &src,
   return mesh;
 }
 
+struct SurfacePair {
+  const bke::BVHTreeFromMesh &a;
+  const bke::BVHTreeFromMesh &b;
+};
+
+static bool face_overlap(void *userdata, int a, int b, int /*thread*/)
+{
+  const auto &pair = *static_cast<const SurfacePair *>(userdata);
+  if (&pair.a == &pair.b && a >= b) {
+    return false;
+  }
+  auto triangle = [](const bke::BVHTreeFromMesh &tree, const int i) {
+    modifier::Triangle t;
+    for (int j = 0; j < 3; j++) {
+      t[j] = tree.vert_positions[tree.corner_verts[tree.corner_tris[i][j]]];
+    }
+    return t;
+  };
+  return modifier::triangles_intersect(triangle(pair.a, a), triangle(pair.b, b));
+}
+
+static bool overlaps(const bke::BVHTreeFromMesh &a,
+                     const bke::BVHTreeFromMesh &b,
+                     MeshIssues *issues = nullptr)
+{
+  SurfacePair pair{a, b};
+  unsigned int count = 0;
+  BVHTreeOverlap *hits = BLI_bvhtree_overlap_ex(
+      a.tree, b.tree, &count, face_overlap, &pair, 1, BVH_OVERLAP_RETURN_PAIRS);
+  if (issues && count) {
+    for (const int face : {hits[0].indexA, hits[0].indexB}) {
+      const int3 t = a.corner_tris[face];
+      const int3 v(a.corner_verts[t.x], a.corner_verts[t.y], a.corner_verts[t.z]);
+      issues->add_face(a.vert_positions, Span<int>(&v.x, 3));
+    }
+  }
+  MEM_delete(hits);
+  return count != 0;
+}
+
+/* Once intersections have been ruled out, a single connected source cannot
+ * cross the cage boundary. The first ray hit from inside must be an exit. */
+static bool encloses(const Mesh &cage, const Mesh &source)
+{
+  bke::BVHTreeFromMesh outer = cage.bvh_corner_tris();
+  bke::BVHTreeFromMesh inner = source.bvh_corner_tris();
+  if (!outer.tree || !inner.tree || overlaps(outer, outer) || overlaps(outer, inner)) {
+    return false;
+  }
+  BVHTreeRayHit hit{};
+  hit.index = -1;
+  hit.dist = FLT_MAX;
+  const float3 direction = math::normalize(float3(0.376f, 0.587f, 0.717f));
+  BLI_bvhtree_ray_cast(outer.tree,
+                       source.vert_positions().first(),
+                       direction,
+                       0,
+                       &hit,
+                       outer.raycast_callback,
+                       &outer);
+  return hit.index >= 0 && math::dot(direction, float3(hit.no)) > 0;
+}
+
+static void transform_points(Mesh &mesh, const double3x3 &transform)
+{
+  for (float3 &p : mesh.vert_positions_for_write()) {
+    p = float3(transform * double3(p));
+  }
+  mesh.tag_positions_changed();
+}
+
+/* Fit in the world metric. A failed trial backs off globally, so a narrow
+ * finger cannot be clipped by an otherwise successful smoothing sweep. */
+static bool fit_cage(Mesh &cage,
+                     const Mesh &source,
+                     const TetrahedralizeModifierData &data)
+{
+  bke::BVHTreeFromMesh tree = source.bvh_corner_tris();
+  const float padding = data.cage_padding * data.target_size;
+  bool valid = encloses(cage, source);
+  Vector<Vector<int>> neighbors(cage.verts_num);
+  for (const int2 edge : cage.edges()) {
+    neighbors[edge.x].append(edge.y);
+    neighbors[edge.y].append(edge.x);
+  }
+  Array<float3> proposed(cage.verts_num);
+  for (int pass = 0; pass < data.fitting_iterations; pass++) {
+    const Array<float3> previous(cage.vert_positions());
+    for (const int i : previous.index_range()) {
+      float3 sum(0);
+      for (const int v : neighbors[i]) {
+        sum += previous[v];
+      }
+      const float3 smooth = math::interpolate(
+          previous[i], sum / float(neighbors[i].size()), 0.4f);
+      BVHTreeNearest hit{};
+      hit.index = -1;
+      hit.dist_sq = FLT_MAX;
+      BLI_bvhtree_find_nearest(tree.tree, smooth, &hit, tree.nearest_callback, &tree);
+      if (hit.index < 0) {
+        return false;
+      }
+      const float3 offset = smooth - float3(hit.co);
+      const float3 normal = math::dot(offset, float3(hit.no)) > 0 ? math::normalize(offset) :
+                                                                   float3(hit.no);
+      proposed[i] = float3(hit.co) + normal * padding;
+    }
+    bool accepted = false;
+    for (float step : {0.8f, 0.4f, 0.2f, 0.1f, 0.05f}) {
+      MutableSpan<float3> positions = cage.vert_positions_for_write();
+      for (const int i : positions.index_range()) {
+        positions[i] = math::interpolate(previous[i], proposed[i], step);
+      }
+      cage.tag_positions_changed();
+      if (encloses(cage, source)) {
+        accepted = true;
+        valid = true;
+        break;
+      }
+    }
+    if (!accepted) {
+      cage.vert_positions_for_write().copy_from(previous);
+      cage.tag_positions_changed();
+      break;
+    }
+  }
+  return valid;
+}
+
+static Mesh *fitted_volume(ModifierData *md,
+                           const ModifierEvalContext *ctx,
+                           const Mesh &source,
+                           const Mesh &voxel,
+                           const float spacing,
+                           bool &r_fallback)
+{
+  const auto &data = *reinterpret_cast<const TetrahedralizeModifierData *>(md);
+  bke::GeometrySet surface = bke::GeometrySet::from_mesh(BKE_mesh_copy_for_eval(source));
+  bke::GeometrySet grid = bke::GeometrySet::from_mesh(BKE_mesh_copy_for_eval(voxel));
+  double3x3 linear = tetrahedralize::meshing_frame(*ctx->object);
+  if (math::determinant(linear) < 0) {
+    linear[2] *= -1;
+  }
+  transform_points(*surface.get_mesh_for_write(), linear);
+  transform_points(*grid.get_mesh_for_write(), linear);
+  Mesh *boundary = remesh_uniform_triangles(*grid.get_mesh(),
+                                            spacing,
+                                            0,
+                                            float(M_PI),
+                                            ctx->object,
+                                            *md,
+                                            "Target Size",
+                                            {.fill_holes = true, .preserve_features = false});
+  if (!boundary) {
+    return nullptr;
+  }
+  bke::GeometrySet owner = bke::GeometrySet::from_mesh(boundary);
+  if (!fit_cage(*boundary, *surface.get_mesh(), data)) {
+    return nullptr;
+  }
+  transform_points(*boundary, math::invert(linear));
+  transfer_surface_attributes(source, *boundary);
+  const char *error = nullptr;
+  Mesh *result = tetrahedralize::conform_mesh(
+      *boundary, *ctx->object, data, false, {}, error, nullptr, r_fallback);
+  if (result && !encloses(*result, source)) {
+    BKE_id_free(nullptr, result);
+    return nullptr;
+  }
+  return result;
+}
+
 static Mesh *evaluate_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh *mesh)
 {
   const auto *data = reinterpret_cast<const TetrahedralizeModifierData *>(md);
   const bool remesh = data->flag & MOD_TETRAHEDRALIZE_REMESH;
+  if (has_tetrahedra(*mesh)) {
+    BKE_modifier_set_error(ctx->object, md, "%s", input_error);
+    return mesh;
+  }
+  if ((data->method == MOD_TETRAHEDRALIZE_CONFORM ||
+       (data->method == MOD_TETRAHEDRALIZE_EMBED && !data->use_voxel_cage)) &&
+      data->sizing == MOD_TETRAHEDRALIZE_ADAPTIVE && data->size_vertex_group[0] &&
+      BKE_defgroup_name_index(&mesh->vertex_group_names, data->size_vertex_group) < 0)
+  {
+    BKE_modifier_set_error(ctx->object, md, "Size vertex group not found");
+    return mesh;
+  }
   Array<int> face_islands;
   int islands_num;
-  /* The remesher closes holes and joins loose parts, like the Remesh modifier. */
-  const bool closed = is_tetrahedral_input(
-      *mesh,
-      face_islands,
-      islands_num,
-      remesh && data->method != MOD_TETRAHEDRALIZE_EMBED ? nullptr : mesh_issues(md));
+  bke::GeometrySet repair;
+  Mesh *original = mesh;
+  bool closed = is_tetrahedral_input(*mesh, face_islands, islands_num, mesh_issues(md));
+  bool crossing = false;
+  if (closed && data->method != MOD_TETRAHEDRALIZE_RADIAL) {
+    bke::BVHTreeFromMesh tree = mesh->bvh_corner_tris();
+    crossing = tree.tree && overlaps(tree, tree, mesh_issues(md));
+  }
+  if ((!closed || crossing) && data->use_repair && data->method != MOD_TETRAHEDRALIZE_RADIAL) {
+    Mesh *fixed = remesh_surface(md, ctx, *mesh, {});
+    if (!fixed) {
+      return original;
+    }
+    repair.replace_mesh(fixed);
+    mesh = fixed;
+    closed = is_tetrahedral_input(*mesh, face_islands, islands_num, mesh_issues(md));
+    bke::BVHTreeFromMesh tree = mesh->bvh_corner_tris();
+    if (!closed || !tree.tree || overlaps(tree, tree, mesh_issues(md))) {
+      BKE_modifier_set_error(ctx->object, md, "Could not repair the surface");
+      return original;
+    }
+    BKE_modifier_set_warning(ctx->object, md, "Surface repair may have changed the shape");
+  }
+  else if (crossing && (!remesh || data->method == MOD_TETRAHEDRALIZE_EMBED)) {
+    BKE_modifier_set_error(ctx->object, md, "Intersecting surface triangles. Try Repair Surface");
+    return original;
+  }
   if (data->method == MOD_TETRAHEDRALIZE_EMBED) {
     if (!closed || islands_num != 1) {
       BKE_modifier_set_error(ctx->object, md, "Embed requires one connected closed surface");
-      return mesh;
+      return original;
     }
     const char *error = nullptr;
-    Mesh *result = embed_mesh(*mesh, *ctx->object, data->target_size, error, mesh_issues(md));
+    Mesh *result = embed_mesh(
+        *mesh, *ctx->object, data->target_size, data->use_voxel_cage, error, mesh_issues(md));
     if (!result) {
       BKE_modifier_set_error(ctx->object, md, "%s", error);
-      return mesh;
+      return original;
+    }
+    if (!data->use_voxel_cage) {
+      bool fallback = false;
+      if (Mesh *fitted = fitted_volume(md, ctx, *mesh, *result, data->target_size, fallback)) {
+        if (fallback) {
+          /* A different cage triangulation can resolve conflicts with the adaptive lattice. */
+          bool retry_fallback = false;
+          Mesh *retry = fitted_volume(
+              md, ctx, *mesh, *result, 0.85f * data->target_size, retry_fallback);
+          if (retry && !retry_fallback) {
+            BKE_id_free(nullptr, fitted);
+            fitted = retry;
+          }
+          else {
+            if (retry) {
+              BKE_id_free(nullptr, retry);
+            }
+            BKE_modifier_set_warning(
+                ctx->object, md, "Could not recover adaptive samples. Using uniform sizing");
+          }
+        }
+        BKE_id_free(nullptr, result);
+        result = fitted;
+      }
+      else {
+        BKE_modifier_set_warning(ctx->object, md, "Could not fit a safe cage. Using voxel cage");
+      }
     }
     if (ctx->flag & MOD_APPLY_TO_ORIGINAL) {
       tetrahedralize::add_shell_vertex_groups(*result, false);
     }
     return result;
   }
-  if (has_tetrahedra(*mesh) || (!closed && !remesh)) {
+  if (!closed && !remesh) {
     BKE_modifier_set_error(ctx->object, md, input_error);
-    return mesh;
+    return original;
   }
   const bool symmetric = data->symmetry_axes &
                          (MOD_TETRAHEDRALIZE_SYMMETRY_X | MOD_TETRAHEDRALIZE_SYMMETRY_Y |
@@ -1094,12 +1369,12 @@ static Mesh *evaluate_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mes
     /* Close open inputs before cutting them along a symmetry plane. */
     Mesh *repaired = remesh_surface(md, ctx, *mesh, {});
     if (!repaired) {
-      return mesh;
+      return original;
     }
     prepared.replace_mesh(repaired);
     if (!is_tetrahedral_input(*repaired, face_islands, islands_num, mesh_issues(md))) {
       BKE_modifier_set_error(ctx->object, md, input_error);
-      return mesh;
+      return original;
     }
   }
   if ((symmetric || remesh) && (closed || prepared.has_mesh()) && islands_num > 1 &&
@@ -1115,7 +1390,7 @@ static Mesh *evaluate_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mes
                                     islands_num,
                                     holes);
     if (!oriented) {
-      return mesh;
+      return original;
     }
     prepared.replace_mesh(oriented);
   }
@@ -1124,7 +1399,7 @@ static Mesh *evaluate_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mes
   if (symmetric) {
     result = symmetric_volume(md, ctx, *mesh, surface);
   }
-  else if (remesh) {
+  else if (remesh && !repair.has_mesh()) {
     if (Mesh *remeshed = remesh_surface(md, ctx, surface, {})) {
       result = tetrahedralize_surfaces(md, ctx, *remeshed);
       BKE_id_free(nullptr, remeshed);
@@ -1136,7 +1411,77 @@ static Mesh *evaluate_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mes
   if (result && (ctx->flag & MOD_APPLY_TO_ORIGINAL)) {
     tetrahedralize::add_shell_vertex_groups(*result, data->method == MOD_TETRAHEDRALIZE_CONFORM);
   }
-  return result ? result : mesh;
+  return result ? result : original;
+}
+
+static void measure_quality(const Mesh &mesh,
+                            const Object &object,
+                            const bool highlight,
+                            MeshIssues &stats)
+{
+  const auto cells = tetrahedralize::read_cells(mesh);
+  if (!cells || cells->is_empty()) {
+    return;
+  }
+  stats = {};
+  stats.cell_count = cells->size();
+  const double3x3 linear(object.object_to_world());
+  const Span<float3> positions = mesh.vert_positions();
+  Vector<double> quality;
+  quality.reserve(cells->size());
+  double max_cosine = -1;
+  for (const tetrahedralize::Cell &cell : *cells) {
+    std::array<double3, 4> p, normals;
+    for (int j = 0; j < 4; j++) {
+      p[j] = linear * (double3(positions[cell[j]]) - double3(positions[cell[0]]));
+    }
+    const double q = tetrahedralize::mean_ratio(p);
+    quality.append(q);
+    if (q < 0.3) {
+      stats.poor_count++;
+      if (highlight && stats.poor_count <= 10000) {
+        stats.add_cell(positions, cell);
+      }
+    }
+    for (int j = 0; j < 4; j++) {
+      const double3 a = p[(j + 1) % 4];
+      double3 n = math::normalize(math::cross(p[(j + 2) % 4] - a, p[(j + 3) % 4] - a));
+      normals[j] = math::dot(n, p[j] - a) > 0 ? -n : n;
+      for (int k = 0; k < j; k++) {
+        max_cosine = std::max(max_cosine, -math::dot(normals[j], normals[k]));
+      }
+    }
+  }
+  stats.min_dihedral = RAD2DEG(std::acos(std::clamp(max_cosine, -1.0, 1.0)));
+  stats.min_quality = *std::min_element(quality.begin(), quality.end());
+  double *middle = quality.begin() + quality.size() / 2;
+  std::nth_element(quality.begin(), middle, quality.end());
+  stats.median_quality = quality.size() % 2 ? *middle :
+                                              (*middle + *std::max_element(quality.begin(), middle)) / 2;
+}
+
+static void statistics_panel_draw(const bContext *C, Panel *panel)
+{
+  PointerRNA ob_ptr;
+  PointerRNA *ptr = modifier_panel_get_property_pointers(panel, &ob_ptr);
+  auto *data = static_cast<TetrahedralizeModifierData *>(ptr->data);
+  ModifierData *eval = BKE_modifier_get_evaluated(
+      CTX_data_depsgraph_pointer(C), static_cast<Object *>(ob_ptr.data), &data->modifier);
+  const MeshIssues *stats = eval ? mesh_issues(eval) : nullptr;
+  ui::Layout &layout = *panel->layout;
+  if (!stats || !stats->cell_count) {
+    layout.label(RPT_("No evaluated cells"), ICON_NONE);
+    return;
+  }
+  layout.label(fmt::format(fmt::runtime(RPT_("Tetrahedra: {}")), stats->cell_count), ICON_NONE);
+  layout.label(fmt::format(fmt::runtime(RPT_("Minimum quality: {:.3f}")), stats->min_quality), ICON_NONE);
+  layout.label(fmt::format(fmt::runtime(RPT_("Median quality: {:.3f}")), stats->median_quality), ICON_NONE);
+  layout.label(fmt::format(fmt::runtime(RPT_("Minimum dihedral: {:.2f}°")), stats->min_dihedral), ICON_NONE);
+  layout.label(fmt::format(fmt::runtime(RPT_("Quality below 0.30: {}")), stats->poor_count), ICON_NONE);
+  layout.prop(ptr, "show_poor_cells", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  if (stats->poor_count > 10000 && data->show_poor_cells) {
+    layout.label(RPT_("Showing the first 10,000 poor cells"), ICON_INFO);
+  }
 }
 
 static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh *mesh)
@@ -1159,7 +1504,14 @@ static Mesh *modify_mesh(ModifierData *md, const ModifierEvalContext *ctx, Mesh 
   if ((data->flag & MOD_TETRAHEDRALIZE_SHOW_ISSUES) && !(ctx->flag & MOD_APPLY_RENDER)) {
     md->runtime = MEM_new<MeshIssues>(__func__);
   }
-  return evaluate_mesh(md, ctx, mesh);
+  Mesh *result = evaluate_mesh(md, ctx, mesh);
+  if (result != mesh && !(ctx->flag & MOD_APPLY_RENDER)) {
+    if (!md->runtime) {
+      md->runtime = MEM_new<MeshIssues>(__func__);
+    }
+    measure_quality(*result, *ctx->object, data->show_poor_cells, *mesh_issues(md));
+  }
+  return result;
 }
 
 static void panel_draw(const bContext *C, Panel *panel)
@@ -1170,6 +1522,35 @@ static void panel_draw(const bContext *C, Panel *panel)
   panel->layout->prop(ptr, "method", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   panel->layout->prop(ptr, "target_size", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   auto *data = static_cast<TetrahedralizeModifierData *>(ptr->data);
+  auto property = [&](const char *name) {
+    panel->layout->prop(ptr, name, UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  };
+  if (data->method == MOD_TETRAHEDRALIZE_EMBED) {
+    property("use_voxel_cage");
+    if (!data->use_voxel_cage) {
+      property("cage_padding");
+      property("fitting_iterations");
+    }
+  }
+  if (data->method == MOD_TETRAHEDRALIZE_CONFORM ||
+      (data->method == MOD_TETRAHEDRALIZE_EMBED && !data->use_voxel_cage))
+  {
+    property("sizing");
+    if (data->sizing == MOD_TETRAHEDRALIZE_ADAPTIVE) {
+      property("min_tet_size");
+      property("adaptivity");
+      property("growth_rate");
+      panel->layout->prop_search(
+          ptr, "size_vertex_group", &ob_ptr, "vertex_groups", std::nullopt, ICON_NONE);
+    }
+    property("use_high_quality");
+    if (data->use_high_quality) {
+      property("quality_iterations");
+    }
+  }
+  if (data->method != MOD_TETRAHEDRALIZE_RADIAL) {
+    property("use_repair");
+  }
   if (data->method == MOD_TETRAHEDRALIZE_CONFORM) {
     panel->layout->prop(ptr, "allow_surface_modifications", UI_ITEM_NONE, std::nullopt, ICON_NONE);
   }
@@ -1196,6 +1577,10 @@ static void panel_draw(const bContext *C, Panel *panel)
   ui::Layout &remesh = panel->layout->column(false);
   remesh.active_set(data->flag & MOD_TETRAHEDRALIZE_REMESH);
   remesh.prop(ptr, "min_size", UI_ITEM_NONE, std::nullopt, ICON_NONE);
+  if (data->method == MOD_TETRAHEDRALIZE_CONFORM && (data->flag & MOD_TETRAHEDRALIZE_REMESH)) {
+    property("feature_angle");
+    property("preserve_features");
+  }
   const ui::eUI_Item_Flag toggles = ui::ITEM_R_TOGGLE | ui::ITEM_R_FORCE_BLANK_DECORATE;
   PropertyRNA *symmetry = RNA_struct_find_property(ptr, "use_symmetry_axis");
   ui::Layout *row = &panel->layout->row(true, IFACE_("Symmetry"));
@@ -1211,6 +1596,11 @@ static void init_data(ModifierData *md)
   INIT_DEFAULT_STRUCT_AFTER(data, modifier);
 }
 
+static void required_data_mask(ModifierData * /*md*/, CustomData_MeshMasks *mask)
+{
+  mask->vmask |= CD_MASK_MDEFORMVERT;
+}
+
 static void update_depsgraph(ModifierData * /*md*/, const ModifierUpdateDepsgraphContext *ctx)
 {
   DEG_add_depends_on_transform_relation(ctx->node, "Tetrahedralize Target Size");
@@ -1218,7 +1608,9 @@ static void update_depsgraph(ModifierData * /*md*/, const ModifierUpdateDepsgrap
 
 static void panel_register(ARegionType *region_type)
 {
-  modifier_panel_register(region_type, eModifierType_Tetrahedralize, panel_draw);
+  PanelType *main = modifier_panel_register(region_type, eModifierType_Tetrahedralize, panel_draw);
+  modifier_subpanel_register(
+      region_type, "statistics", "Mesh Statistics", nullptr, statistics_panel_draw, main);
 }
 
 ModifierTypeInfo modifierType_Tetrahedralize = {
@@ -1239,7 +1631,7 @@ ModifierTypeInfo modifierType_Tetrahedralize = {
     /*modify_mesh*/ modify_mesh,
     /*modify_geometry_set*/ nullptr,
     /*init_data*/ init_data,
-    /*required_data_mask*/ nullptr,
+    /*required_data_mask*/ required_data_mask,
     /*free_data*/ free_data,
     /*is_disabled*/ nullptr,
     /*update_depsgraph*/ update_depsgraph,

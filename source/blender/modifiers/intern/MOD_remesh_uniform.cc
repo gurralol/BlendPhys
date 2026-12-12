@@ -46,6 +46,10 @@ namespace {
 
 /* Bound both the estimate and actual growth, including long, thin triangles. */
 constexpr int max_triangles = 2000000;
+constexpr double split_ratio = 1.25;
+constexpr double collapse_ratio = 0.8;
+/* Treat floating-point noise from consecutive splits as a straight line. */
+constexpr double straight_cosine = 0.9999999;
 constexpr char cap_id_attribute[] = ".remesh_cap_id";
 constexpr char wall_attribute[] = ".remesh_source_wall";
 
@@ -117,14 +121,15 @@ static uint32_t position_key(const float3 &position)
   return BLI_hash_int_3d(bits[0], bits[1], bits[2]);
 }
 
-/* Closed components each have their own weld and projection domain. Open components share a
- * domain because a split seam often consists of two otherwise disconnected pieces. */
+/* Only share a domain between open components when repairing split seams for a volume.
+ * Separate sheets must never weld or project onto one another. */
 struct SourceWalls {
   Array<int> points;
   Array<int> faces;
   int count = 0;
 
-  explicit SourceWalls(const Mesh &mesh) : points(mesh.verts_num), faces(mesh.faces_num)
+  SourceWalls(const Mesh &mesh, const bool fill_holes)
+      : points(mesh.verts_num), faces(mesh.faces_num)
   {
     DisjointSet<int> sets(mesh.verts_num);
     Array<int> uses(mesh.edges_num, 0);
@@ -140,7 +145,7 @@ struct SourceWalls {
     }
     Set<int> open;
     for (const int i : uses.index_range()) {
-      if (uses[i] != 0 && uses[i] != 2) {
+      if (fill_holes && uses[i] != 0 && uses[i] != 2) {
         open.add(sets.find_root(mesh.edges()[i].x));
       }
     }
@@ -170,7 +175,8 @@ struct SourceWalls {
  * sphere, number their faces differently each time they are added. */
 static OwnedBMesh repaired_surface(const Mesh &mesh,
                                    const float weld_distance,
-                                   const SourceWalls *walls = nullptr)
+                                   const SourceWalls *walls = nullptr,
+                                   const bool fill_holes = true)
 {
   BMeshCreateParams create{};
   create.use_toolflags = true;
@@ -187,25 +193,27 @@ static OwnedBMesh repaired_surface(const Mesh &mesh,
   });
   /* Welding keeps the first point of each cluster, so number the tree in this order. */
   Array<int> remap(positions.size(), -1);
-  Array<Vector<int>> groups(walls ? walls->count : 1);
-  for (const int i : point_order.index_range()) {
-    const int group = walls ? walls->points[point_order[i]] : 0;
-    if (group >= 0) {
-      groups[group].append(i);
+  if (fill_holes) {
+    Array<Vector<int>> groups(walls ? walls->count : 1);
+    for (const int i : point_order.index_range()) {
+      const int group = walls ? walls->points[point_order[i]] : 0;
+      if (group >= 0) {
+        groups[group].append(i);
+      }
     }
-  }
-  for (const Vector<int> &group : groups) {
-    KDTree<float3> *tree = kdtree_new<float3>(group.size());
-    Array<int> duplicates(group.size(), -1);
-    for (const int j : group.index_range()) {
-      kdtree_insert(tree, j, positions[point_order[group[j]]]);
-    }
-    kdtree_balance(tree);
-    kdtree_calc_duplicates_fast(tree, weld_distance, true, duplicates.data());
-    kdtree_free(tree);
-    for (const int j : group.index_range()) {
-      if (duplicates[j] >= 0) {
-        remap[group[j]] = group[duplicates[j]];
+    for (const Vector<int> &group : groups) {
+      KDTree<float3> *tree = kdtree_new<float3>(group.size());
+      Array<int> duplicates(group.size(), -1);
+      for (const int j : group.index_range()) {
+        kdtree_insert(tree, j, positions[point_order[group[j]]]);
+      }
+      kdtree_balance(tree);
+      kdtree_calc_duplicates_fast(tree, weld_distance, true, duplicates.data());
+      kdtree_free(tree);
+      for (const int j : group.index_range()) {
+        if (duplicates[j] >= 0) {
+          remap[group[j]] = group[duplicates[j]];
+        }
       }
     }
   }
@@ -302,23 +310,28 @@ static OwnedBMesh repaired_surface(const Mesh &mesh,
     BM_elem_flag_set(e, BM_ELEM_TAG, boundary);
     has_boundary |= boundary;
   }
-  if (has_boundary) {
+  if (fill_holes && has_boundary) {
     BMO_op_callf(bm.get(), 0, "holes_fill edges=%he sides=%i", BM_ELEM_TAG, 0);
     triangulate(bm.get(), cap_count);
   }
-  BMO_op_callf(bm.get(), 0, "recalc_face_normals faces=%af");
+  if (fill_holes || !has_boundary) {
+    BMO_op_callf(bm.get(), 0, "recalc_face_normals faces=%af");
+  }
   BM_mesh_normals_update(bm.get());
   return bm;
 }
 
-static bool closed_surface(BMesh *bm)
+static bool valid_surface(BMesh *bm, const bool closed)
 {
-  if (bm->totface < 4) {
+  if (bm->totface < (closed ? 4 : 1)) {
     return false;
   }
   BMIter iter;
   BMEdge *edge;
   BM_ITER_MESH (edge, &iter, bm, BM_EDGES_OF_MESH) {
+    if (!closed && BM_edge_is_boundary(edge)) {
+      continue;
+    }
     if (!BM_edge_is_manifold(edge) || !BM_edge_is_contiguous(edge)) {
       return false;
     }
@@ -474,15 +487,20 @@ static bool is_feature(const BMEdge *edge)
   return !BM_elem_flag_test(edge, BM_ELEM_SMOOTH);
 }
 
-static void mark_features(BMesh *bm, const float angle)
+static void mark_features(BMesh *bm, const float angle, const bool preserve_features)
 {
   BMIter iter;
   BMEdge *e;
   const float cosine = std::cos(angle);
   BM_ITER_MESH (e, &iter, bm, BM_EDGES_OF_MESH) {
-    if (math::dot(float3(e->l->f->no), float3(e->l->radial_next->f->no)) <= cosine) {
+    /* Edge tags distinguish immutable outlines and authored creases from geometric detail.
+     * BMesh copies them to both children on split. Vertex tags are collision locks. */
+    const bool boundary = BM_edge_is_boundary(e);
+    const bool authored = is_feature(e);
+    if (boundary || math::dot(float3(e->l->f->no), float3(e->l->radial_next->f->no)) <= cosine) {
       BM_elem_flag_disable(e, BM_ELEM_SMOOTH);
     }
+    BM_elem_flag_set(e, BM_ELEM_TAG, boundary || authored || (preserve_features && is_feature(e)));
   }
 }
 
@@ -587,7 +605,7 @@ static CapSizing measure_cap_spacing(BMesh *bm, const double base, const double 
     }
     double *median = lengths.begin() + lengths.size() / 2;
     std::nth_element(lengths.begin(), median, lengths.end());
-    const double spacing = std::max(std::sqrt(*median), 1.4 * minimum);
+    const double spacing = std::max(std::sqrt(*median), 1.25 * minimum);
     if (spacing < 0.8 * base && caps[id].longest_sq > math::square(spacing * 4 / 3)) {
       if (sizing.factors.is_empty()) {
         sizing.factors.resize(caps.size(), 1.0);
@@ -636,16 +654,27 @@ static bool split_long_edges(BMesh *bm, const double max_length, CapSizing &sizi
     for (auto item : work) {
       e = item.second;
       BMFace *faces[2] = {e->l->f, e->l->radial_next->f};
-      const float3 midpoint(math::midpoint(double3(e->v1->co), double3(e->v2->co)));
-      if (midpoint == float3(e->v1->co) || midpoint == float3(e->v2->co)) {
+      /* Off-center splits break the repeating right-triangle grid on planar quads. */
+      double fraction = 0.46;
+      if (is_feature(e)) {
+        /* Divide the desired number of intervals between the children. Pure bisection
+         * restricts an isolated ridge to powers of two, even when it needs five segments. */
+        const double target = max_length * sizing.edge_factor(e) / split_ratio;
+        const double segments = std::max(2.0, std::round(std::sqrt(item.first) / target));
+        fraction = std::floor(segments / 2.0) / segments;
+      }
+      const float3 split_point(math::interpolate(double3(e->v1->co), double3(e->v2->co), fraction));
+      if (split_point == float3(e->v1->co) || split_point == float3(e->v2->co)) {
         return false;
       }
       const bool locked = BM_elem_flag_test(e->v1, BM_ELEM_TAG) &&
                           BM_elem_flag_test(e->v2, BM_ELEM_TAG) && !sizing.can_relax_split(e);
-      BMVert *v = BM_edge_split(bm, e, e->v1, nullptr, 0.5f);
+      const int face_count = BM_edge_is_boundary(e) ? 1 : 2;
+      BMVert *v = BM_edge_split(bm, e, e->v1, nullptr, float(fraction));
       BM_elem_flag_set(v, BM_ELEM_TAG, locked);
-      copy_v3_v3(v->co, midpoint);
-      for (BMFace *f : faces) {
+      copy_v3_v3(v->co, split_point);
+      for (int i = 0; i < face_count; i++) {
+        BMFace *f = faces[i];
         BMLoop *l = BM_face_vert_share_loop(f, v);
         BM_face_split(bm, f, l, l->next->next, nullptr, nullptr, false);
       }
@@ -677,12 +706,13 @@ static bool try_collapse(BMesh *bm,
                          BMEdge *edge,
                          BMVert *kill,
                          const double max_length,
-                         const double crease_cosine,
                          LocalSurface *surface,
                          const bool merge_close_features = false)
 {
   BMVert *keep = BM_edge_other_vert(edge, kill);
-  if (BM_elem_flag_test(kill, BM_ELEM_TAG)) {
+  if (BM_elem_flag_test(kill, BM_ELEM_TAG) ||
+      (merge_close_features && BM_elem_flag_test(edge, BM_ELEM_TAG)))
+  {
     return false;
   }
   if (BM_vert_edge_count_is_equal(kill, 3) && BM_vert_edge_count_is_equal(keep, 3)) {
@@ -703,6 +733,11 @@ static bool try_collapse(BMesh *bm,
       return false;
     }
     if (is_feature(e)) {
+      if (BM_elem_flag_test(e, BM_ELEM_TAG) != BM_elem_flag_test(edge, BM_ELEM_TAG) ||
+          BM_edge_is_boundary(e) != BM_edge_is_boundary(edge))
+      {
+        return false;
+      }
       if (!merge_close_features && (!is_feature(edge) || !crease_neighbors.is_empty())) {
         return false;
       }
@@ -715,7 +750,7 @@ static bool try_collapse(BMesh *bm,
     }
     const double3 a = math::normalize(double3(keep->co) - double3(kill->co));
     const double3 b = math::normalize(double3(crease_neighbors[0]->co) - double3(kill->co));
-    if (math::dot(a, b) > -crease_cosine) {
+    if (math::dot(a, b) > -straight_cosine) {
       return false;
     }
   }
@@ -737,9 +772,14 @@ static bool try_collapse(BMesh *bm,
     }
     surface->remove(kill);
   }
+  const bool protected_edge = BM_elem_flag_test(edge, BM_ELEM_TAG);
   BM_edge_collapse(bm, edge, kill, true, true);
   for (BMVert *neighbor : crease_neighbors) {
-    BM_elem_flag_disable(BM_edge_exists(keep, neighbor), BM_ELEM_SMOOTH);
+    BMEdge *replacement = BM_edge_exists(keep, neighbor);
+    BM_elem_flag_disable(replacement, BM_ELEM_SMOOTH);
+    if (protected_edge) {
+      BM_elem_flag_enable(replacement, BM_ELEM_TAG);
+    }
   }
   return true;
 }
@@ -809,9 +849,10 @@ static double feature_collapse_error(BMEdge *edge, BMVert *kill)
 static int collapse_short_edges(BMesh *bm,
                                 const double short_length,
                                 const double max_length,
-                                LocalSurface *surface = nullptr,
-                                const CapSizing &sizing = {},
-                                const bool minimum_pass = true)
+                                const double feature_tolerance,
+                                LocalSurface *surface,
+                                const CapSizing &sizing,
+                                const bool minimum_pass)
 {
   BM_mesh_elem_index_ensure(bm, BM_VERT);
   Array<BMVert *> verts(bm->totvert);
@@ -845,9 +886,6 @@ static int collapse_short_edges(BMesh *bm,
   std::stable_sort(
       candidates.begin(), candidates.end(), [](auto a, auto b) { return a.first < b.first; });
   int collapsed = 0;
-  /* Prefer removing a smooth vertex or a redundant sample on a shallow crease. Only try
-   * merging feature junctions when neither endpoint can be removed by the usual rules. */
-  const double crease_cosine = surface && minimum_pass ? std::cos(DEG2RAD(20.0)) : 0.999;
   /* A collapse deletes incident edge handles. Look them up by their surviving endpoints. */
   for (const auto &item : candidates) {
     BMVert *&a = verts[item.second.x], *&b = verts[item.second.y];
@@ -866,23 +904,25 @@ static int collapse_short_edges(BMesh *bm,
     }
     const double local_max = std::max(max_length * sizing.edge_factor(edge),
                                       surface && minimum_pass ? 1.75 * short_length : 0.0);
-    if (try_collapse(bm, edge, a, local_max, crease_cosine, surface)) {
+    if (try_collapse(bm, edge, a, local_max, surface)) {
       a = nullptr;
       collapsed++;
     }
-    else if (try_collapse(bm, edge, b, local_max, crease_cosine, surface)) {
+    else if (try_collapse(bm, edge, b, local_max, surface)) {
       b = nullptr;
       collapsed++;
     }
-    else if (surface && minimum_pass && item.first < short_sq) {
+    /* Only redirect geometric creases if neither endpoint can be removed normally.
+     * try_collapse also checks every incident branch for protected edges. */
+    else if (item.first < short_sq && !BM_elem_flag_test(edge, BM_ELEM_TAG)) {
       std::array<std::pair<double, BMVert **>, 2> choices = {
           {{feature_collapse_error(edge, a), &a}, {feature_collapse_error(edge, b), &b}}};
       if (choices[1].first < choices[0].first) {
         std::swap(choices[0], choices[1]);
       }
       for (const auto &[error, endpoint] : choices) {
-        if (error <= 0.3 * short_length &&
-            try_collapse(bm, edge, *endpoint, local_max, crease_cosine, surface, true))
+        if (error <= feature_tolerance &&
+            try_collapse(bm, edge, *endpoint, local_max, surface, true))
         {
           *endpoint = nullptr;
           collapsed++;
@@ -964,9 +1004,12 @@ static int improve_diagonals(BMesh *bm,
                                        minimum_angle_quality(edge->v1, edge->v2, d));
         const double after = std::min(minimum_angle_quality(c, d, edge->v1),
                                       minimum_angle_quality(c, d, edge->v2));
-        /* Below 30 degrees favor a substantial improvement in the worst angle. */
+        /* Balance angle quality, length error and valence without worsening acute angles. */
+        const double goal = max_length / split_ratio;
+        const double length_gain = (std::abs(std::sqrt(old_sq) - goal) -
+                                    std::abs(std::sqrt(new_sq) - goal)) / goal;
         improve = after >= std::min(0.25, before) &&
-                  (improve || (before < 0.25 && after > 1.25 * before));
+                  (after - before + 0.12 * length_gain + 0.02 * (balance - 2) > 0.001);
       }
       if (!improve) {
         continue;
@@ -1024,8 +1067,77 @@ static int vertex_wall(const BMVert *v, const int offset)
   return offset < 0 ? 0 : BM_ELEM_CD_GET_INT(v->e->l->f, offset);
 }
 
-static void relax_vertices(BMesh *bm, WallProjection &surface, LocalSurface *local)
+/* A maximal straight run can be resampled exactly without cutting across a bend in
+ * the reference polyline. Endpoints, corners, junctions and collision locks delimit runs.
+ * A closed outline consists of runs between its corners. Rebuild after topology edits. */
+static Map<BMVert *, float3> feature_samples(BMesh *bm)
 {
+  Map<BMVert *, std::array<BMEdge *, 2>> links;
+  BMIter iter;
+  BMVert *v;
+  BM_ITER_MESH (v, &iter, bm, BM_VERTS_OF_MESH) {
+    if (BM_elem_flag_test(v, BM_ELEM_TAG)) {
+      continue;
+    }
+    BMIter edges;
+    BMEdge *e;
+    Vector<BMEdge *, 2> incident;
+    BM_ITER_ELEM (e, &edges, v, BM_EDGES_OF_VERT) {
+      if (is_feature(e)) {
+        incident.append(e);
+      }
+    }
+    if (incident.size() != 2 ||
+        BM_elem_flag_test(incident[0], BM_ELEM_TAG) != BM_elem_flag_test(incident[1], BM_ELEM_TAG))
+    {
+      continue;
+    }
+    const double3 a(BM_edge_other_vert(incident[0], v)->co);
+    const double3 b(BM_edge_other_vert(incident[1], v)->co);
+    if (math::dot(math::normalize(a - double3(v->co)), math::normalize(b - double3(v->co))) <
+        -straight_cosine)
+    {
+      links.add_new(v, {incident[0], incident[1]});
+    }
+  }
+
+  Map<BMVert *, float3> samples;
+  BMEdge *edge;
+  BM_ITER_MESH (edge, &iter, bm, BM_EDGES_OF_MESH) {
+    if (!is_feature(edge) || links.contains(edge->v1) == links.contains(edge->v2)) {
+      continue;
+    }
+    BMVert *start = links.contains(edge->v1) ? edge->v2 : edge->v1;
+    BMVert *next = BM_edge_other_vert(edge, start);
+    if (samples.contains(next)) {
+      continue;
+    }
+    Vector<BMVert *, 16> run;
+    BMEdge *previous = edge;
+    while (const auto *pair = links.lookup_ptr(next)) {
+      run.append(next);
+      previous = (*pair)[0] == previous ? (*pair)[1] : (*pair)[0];
+      next = BM_edge_other_vert(previous, next);
+    }
+    const double3 a(start->co), b(next->co);
+    for (const int i : run.index_range()) {
+      const double t = double(i + 1) / (run.size() + 1);
+      samples.add_new(run[i], float3(math::interpolate(a, b, t)));
+    }
+  }
+  return samples;
+}
+
+static double relax_vertices(BMesh *bm,
+                             WallProjection &surface,
+                             LocalSurface *local,
+                             const double target,
+                             const CapSizing &sizing,
+                             const bool polish)
+{
+  const Map<BMVert *, float3> samples = feature_samples(bm);
+  double max_motion_sq = 0;
+  BM_mesh_normals_update(bm);
   const int wall_offset = CustomData_get_offset_named(&bm->pdata, CD_PROP_INT32, wall_attribute);
   BMIter iter;
   BMVert *v;
@@ -1035,24 +1147,59 @@ static void relax_vertices(BMesh *bm, WallProjection &surface, LocalSurface *loc
       continue;
     }
     BMEdge *e;
-    double3 sum(0);
-    int count = 0;
+    const double3 pos(v->co);
+    double3 force(0);
+    double total_weight = 0;
+    bool constrained = false;
     BM_ITER_ELEM (e, &edges, v, BM_EDGES_OF_VERT) {
+      const double3 offset = double3(BM_edge_other_vert(e, v)->co) - pos;
       if (is_feature(e)) {
-        count = 0;
+        constrained = true;
         break;
       }
-      sum += double3(BM_edge_other_vert(e, v)->co) - double3(v->co);
-      count++;
+      const double length = math::length(offset);
+      if (length > 0) {
+        const double goal = target * sizing.edge_factor(e);
+        if (polish) {
+          /* Concentrate the last few sweeps on outliers, with a small margin to
+           * compensate for neighboring vertices moving during the same sweep. */
+          const double clamped = std::clamp(length, 0.86 * goal, 1.14 * goal);
+          force += offset * (1.0 - clamped / length);
+          total_weight += clamped == length ? 0.1 : 1.0;
+        }
+        else {
+          /* A spring pulls each edge towards its target. Weight large errors more heavily
+           * and include a weak centroid term to keep the one-ring evenly distributed. */
+          const double weight = 1.0 + std::min(3.0, 16.0 * math::square(1.0 - length / goal));
+          force += offset * (weight * (1.0 - goal / length) + 0.15);
+          total_weight += weight + 0.15;
+        }
+      }
     }
-    if (!count) {
-      continue;
+    float3 dest;
+    if (constrained) {
+      const float3 *sample = samples.lookup_ptr(v);
+      if (!sample || *sample == float3(v->co)) {
+        continue;
+      }
+      dest = *sample;
     }
-    const float3 candidate(double3(v->co) + (0.55 / count) * sum);
-    const BVHTreeNearest nearest = surface.nearest(vertex_wall(v, wall_offset), candidate);
-    if (nearest.index >= 0 && can_move(v, double3(nearest.co))) {
+    else {
+      if (total_weight == 0 || (polish && math::is_zero(force))) {
+        continue;
+      }
+      const double3 normal(v->no);
+      const double3 tangent = force - normal * math::dot(normal, force);
+      const float3 candidate(pos + (0.8 / total_weight) * tangent);
+      const BVHTreeNearest nearest = surface.nearest(vertex_wall(v, wall_offset), candidate);
+      if (nearest.index < 0 || math::dot(normal, double3(nearest.no)) <= 0.0) {
+        continue;
+      }
+      dest = nearest.co;
+    }
+    if (can_move(v, double3(dest))) {
       const float3 original(v->co);
-      copy_v3_v3(v->co, nearest.co);
+      copy_v3_v3(v->co, dest);
       if (local) {
         Vector<BMFace *, 8> faces;
         Vector<Triangle, 8> changed;
@@ -1069,8 +1216,10 @@ static void relax_vertices(BMesh *bm, WallProjection &surface, LocalSurface *loc
           copy_v3_v3(v->co, original);
         }
       }
+      max_motion_sq = std::max(max_motion_sq, math::distance_squared(pos, double3(v->co)));
     }
   }
+  return std::sqrt(max_motion_sq);
 }
 
 /* Push endpoints of short edges apart and lift narrow triangles away from their opposite
@@ -1134,7 +1283,7 @@ static int space_small_triangles(BMesh *bm,
       }
     }
     if (!creases.is_empty()) {
-      if (creases.size() != 2 || math::dot(creases[0], creases[1]) > -std::cos(DEG2RAD(20.0))) {
+      if (creases.size() != 2 || math::dot(creases[0], creases[1]) > -straight_cosine) {
         continue;
       }
       const double3 &axis = math::dot(push, creases[0]) > math::dot(push, creases[1]) ?
@@ -1210,7 +1359,8 @@ static OwnedMesh apply_minimum_size(BMesh *bm,
                                     const double base,
                                     const double minimum,
                                     const CapSizing &sizing,
-                                    int &remaining)
+                                    int &remaining,
+                                    const UniformRemeshOptions options)
 {
   const double minimum_sq = math::square(minimum);
   const SizeStats before = measure_faces(bm, minimum_sq);
@@ -1224,7 +1374,8 @@ static OwnedMesh apply_minimum_size(BMesh *bm,
   WallProjection reference(*surface, walls);
   BM_mesh_elem_hflag_disable_all(bm, BM_VERT, BM_ELEM_TAG, false);
   for (int pass = 0; pass < 12; pass++) {
-    const int collapsed = collapse_short_edges(bm, minimum, max_length, &local, sizing);
+    const int collapsed = collapse_short_edges(
+        bm, minimum, max_length, 0.25 * base, &local, sizing, true);
     const int flipped = improve_diagonals(bm, max_length, minimum_sq, &local, sizing);
     const int moved = space_small_triangles(bm, reference, local, minimum, max_length, sizing);
     if (!flipped && !collapsed && !moved) {
@@ -1234,7 +1385,7 @@ static OwnedMesh apply_minimum_size(BMesh *bm,
   const SizeStats after = measure_faces(bm, minimum_sq);
   if ((after.undersized < before.undersized ||
        (after.undersized == before.undersized && after.smallest_sq > before.smallest_sq)) &&
-      closed_surface(bm))
+      valid_surface(bm, options.fill_holes))
   {
     OwnedMesh result(BKE_mesh_from_bmesh_for_eval_nomain(bm, nullptr, surface.get()));
     bke::BVHTreeFromMesh output_bvh = result->bvh_corner_tris();
@@ -1253,9 +1404,10 @@ static OwnedMesh regularize(OwnedBMesh &bm,
                             const float feature_angle,
                             CapSizing &sizing,
                             bool &too_dense,
-                            const bool preserve_reference)
+                            const bool preserve_reference,
+                            const UniformRemeshOptions options)
 {
-  if (!closed_surface(bm.get())) {
+  if (!valid_surface(bm.get(), options.fill_holes)) {
     return {};
   }
   bke::BVHTreeFromMesh bvh = reference.bvh_corner_tris();
@@ -1273,39 +1425,48 @@ static OwnedMesh regularize(OwnedBMesh &bm,
       bm.reset(BKE_mesh_to_bmesh_ex(&reference, &create, &convert));
     }
     protect_thin_regions(bm.get(), collisions, (1 + retry) * target);
-    mark_features(bm.get(), feature_angle);
+    mark_features(bm.get(), feature_angle, options.preserve_features);
     sizing = {};
-    for (int pass = 0; pass < 12; pass++) {
-      if (!split_long_edges(bm.get(), double(target) * 4 / 3, sizing)) {
+    constexpr int topology_passes = 12;
+    constexpr int relaxation_passes = 8;
+    for (int pass = 0; pass < topology_passes + relaxation_passes; pass++) {
+      const bool polish = pass >= topology_passes;
+      const int before = bm->totvert;
+      if (!polish && !split_long_edges(bm.get(), double(target) * split_ratio, sizing)) {
         too_dense = true;
         return {};
       }
       std::optional<LocalSurface> local;
       if (!walls.is_empty()) {
-        local.emplace(bm.get(), double(target) * 4 / 3);
+        local.emplace(bm.get(), double(target) * split_ratio);
       }
       LocalSurface *nearby = local ? &*local : nullptr;
-      const int collapsed = collapse_short_edges(
-          bm.get(), 0.8 * target, double(target) * 4 / 3, nearby, sizing, false);
-      improve_diagonals(bm.get(),
-                        double(target) * 4 / 3,
-                        0.0,
-                        nearby,
-                        sizing,
-                        preserve_reference && minimum == 0.0f && retry == 0);
-      relax_vertices(bm.get(), projection, nearby);
+      int collapsed = 0;
+      if (!polish) {
+        /* Leave room for the neighboring samples to redistribute after a collapse. */
+        collapsed = collapse_short_edges(
+            bm.get(), collapse_ratio * target, 1.45 * target, 0.25 * target, nearby, sizing, false);
+      }
+      const int flipped = improve_diagonals(
+          bm.get(), double(target) * split_ratio, 0.0, nearby, sizing, preserve_reference && retry == 0);
+      const double motion = relax_vertices(bm.get(), projection, nearby, target, sizing, polish);
       if (pass == 4) {
         sizing = measure_cap_spacing(bm.get(), target, minimum);
         sizing.protect_interior = retry == 3;
         sizing.relax_cap_interiors(bm.get());
       }
-      if (pass >= (sizing.factors.is_empty() ? 4 : 9) &&
-          collapsed < std::max(1, bm->totvert / 100))
+      const int edits = std::abs(before - bm->totvert) + flipped + collapsed;
+      if (pass >= (sizing.factors.is_empty() ? 4 : 9) && motion < 0.005 * target &&
+          edits < std::max(1, bm->totvert / 100))
       {
-        break;
+        if (polish) {
+          break;
+        }
+        /* Finish by relaxing the remaining outliers without changing vertex count. */
+        pass = topology_passes - 1;
       }
     }
-    if (!closed_surface(bm.get())) {
+    if (!valid_surface(bm.get(), options.fill_holes)) {
       break;
     }
     OwnedMesh result(BKE_mesh_from_bmesh_for_eval_nomain(bm.get(), nullptr, &reference));
@@ -1328,7 +1489,7 @@ static OwnedMesh regularize(OwnedBMesh &bm,
   convert.calc_face_normal = true;
   bm.reset(BKE_mesh_to_bmesh_ex(&reference, &create, &convert));
   sizing = {};
-  mark_features(bm.get(), feature_angle);
+  mark_features(bm.get(), feature_angle, options.preserve_features);
   return OwnedMesh(BKE_mesh_from_bmesh_for_eval_nomain(bm.get(), nullptr, &reference));
 }
 
@@ -1410,7 +1571,9 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
                                   settings.feature_angle,
                                   ctx.object,
                                   settings.modifier,
-                                  "Base Size");
+                                  "Base Size",
+                                  {bool(settings.fill_holes),
+                                   settings.feature_priority == MOD_REMESH_PRESERVE_FEATURES});
 }
 
 Mesh *remesh_uniform_triangles(const Mesh &mesh,
@@ -1419,7 +1582,8 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
                                const float feature_angle,
                                Object *ob,
                                ModifierData &report,
-                               const char *size_name)
+                               const char *size_name,
+                               const UniformRemeshOptions options)
 {
   auto fail = [&](const std::string &message) -> Mesh * {
     BKE_modifier_set_error(ob, &report, "%s", message.c_str());
@@ -1435,9 +1599,9 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
   const float target = std::max(base_size, minimum);
   /* The isotropic pass accepts a band of edge lengths around its target. Leave room for
    * that band when the requested minimum approaches or exceeds Base Size. */
-  const float spacing = float(std::min(double(FLT_MAX), std::max(double(target), 1.4 * minimum)));
+  const float spacing = float(std::min(double(FLT_MAX), std::max(double(target), 1.25 * minimum)));
   if (mesh.faces_num == 0) {
-    return fail("A surface enclosing a volume is required");
+    return fail("A mesh with faces is required");
   }
   for (const float3 &co : mesh.vert_positions()) {
     if (!std::isfinite(co.x) || !std::isfinite(co.y) || !std::isfinite(co.z)) {
@@ -1450,11 +1614,13 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
   const std::string no_volume =
       std::string("Could not recover a closed volume. Check for flat sheets or try a different ") +
       size_name;
-  const SourceWalls source_walls(mesh);
-  OwnedBMesh bm = repaired_surface(mesh, target * 0.0001f, &source_walls);
+  const SourceWalls source_walls(mesh, options.fill_holes);
+  OwnedBMesh bm = repaired_surface(mesh, target * 0.0001f, &source_walls, options.fill_holes);
   if (!bm->totface) {
-    return fail(no_volume);
+    return fail(options.fill_holes ? no_volume : "No usable surface faces");
   }
+  /* Closed inputs retain cavity orientation even when the user has disabled filling. */
+  const bool closed = options.fill_holes || valid_surface(bm.get(), true);
   OwnedMesh reference(BKE_mesh_from_bmesh_for_eval_nomain(bm.get(), nullptr, &mesh));
   double area = 0;
   BMIter iter;
@@ -1471,7 +1637,8 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
   auto finish = [&](OwnedMesh result, const bool original_walls) {
     if (minimum > 0) {
       int remaining;
-      result = apply_minimum_size(bm.get(), std::move(result), target, minimum, sizing, remaining);
+      result = apply_minimum_size(
+          bm.get(), std::move(result), target, minimum, sizing, remaining, options);
       if (remaining) {
         BKE_modifier_set_warning(ob,
                                  &report,
@@ -1481,18 +1648,24 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
     }
     transfer_surface_attributes(
         mesh, original_walls ? source_walls.faces.as_span() : Span<int>(), *result);
-    tetrahedralize::orient_repaired_walls(*result);
+    if (closed) {
+      tetrahedralize::orient_repaired_walls(*result);
+    }
     result->attributes_for_write().remove(wall_attribute);
     result->attributes_for_write().remove(cap_id_attribute);
     return result.release();
   };
   if (OwnedMesh result = regularize(
-          bm, *reference, spacing, minimum, feature_angle, sizing, over_budget, true))
+          bm, *reference, spacing, minimum, feature_angle, sizing, over_budget, true, options))
   {
     return finish(std::move(result), true);
   }
   if (over_budget) {
     return fail(too_dense);
+  }
+  if (!options.fill_holes) {
+    return fail("Expected a consistently oriented, non-intersecting surface. "
+                "Enable Fill Holes to attempt volume repair");
   }
   /* For non-manifold junctions or intersecting sheets, sample the exterior in units of
    * target length. If the zero isosurface pinches, retry a fifth of a voxel farther out. */
@@ -1519,8 +1692,9 @@ Mesh *remesh_uniform_triangles(const Mesh &mesh,
     bm = repaired_surface(*exterior, target * 0.0001f);
     OwnedMesh repaired(BKE_mesh_from_bmesh_for_eval_nomain(bm.get(), nullptr, &mesh));
     if (OwnedMesh result = regularize(
-            bm, *repaired, spacing, minimum, feature_angle, sizing, over_budget, false))
+            bm, *repaired, spacing, minimum, feature_angle, sizing, over_budget, false, options))
     {
+      BKE_modifier_set_warning(ob, &report, "Voxel repair may have removed sharp features");
       return finish(std::move(result), false);
     }
     if (over_budget) {

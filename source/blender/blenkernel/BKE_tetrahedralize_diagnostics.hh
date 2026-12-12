@@ -13,6 +13,11 @@ namespace blender::tetrahedralize {
 
 /** Object-local snapshots of rejected geometry, owned by the evaluated modifier. */
 struct MeshIssues {
+  int cell_count = 0;
+  int poor_count = 0;
+  double min_quality = 0;
+  double median_quality = 0;
+  double min_dihedral = 0;
   Vector<float3> points;
   Vector<std::array<float3, 2>> lines;
 

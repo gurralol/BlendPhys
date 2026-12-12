@@ -1910,6 +1910,11 @@ enum eRemeshModifierFlags : char {
 };
 ENUM_OPERATORS(eRemeshModifierFlags);
 
+enum RemeshFeaturePriority : char {
+  MOD_REMESH_UNIFORM_SIZE = 0,
+  MOD_REMESH_PRESERVE_FEATURES = 1,
+};
+
 enum eRemeshModifierMode : char {
   /* blocky */
   MOD_REMESH_CENTROID = 0,
@@ -1946,7 +1951,9 @@ struct RemeshModifierData {
   float target_edge_length = 0.1f;
   float feature_angle = DEG2RADF(45.0f);
   float min_edge_length = 0.0f;
-  char _pad1[4] = {};
+  RemeshFeaturePriority feature_priority = MOD_REMESH_UNIFORM_SIZE;
+  char fill_holes = false;
+  char _pad1[2] = {};
 };
 
 /** #SkinModifierData.symmetry_axes */
@@ -2161,6 +2168,11 @@ enum TetrahedralizeFlag : char {
 };
 ENUM_OPERATORS(TetrahedralizeFlag);
 
+enum TetrahedralizeSizing : char {
+  MOD_TETRAHEDRALIZE_UNIFORM = 0,
+  MOD_TETRAHEDRALIZE_ADAPTIVE = 1,
+};
+
 struct TetrahedralizeModifierData {
   ModifierData modifier;
   /** Subdivision level for cages saved before physical target sizing. */
@@ -2170,11 +2182,25 @@ struct TetrahedralizeModifierData {
   TetrahedralizeMethod method = MOD_TETRAHEDRALIZE_CONFORM;
   /** Build the positive side only and mirror it across these object axes. */
   TetrahedralizeSymmetryAxis symmetry_axes = TetrahedralizeSymmetryAxis(0);
-  TetrahedralizeFlag flag = MOD_TETRAHEDRALIZE_FIXED_SURFACE;
+  TetrahedralizeFlag flag = MOD_TETRAHEDRALIZE_SHOW_ISSUES;
   char _pad[2] = {};
   /** World-space length of the smallest remeshed triangles on thin parts. */
   float min_size = 0.0f;
-  char _pad1[4] = {};
+  TetrahedralizeSizing sizing = MOD_TETRAHEDRALIZE_UNIFORM;
+  char use_high_quality = true;
+  char use_repair = false;
+  char preserve_features = true;
+  char use_voxel_cage = false;
+  char show_poor_cells = false;
+  char _pad1[2] = {};
+  int quality_iterations = 5;
+  int fitting_iterations = 5;
+  float min_tet_size = 0.25f;
+  float adaptivity = 1.0f;
+  float growth_rate = 1.3f;
+  float feature_angle = DEG2RADF(45.0f);
+  float cage_padding = 0.1f;
+  char size_vertex_group[64] = {};
 };
 
 enum PolyfillMode : int {

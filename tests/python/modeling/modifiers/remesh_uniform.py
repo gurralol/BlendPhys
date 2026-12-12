@@ -26,9 +26,11 @@ def make_object(name, points, faces, edges=()):
     return obj
 
 
-def remesh(obj, target):
+def remesh(obj, target, *, fill=False):
     mod = obj.modifiers.new("Surface", 'REMESH')
     mod.mode = 'UNIFORM_TRIANGLES'
+    if fill:
+        mod.use_fill_holes = True
     mod.target_edge_length = target
     mod.use_smooth_shade = True
     return mod
@@ -105,11 +107,116 @@ top = (4, 5, 6, 7)
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 
+def check_uniform(mesh, target):
+    lengths = edge_lengths(mesh)
+    in_band = sum(0.8 * target <= length <= 1.2 * target for length in lengths) / len(lengths)
+    quality = sum(triangle_quality(mesh, f, lengths) > 0.85 for f in mesh.polygons)
+    quality /= len(mesh.polygons)
+    print(mesh.name, "median", median(lengths), "in band", in_band, "quality", quality)
+    assert 0.95 * target <= median(lengths) <= 1.05 * target
+    assert in_band >= 0.9 and quality >= 0.9, (in_band, quality)
+
+
+def boundary_edges(mesh):
+    uses = defaultdict(int)
+    for face in mesh.polygons:
+        assert len(face.vertices) == 3 and face.area > 0
+        for i in face.loop_indices:
+            uses[mesh.loops[i].edge_index] += 1
+    assert len(uses) == len(mesh.edges) and set(uses.values()) == {1, 2}
+    return [edge for edge in mesh.edges if uses[edge.index] == 1]
+
+
+# This edge starts with four unequal pieces. The new boundary must have five equal
+# segments per side, preserve its clockwise winding and stay open.
+sheet = make_object("Open sheet", [(-1, -1, 0), (-0.94, -1, 0), (-0.7, -1, 0), (0.12, -1, 0),
+                                   (1, -1, 0), (1, 1, 0), (-1, 1, 0)], [tuple(reversed(range(7)))])
+sheet_mod = remesh(sheet, 0.4)
+assert not sheet_mod.use_fill_holes and sheet_mod.feature_priority == 'UNIFORM_SIZE'
+mesh = evaluated(sheet)
+assert all(f.normal.z < -0.99999 for f in mesh.polygons)
+assert isclose(sum(f.area for f in mesh.polygons), 4, rel_tol=1e-5)
+border = boundary_edges(mesh)
+assert len(border) == 20
+lengths = edge_lengths(mesh)
+assert all(isclose(lengths[e.index], 0.4, rel_tol=1e-5) for e in border)
+
+# The inner loop of a perforated sheet must remain a hole.
+ring = make_object("Square ring", [(r * x, r * y, 0) for r in (1, 0.4) for x, y, z in cube[:4]],
+                   [(i, (i + 1) % 4, (i + 1) % 4 + 4, i + 4) for i in range(4)])
+remesh(ring, 0.2)
+mesh = evaluated(ring)
+assert len(boundary_edges(mesh)) == 56
+assert isclose(sum(f.area for f in mesh.polygons), 3.36, rel_tol=1e-5)
+
+# Two open sheets closer than the volume repair weld distance stay disconnected.
+sheets = make_object("Near sheets", [(x, y, z) for z in (0, 1e-5) for x, y, _ in cube[:4]],
+                     [(0, 1, 2, 3), (4, 5, 6, 7)])
+remesh(sheets, 0.4)
+mesh = evaluated(sheets)
+assert len(boundary_edges(mesh)) == 40
+for face in mesh.polygons:
+    assert all(abs(mesh.vertices[i].co.z - face.center.z) < 1e-7 for i in face.vertices)
+assert isclose(max(v.co.z for v in mesh.vertices), 1e-5, rel_tol=1e-5)
+
+# The two circular borders of an open cylinder remain on their original planes.
+n = 32
+tube = make_object("Open tube", [(cos(i * tau / n), sin(i * tau / n), z)
+                                 for z in (0, 1) for i in range(n)],
+                   [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)])
+tube_mod = remesh(tube, 0.2)
+tube_mod.min_edge_length = 0.1
+mesh = evaluated(tube)
+border = boundary_edges(mesh)
+assert len(border) == 2 * n
+assert len(mesh.polygons) > 2 * n
+for e in border:
+    a, b = (mesh.vertices[i].co for i in e.vertices)
+    assert a.z == b.z and a.z in (0, 1)
+    assert isclose(a.xy.length, 1, rel_tol=1e-5) and isclose(b.xy.length, 1, rel_tol=1e-5)
+
+# Check the actual topology of every ridge, including when an edge needs an odd
+# number of segments. Smooth shading must not remove sharp attributes.
+box = make_object("Sharp box", cube, [*sides, top])
+box_surface = remesh(box, 0.4)
+mesh = evaluated(box)
+assert isclose(check_shell(mesh), 8, rel_tol=1e-5)
+sharp_edges = [e for e in mesh.edges if e.use_edge_sharp]
+assert len(sharp_edges) == 60
+for e in sharp_edges:
+    a, b = (mesh.vertices[i].co for i in e.vertices)
+    assert sum(abs(a[i]) == 1 and a[i] == b[i] for i in range(3)) == 2
+    assert isclose((a - b).length, 0.4, rel_tol=1e-5)
+box_surface.target_edge_length = 0.1
+check_uniform(evaluated(box), 0.1)
+
+# A narrow V-shaped groove can be simplified only when size takes priority.
+profile = [(-1, 0), (-0.03, 0), (0, 0.03), (0.03, 0), (1, 0), (1, 1), (-1, 1)]
+n = len(profile)
+groove = make_object("Groove", [(x, y, z) for z in (0, 1) for x, y in profile],
+                     [tuple(reversed(range(n))), tuple(range(n, 2 * n))] +
+                     [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)])
+detail = remesh(groove, 0.2)
+detail.feature_angle = 0.5
+short_edges = sum(length < 0.1 for length in edge_lengths(evaluated(groove)))
+detail.feature_priority = 'PRESERVE_FEATURES'
+mesh = evaluated(groove)
+assert isclose(check_shell(mesh), 1.9991, rel_tol=1e-5)
+assert min(edge_lengths(mesh)) < 0.05
+assert short_edges < 0.5 * sum(length < 0.1 for length in edge_lengths(mesh))
+# Author the same creases explicitly. The size preference must now leave them intact.
+for edge in groove.data.edges:
+    edge.use_edge_sharp = True
+groove.data.update()
+detail.feature_priority = 'UNIFORM_SIZE'
+assert isclose(check_shell(evaluated(groove)), 1.9991, rel_tol=1e-5)
+
+
 # Missing lid, unwelded seam, reversed side, duplicate face, collinear triangle and a loose edge.
 points = cube + [cube[0], cube[1], (3, 0, 0), (4, 0, 0), (5, 0, 0), (6, 0, 0)]
 obj = make_object("Damaged box", points,
                   [sides[0], (8, 4, 5, 9), *sides[2:], sides[2][::-1], (10, 11, 12)], [(12, 13)])
-mod = remesh(obj, 0.5)
+mod = remesh(obj, 0.5, fill=True)
 counts = []
 for size in (0.5, 0.25):
     mod.target_edge_length = size
@@ -167,7 +274,8 @@ barrel = make_object("40-sided fill", [(x, y, j / (rings - 1)) for j in range(ri
                      [(j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i)
                       for j in range(rings - 1) for i in range(n)] +
                      [tuple((rings - 1) * n + i for i in range(n))])
-cap_surface = remesh(barrel, 0.6)
+cap_surface = remesh(barrel, 0.6, fill=True)
+cap_surface.feature_priority = 'PRESERVE_FEATURES'
 for minimum in (0.0, 0.1):
     cap_surface.min_edge_length = minimum
     mesh = evaluated(barrel)
@@ -231,7 +339,7 @@ n = len(outline)
 notch = make_object("Open L prism", [(x, y, z) for z in (0, 1) for x, y in outline],
                     [tuple(reversed(range(n)))] +
                     [(i, (i + 1) % n, (i + 1) % n + n, i + n) for i in range(n)])
-remesh(notch, 0.4)
+remesh(notch, 0.4, fill=True)
 assert isclose(check_shell(evaluated(notch)), 3.0, rel_tol=2e-5)
 conform(notch, 3.0, 2e-5)
 
@@ -241,6 +349,7 @@ sphere = bpy.context.object
 before = len(sphere.data.polygons)
 remesh(sphere, 0.22)
 mesh = evaluated(sphere)
+check_uniform(mesh, 0.22)
 assert 3.95 < check_shell(mesh) < 4.2
 assert len(mesh.polygons) < before // 3
 assert all(0.99 < p.co.length < 1.001 for p in mesh.vertices)
@@ -251,7 +360,11 @@ if bpy.app.build_options.openvdb:
     box_faces = [*sides, top]
     crossing = make_object("Intersecting boxes", cube + [Vector(p) + offset for p in cube],
                            box_faces + [tuple(i + 8 for i in f) for f in box_faces])
-    remesh(crossing, 0.35).min_edge_length = 0.15
+    repair = remesh(crossing, 0.35)
+    # No implicit voxel reconstruction in open mode. Leave unsupported input intact.
+    assert len(evaluated(crossing).polygons) == len(crossing.data.polygons)
+    repair.use_fill_holes = True
+    repair.min_edge_length = 0.15
     volume = check_shell(evaluated(crossing))
     assert isclose(volume, 13.375, rel_tol=0.06), volume
     conform(crossing, volume, 2e-5)
@@ -259,7 +372,7 @@ if bpy.app.build_options.openvdb:
     # Non-manifold eye sockets and nearby sheets can collide during relaxation.
     bpy.ops.mesh.primitive_monkey_add()
     suzanne = bpy.context.object
-    surface = remesh(suzanne, 0.14)
+    surface = remesh(suzanne, 0.14, fill=True)
     volume = check_shell(evaluated(suzanne))
     assert 1.5 < volume < 2.6, volume
     conform(suzanne, volume, 5e-5, target=0.3)
@@ -269,7 +382,8 @@ if bpy.app.build_options.openvdb:
     mesh = evaluated(suzanne)
     sizes = triangle_sizes(mesh)
     small_after = sum(size < floor * (1.0 - 1e-6) for size in sizes)
-    assert small_before > 100 and small_after < 0.1 * small_before, (small_before, small_after)
+    # The base pass can already remove most slivers. Bound the remaining count directly.
+    assert small_after <= min(small_before, 30), (small_before, small_after)
     assert isclose(check_shell(mesh), volume, rel_tol=0.05)
     conform(suzanne, check_shell(mesh), 5e-5)
     print("Suzanne triangles below 0.07 at Base Size 0.14:", small_before, "->", small_after)
@@ -278,7 +392,7 @@ if bpy.app.build_options.openvdb:
 small = [Vector(p) * 0.005 for p in cube]
 islands = make_object("Two open centimeter boxes", small + [p + Vector((0.018, 0, 0)) for p in small],
                       sides[1:] + [tuple(i + 8 for i in face) for face in sides[1:]])
-small_surface = remesh(islands, 0.003)
+small_surface = remesh(islands, 0.003, fill=True)
 small_surface.min_edge_length = 0.0018
 assert isclose(check_shell(evaluated(islands)), 2e-6, rel_tol=1e-4)
 assert min(triangle_sizes(evaluated(islands))) >= 0.0018 * (1.0 - 1e-5)
@@ -341,7 +455,7 @@ for name, results in repeats.items():
 mod.target_edge_length = 0.25
 mod.min_edge_length = 0.2
 box_copy = renumbered("Renumbered box", obj.data, 2)
-box_mod = remesh(box_copy, 0.25)
+box_mod = remesh(box_copy, 0.25, fill=True)
 box_mod.min_edge_length = 0.2
 assert sorted_points(obj) == sorted_points(box_copy)
 mod.min_edge_length = 0.0

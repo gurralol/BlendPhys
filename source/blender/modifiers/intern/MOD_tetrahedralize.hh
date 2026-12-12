@@ -5,6 +5,7 @@
 
 #include <string>
 
+#include "BLI_math_matrix_types.hh"
 #include "BLI_math_vector_types.hh"
 #include "BKE_tetrahedralize_diagnostics.hh"
 #include "GEO_mesh_tetrahedra.hh"
@@ -12,9 +13,12 @@
 namespace blender {
 struct ModifierData;
 struct Object;
+struct TetrahedralizeModifierData;
 }
 
 namespace blender::tetrahedralize {
+
+double3x3 meshing_frame(const Object &object);
 
 bool find_closed_surfaces(const Mesh &mesh, Array<int> &face_islands, int &islands_num);
 
@@ -32,13 +36,17 @@ const char *group_shells(Mesh &mesh,
 /** Add full-weight vertex groups for the finished volume's exterior and enclosed cavity walls. */
 void add_shell_vertex_groups(Mesh &mesh, bool detect_cavities);
 
+/** Scale independent, one for a regular tetrahedron and zero at collapse. */
+double mean_ratio(const std::array<double3, 4> &points);
+
 Mesh *conform_mesh(const Mesh &surface,
                    const Object &object,
-                   float target_size,
+                   const TetrahedralizeModifierData &settings,
                    bool fixed_surface,
                    Span<double3> holes,
                    const char *&error,
-                   MeshIssues *issues);
+                   MeshIssues *issues,
+                   bool &r_sizing_fallback);
 
 /**
  * Mirror a mesh across the plane where the object-space \a axis is zero, like the Mirror

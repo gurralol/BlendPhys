@@ -36,11 +36,17 @@ class TetrahedralizeIssues : Overlay {
     const Object &object = *ob_ref.object;
     for (const ModifierData &md : object.modifiers) {
       if (md.type != eModifierType_Tetrahedralize || !(md.mode & eModifierMode_Realtime) ||
-          !md.error || !md.runtime)
+          !md.runtime)
       {
         continue;
       }
       const auto &issues = *static_cast<const tetrahedralize::MeshIssues *>(md.runtime);
+      const auto &data = reinterpret_cast<const TetrahedralizeModifierData &>(md);
+      if (issues.cell_count ? !data.show_poor_cells :
+                              (!md.error || !(data.flag & MOD_TETRAHEDRALIZE_SHOW_ISSUES)))
+      {
+        continue;
+      }
       const float4x4 &transform = object.object_to_world();
       for (const auto &line : issues.lines) {
         lines_.append(math::transform_point(transform, line[0]),
