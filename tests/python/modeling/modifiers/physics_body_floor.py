@@ -108,6 +108,30 @@ def check_hair():
     assert abs(points[:, 2].min() - 0.02) < 1e-5, points
 
 
+def check_material_presets():
+    """Changing material leaves the independent floor and rig settings alone."""
+    for kind, folder, choices in (
+        ('STRAND', 'strand', [('Hair', 5), ('Ribbon', 2), ('Cord', 0.5)]),
+        ('SOFT_BODY', 'soft_body', [('Elastic', 4), ('Gel', 8), ('Springy', 1)]),
+    ):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        obj, md = make_body(kind)
+        bpy.context.view_layer.objects.active = obj
+        md.use_floor = True
+        md.floor_height = 0.125
+        for label, damping in choices:
+            path = next(os.path.join(root, label + ".py") for root in bpy.utils.preset_paths(folder)
+                        if os.path.isfile(os.path.join(root, label + ".py")))
+            menu = "PHYSICS_PT_" + folder + "_presets"
+            assert bpy.ops.script.execute_preset(filepath=path, menu_idname=menu) == {'FINISHED'}
+            assert md.use_floor and md.floor_height == 0.125
+            if kind == 'STRAND':
+                assert md.damping == damping and md.use_rods == (label != 'Cord')
+            else:
+                assert md.settings.use_edges and md.settings.damping == damping
+
+
+check_material_presets()
 for panel in ("cloth", "strand", "softbody", "tetrahedral_soft_body"):
     assert hasattr(bpy.types, "PHYSICS_PT_" + panel + "_floor")
 for kind in ('CLOTH', 'STRAND', 'SOFT_BODY'):

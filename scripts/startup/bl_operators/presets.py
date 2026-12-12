@@ -498,6 +498,52 @@ class AddPresetTetrahedralSoftBody(AddPresetBase, Operator):
     preset_subdir = "tetrahedral_soft_body"
 
 
+class AddPresetStrand(AddPresetBase, Operator):
+    """Add or remove a Strand material preset"""
+    bl_idname = "object.strand_preset_add"
+    bl_label = "Add Strand Preset"
+    preset_menu = "PHYSICS_PT_strand_presets"
+    preset_defines = [
+        "modifier = next(md for md in bpy.context.object.modifiers if md.type == 'STRAND')",
+    ]
+    preset_values = [
+        "modifier.density",
+        "modifier.radius",
+        "modifier.damping",
+        "modifier.stretch_compliance",
+        "modifier.bending_compliance",
+        "modifier.use_rods",
+        "modifier.tip_radius_ratio",
+        "modifier.root_stiffness",
+        "modifier.cross_stiffness",
+        "modifier.twist_compliance",
+        "modifier.clump_strength",
+        "modifier.clump_size",
+    ]
+    preset_subdir = "strand"
+
+
+class AddPresetSoftBody(AddPresetBase, Operator):
+    """Add or remove a Soft Body material preset"""
+    bl_idname = "object.soft_body_preset_add"
+    bl_label = "Add Soft Body Preset"
+    preset_menu = "PHYSICS_PT_soft_body_presets"
+    preset_defines = [
+        "settings = next(md for md in bpy.context.object.modifiers if md.type == 'SOFT_BODY').settings",
+    ]
+    preset_values = [
+        "settings.mass",
+        "settings.friction",
+        "settings.use_edges",
+        "settings.pull",
+        "settings.push",
+        "settings.damping",
+        "settings.plastic",
+        "settings.bend",
+    ]
+    preset_subdir = "soft_body"
+
+
 class AddPresetFluid(AddPresetBase, Operator):
     """Add or remove a Fluid Preset"""
     bl_idname = "fluid.preset_add"
@@ -1097,6 +1143,8 @@ classes = (
     AddPresetCamera,
     AddPresetCloth,
     AddPresetTetrahedralSoftBody,
+    AddPresetStrand,
+    AddPresetSoftBody,
     AddPresetFluid,
     AddPresetHairDynamics,
     AddPresetInterfaceTheme,

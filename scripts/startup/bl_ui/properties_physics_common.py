@@ -73,6 +73,18 @@ def physics_group(scene, obj):
 def physics_group_ui(layout, context):
     group = physics_group(context.scene, context.object)
     layout.label(text="Simulation Group: " + group.name)
+    header, panel = layout.panel("body_group_diagnostics", default_closed=True)
+    header.label(text="Diagnostics")
+    if panel:
+        panel.label(text=group.point_cache.info, translate=False)
+        index = context.scene.physics_groups.find(group.name)
+        groups = context.scene.evaluated_get(context.evaluated_depsgraph_get()).physics_groups
+        if 0 <= index < len(groups) and groups[index].active_device != 'NONE':
+            panel.prop(groups[index], "active_device")
+            panel.prop(groups[index], "solve_ms")
+        else:
+            panel.label(text="No live simulation")
+
 
 
 def physics_vertex_group_source(context, modifier):
@@ -514,7 +526,7 @@ class PHYSICS_PT_tetrahedral_soft_body(TetrahedralSoftBodyPanel, Panel):
 
 
 class PHYSICS_PT_tetrahedral_soft_body_physical_properties(TetrahedralSoftBodyPanel, Panel):
-    bl_label = "Physical Properties"
+    bl_label = "Material"
     bl_parent_id = "PHYSICS_PT_tetrahedral_soft_body"
 
     def draw(self, context):
@@ -734,9 +746,19 @@ class StrandPanel(PhysicButtonsPanel):
         return super().poll(context) and strand_modifier(context.object) is not None
 
 
+class PHYSICS_PT_strand_presets(PresetPanel, Panel):
+    bl_label = "Strand Presets"
+    preset_subdir = "strand"
+    preset_operator = "script.execute_preset"
+    preset_add_operator = "object.strand_preset_add"
+
+
 class PHYSICS_PT_strand(StrandPanel, Panel):
     """Strings, necklaces and cords made of edges, and hair made of curves."""
     bl_label = "Strand"
+
+    def draw_header_preset(self, _context):
+        PHYSICS_PT_strand_presets.draw_panel_header(self.layout)
 
     def draw(self, context):
         modifier = strand_modifier(context.object)
@@ -749,7 +771,7 @@ class PHYSICS_PT_strand(StrandPanel, Panel):
 
 
 class PHYSICS_PT_strand_physical_properties(StrandPanel, Panel):
-    bl_label = "Physical Properties"
+    bl_label = "Material"
     bl_parent_id = "PHYSICS_PT_strand"
 
     def draw(self, context):
@@ -759,10 +781,13 @@ class PHYSICS_PT_strand_physical_properties(StrandPanel, Panel):
         layout.use_property_decorate = False
         layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
         layout.prop(modifier, "density", text="Density (kg/m)")
-        layout.prop(modifier, "stretch_compliance")
-        layout.prop(modifier, "bending_compliance")
         layout.prop(modifier, "radius")
         layout.prop(modifier, "damping")
+        header, advanced = layout.panel("strand_compliance", default_closed=True)
+        header.label(text="Advanced Elasticity")
+        if advanced:
+            advanced.prop(modifier, "stretch_compliance")
+            advanced.prop(modifier, "bending_compliance")
         layout.prop(modifier, "use_rods")
         if modifier.use_rods:
             layout.prop(modifier, "tip_radius_ratio")
@@ -883,6 +908,7 @@ classes = (
     PHYSICS_PT_tetrahedral_soft_body_object_collision,
     PHYSICS_PT_tetrahedral_soft_body_self_collision,
     PHYSICS_PT_tetrahedral_soft_body_floor,
+    PHYSICS_PT_strand_presets,
     PHYSICS_PT_strand,
     PHYSICS_PT_strand_physical_properties,
     PHYSICS_PT_strand_shape,

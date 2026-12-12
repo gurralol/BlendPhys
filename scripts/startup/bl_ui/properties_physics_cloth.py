@@ -58,7 +58,7 @@ class PHYSICS_PT_cloth(PhysicButtonsPanel, Panel):
 
 
 class PHYSICS_PT_cloth_physical_properties(PhysicButtonsPanel, Panel):
-    bl_label = "Physical Properties"
+    bl_label = "Material"
     bl_parent_id = "PHYSICS_PT_cloth"
     COMPAT_ENGINES = {
         'BLENDER_RENDER',

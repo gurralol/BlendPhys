@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+from bl_ui.utils import PresetPanel
 from bpy.types import (
     Panel,
 )
@@ -29,6 +30,13 @@ class PhysicButtonsPanel:
         return ob and ob.type in COMPAT_OB_TYPES and context.engine in cls.COMPAT_ENGINES and context.soft_body
 
 
+class PHYSICS_PT_soft_body_presets(PresetPanel, Panel):
+    bl_label = "Soft Body Presets"
+    preset_subdir = "soft_body"
+    preset_operator = "script.execute_preset"
+    preset_add_operator = "object.soft_body_preset_add"
+
+
 class PHYSICS_PT_softbody(PhysicButtonsPanel, Panel):
     bl_label = "Soft Body"
     COMPAT_ENGINES = {
@@ -36,6 +44,9 @@ class PHYSICS_PT_softbody(PhysicButtonsPanel, Panel):
         'BLENDER_EEVEE',
         'BLENDER_WORKBENCH',
     }
+
+    def draw_header_preset(self, _context):
+        PHYSICS_PT_soft_body_presets.draw_panel_header(self.layout)
 
     def draw(self, context):
         layout = self.layout
@@ -48,7 +59,7 @@ class PHYSICS_PT_softbody(PhysicButtonsPanel, Panel):
 
 
 class PHYSICS_PT_softbody_object(PhysicButtonsPanel, Panel):
-    bl_label = "Object"
+    bl_label = "Material"
     bl_parent_id = "PHYSICS_PT_softbody"
     bl_options = {'DEFAULT_CLOSED'}
     COMPAT_ENGINES = {
@@ -203,7 +214,7 @@ class PHYSICS_PT_softbody_goal_settings(PhysicButtonsPanel, Panel):
 
 
 class PHYSICS_PT_softbody_edge(PhysicButtonsPanel, Panel):
-    bl_label = "Edges"
+    bl_label = "Edge Constraints"
     bl_parent_id = "PHYSICS_PT_softbody"
     bl_options = {'DEFAULT_CLOSED'}
     COMPAT_ENGINES = {
@@ -459,6 +470,7 @@ class PHYSICS_PT_softbody_floor(BuiltInFloorPanel, PhysicButtonsPanel, Panel):
 
 
 classes = (
+    PHYSICS_PT_soft_body_presets,
     PHYSICS_PT_softbody,
     PHYSICS_PT_softbody_object,
     PHYSICS_PT_softbody_simulation,

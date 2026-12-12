@@ -539,3 +539,18 @@ Sliding eyelets route strands separately.
 - A breakable or compliant patch uses explicit constraints so links can
   separate. The original full-strength fixed mode can embed the points
   directly. Patch projections run on the host with CUDA contacts enabled.
+
+### Choosing a material
+
+Use the preset menu beside the physics modifier name to choose a starting
+material or save a custom one. Cloth and Tetrahedral Soft Body keep their
+fabric and tissue libraries. Strand offers Cord, Ribbon and Hair. Classic
+Soft Body offers Elastic, Gel and Springy. These are starting points for
+tuning. Changing a preset leaves pins, attachments and the floor alone.
+
+The Material panel shows the main settings. Strand and tetrahedral
+materials put compliance controls in Advanced Elasticity. Density is
+per metre for strands, per square metre for cloth and per cubic metre
+for volumes. Classic Soft Body uses point mass and its own solver.
+Expand Diagnostics under a shared simulation group to inspect the cache,
+live device and solve time.

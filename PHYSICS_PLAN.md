@@ -1239,8 +1239,10 @@ solver settings. Preview is explicit and has its own disposable cache.
 - [x] **18.1a** Give Cloth, Strand (including hair), Tetrahedral Soft Body and
   classic Soft Body an optional built-in floor. Default it off and verify height,
   friction, pinned roots, cache edits and independent floors within one group.
-- [ ] **18.1b** Share preset and physical controls across modifiers. Group material,
+- [x] **18.1b** Share preset and physical controls across modifiers. Group material,
   shape, constraints, collision, advanced parameters and diagnostics consistently.
+  Material menus cover cloth, flesh, strand and classic Soft Body. Checked
+  six new presets and retained independent floors. All 26 CPU checks passed.
 - [x] **18.2a** Report group solve time, geometry counts and device in Scene
   Properties and benchmarks. Validate the evaluated group in the pad benchmark.
 - [ ] **18.2b** Show strain, inversion, penetration, contact normals, friction, attachment
