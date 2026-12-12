@@ -90,6 +90,28 @@ static void apply_plane_trim_factors(const Brush &brush,
   }
 }
 
+/* The matrix expresses signed distance to the target in radii, positive on the
+ * depositing side for either stroke direction. Apply the exponential after mask,
+ * texture and falloff so subdividing a step preserves the convergence rate. */
+static void deposit(const Brush &brush,
+                    const StrokeCache &cache,
+                    const Span<float> depths,
+                    const MutableSpan<float> factors)
+{
+  const float rate = brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY ? 5.0f : 7.0f;
+  const float step = rate * std::abs(cache.bstrength) * cache.clay.travel;
+  for (const int i : factors.index_range()) {
+    const float z = depths[i];
+    if (z <= 0.0f || z >= 1.0f || factors[i] <= 0.0f) {
+      factors[i] = 0.0f;
+      continue;
+    }
+    /* Fade out at the back of the tip instead of pulling up distant surfaces. */
+    const float fade = std::min(1.0f, (1.0f - z) * 2.0f);
+    factors[i] = -std::expm1(-step * factors[i] * fade) * z;
+  }
+}
+
 static void calc_faces(const Depsgraph &depsgraph,
                        const Sculpt &sd,
                        const Brush &brush,
@@ -127,7 +149,9 @@ static void calc_faces(const Depsgraph &depsgraph,
   if (eBrushFalloffShape(brush.falloff_shape) == PAINT_FALLOFF_SHAPE_TUBE) {
     z_positions.as_mutable_span().fill(brush.plane_offset);
   }
-  apply_z_axis_factors(z_positions, factors);
+  if (!brush.use_clay_deposition) {
+    apply_z_axis_factors(z_positions, factors);
+  }
   apply_plane_trim_factors(brush, z_positions, factors);
 
   Array<float, bke::pbvh::MESH_LEAF_LIMIT> distances(verts.size());
@@ -145,6 +169,9 @@ static void calc_faces(const Depsgraph &depsgraph,
   calc_brush_texture_factors(PaintMode::Sculpt, ss, brush, position_data.eval, verts, factors);
 
   Array<float3, bke::pbvh::MESH_LEAF_LIMIT> translations(verts.size());
+  if (brush.use_clay_deposition) {
+    deposit(brush, cache, z_positions, factors);
+  }
   translations_from_offset_and_factors(offset, factors, translations);
 
   clip_and_lock_translations(sd, ss, position_data.eval, verts, translations);
@@ -190,7 +217,9 @@ static void calc_grids(const Depsgraph &depsgraph,
   if (eBrushFalloffShape(brush.falloff_shape) == PAINT_FALLOFF_SHAPE_TUBE) {
     z_positions.fill(brush.plane_offset);
   }
-  apply_z_axis_factors(z_positions, factors);
+  if (!brush.use_clay_deposition) {
+    apply_z_axis_factors(z_positions, factors);
+  }
   apply_plane_trim_factors(brush, z_positions, factors);
 
   tls.distances.resize(positions.size());
@@ -209,6 +238,9 @@ static void calc_grids(const Depsgraph &depsgraph,
   calc_brush_texture_factors(PaintMode::Sculpt, ss, brush, positions, factors);
 
   tls.translations.resize(positions.size());
+  if (brush.use_clay_deposition) {
+    deposit(brush, cache, z_positions, factors);
+  }
   translations_from_offset_and_factors(offset, factors, tls.translations);
 
   clip_and_lock_translations(sd, ss, positions, tls.translations);
@@ -253,7 +285,9 @@ static void calc_bmesh(const Depsgraph &depsgraph,
   if (eBrushFalloffShape(brush.falloff_shape) == PAINT_FALLOFF_SHAPE_TUBE) {
     z_positions.fill(brush.plane_offset);
   }
-  apply_z_axis_factors(z_positions, factors);
+  if (!brush.use_clay_deposition) {
+    apply_z_axis_factors(z_positions, factors);
+  }
   apply_plane_trim_factors(brush, z_positions, factors);
 
   tls.distances.resize(positions.size());
@@ -272,6 +306,9 @@ static void calc_bmesh(const Depsgraph &depsgraph,
   calc_brush_texture_factors(PaintMode::Sculpt, ss, brush, positions, factors);
 
   tls.translations.resize(positions.size());
+  if (brush.use_clay_deposition) {
+    deposit(brush, cache, z_positions, factors);
+  }
   translations_from_offset_and_factors(offset, factors, tls.translations);
 
   clip_and_lock_translations(sd, ss, positions, tls.translations);
@@ -295,7 +332,7 @@ void do_clay_strips_brush(const Depsgraph &depsgraph,
 
   /* Note: This return has to happen *after* the call to calc_brush_plane for now, as
    * the method is not idempotent and sets variables inside the stroke cache. */
-  if (math::is_zero(ss.cache->grab_delta_symm)) {
+  if (!brush.use_clay_deposition && math::is_zero(ss.cache->grab_delta_symm)) {
     return;
   }
 
@@ -306,7 +343,8 @@ void do_clay_strips_brush(const Depsgraph &depsgraph,
   const float4x4 mat = clay_strips::calc_local_matrix(
       brush, *ss.cache, tip_normal, plane_center, flip);
 
-  const float3 offset = plane_normal * ss.cache->bstrength * ss.cache->radius;
+  const float strength = brush.use_clay_deposition ? (flip ? -1.0f : 1.0f) : ss.cache->bstrength;
+  const float3 offset = plane_normal * strength * ss.cache->radius;
 
   threading::EnumerableThreadSpecific<LocalData> all_tls;
   switch (pbvh.type()) {
@@ -375,6 +413,9 @@ float4x4 calc_local_matrix(const Brush &brush,
 
   float4x4 mat = float4x4::identity();
   mat.x_axis() = math::cross(tip_normal, cache.grab_delta_symm);
+  if (brush.use_clay_deposition && math::is_zero(mat.x_axis())) {
+    mat.x_axis() = math::orthogonal(tip_normal);
+  }
   mat.y_axis() = math::cross(tip_normal, mat.x_axis());
   mat.z_axis() = tip_normal;
 

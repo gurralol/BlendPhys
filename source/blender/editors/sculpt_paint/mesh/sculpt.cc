@@ -2281,6 +2281,13 @@ static float brush_strength(const Sculpt &sd, const StrokeCache &cache)
   /* Pressure final value after being tweaked depending on the brush. */
   float final_pressure;
 
+  if (brush.use_clay_deposition &&
+      ELEM(brush.sculpt_brush_type, SCULPT_BRUSH_TYPE_CLAY, SCULPT_BRUSH_TYPE_CLAY_STRIPS))
+  {
+    /* The deposition kernel accounts for actual dab overlap. */
+    return root_alpha * flip * pressure;
+  }
+
   switch (brush.sculpt_brush_type) {
     case SCULPT_BRUSH_TYPE_CLAY:
       final_pressure = pow4f(pressure);
@@ -3287,6 +3294,11 @@ static brushes::CursorSampleResult calc_brush_node_mask(const Depsgraph &depsgra
     /* These brushes need to update all nodes as they are not constrained by the brush radius */
     return {all_leaf_nodes(pbvh, memory), std::nullopt, std::nullopt};
   }
+  if (brush.use_clay_deposition &&
+      ELEM(brush.sculpt_brush_type, SCULPT_BRUSH_TYPE_CLAY, SCULPT_BRUSH_TYPE_CLAY_STRIPS))
+  {
+    return brushes::clay::sample_surface(depsgraph, ob, brush, memory);
+  }
   if (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_PLANE) {
     return brushes::plane::calc_node_mask(depsgraph, ob, brush, memory);
   }
@@ -3517,6 +3529,8 @@ static void do_brush_action(const Depsgraph &depsgraph,
   /* Cube tipped brushes cannot run on the first brush step due to needing the screen delta to
    * calculate tip alignment. */
   if (BKE_brush_has_cube_tip(&brush, PaintMode::Sculpt) &&
+      !(brush.use_clay_deposition &&
+        ELEM(brush.sculpt_brush_type, SCULPT_BRUSH_TYPE_CLAY, SCULPT_BRUSH_TYPE_CLAY_STRIPS)) &&
       stroke_is_first_brush_step_of_symmetry_pass(*ss.cache))
   {
     return;
@@ -3597,8 +3611,11 @@ static void do_brush_action(const Depsgraph &depsgraph,
       brushes::do_layer_brush(depsgraph, sd, ob, node_mask);
       break;
     case SCULPT_BRUSH_TYPE_CLAY:
-      brushes::do_clay_brush(depsgraph, sd, ob, node_mask);
-      break;
+      if (!brush.use_clay_deposition) {
+        brushes::do_clay_brush(depsgraph, sd, ob, node_mask);
+        break;
+      }
+      [[fallthrough]];
     case SCULPT_BRUSH_TYPE_CLAY_STRIPS:
       BLI_assert(cursor_sample_result.plane_normal && cursor_sample_result.plane_center);
       brushes::do_clay_strips_brush(depsgraph,

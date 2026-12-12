@@ -252,7 +252,10 @@ CursorSampleResult sample_surface(const Depsgraph &depsgraph,
     return math::transform_direction(cache.symm_rot_mat, symmetry_flip(v, cache.mirror_symmetry_pass));
   };
   const float3 normal = tilt_apply_to_normal(transform(state.normal), cache, brush.tilt_strength_factor);
-  const float3 center = transform(state.center) + cache.plane_offset;
+  const float sign = cache.bstrength < 0.0f ? -1.0f : 1.0f;
+  const float offset = std::abs(brush_plane_offset_get(brush, *object.runtime->sculpt_session));
+  const float3 center = transform(state.center) + cache.plane_offset +
+                        normal * cache.scale * (radius * offset * sign);
   return {gather(brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY ? 1.5f : 2.0f), center, normal};
 }
 
