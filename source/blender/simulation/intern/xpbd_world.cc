@@ -262,6 +262,71 @@ static bool sweep_converged(const Span<double3> before,
   return true;
 }
 
+/* Loose sewing edges constrain only separation. Leave a slack stitch free
+ * to fold and clamp its accumulated impulse to the requested force in N. */
+static void sew(Particles &sim, Body &body, const double tighten, const double dt)
+{
+  const auto &settings = body.settings;
+  const double limit = settings.sewing_force * dt * dt;
+  const int offset = int(body.points.start());
+  for (const int i : settings.stitches.index_range()) {
+    const int2 edge = settings.stitches[i] + int2(offset);
+    const int a = edge.x, b = edge.y;
+    const double wa = sim.inverse_masses[a], wb = sim.inverse_masses[b];
+    const double3 span = sim.positions[b] - sim.positions[a];
+    const double length = math::length(span);
+    if (wa + wb == 0.0 || length < 1e-14) {
+      continue;
+    }
+    const double target = math::distance(sim.rest[a], sim.rest[b]) * (1.0 - tighten);
+    double &lambda = body.seam_lambda[i];
+    double next = std::max(0.0, lambda + (length - target) / (wa + wb));
+    if (limit > 0.0) {
+      next = std::min(next, limit);
+    }
+    const double3 correction = span * ((next - lambda) / length);
+    lambda = next;
+    sim.positions[a] += wa * correction;
+    sim.positions[b] -= wb * correction;
+  }
+}
+
+/* A closed shell has one gas volume. Translate the origin to the body
+ * to avoid cancellation far from the scene origin. Winding fixes the sign
+ * once at rest, including for mirrored objects. */
+static void inflate(Particles &sim, Body &body, double pressure, double dt)
+{
+  const int offset = int(body.points.start());
+  const double3 origin = sim.positions[offset];
+  body.pressure_gradient.fill(double3(0));
+  double volume = 0.0;
+  for (const int3 &face : body.shell_faces) {
+    const double3 a = sim.positions[face.x] - origin;
+    const double3 b = sim.positions[face.y] - origin;
+    const double3 c = sim.positions[face.z] - origin;
+    const double3 n = math::cross(b - a, c - a) * (body.pressure_sign / 6.0);
+    volume += math::dot(a, n);
+    for (const int j : IndexRange(3)) {
+      body.pressure_gradient[face[j] - offset] += n;
+    }
+  }
+  double weight = 0.0;
+  for (const int i : body.points) {
+    weight += sim.inverse_masses[i] * math::length_squared(body.pressure_gradient[i - offset]);
+  }
+  const double scale = body.settings.pressure_scale;
+  const double rest = body.reference_volume;
+  const double alpha = rest / (scale * dt * dt);
+  const double delta = rest > 0.0 ?
+                           (rest * (1.0 + pressure) - volume - alpha * body.pressure_lambda) /
+                               (weight + alpha) :
+                           scale * pressure * dt * dt - body.pressure_lambda;
+  body.pressure_lambda += delta;
+  for (const int i : body.points) {
+    sim.positions[i] += body.pressure_gradient[i - offset] * (sim.inverse_masses[i] * delta);
+  }
+}
+
 static void advance_substep(World &world,
                             Array<double3> &previous_sweep,
                             const double dt,
@@ -416,6 +481,8 @@ static void advance_substep(World &world,
   Array<int> quality(world.bodies.size());
   for (const int b : world.bodies.index_range()) {
     Body &body = world.bodies[b];
+    body.seam_lambda.fill(0.0);
+    body.pressure_lambda = 0.0;
     if (world.device_solver && body.routed_strand) {
       body.routed_strand->begin_substep();
     }
@@ -618,6 +685,21 @@ static void advance_substep(World &world,
               return;
             }
           }
+        }
+      }
+      if ((!body.seam_lambda.is_empty() || settings.pressure_scale > 0) &&
+          (i + 1) * settings.iterations / passes != i * settings.iterations / passes)
+      {
+        if (world.device_solver && !world.device_solver->host_positions(world)) {
+          return;
+        }
+        const BodyInputs &start = from.bodies[b];
+        const BodyInputs &end = inputs.bodies[b];
+        if (!body.seam_lambda.is_empty()) {
+          sew(sim, body, std::lerp(start.tightness, end.tightness, target_fraction), dt);
+        }
+        if (settings.pressure_scale > 0) {
+          inflate(sim, body, std::lerp(start.pressure, end.pressure, target_fraction), dt);
         }
       }
       if ((i + 1) * quality[b] / passes != i * quality[b] / passes) {
@@ -972,15 +1054,18 @@ static void update_static_body_inputs(World &world,
   const contact::Settings previous = world.inputs_at(whole_frame).bodies[b].collision;
   const Array<double> previous_strengths = world.inputs_at(whole_frame).bodies[b].pin_strengths;
   const double2 previous_fit = world.inputs_at(whole_frame).bodies[b].cloth_fit;
-  const double contraction = world.inputs_at(whole_frame).bodies[b].contraction;
-  if (contraction != edited.contraction) {
+  for (const auto member : {&BodyInputs::contraction, &BodyInputs::pressure, &BodyInputs::tightness}) {
+    const double value = world.inputs_at(whole_frame).bodies[b].*member;
+    if (value == edited.*member) {
+      continue;
+    }
     const auto end = world.history.upper_bound(whole_frame);
     if (std::all_of(world.history.begin(), end, [&](const auto &entry) {
-          return entry.second.bodies[b].contraction == contraction;
+          return entry.second.bodies[b].*member == value;
         }))
     {
       for (auto it = world.history.begin(); it != end; ++it) {
-        it->second.bodies[b].contraction = edited.contraction;
+        it->second.bodies[b].*member = edited.*member;
       }
     }
     world.reset();
@@ -1099,6 +1184,8 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
         const BodyInputs &from_body = from.bodies[b];
         const BodyInputs &to = inputs.bodies[b];
         body.contraction = std::lerp(from_body.contraction, to.contraction, factor);
+        body.pressure = std::lerp(from_body.pressure, to.pressure, factor);
+        body.tightness = std::lerp(from_body.tightness, to.tightness, factor);
         body.cloth_fit = interpolate_cloth_fit(from_body.cloth_fit, to.cloth_fit, factor);
         for (const int i : body.guides.index_range()) {
           body.guides[i] = math::interpolate(from_body.guides[i], to.guides[i], factor);

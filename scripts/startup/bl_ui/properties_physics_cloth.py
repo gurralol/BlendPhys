@@ -161,6 +161,19 @@ class PHYSICS_PT_cloth_shape(PhysicButtonsPanel, Panel):
 
         col = flow.column(align=True)
         col.prop_search(cloth, "vertex_group_mass", ob, "vertex_groups", text="Pin Group")
+        col = layout.column()
+        col.prop(cloth, "fabric_layer")
+        col.prop(cloth, "use_sewing_springs", text="Sew Loose Edges")
+        if cloth.use_sewing_springs:
+            col.prop(cloth, "sewing_tightness")
+            col.prop(cloth, "sewing_force_max", text="Force Limit (N)")
+        col.prop(cloth, "use_pressure")
+        if cloth.use_pressure:
+            col.prop(cloth, "uniform_pressure_force")
+            col.prop(cloth, "pressure_factor", text="Pressure Scale (kPa)")
+            col.prop(cloth, "use_pressure_volume")
+            if cloth.use_pressure_volume:
+                col.prop(cloth, "target_volume")
 
 
 class PHYSICS_PT_cloth_fit(PhysicButtonsPanel, Panel):

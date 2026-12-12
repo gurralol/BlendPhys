@@ -30,6 +30,7 @@ struct CudaFacePairGroup {
   int tile_a, tiles_a, tile_b, tiles_b;
   int owner_a, owner_b;
   int external, self;
+  int layer_order;
   double broad_margin, distance, friction, static_friction, push_out;
 };
 

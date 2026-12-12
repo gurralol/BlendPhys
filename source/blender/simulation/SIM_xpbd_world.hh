@@ -461,6 +461,10 @@ struct BodySettings {
   MaterialProperty plasticity{0.0, {}};
   double yield_strain = 0.1;
   double recovery_rate = 0.0;
+  Vector<int2> stitches;
+  double sewing_force = 0.0;
+  double pressure_scale = 0.0;
+  double target_volume = -1.0;
 
   bool operator==(const BodySettings &) const = default;
 };
@@ -483,6 +487,11 @@ struct Body {
   Vector<int3> boundary_faces;
   /** Triangles that belong to no cell. Wind pushes them from either side. */
   Vector<int3> shell_faces;
+  Array<double> seam_lambda;
+  Array<double3> pressure_gradient;
+  double reference_volume = 0.0;
+  double pressure_sign = 1.0;
+  double pressure_lambda = 0.0;
   /** Strand edges. Wind pushes on their width. */
   Vector<int2> strand_edges;
   StrandSet *routed_strand = nullptr;
@@ -536,6 +545,8 @@ struct BodyInputs {
   contact::Settings collision;
   /** Fractional reductions in the original U and V rest lengths. */
   double2 cloth_fit = double2(0);
+  double tightness = 0.0;
+  double pressure = 0.0;
   double contraction = 0.0;
   Vector<double3> guides;
   bool operator==(const BodyInputs &) const = default;

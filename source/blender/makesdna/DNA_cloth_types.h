@@ -227,6 +227,8 @@ struct ClothSimSettings {
   float weft_bending = 0.5f;
   char use_directional_fabric = 0;
   char _pad_fit[3] = {};
+  float sewing_tightness = 1.0f;
+  int fabric_layer = 0;
 };
 
 struct ClothCollSettings {

@@ -949,6 +949,25 @@ std::optional<int> add_deformable_body(World &world,
     shrink(particles, offset);
     return std::nullopt;
   }
+  body.seam_lambda.reinitialize(body.settings.stitches.size());
+  if (body.settings.pressure_scale > 0) {
+    body.pressure_gradient.reinitialize(body.points.size());
+    const double3 origin = particles.rest[offset];
+    double volume = 0.0;
+    for (const int3 &face : body.shell_faces) {
+      const double3 a = particles.rest[face.x] - origin;
+      const double3 b = particles.rest[face.y] - origin;
+      const double3 c = particles.rest[face.z] - origin;
+      volume += math::dot(a, math::cross(b, c)) / 6.0;
+    }
+    if (volume == 0.0) {
+      shrink(particles, offset);
+      return std::nullopt;
+    }
+    body.pressure_sign = std::copysign(1.0, volume);
+    body.reference_volume = body.settings.target_volume < 0.0 ? std::abs(volume) :
+                                                               body.settings.target_volume;
+  }
   lump_shell(particles, body);
   Array<int2> world_strands(strands.size());
   for (const int i : strands.index_range()) {

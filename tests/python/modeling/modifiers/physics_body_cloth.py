@@ -365,7 +365,7 @@ def check_attachment():
 
 
 def check_classic_settings_hidden():
-    """The Cloth tab shows the unified solver's settings: no pressure or internal springs."""
+    """Pressure lives under Shape. The classic spring panels remain hidden."""
     assert hasattr(bpy.types, "PHYSICS_PT_cloth_attachments")
     assert hasattr(bpy.types, "PHYSICS_PT_cloth_fit")
     assert not hasattr(bpy.types, "PHYSICS_PT_cloth_pressure")
@@ -395,6 +395,93 @@ def check_floor_plane():
     np.testing.assert_allclose(final[:, 2], expected, atol=0.002)
     ratio = edges(final, obj) / edges(rest, obj)
     assert np.abs(ratio - 1).max() < 0.02, ratio
+
+
+def sew_panels(limit, tightness):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps = 60
+    scene.use_gravity = False
+    mesh = bpy.data.meshes.new("Seam")
+    vertices = [(x, y, 0) for x in (-0.08, -0.02, 0.02, 0.08) for y in (-0.03, 0.03)]
+    mesh.from_pydata(vertices, [(2, 4), (3, 5)], [(0, 2, 3, 1), (4, 6, 7, 5)])
+    obj = bpy.data.objects.new("Panels", mesh)
+    scene.collection.objects.link(obj)
+    cloth = add_cloth(obj)
+    cloth.collision_settings.use_collision = False
+    settings = cloth.settings
+    settings.use_sewing_springs = True
+    settings.sewing_force_max = limit
+    settings.air_damping = 20
+    for frame, value in ((1, 0), (12, tightness), (24, tightness)):
+        settings.sewing_tightness = value
+        settings.keyframe_insert('sewing_tightness', frame=frame)
+    final = play([obj], 24)[0]
+    scene.frame_set(1)
+    np.testing.assert_allclose(world_coords(obj, 24), final, atol=1e-6)
+    return np.linalg.norm(final[[2, 3]] - final[[4, 5]], axis=1)
+
+
+def inflate_shell(pressure, mirror=False):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.use_gravity = False
+    scene.render.fps = 60
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=2, radius=0.1)
+    obj = bpy.context.object
+    if mirror:
+        obj.scale.x = -1
+    cloth = add_cloth(obj)
+    cloth.collision_settings.use_collision = False
+    settings = cloth.settings
+    settings.use_pressure = True
+    settings.pressure_factor = 1.0
+    settings.air_damping = 15
+    for frame, value in ((1, 0), (12, pressure), (24, pressure)):
+        settings.uniform_pressure_force = value
+        settings.keyframe_insert('uniform_pressure_force', frame=frame)
+    final = play([obj], 24)[0]
+    scene.frame_set(1)
+    np.testing.assert_allclose(world_coords(obj, 24), final, atol=1e-6)
+    return np.mean(np.linalg.norm(final, axis=1))
+
+
+def stack_layers(reverse):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.use_gravity = False
+    if reverse:
+        outer = sheet(0.06, 3, (0, 0, -0.0002))
+    inner = sheet(0.12, 4, (0, 0, 0))
+    if not reverse:
+        outer = sheet(0.06, 3, (0, 0, -0.0002))
+    held = inner.vertex_groups.new(name="Lining")
+    held.add(range(len(inner.data.vertices)), 1.0, 'REPLACE')
+    lining = add_cloth(inner)
+    lining.settings.vertex_group_mass = held.name
+    cloth = add_cloth(outer)
+    assert lining.settings.fabric_layer == cloth.settings.fabric_layer == 0
+    below = play([outer], 3)[0][:, 2]
+    cloth.settings.fabric_layer = 2
+    above = world_coords(outer, 3)[:, 2]
+    lining.settings.fabric_layer = 3
+    again = world_coords(outer, 3)[:, 2]
+    assert below.max() < 0 and again.max() < 0
+    assert 0.007 < above.min() <= above.max() < 0.009
+    return above
+
+
+def check_tailoring():
+    np.testing.assert_allclose(sew_panels(0, 0), 0.04, atol=1e-6)
+    # Stitches stop pulling when slack, so panels can close beyond half way.
+    half = sew_panels(0, 0.5)
+    assert np.all((half > 0.005) & (half < 0.021)), half
+    assert sew_panels(0, 1).max() < 1e-5
+    assert sew_panels(0.00001, 1).min() > 0.035
+    rest, low, high = [inflate_shell(p) for p in (0, 0.5, 1)]
+    assert abs(rest - 0.1) < 1e-6 and rest + 0.001 < low < high - 0.001
+    np.testing.assert_allclose(inflate_shell(1, mirror=True), high, atol=1e-6)
+    np.testing.assert_allclose(stack_layers(False), stack_layers(True), atol=1e-5)
 
 
 def check_close_start():
@@ -762,6 +849,7 @@ check_hanging()
 check_floor_plane()
 check_drape()
 check_close_start()
+check_tailoring()
 check_heavy_cloth()
 check_bending()
 check_wind()

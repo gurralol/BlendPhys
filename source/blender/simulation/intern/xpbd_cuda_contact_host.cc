@@ -92,7 +92,8 @@ struct Batch {
             double distance,
             double friction,
             double static_friction,
-            double dt)
+            double dt,
+            int layer_order = 0)
   {
     if (a.is_empty() || b.is_empty()) {
       return;
@@ -110,6 +111,7 @@ struct Batch {
                    owner_b,
                    external,
                    self,
+                   layer_order,
                    broad,
                    distance,
                    friction,
@@ -603,7 +605,8 @@ class Contacts final : public CudaContacts {
                      std::max(ca.distance, cb.distance),
                      contact::mix_friction(ca.self_friction, cb.self_friction),
                      contact::mix_friction(ca.static_friction, cb.static_friction),
-                     dt);
+                     dt,
+                     contact::layer_order(ca.filter, cb.filter));
         }
       }
       return run(batch, topologies[{0, -1}], positions, previous, masses, deferred,

@@ -353,6 +353,7 @@ struct ContactPass {
   int area_weight = 1;
   int area_a = 1, area_b = 1;
   bool covered_edges = false;
+  double3 layer_normal = double3(0);
   int face_a = 0, face_b = 0, support = 0;
   Span<int> previous_supports;
   MutableSpan<int> next_supports;
@@ -382,7 +383,8 @@ struct ContactPass {
                const ContactMesh &b,
                const int4 indices,
                const bool edges,
-               const bool face_closed = false)
+               const bool face_closed = false,
+               const bool reversed = false)
   {
     const int first_count = edges ? 2 : 1;
     Points old, now;
@@ -423,7 +425,37 @@ struct ContactPass {
           a, b, old, now, masses, indices, w, normal, signed_now, signed_old, own, key);
       return;
     }
-    if (!crossing(old, now, edges, w, normal)) {
+    /* A layer correction can itself cross the other sheet in an earlier
+     * sweep. Do not send it back to the wrong side during the next sweep. */
+    const double3 ordered = reversed ? -layer_normal : layer_normal;
+    if (edges && !math::is_zero(ordered)) {
+      if (covered_edges) {
+        return;
+      }
+      w = edge_weights(now);
+      const double3 delta = separation(now, w);
+      const double side = math::dot(delta, ordered);
+      if (math::length_squared(delta) >= distance * distance) {
+        if (!crossing(old, now, true, w, normal)) {
+          return;
+        }
+      }
+      else {
+        /* Adjacent diagonals on overlapping garments can be close tangentially.
+         * They must not force a sheet back through its lining. */
+        if (side * side + 1e-18 < 0.99 * math::length_squared(delta)) {
+          return;
+        }
+        normal = ordered;
+      }
+    }
+    else if (!edges && !math::is_zero(ordered) && face_weights(now, w) &&
+        math::length_squared(separation(old, w)) < distance * distance &&
+        math::length_squared(separation(now, w)) < distance * distance)
+    {
+      normal = ordered;
+    }
+    else if (!crossing(old, now, edges, w, normal)) {
       if (edges) {
         if (covered_edges) {
           return;
@@ -437,7 +469,11 @@ struct ContactPass {
       if (math::length_squared(delta) >= distance * distance) {
         return;
       }
-      normal = math::normalize(delta);
+      /* Resolve close starts along the inner garment's normal. Leave
+       * actual crossings and edge sweeps to continuous detection. */
+      normal = !edges && !math::is_zero(layer_normal) ?
+                   (reversed ? -layer_normal : layer_normal) :
+                   math::normalize(delta);
       if (math::is_zero(normal)) {
         normal = math::normalize(separation(old, w));
         if (math::is_zero(normal)) {
@@ -482,7 +518,8 @@ struct ContactPass {
       /* Separate pieces, like a sheet lying on a pad, keep the full gap. Pieces that start a
        * tick closer than that, for example placed overlapping, separate at a limited speed
        * instead of all at once, which would launch them. */
-      const double start_gap = std::max(0.0, math::dot(separation(old, w), normal));
+      const double signed_gap = math::dot(separation(old, w), normal);
+      const double start_gap = math::is_zero(ordered) ? std::max(0.0, signed_gap) : signed_gap;
       clearance = std::min(clearance, start_gap + push_out);
     }
     this->project(a, b, first_count, old, now, masses, indices, w, normal, clearance);
@@ -798,7 +835,7 @@ struct ContactPass {
       if (!held(b[i], body_a) && !a_held) {
         support = face_a;
         area_weight = patch ? area_b : 32;
-        feature(other, body, int4(b[i], a.x, a.y, a.z), false, closed_a);
+        feature(other, body, int4(b[i], a.x, a.y, a.z), false, closed_a, true);
       }
       if (a[i] == a[(i + 1) % 3]) {
         /* The collapsed edge of a strand's triangle. Its points are the ends of the strand's
@@ -1112,6 +1149,14 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
     local.body_b = owners[pair.indexB];
     local.closed_a = !a.outward.is_empty();
     local.closed_b = !b.outward.is_empty();
+    const int order = layer_order(a.filter, b.filter);
+    local.layer_normal = double3(0);
+    if (order && !local.closed_a && !local.closed_b) {
+      const int3 face = faces[order < 0 ? pair.indexA : pair.indexB];
+      const double3 n = math::normalize(math::cross(positions[face.y] - positions[face.x],
+                                                    positions[face.z] - positions[face.x]));
+      local.layer_normal = order < 0 ? -n : n;
+    }
     if (local.closed_a || local.closed_b) {
       local.triangles(wound[pair.indexA], wound[pair.indexB], body);
     }

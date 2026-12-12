@@ -33,6 +33,7 @@ struct Filter {
   int exclusion = 0;
   unsigned int pair = 0;
   bool enabled = false;
+  int fabric_layer = -1;
 
   bool operator==(const Filter &) const = default;
 };
@@ -47,6 +48,11 @@ inline bool accepts(const Filter &a, const Filter &b)
     return (!ab || a.enabled) && (!ba || b.enabled);
   }
   return (a.layers & b.layers) != 0 && (!a.exclusion || a.exclusion != b.exclusion);
+}
+
+inline int layer_order(const Filter &a, const Filter &b)
+{
+  return a.fabric_layer < 0 || b.fabric_layer < 0 ? 0 : a.fabric_layer - b.fabric_layer;
 }
 
 struct Settings {

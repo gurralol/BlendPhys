@@ -1202,7 +1202,10 @@ solver settings. Preview is explicit and has its own disposable cache.
   fabric presets against their own weight and retain animated UV fitting.
   Both peak and mean deflection decreased with increasing stiffness on
   CPU and CUDA. The full 33 CPU and three CUDA checks passed.
-- [ ] **15.2b** Add sewing, animated tightening, pressure and layer ordering.
+- [x] **15.2b** Add sewing, animated tightening, pressure and layer ordering.
+  At 60 fps a 40 mm seam closed completely, while a 10 µN limit kept a
+  38 mm gap. Mirrored inflation, close-start ordering and playback passed
+  on both devices. All 33 CPU and five CUDA tests passed.
 
 ### Phase 16 — Strands and jiggle
 

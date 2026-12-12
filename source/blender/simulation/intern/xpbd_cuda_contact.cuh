@@ -114,7 +114,8 @@ __device__ bool find_feature(CudaContact &out,
                              bool edges,
                              bool closed_face,
                              bool any_closed,
-                             bool covered_edges)
+                             bool covered_edges,
+                             Vec layer_normal)
 {
   Vec p[4], old[4];
   double m[4];
@@ -157,7 +158,32 @@ __device__ bool find_feature(CudaContact &out,
     }
   }
   else {
-    if (!swept(old, p, edges, w, n)) {
+    if (edges && dot(layer_normal, layer_normal) > 0) {
+      if (covered_edges) {
+        return false;
+      }
+      edge_weights(p, w);
+      const Vec delta = sep(p, w);
+      const double side = dot(delta, layer_normal);
+      if (dot(delta, delta) >= distance * distance) {
+        if (!swept(old, p, true, w, n)) {
+          return false;
+        }
+      }
+      else {
+        if (side * side + 1e-18 < 0.99 * dot(delta, delta)) {
+          return false;
+        }
+        n = layer_normal;
+      }
+    }
+    else if (dot(layer_normal, layer_normal) > 0 && face_weights(p, w) &&
+        dot(sep(old, w), sep(old, w)) < distance * distance &&
+        dot(sep(p, w), sep(p, w)) < distance * distance)
+    {
+      n = layer_normal;
+    }
+    else if (!swept(old, p, edges, w, n)) {
       if (edges) {
         if (covered_edges) {
           return false;
@@ -171,7 +197,7 @@ __device__ bool find_feature(CudaContact &out,
       if (dot(delta, delta) >= distance * distance) {
         return false;
       }
-      n = unit(delta);
+      n = dot(layer_normal, layer_normal) > 0 ? layer_normal : unit(delta);
       if (dot(n, n) == 0) {
         n = unit(sep(old, w));
         if (dot(n, n) == 0) {
@@ -198,7 +224,9 @@ __device__ bool find_feature(CudaContact &out,
         out.clearance = fmin(distance, sqrt(dot(d, d)));
       }
       else {
-        out.clearance = fmin(distance, fmax(0.0, dot(sep(old, w), n)) + group.push_out);
+        const double signed_gap = dot(sep(old, w), n);
+        const double gap = dot(layer_normal, layer_normal) > 0 ? signed_gap : fmax(0.0, signed_gap);
+        out.clearance = fmin(distance, gap + group.push_out);
       }
     }
   }
@@ -428,7 +456,14 @@ __device__ void search_tiles(const Vec *p,
       crossing[atomicAdd(&crossing_num, 1)] = short(item);
       return;
     }
-    if (find_feature(out, p, old, normals, masses, meta, g, edges, closed_face, any_closed, c.covered)) {
+    Vec layer_normal{};
+    if (g.layer_order && !any_closed) {
+      const CudaFace &f = faces[g.layer_order < 0 ? c.a : c.b];
+      const Vec n = unit(cross(p[f.v[1]] - p[f.v[0]], p[f.v[2]] - p[f.v[0]]));
+      layer_normal = n * ((g.layer_order < 0) == (feature % 5 != 1) ? -1.0 : 1.0);
+    }
+    if (find_feature(out, p, old, normals, masses, meta, g, edges, closed_face,
+                     any_closed, c.covered, layer_normal)) {
       /* Hits past the end are counted but not kept, so the caller can tell. */
       const unsigned long long slot = atomicAdd(count, 1ull);
       if (slot < capacity) {

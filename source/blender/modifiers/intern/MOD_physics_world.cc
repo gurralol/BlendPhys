@@ -725,6 +725,7 @@ static ModifierSettings modifier_settings(const ModifierData &md)
     result.self_distance_min = collision.selfepsilon;
     result.self_friction = collision.self_friction;
     result.filter = body_filter(cloth);
+    result.filter.fabric_layer = cloth.sim_parms->fabric_layer;
     result.static_friction = sticking_threshold(cloth, result.self_friction);
     result.self_impulse_clamp = collision.self_clamp;
     result.substeps = cloth.sim_parms->stepsPerFrame;
@@ -948,6 +949,35 @@ static const char *read_cloth(const Mesh &mesh,
        0.001 * sim.shear_damp},
       {0.01, 0.0001, 1000.0, 0.0},
   };
+  if (sim.flags & CLOTH_SIMSETTINGS_FLAG_SEW) {
+    const Span<int2> edges = mesh.edges();
+    mesh.loose_edges().foreach_index(
+        [&](const int i) { r_body.settings.stitches.append(edges[i]); });
+    r_body.settings.sewing_force = sim.max_sewing;
+    r_body.inputs.tightness = sim.sewing_tightness;
+  }
+  if (sim.flags & CLOTH_SIMSETTINGS_FLAG_PRESSURE) {
+    Set<int2> directed;
+    for (const int3 &face : r_body.key.triangles) {
+      for (const int i : IndexRange(3)) {
+        const int2 edge(face[i], face[(i + 1) % 3]);
+        if (!directed.add(edge)) {
+          return "Cloth pressure requires consistent face winding and manifold edges";
+        }
+      }
+    }
+    for (const int2 &edge : directed) {
+      if (!directed.contains(int2(edge.y, edge.x))) {
+        return "Cloth pressure requires a closed surface";
+      }
+    }
+    r_body.settings.pressure_scale = sim.pressure_factor * 1000.0;
+    if (sim.flags & CLOTH_SIMSETTINGS_FLAG_PRESSURE_VOL) {
+      r_body.settings.target_volume = sim.target_volume * meters_per_unit * meters_per_unit *
+                                      meters_per_unit;
+    }
+    r_body.inputs.pressure = sim.uniform_pressure_force;
+  }
   return nullptr;
 }
 
@@ -3040,7 +3070,8 @@ static void simulate(const ModifierEvalContext *ctx,
           inputs.bodies.end(),
           [](const xpbd::BodyInputs &a, const xpbd::BodyInputs &b) {
             return a.collision == b.collision && a.pin_strengths == b.pin_strengths &&
-                   a.cloth_fit == b.cloth_fit && a.contraction == b.contraction;
+                   a.cloth_fit == b.cloth_fit && a.contraction == b.contraction &&
+                   a.tightness == b.tightness && a.pressure == b.pressure;
           });
       if (body_edit || saved.colliders != inputs.colliders || saved.fields != inputs.fields) {
         BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);

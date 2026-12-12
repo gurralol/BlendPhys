@@ -359,6 +359,27 @@ while keeping your choice of UV map and fabric mode. Rubber uses equal
 stiffness in both directions. The other presets stretch more across the
 warp. These are starting points tested under their own weight.
 
+### Sewing, pressure and garment order
+
+In Cloth → Shape, turn on **Sew Loose Edges**. Each edge connecting two
+cloth vertices without belonging to a face becomes a stitch. Animate
+**Tightness** from zero to one to close it. Stitches pull only when taut.
+**Force Limit** caps each stitch in newtons. Zero disables the cap.
+
+Use **Pressure** on a closed, consistently wound surface. Each cloth
+object shares one gas volume, so use separate objects for independent
+chambers. Pressure Scale is in kPa. The pressure value is a multiplier.
+At zero, compression pushes the shell back toward its initial volume.
+Enable the custom volume option to specify a different reference volume.
+An explicit volume of zero applies constant pressure without feedback.
+Sewing and pressure use synchronized host projections in CUDA scenes.
+
+**Fabric Layer** controls overlapping open sheets. Give the lining a lower
+number than the coat. Point the lining's normals outward. Close contacts
+separate toward the positive side of the lower layer. Equal numbers use
+ordinary two-sided contact. This does not undo large initial intersections.
+Collision Layers still control which bodies interact.
+
 ## Tetrahedral soft body materials
 
 Start with a material preset. Under Physical Properties, raise Stiffness (Pa)
