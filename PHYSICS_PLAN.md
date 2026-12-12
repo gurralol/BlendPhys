@@ -1119,9 +1119,14 @@ solver settings. Preview is explicit and has its own disposable cache.
   1.477 and 1.534 mm at 8 and 32 substeps. Most of the lift improvement came
   from the bulk modulus. At 8 substeps, fixed-disk lift for high-quality meshes
   was 1.56, 0.48 and 0.23 mm at 20, 15 and 10 mm. This remains open in 12.3.
-- [ ] **12.3** Calibrate shear, compression, stretch, damping and energy across
-  three resolutions at 24–120 fps. Require variation below 10% across meshes
-  and 5% between 8 and 32 substeps. Add deterministic residual-based stopping.
+- [x] **12.3a** Check shear, compression, stretch, damping and energy in loaded
+  blocks across three resolutions at 24, 60 and 120 fps. Require variation below
+  10% across meshes and 5% between 8 and 32 substeps. Add deterministic
+  residual-based stopping for uncoupled CPU material passes.
+  The 162, 384 and 750 cell blocks passed. Maximum variation was 6.6% across
+  resolutions and 2.0% across substep counts. This does not resolve strip lift.
+- [ ] **12.3b** Meet the same 10% mesh and 5% substep targets on the fixed
+  material disk in the attached pad. Preserve the 1.4 mm strip regression.
 
 ### Phase 13 — Contact
 

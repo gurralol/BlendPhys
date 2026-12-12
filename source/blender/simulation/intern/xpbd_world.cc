@@ -247,7 +247,23 @@ static void prepare_membrane_bindings(World &world)
   }
 }
 
+static bool sweep_converged(const Span<double3> before,
+                            const Span<double3> after,
+                            const double dt)
+{
+  /* Bound the largest velocity change in m/s, including for fractional steps.
+   * Comparing each point avoids rounding differences from a parallel sum. */
+  const double tolerance = 1e-10 * dt;
+  for (const int v : before.index_range()) {
+    if (!(math::distance_squared(before[v], after[v]) <= tolerance * tolerance)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 static void advance_substep(World &world,
+                            Array<double3> &previous_sweep,
                             const double dt,
                             const FrameInputs &from,
                             const FrameInputs &inputs,
@@ -496,7 +512,27 @@ static void advance_substep(World &world,
   }
   passes = std::max(passes, between_quality);
 
+  /* A complete sweep is a fixed-point iteration only when every constraint
+   * runs on every pass. In particular a quiet material pass cannot predict the
+   * next contact, a routed guide or an impulse from a rigid body. Keep device
+   * passes resident instead of reading positions back to check convergence. */
+  const bool check_residual =
+      !world.device_solver && !rigid && passes >= 3 && between_quality == 0 &&
+      world.eyelets.is_empty() && world.pivots.is_empty() && world.sliders.is_empty() &&
+      world.embeddings.is_empty() &&
+      std::all_of(quality.begin(), quality.end(), [](const int q) { return q == 0; }) &&
+      std::all_of(world.bodies.begin(), world.bodies.end(), [&](const Body &body) {
+        return body.settings.iterations == passes && !body.attachments && !body.routed_strand &&
+               !body.settings.use_floor;
+      });
+  if (check_residual && previous_sweep.size() != sim.positions.size()) {
+    previous_sweep.reinitialize(sim.positions.size());
+  }
+  bool quiet = false;
   for (const int i : IndexRange(passes)) {
+    if (check_residual && i + 1 < passes) {
+      previous_sweep.as_mutable_span().copy_from(sim.positions);
+    }
     for (const int b : world.bodies.index_range()) {
       Body &body = world.bodies[b];
       const bool coupled = !embedded_bodies.is_empty() && embedded_bodies[b];
@@ -702,6 +738,14 @@ static void advance_substep(World &world,
     if (!embed(true)) {
       return;
     }
+    if (check_residual && i + 1 < passes) {
+      /* Require two quiet sweeps to avoid transient cancellation. */
+      const bool converged = sweep_converged(previous_sweep, sim.positions, dt);
+      if (quiet && converged) {
+        break;
+      }
+      quiet = converged;
+    }
   }
 
   world.settle_sliders();
@@ -763,6 +807,7 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
   const auto fraction_at = [&](const double tick) {
     return end == start ? 1.0 : std::clamp((tick - start) / (end - start), 0.0, 1.0);
   };
+  Array<double3> previous_sweep;
   const auto advance_ticks = [&]() {
     double step = first_step;
     while (step < stop && world.device_error.empty()) {
@@ -778,13 +823,29 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
             from.colliders, inputs.colliders, factor);
         contact::Frame crossing(previous, current);
         crossing.set_substep(0.0, 1.0);
-        advance_substep(
-            world, dt, from, inputs, fraction_at(step), factor, crossing, fields.get(), tick);
+        advance_substep(world,
+                        previous_sweep,
+                        dt,
+                        from,
+                        inputs,
+                        fraction_at(step),
+                        factor,
+                        crossing,
+                        fields.get(),
+                        tick);
       }
       else {
         colliders.set_substep(fraction_at(step), factor);
-        advance_substep(
-            world, dt, from, inputs, fraction_at(step), factor, colliders, fields.get(), tick);
+        advance_substep(world,
+                        previous_sweep,
+                        dt,
+                        from,
+                        inputs,
+                        fraction_at(step),
+                        factor,
+                        colliders,
+                        fields.get(),
+                        tick);
       }
       step = next;
     }

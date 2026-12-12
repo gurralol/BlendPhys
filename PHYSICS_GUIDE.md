@@ -338,3 +338,16 @@ the constraints. For example, a horizontal 1 m bone at stiffness 0.1
 and an unloaded 20 cm bone at about 0.357 both settled near 8 degrees
 in the test. A chain carries its children, so roots may need more stiffness.
 Turn compensation off to copy the active bone's stiffness exactly.
+
+## Checking material consistency
+
+Run the CPU regression `modifier_physics_material_consistency` to compare
+10 cm blocks with 162, 384 and 750 equal-volume tetrahedra. One block hangs
+from its top and another stands on a fixed base under the same lateral and
+vertical load. The test measures volume-averaged shear, free-face displacement,
+elastic energy density and damped flight at 24, 60 and 120 fps.
+
+On CPU, an isolated material solve can end before the iteration limit after
+two complete sweeps each change every point's velocity by at most 1e-10 m/s.
+The full pass schedule stays in effect with contacts, floors, mixed iteration
+counts, rigid bodies, attachments or device execution.
