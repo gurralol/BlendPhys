@@ -35,6 +35,7 @@
 #include "BLI_vector.hh"
 
 #include "SIM_xpbd_contact.hh"
+#include "SIM_xpbd_fabric.hh"
 #include "SIM_xpbd_rigid_world.hh"
 
 /* Made through Blender's rigid body API, see `RBI_api.h`. */
@@ -193,6 +194,8 @@ struct SkinTriangle {
   std::array<int, 3> vertices;
   /** Nonzero entries of the inverse rest edge matrix in a local tangent frame. */
   double inv_x, inv_xy, inv_y;
+  Fabric fabric{};
+  double direction_lambda[3] = {};
   double shear = 1.0;
   double compliance;
   double lambda = 0.0;
@@ -427,6 +430,9 @@ struct ShellSettings {
   double bending_compliance;
   /** Kelvin-Voigt bending viscosity divided by rigidity, in seconds. */
   double bending_relaxation = 0.0;
+  bool directional = false;
+  double weft = 0.0, shear = 0.0, compression = 0.0, weft_bending = 0.0;
+  double stretch_time = 0.0, compression_time = 0.0, shear_time = 0.0;
 
   bool operator==(const ShellSettings &) const = default;
 };

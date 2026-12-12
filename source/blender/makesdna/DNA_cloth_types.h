@@ -223,7 +223,10 @@ struct ClothSimSettings {
   float fit_u = 0.0f;
   float fit_v = 0.0f;
   char fit_uv_map[/*MAX_CUSTOMDATA_LAYER_NAME*/ 68] = "";
-  char _pad_fit[4] = {};
+  float weft_stiffness = 15.0f;
+  float weft_bending = 0.5f;
+  char use_directional_fabric = 0;
+  char _pad_fit[3] = {};
 };
 
 struct ClothCollSettings {

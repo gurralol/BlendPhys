@@ -515,7 +515,66 @@ def fit_mesh(name, vertices, faces):
     return obj
 
 
-def check_fit_panels():
+def swatch(cuts, angle, *, bending=False, shear=0.1, compression=2, push=False, mirror=False,
+           damping=5, directional=True, collapsed=False):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    obj = sheet(0.1, cuts, (0, 0, 0))
+    scene = bpy.context.scene
+    scene.gravity = (0, 0, -9.81) if bending else (0, 9.81 if push else -9.81, 0)
+    scene.physics_substeps = 8
+    fabric = obj.data.uv_layers.new(name="Grain")
+    c, s = math.cos(angle), math.sin(angle)
+    for loop in obj.data.loops:
+        x, y, _ = obj.data.vertices[loop.vertex_index].co
+        u, v = x * c + y * s, y * c - x * s
+        fabric.uv[loop.index].vector = (0, 0) if collapsed else ((-u if mirror else u), v)
+    held = obj.vertex_groups.new(name="Held")
+    edge = 0.049 - (0.1 / (cuts + 1) if bending else 0)
+    held.add([v.index for v in obj.data.vertices if v.co.y > edge], 1.0, 'REPLACE')
+    bottom = [v.index for v in obj.data.vertices if v.co.y < -0.049]
+    cloth = add_cloth(obj)
+    cloth.collision_settings.use_collision = False
+    settings = cloth.settings
+    settings.vertex_group_mass = held.name
+    settings.fit_uv_map = fabric.name
+    assert not settings.use_directional_fabric
+    settings.use_directional_fabric = directional
+    settings.tension_stiffness = 3
+    settings.weft_stiffness = 0.08
+    settings.shear_stiffness = shear
+    settings.compression_stiffness = compression
+    settings.bending_stiffness = 100
+    settings.weft_bending = 0.5
+    settings.tension_damping = damping
+    heights = []
+    for frame in range(1, 25):
+        pts = world_coords(obj, frame)
+        heights.append(-pts[bottom, 2].mean() if bending else -pts[bottom, 1].mean() - 0.05)
+    return np.array(heights)
+
+
+def check_fabric():
+    for cuts in (3, 7):
+        weft = swatch(cuts, 0)
+        warp = swatch(cuts, math.pi / 2)
+        bias = swatch(cuts, math.pi / 4)
+        braced = swatch(cuts, math.pi / 4, shear=5)
+        assert 0 < warp[-1] < bias[-1] < weft[-1]
+        assert braced[-1] < 0.8 * bias[-1]
+        np.testing.assert_allclose(swatch(cuts, math.pi / 4, mirror=True), bias, atol=1e-7)
+        compressed = swatch(cuts, 0, push=True, compression=0.1)
+        assert compressed[-1] < 2 * swatch(cuts, 0, push=True)[-1] < 0
+        soft_fold = swatch(cuts, 0, bending=True)
+        stiff_fold = swatch(cuts, math.pi / 2, bending=True)
+        assert soft_fold[-1] > 4 * stiff_fold[-1] > 0
+        undamped = swatch(cuts, 0, damping=0)
+        damped = swatch(cuts, 0, damping=40)
+        assert np.ptp(damped[6:]) < np.ptp(undamped[6:]) / 5
+        assert abs(damped[-1] - undamped[-1]) < 0.1 * undamped[-1]
+    np.testing.assert_allclose(swatch(3, 0, collapsed=True), swatch(3, 0, directional=False), atol=1e-7)
+
+
+def check_fit_panels(directional=False):
     """Measure original 3D edge lengths on four independent square fabric swatches."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.scene.use_gravity = False
@@ -538,6 +597,7 @@ def check_fit_panels():
     cloth = add_cloth(obj)
     cloth.collision_settings.use_collision = False
     settings = cloth.settings
+    settings.use_directional_fabric = directional
     assert (settings.fit_mode, settings.fit_amount, settings.fit_u, settings.fit_v) == (
         'UNIFORM', 0.0, 0.0, 0.0)
 
@@ -658,7 +718,9 @@ check_bending()
 check_wind()
 check_attachment()
 check_classic_settings_hidden()
+check_fabric()
 check_fit_panels()
+check_fit_panels(True)
 check_fit_painted_triangle()
 check_fitted_dress()
 print("Cloth on the unified solver checks passed")

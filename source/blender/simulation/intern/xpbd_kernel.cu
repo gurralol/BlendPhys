@@ -256,6 +256,26 @@ __device__ void solve_surface(Vec *world,
   Vec gradient[3]{};
   double value;
   double compliance = s.compliance;
+  if (kind == 1 && s.fabric.warp > 0) {
+    m[3] = 0.0;
+    const Vec old_e = previous[s.vertices[1]] - previous[s.vertices[0]];
+    const Vec old_f = previous[s.vertices[2]] - previous[s.vertices[0]];
+    for (int i = 0; i < 3; i++) {
+      const Vec ab = p[1] - p[0], f = p[2] - p[0];
+      const auto row = blender::xpbd::fabric_row(s.fabric, i);
+      const double strain = row.strain(dot(ab, ab), dot(f, f), dot(ab, f));
+      const double before = row.strain(dot(old_e, old_e), dot(old_f, old_f), dot(old_e, old_f));
+      const auto projection = blender::xpbd::fabric_projection(
+          s.fabric, i, strain, before, sqrt(inv_dt2));
+      gradient[0] = ab * (2.0 * row.a) + f * row.c;
+      gradient[1] = f * (2.0 * row.b) + ab * row.c;
+      project(p, m, gradient, projection.value, projection.alpha, s.lambda[i]);
+    }
+    for (int i = 0; i < 3; i++) {
+      world[s.vertices[i]] = p[i];
+    }
+    return;
+  }
   if (kind == 1) {
     const Vec u = e * s.weights[0], v = e * s.weights[1] + ac * s.weights[2];
     const double xx = 0.5 * (dot(u, u) - 1.0), yy = 0.5 * (dot(v, v) - 1.0), xy = 0.5 * dot(u, v);

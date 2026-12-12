@@ -754,6 +754,22 @@ static void rna_def_cloth_sim_settings(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Fit Mode", "Directions in which to change cloth rest lengths");
   RNA_def_property_update(prop, 0, "rna_cloth_update");
 
+  prop = RNA_def_property(srna, "use_directional_fabric", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_ui_text(
+      prop, "Directional Fabric", "Use the fabric UV map to separate warp, weft and shear");
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_update(prop, 0, "rna_cloth_update");
+
+  prop = RNA_def_property(srna, "weft_stiffness", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 10000.0f);
+  RNA_def_property_ui_text(prop, "Weft", "Tension stiffness across the warp");
+  RNA_def_property_update(prop, 0, "rna_cloth_update");
+
+  prop = RNA_def_property(srna, "weft_bending", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 10000.0f);
+  RNA_def_property_ui_text(prop, "Weft Bending", "Resistance to folds parallel to the warp");
+  RNA_def_property_update(prop, 0, "rna_cloth_update");
+
   prop = RNA_def_property(srna, "fit_uv_map", PROP_STRING, PROP_NONE);
   RNA_def_property_ui_text(prop, "UV Map", "Fabric directions (empty uses the active UV map)");
   RNA_def_property_update(prop, 0, "rna_cloth_update");

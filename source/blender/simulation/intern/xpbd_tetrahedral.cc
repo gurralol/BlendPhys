@@ -200,6 +200,32 @@ static void solve_skin_stretch(Particles &sim,
     bindings->refresh(sim, tri.vertices);
   }
   const auto [a, b, c] = tri.vertices;
+  if (tri.fabric.warp > 0) {
+    const double3 old_e = sim.previous[b] - sim.previous[a];
+    const double3 old_f = sim.previous[c] - sim.previous[a];
+    for (const int i : IndexRange(3)) {
+      if (bindings && i != 0) {
+        bindings->refresh(sim, tri.vertices);
+      }
+      const double3 e = sim.positions[b] - sim.positions[a];
+      const double3 f = sim.positions[c] - sim.positions[a];
+      const FabricRow row = fabric_row(tri.fabric, i);
+      const double strain = row.strain(math::dot(e, e), math::dot(f, f), math::dot(e, f));
+      const double before = row.strain(
+          math::dot(old_e, old_e), math::dot(old_f, old_f), math::dot(old_e, old_f));
+      const FabricProjection p = fabric_projection(tri.fabric, i, strain, before, std::sqrt(inv_dt2));
+      const double3 gb = (2.0 * row.a) * e + row.c * f;
+      const double3 gc = (2.0 * row.b) * f + row.c * e;
+      project_constraint(sim,
+                         tri.vertices,
+                         {-gb - gc, gb, gc},
+                         p.value,
+                         p.alpha,
+                         tri.direction_lambda[i],
+                         bindings);
+    }
+    return;
+  }
   const double3 ab = sim.positions[b] - sim.positions[a];
   const double3 ac = sim.positions[c] - sim.positions[a];
   const double3 u = ab * tri.inv_x;
@@ -415,6 +441,30 @@ static void set_stretch_rest(SkinTriangle &triangle,
   triangle.inv_y = length / twice_area;
 }
 
+/* Resolve the material frame in edge coordinates. Use the longer of
+ * the projected edges to avoid losing the axis on a warp-aligned edge. */
+static double3 set_fabric_frame(Fabric &m,
+                                const double4 &p,
+                                const double3 &ab,
+                                const double3 &ac,
+                                const double area2)
+{
+  const double3 u = ab * p.x + ac * p.y;
+  const double3 v = ab * p.z + ac * p.w;
+  const bool first = math::length_squared(u) > math::length_squared(v);
+  const double length = math::length(first ? u : v);
+  if (!(length > 0)) {
+    m = {};
+    return double3(0);
+  }
+  const double3 warp = (first ? u : v) / length;
+  m.ux = (first ? p.x : p.z) / length;
+  m.uy = (first ? p.y : p.w) / length;
+  m.vx = -math::dot(ac, warp) / area2;
+  m.vy = math::dot(ab, warp) / area2;
+  return warp;
+}
+
 void TriangleStretchSet::set_fit(const Span<double3> rest, const double2 shrink)
 {
   if (this->fit == shrink) {
@@ -437,6 +487,9 @@ void TriangleStretchSet::set_fit(const Span<double3> rest, const double2 shrink)
       const double3 fitted_ab = ab * sv + (ab * p.x + ac * p.y) * (su - sv);
       const double3 fitted_ac = ac * sv + (ab * p.z + ac * p.w) * (su - sv);
       set_stretch_rest(triangle, fitted_ab, fitted_ac, area2 * su * sv);
+      if (triangle.fabric.warp > 0.0) {
+        set_fabric_frame(triangle.fabric, p, fitted_ab, fitted_ac, area2 * su * sv);
+      }
     }
   });
 }
@@ -445,6 +498,9 @@ void TriangleStretchSet::begin_substep()
 {
   for (SkinTriangle &triangle : this->triangles) {
     triangle.lambda = 0.0;
+    for (double &lambda : triangle.direction_lambda) {
+      lambda = 0.0;
+    }
   }
 }
 
@@ -920,6 +976,43 @@ std::optional<int> add_deformable_body(World &world,
                    *bending);
     for (SkinHinge &hinge : bending->hinges) {
       hinge.relaxation_time = body.settings.shell.bending_relaxation;
+    }
+    const ShellSettings &shell = body.settings.shell;
+    if (shell.directional && !shell_fit.is_empty()) {
+      Map<OrderedEdge, double> weft_weights;
+      for (const int i : stretch->triangles.index_range()) {
+        SkinTriangle &tri = stretch->triangles[i];
+        const auto [a, b, c] = tri.vertices;
+        const double3 ab = particles.rest[b] - particles.rest[a];
+        const double3 ac = particles.rest[c] - particles.rest[a];
+        const double area2 = math::length(math::cross(ab, ac));
+        Fabric &m = tri.fabric;
+        const double3 warp = set_fabric_frame(m, shell_fit[i].u_projection, ab, ac, area2);
+        if (math::is_zero(warp)) {
+          continue;
+        }
+        m.warp = tri.compliance;
+        m.weft = 2.0 * shell.weft / area2;
+        m.compression = 2.0 * shell.compression / area2;
+        m.shear = 2.0 * shell.shear / area2;
+        m.stretch_time = shell.stretch_time;
+        m.shear_time = shell.shear_time;
+        m.compression_time = shell.compression_time;
+        /* Curvature across a hinge parallel to the warp bends the weft.
+         * Average directional rigidities from both sides of UV seams. */
+        for (const int j : IndexRange(3)) {
+          const OrderedEdge edge(tri.vertices[j], tri.vertices[(j + 1) % 3]);
+          const auto [v0, v1] = edge;
+          const double3 axis = math::normalize(particles.rest[v1] - particles.rest[v0]);
+          const double cosine = math::dot(warp, axis);
+          weft_weights.lookup_or_add(edge, 0.0) += 0.5 * cosine * cosine;
+        }
+      }
+      for (SkinHinge &hinge : bending->hinges) {
+        const OrderedEdge edge(hinge.vertices[0], hinge.vertices[1]);
+        const double w = std::clamp(weft_weights.lookup_default(edge, 0.0), 0.0, 1.0);
+        hinge.compliance /= (1.0 - w) + w * shell.bending_compliance / shell.weft_bending;
+      }
     }
     stretch->fit_triangles = std::move(shell_fit);
     body.cloth_stretch = stretch.get();

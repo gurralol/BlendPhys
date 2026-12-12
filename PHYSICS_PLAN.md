@@ -1193,8 +1193,11 @@ solver settings. Preview is explicit and has its own disposable cache.
 
 ### Phase 15 — Fabric
 
-- [ ] **15.1** Separate UV warp, weft and shear response, directional bending,
+- [x] **15.1** Separate UV warp, weft and shear response, directional bending,
   damping and compression. Verify bias stretch and folds at multiple resolutions.
+  At 24 passes the fine swatch stretched 1.70 mm with high damping and
+  1.77 mm without it. Mirrored UVs, compression and folds
+  passed at both resolutions. All 33 CPU and five CUDA tests passed.
 - [ ] **15.2** Add sewing, tightening, pressure, layer ordering, painted material
   parameters and calibrated fabric presets. Retain animated UV fitting.
 

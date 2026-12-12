@@ -882,7 +882,8 @@ class CudaSolver final : public DeviceSolver {
                      {t.inv_x, t.inv_xy, t.inv_y},
                      t.shear,
                      t.compliance,
-                     {}};
+                     {},
+                     t.fabric};
       }
       buffer.cloth_fit = stretch.fit;
       if (buffer.elements) {

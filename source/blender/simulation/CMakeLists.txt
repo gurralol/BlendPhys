@@ -39,6 +39,7 @@ set(SRC
   SIM_xpbd_rigid.hh
   SIM_xpbd_rigid_world.hh
   SIM_xpbd_world.hh
+  SIM_xpbd_fabric.hh
 )
 
 set(LIB
@@ -66,7 +67,7 @@ if(WITH_XPBD_CUDA)
     COMMAND "${CUDAToolkit_NVCC_EXECUTABLE}" --ptx --gpu-architecture=compute_89
             --fmad=false --compiler-bindir "${_xpbd_host_compiler}"
             "${CMAKE_CURRENT_SOURCE_DIR}/intern/xpbd_kernel.cu" -o "${kernel}"
-    DEPENDS intern/xpbd_material_response.hh intern/xpbd_kernel.cu intern/xpbd_cuda_material.hh intern/xpbd_cuda_strand.cuh
+    DEPENDS SIM_xpbd_fabric.hh intern/xpbd_material_response.hh intern/xpbd_kernel.cu intern/xpbd_cuda_material.hh intern/xpbd_cuda_strand.cuh
             intern/xpbd_cuda_contact_types.hh intern/xpbd_cuda_contact.cuh intern/xpbd_sweep.hh
     VERBATIM
   )

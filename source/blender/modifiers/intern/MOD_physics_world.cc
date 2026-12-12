@@ -835,17 +835,18 @@ static void read_cloth_fit(const Mesh &mesh, const ClothSimSettings &settings, B
   const bool directional = settings.fit_mode == CLOTH_FIT_UV;
   body.inputs.cloth_fit = 0.01 * (directional ? double2(settings.fit_u, settings.fit_v) :
                                                 double2(settings.fit_amount));
-  if (!directional && !settings.vgroup_shrink) {
+  const bool needs_uv = directional || settings.use_directional_fabric;
+  if (!needs_uv && !settings.vgroup_shrink) {
     return;
   }
   const Span<MDeformVert> weights = mesh.deform_verts();
   const StringRef uv_name = settings.fit_uv_map[0] ? StringRef(settings.fit_uv_map) :
                                                      StringRef(mesh.active_uv_map_name());
-  const bke::AttributeReader<float2> uv = directional && !uv_name.is_empty() ?
+  const bke::AttributeReader<float2> uv = needs_uv && !uv_name.is_empty() ?
                                               mesh.attributes().lookup<float2>(uv_name) :
                                               bke::AttributeReader<float2>{};
   const bool has_uv = uv && uv.domain == bke::AttrDomain::Corner;
-  if (directional && !has_uv) {
+  if (needs_uv && !has_uv) {
     body.key.fit_warning = "Select a fabric UV map in Cloth > Shape > Fit";
   }
   const Span<int3> corners = mesh.corner_tris();
@@ -862,11 +863,13 @@ static void read_cloth_fit(const Mesh &mesh, const ClothSimSettings &settings, B
         fit.weight = std::clamp(fit.weight / 3.0, 0.0, 1.0);
       }
     }
-    if (!directional) {
+    if (!needs_uv) {
       continue;
     }
     if (!has_uv) {
-      fit.weight = 0.0;
+      if (directional) {
+        fit.weight = 0.0;
+      }
       continue;
     }
     const int3 &tri = corners[i];
@@ -876,13 +879,21 @@ static void read_cloth_fit(const Mesh &mesh, const ClothSimSettings &settings, B
     const double det = diagonal - off_diagonal;
     /* A separate scale or reflection on either UV axis does not change fabric directions. */
     if (!(std::abs(det) > 1e-8 * (std::abs(diagonal) + std::abs(off_diagonal)))) {
-      fit.weight = 0.0;
-      body.key.fit_warning = "Cloth Fit skipped triangles with degenerate UVs";
+      if (directional) {
+        fit.weight = 0.0;
+      }
+      body.key.fit_warning = "Cloth skipped fabric directions on triangles with degenerate UVs";
       continue;
     }
     /* D^-1 diag(1, 0) D maps each rest edge to its U component in the edge basis.
      * Corner UVs keep both sides of a seam independent. */
     fit.u_projection = double4(diagonal, -ab.y * ab.x, ac.y * ac.x, -off_diagonal) / det;
+    if (settings.use_directional_fabric) {
+      /* Three independent strain projections per triangle need more passes to
+       * converge on stiff or strongly damped fabrics. Keep the ordinary solve
+       * when the mesh has no usable grain directions. */
+      body.settings.iterations = 24;
+    }
   }
 }
 
@@ -911,7 +922,15 @@ static const char *read_cloth(const Mesh &mesh,
       {density,
        cloth_stretch_scale / std::max(double(sim.tension), 1e-6),
        cloth_bending_scale / std::max(double(sim.bending), 1e-6),
-       0.001 * sim.bending_damping},
+       0.001 * sim.bending_damping,
+       sim.use_directional_fabric != 0,
+       cloth_stretch_scale / std::max(double(sim.weft_stiffness), 1e-6),
+       cloth_stretch_scale / std::max(double(sim.shear), 1e-6),
+       cloth_stretch_scale / std::max(double(sim.compression), 1e-6),
+       cloth_bending_scale / std::max(double(sim.weft_bending), 1e-6),
+       0.001 * sim.tension_damp,
+       0.001 * sim.compression_damp,
+       0.001 * sim.shear_damp},
       {0.01, 0.0001, 1000.0, 0.0},
   };
   return nullptr;

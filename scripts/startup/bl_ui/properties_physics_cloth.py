@@ -104,9 +104,22 @@ class PHYSICS_PT_cloth_stiffness(PhysicButtonsPanel, Panel):
         flow = layout.grid_flow(row_major=False, columns=0, even_columns=True, even_rows=False, align=True)
 
         col = flow.column()
-        col.prop(cloth, "tension_stiffness", text="Stretch")
+        col.prop(cloth, "use_directional_fabric")
+        directional = cloth.use_directional_fabric
+        if directional:
+            col.prop_search(cloth, "fit_uv_map", context.object.data, "uv_layers", text="Fabric UV")
+        col.prop(cloth, "tension_stiffness", text="Warp" if directional else "Stretch")
+        if directional:
+            col.prop(cloth, "weft_stiffness")
+            col.prop(cloth, "compression_stiffness", text="Compression")
+            col.prop(cloth, "shear_stiffness", text="Shear")
         col = flow.column()
-        col.prop(cloth, "bending_stiffness", text="Bending")
+        col.prop(cloth, "bending_stiffness", text="Warp Bending" if directional else "Bending")
+        if directional:
+            col.prop(cloth, "weft_bending")
+            col.prop(cloth, "tension_damping", text="Stretch Damping (ms)")
+            col.prop(cloth, "compression_damping", text="Compression Damping (ms)")
+            col.prop(cloth, "shear_damping", text="Shear Damping (ms)")
         col.prop(cloth, "bending_damping", text="Bend Damping (ms)")
 
 

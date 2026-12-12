@@ -325,6 +325,27 @@ during one contact pass. For volumes it can refresh contact
 more often as material iterations increase. Use a single collision pass or
 a displacement clamp to retain the specified pass count.
 
+## Directional fabric
+
+Turn on **Directional Fabric** in Cloth's material controls. Choose the
+fabric UV map or leave it empty to use the active UVs. The same map drives
+UV fitting. The U direction defines the warp on each triangle. The weft
+runs perpendicular to it in the triangle's plane. Rotating a UV island
+rotates the grain. Mirroring or changing UV scale preserves stiffness.
+
+Use **Warp** and **Weft** to control tension along the two axes. **Shear**
+resists changes to the angle between them, especially on the bias.
+**Compression** controls shortening along either axis. Increase **Warp
+Bending** to resist folds across the warp, or **Weft Bending** to resist
+folds parallel to it. Both sides contribute at a UV seam. Damping times
+are in milliseconds. Larger values reduce oscillation.
+
+Cloth with usable fabric directions runs 24 material passes per tick and
+can take longer to simulate. Triangles without usable UVs keep the ordinary
+stretch model. Uniform
+fitting remains available. A missing map or collapsed UV triangle skips
+directional fitting there.
+
 ## Tetrahedral soft body materials
 
 Start with a material preset. Under Physical Properties, raise Stiffness (Pa)

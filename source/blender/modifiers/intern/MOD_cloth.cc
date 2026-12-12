@@ -106,7 +106,7 @@ static void required_data_mask(ModifierData *md, CustomData_MeshMasks *r_cddata_
   if (clmd->sim_parms->shapekey_rest != 0) {
     r_cddata_masks->vmask |= CD_MASK_CLOTH_ORCO;
   }
-  if (clmd->sim_parms->fit_mode == CLOTH_FIT_UV) {
+  if (clmd->sim_parms->fit_mode == CLOTH_FIT_UV || clmd->sim_parms->use_directional_fabric) {
     r_cddata_masks->lmask |= CD_MASK_PROP_FLOAT2;
   }
 }

@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "../SIM_xpbd_fabric.hh"
+
 /* Buffer shared between the host compiler and NVCC. Matrices are column-major. */
 struct CudaTetrahedron {
   int vertices[4];
@@ -24,6 +26,7 @@ struct CudaSurfaceConstraint {
   double rest;
   double compliance;
   double lambda[3];
+  blender::xpbd::Fabric fabric{};
 };
 
 struct CudaParticleSettings {
