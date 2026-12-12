@@ -334,6 +334,12 @@ material as shear and volume compliance. Changing either representation updates
 the other. For painted properties the controls edit the zero-weight endpoint,
 leaving the full-weight endpoint independent.
 
+Large stretches stiffen progressively. A cell squeezed below half its
+original volume resists further collapse more strongly. Below 5% the force
+continues with a finite slope so inverted cells can recover. Severe loads
+can still invert cells. Internal volume damping (25 Pa·s) acts on changes in
+compression, independently of the Damping control for particle motion.
+
 The presets are artistic starting points. Contracted Muscle is stiffer than
 Relaxed Muscle. It does not shorten fibers or drive an animation.
 

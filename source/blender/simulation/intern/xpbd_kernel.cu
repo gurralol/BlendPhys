@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "xpbd_cuda_material.hh"
+#include "xpbd_material_response.hh"
 
 /* Packed triples match the contiguous xyz storage of the solver's double3 arrays. */
 extern "C" __global__ void xpbd_predict(double *positions,
@@ -89,8 +90,12 @@ __device__ void project(Vec positions[4],
   }
 }
 
-__device__ void solve_cell(
-    Vec *world, const double *inverse_masses, CudaTetrahedron &tet, double inv_dt2, bool reset)
+__device__ void solve_cell(Vec *world,
+                           const Vec *previous,
+                           const double *inverse_masses,
+                           CudaTetrahedron &tet,
+                           double inv_dt2,
+                           bool reset)
 {
   Vec p[4];
   double masses[4];
@@ -125,22 +130,34 @@ __device__ void solve_cell(
   const double shear = sqrt(squared);
   Vec gradient[3];
   if (shear > 1e-12) {
+    const auto response = blender::xpbd::material::shear(shear);
     for (int j = 0; j < 3; j++) {
       gradient[j] =
           combine(stress, tet.rest_inverse[0][j], tet.rest_inverse[1][j], tet.rest_inverse[2][j]) *
-          (2.0 / shear);
+          (2.0 * response.slope / shear);
     }
-    project(p, masses, gradient, shear, tet.shear_compliance * inv_dt2, tet.shear_lambda);
+    project(p, masses, gradient, response.value, tet.shear_compliance * inv_dt2, tet.shear_lambda);
   }
   const Vec e[3] = {p[1] - p[0], p[2] - p[0], p[3] - p[0]};
   for (int j = 0; j < 3; j++) {
     gradient[j] = cross(e[(j + 1) % 3], e[(j + 2) % 3]) * tet.inverse_rest_determinant;
   }
+  const Vec a = previous[tet.vertices[0]];
+  const double before = dot(previous[tet.vertices[1]] - a,
+                            cross(previous[tet.vertices[2]] - a, previous[tet.vertices[3]] - a)) *
+                        tet.inverse_rest_determinant;
+  const auto bulk = blender::xpbd::material::volume(dot(e[0], gradient[0]));
+  const double gamma = blender::xpbd::material::damping(
+      tet.volume_compliance, tet.inverse_rest_determinant, inv_dt2);
+  const double delta = bulk.value - blender::xpbd::material::volume(before).value;
+  for (int j = 0; j < 3; j++) {
+    gradient[j] = gradient[j] * bulk.slope;
+  }
   project(p,
           masses,
           gradient,
-          dot(e[0], gradient[0]) - 1.0,
-          tet.volume_compliance * inv_dt2,
+          (bulk.value + gamma * delta) / (1.0 + gamma),
+          tet.volume_compliance * inv_dt2 / (1.0 + gamma),
           tet.volume_lambda);
   for (int i = 0; i < 4; i++) {
     world[tet.vertices[i]] = p[i];
@@ -416,7 +433,7 @@ __device__ void solve_groups(Vec *positions,
           }
         }
         else if (kind == 0) {
-          solve_cell(positions, masses, static_cast<CudaTetrahedron *>(data)[i], inv_dt2, reset);
+          solve_cell(positions, previous, masses, static_cast<CudaTetrahedron *>(data)[i], inv_dt2, reset);
         }
         else {
           solve_surface(positions,

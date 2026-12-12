@@ -156,6 +156,47 @@ def check_floor_controls():
         np.testing.assert_allclose(world_points(obj, 1.0), falling, atol=1e-7)
 
 
+def check_recovery(load):
+    # A plane wind pushes the free vertex toward the pinned face or stretches
+    # the cell away from it. Disable particle drag to isolate material damping.
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps = 60
+    scene.physics_substeps = 8
+    scene.use_gravity = False
+    bpy.ops.object.effector_add(type='WIND')
+    field = bpy.context.object.field
+    field.shape = 'PLANE'
+    field.wind_factor = field.flow = 0.0
+    for frame, value in ((1, load), (31, load), (32, 0)):
+        field.strength = value
+        field.keyframe_insert('strength', frame=frame)
+
+    mesh = bpy.data.meshes.new("Cell")
+    mesh.from_pydata([(0, 0, 0), (0.125, 0, 0), (0, 0.125, 0), (0, 0, -0.125)], [], [(0, 1, 2)])
+    mesh.attributes.new(".blendphys_tet_center", 'INT', 'FACE').data[0].value = 3
+    obj = bpy.data.objects.new("Test Cell", mesh)
+    scene.collection.objects.link(obj)
+    pins = obj.vertex_groups.new(name="Top")
+    pins.add([0, 1, 2], 1.0, 'REPLACE')
+    body = obj.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
+    body.pin_vertex_group = pins.name
+    body.use_collision = body.use_floor = False
+    body.damping = 0.0
+    body.edge_compliance = body.volume_compliance = 0.002
+    ratios = []
+    for frame in range(1, 122):
+        scene.frame_set(frame)
+        # With the base fixed, signed volume is proportional to height.
+        ratios.append(-world_points(obj, 1.0)[3, 2] / 0.125)
+    assert 0.05 < min(ratios) and max(ratios) < 2.0, (min(ratios), max(ratios))
+    assert ratios[30] < 0.25 if load > 0 else ratios[30] > 1.5
+    np.testing.assert_allclose(ratios[-1], 1.0, atol=0.01)
+    assert np.ptp(ratios[-20:]) < 0.025
+
+
+check_recovery(60)
+check_recovery(-60)
 coarse, coarse_volume = drop(0.05, 2)
 fine, fine_volume = drop(0.05, 4)
 assert abs(coarse.min() - fine.min()) < 0.05

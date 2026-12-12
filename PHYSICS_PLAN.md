@@ -1177,8 +1177,11 @@ solver settings. Preview is explicit and has its own disposable cache.
 - [x] **14.1a** Expose Young's modulus and Poisson's ratio, retain advanced
   compliance ranges and verify conversion and painted endpoints. Add starting
   presets for muscle, foam, gelatin and silicone and tune Flesh settling.
-- [ ] **14.1b** Add inversion-resistant hyperelastic response, nonlinear stiffening
+- [x] **14.1b** Add inversion-resistant hyperelastic response, nonlinear stiffening
   and internal damping. Test recovery and volume.
+  The pinned cell kept at least 9% volume through the compression pulse.
+  After unloading from compression and stretch it returned to within 0.5%
+  of rest volume on CPU. All 33 CPU and 19 CUDA tests passed.
 - [ ] **14.2** Add fiber direction and contraction, skin shear, painted plasticity,
   yield and recovery. Calibrate fat, flesh, muscle, gelatin, foam, silicone and rubber.
 

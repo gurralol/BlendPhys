@@ -20,6 +20,7 @@
 #include "BLI_ordered_edge.hh"
 
 #include "SIM_xpbd_world.hh"
+#include "xpbd_material_response.hh"
 
 namespace blender::xpbd {
 
@@ -116,7 +117,7 @@ static void solve_material(Particles &sim,
                            Tetrahedron &tet,
                            const double inverse_dt_squared)
 {
-  /* Green strain E = (F^T F - I)/2. The shear energy is G V0 ||dev(E)||^2.
+  /* Green strain E = (F^T F - I)/2. The small-strain shear energy is G V0 ||dev(E)||^2.
    * With C = ||dev(F^T F)|| this gives an XPBD compliance of 2 / (G V0). */
   const double3x3 deformation = edge_matrix(sim.positions, tet.vertices) * tet.rest_inverse;
   double3x3 deviator = math::transpose(deformation) * deformation;
@@ -129,29 +130,37 @@ static void solve_material(Particles &sim,
                                  math::length_squared(deviator[2]));
   /* Dimensionless roundoff at rest or during a rigid motion. */
   if (shear > 1e-12) {
+    const material::Response response = material::shear(shear);
     const double3x3 gradient = deformation * deviator * math::transpose(tet.rest_inverse) *
-                               (2.0 / shear);
+                               (2.0 * response.slope / shear);
     project_constraint(sim,
                        tet.vertices,
                        tet_gradients(gradient),
-                       shear,
+                       response.value,
                        tet.shear_compliance * inverse_dt_squared,
                        tet.shear_lambda);
   }
 
   /* Re-evaluate after the shear projection. det(F) is the signed volume ratio, including
-   * for a mirrored object. The bulk energy is K V0 (det(F) - 1)^2 / 2. */
+   * for a mirrored object. The dissipative part depends only on the volume
+   * change, never on a translation or rigid rotation. */
   const double3x3 edges = edge_matrix(sim.positions, tet.vertices);
   const double3x3 gradient = double3x3(math::cross(edges[1], edges[2]),
                                        math::cross(edges[2], edges[0]),
                                        math::cross(edges[0], edges[1])) *
                              tet.inverse_rest_determinant;
   const double volume_ratio = math::dot(edges[0], gradient[0]);
+  const double3x3 old = edge_matrix(sim.previous, tet.vertices);
+  const double before = math::dot(old[0], math::cross(old[1], old[2])) * tet.inverse_rest_determinant;
+  const material::Response bulk = material::volume(volume_ratio);
+  const double gamma = material::damping(
+      tet.volume_compliance, tet.inverse_rest_determinant, inverse_dt_squared);
+  const double delta = bulk.value - material::volume(before).value;
   project_constraint(sim,
                      tet.vertices,
-                     tet_gradients(gradient),
-                     volume_ratio - 1.0,
-                     tet.volume_compliance * inverse_dt_squared,
+                     tet_gradients(gradient * bulk.slope),
+                     (bulk.value + gamma * delta) / (1.0 + gamma),
+                     tet.volume_compliance * inverse_dt_squared / (1.0 + gamma),
                      tet.volume_lambda);
 }
 
