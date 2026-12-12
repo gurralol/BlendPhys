@@ -193,19 +193,28 @@ class MeshBrushTests(unittest.TestCase):
             _, height = clay_compare.run(name, path='single')
             brush = bpy.context.tool_settings.sculpt.brush
             section = height[:, height.shape[1] // 2]
-            return section / section.max(), brush.hardness, brush.tip_roundness, (
-                brush.sculpt_brush_type, brush.strength, brush.spacing,
-                brush.plane_offset, brush.normal_radius_factor, brush.area_radius_factor,
-                brush.stabilize_plane, brush.stabilize_normal, brush.clay_pressure_smoothing,
-                tuple(tuple(point.location) for point in brush.curve_distance_falloff.curves[0].points))
+            tip = (brush.sculpt_brush_type, brush.tip_roundness, brush.tip_scale_x,
+                   brush.hardness, brush.curve_distance_falloff_preset)
+            response = (brush.use_clay_deposition, brush.strength, brush.spacing, brush.plane_offset,
+                        brush.normal_radius_factor, brush.area_radius_factor, brush.stabilize_plane,
+                        brush.stabilize_normal, brush.clay_pressure_smoothing)
+            return section / section.max(), tip, response, height.max()
 
-        soft, soft_hardness, soft_cursor, soft_settings = profile("Soft Clay")
-        firm, firm_hardness, firm_cursor, firm_settings = profile("Clay Buildup")
-        self.assertEqual(soft_settings, firm_settings)
-        self.assertGreater(firm_hardness, soft_hardness)
-        self.assertLess(firm_cursor, soft_cursor)
-        # Compare widths at 75% of each stroke's peak, independent of total volume.
-        self.assertGreater(np.count_nonzero(firm >= .75), np.count_nonzero(soft >= .75))
+        soft, _, soft_response, soft_peak = profile("Soft Clay")
+        square, tip, response, peak = profile("Clay Buildup")
+        strips, strips_tip, _, _ = profile("Clay Strips")
+        self.assertEqual(response, soft_response)
+        self.assertEqual(tip, strips_tip)
+        self.assertAlmostEqual(peak / soft_peak, 1, delta=.15)
+        # Compare actual stroke shoulders, independent of total volume.
+        np.testing.assert_allclose(square, strips, atol=.12)
+        self.assertGreater(np.count_nonzero(square >= .75), np.count_nonzero(soft >= .75))
+
+        # A tap must deposit into the corners before the pen has a travel direction.
+        _, tap = clay_compare.run("Clay Buildup", path='tap')
+        ys, xs = np.nonzero(tap > tap.max() * .5)
+        box_area = (np.ptp(xs) + 1) * (np.ptp(ys) + 1)
+        self.assertGreater(len(xs) / box_area, .9)
 
     def test_surface_clay_overlap(self):
         import clay_compare

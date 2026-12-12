@@ -13,12 +13,21 @@ Goals are 40% less high-frequency roughness at matched volume for Soft Clay, les
 10% volume change with spacing, and at most 20% additional median stroke time on dense meshes.
 Review broad forms and layered edges with a pen before treating these as final artistic defaults.
 
-## Firmer round Clay Buildup
+## Square Clay Buildup
+
+- [x] 8. Use the actual Clay Strips footprint with Soft Clay's stabilized deposition.
+
+Clay Buildup now uses Clay Strips' 15% corner roundness, tip scale and Smoother falloff.
+The first stamp aligns to the cursor, then the square tracks the filtered stroke direction.
+The wider tip uses the existing strip convergence rate. On the flat grid, single-pass peak
+height was 0.0627 vs 0.0626 for Soft Clay. Crossing volume varied by 0.99% at 2–8% spacing.
+
+## Superseded round Clay Buildup
 
 - [x] 7. Match Soft Clay's stroke response, give Clay Buildup 45% hardness and retain its rounded square cursor.
 
-Both brushes use the same circular deposition kernel and editable falloff. The cursor uses
-30% corner roundness on Clay Buildup. Its corners extend outside the painted circle.
+Both brushes used the same circular deposition kernel and editable falloff. The cursor used
+30% corner roundness on Clay Buildup. Its corners extended outside the painted circle.
 At 2–8% spacing the revised brush's crossing volume varied by 2.04%.
 
 ## Initial verification before step 7

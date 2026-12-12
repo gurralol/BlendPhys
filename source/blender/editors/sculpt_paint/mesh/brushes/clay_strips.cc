@@ -91,14 +91,10 @@ static void apply_plane_trim_factors(const Brush &brush,
 }
 
 static void tip_distances(const Brush &brush,
-                          const StrokeCache &cache,
                           const Span<float2> positions,
                           const MutableSpan<float> distances)
 {
-  /* Until the pen moves, a rectangular stamp would leave arbitrarily oriented corners. */
-  if (brush.use_clay_deposition &&
-      (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY || math::is_zero(cache.clay.direction)))
-  {
+  if (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY) {
     for (const int i : positions.index_range()) {
       distances[i] = math::length(positions[i]);
     }
@@ -173,7 +169,7 @@ static void calc_faces(const Depsgraph &depsgraph,
   apply_plane_trim_factors(brush, z_positions, factors);
 
   Array<float, bke::pbvh::MESH_LEAF_LIMIT> distances(verts.size());
-  tip_distances(brush, cache, xy_positions, distances);
+  tip_distances(brush, xy_positions, distances);
   filter_distances_with_radius(1.0f, distances, factors);
   apply_hardness_to_distances(1.0f, cache.hardness, distances);
   BKE_brush_calc_curve_factors(eBrushCurvePreset(brush.curve_distance_falloff_preset),
@@ -243,7 +239,7 @@ static void calc_grids(const Depsgraph &depsgraph,
 
   tls.distances.resize(positions.size());
   const MutableSpan<float> distances = tls.distances;
-  tip_distances(brush, cache, xy_positions, distances);
+  tip_distances(brush, xy_positions, distances);
   filter_distances_with_radius(1.0f, distances, factors);
   apply_hardness_to_distances(1.0f, cache.hardness, distances);
   BKE_brush_calc_curve_factors(eBrushCurvePreset(brush.curve_distance_falloff_preset),
@@ -312,7 +308,7 @@ static void calc_bmesh(const Depsgraph &depsgraph,
 
   tls.distances.resize(positions.size());
   const MutableSpan<float> distances = tls.distances;
-  tip_distances(brush, cache, xy_positions, distances);
+  tip_distances(brush, xy_positions, distances);
   filter_distances_with_radius(1.0f, distances, factors);
   apply_hardness_to_distances(1.0f, cache.hardness, distances);
   BKE_brush_calc_curve_factors(eBrushCurvePreset(brush.curve_distance_falloff_preset),
@@ -441,8 +437,14 @@ float4x4 calc_local_matrix(const Brush &brush,
    * calc_brush_local_mat in sculpt.cc to fix the issue. */
 
   float4x4 mat = float4x4::identity();
-  const float3 direction = brush.use_clay_deposition ? cache.clay.direction_symm :
-                                                      cache.grab_delta_symm;
+  float3 direction = cache.grab_delta_symm;
+  if (brush.use_clay_deposition) {
+    direction = cache.clay.direction_symm;
+    /* Align the first stamp with the cursor until the stroke provides a heading. */
+    if (math::is_zero(direction)) {
+      direction = math::cross(tip_normal, cache.tip_motion_normal_symm);
+    }
+  }
   mat.x_axis() = math::cross(tip_normal, direction);
   if (brush.use_clay_deposition && math::is_zero(mat.x_axis())) {
     mat.x_axis() = math::orthogonal(tip_normal);
