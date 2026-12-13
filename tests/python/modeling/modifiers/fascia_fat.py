@@ -188,6 +188,40 @@ def check_preparation():
     assert not body.modifiers and not any(o.name.startswith("Prepare - ") for o in scene.objects)
 
 
+def check_adaptive_settings():
+    from bl_operators import fascia
+    from unittest.mock import patch
+
+    # Rachel's isolated hip wall. The 144-sample pass includes the 5-voxel bridge.
+    choices = list(fascia.candidates(.72, 0, 0, True))
+    np.testing.assert_allclose(choices[10], (.005, .0125))
+    assert len(choices) == 15
+    assert list(fascia.candidates(.72, .005, .025, True)) == [(.005, .0125)]
+    assert len(list(fascia.candidates(.72, 0, 0, False))) == 1
+    scene, body, _, _ = setup()
+    # Simulate unresolved thin anatomy through the first resolution and first
+    # bridge of the next. Exercise the real meshing path for the winning pair.
+    original = fascia.envelope
+    calls = []
+
+    def delayed(parts, voxel, radius):
+        calls.append((voxel, radius))
+        if len(calls) <= 4:
+            raise ValueError("The anatomy is too thin for this voxel size")
+        return original(parts, voxel, radius)
+
+    with patch.object(fascia, "envelope", delayed):
+        assert bpy.ops.object.generate_fascia_fat(preview=True) == {'FINISHED'}
+    preview = next(c for c in scene.collection.children if c.get("fascia_preview_body") == body)
+    assert len(preview.objects) == 1
+    sheet = preview.objects[0]
+    assert "Envelope Issues" not in sheet.vertex_groups
+    np.testing.assert_allclose(calls[:5], list(fascia.candidates(.396, 0, 0, True))[:5], rtol=1e-5)
+    np.testing.assert_allclose([sheet["fascia_voxel_size"], sheet["fascia_bridge_distance"]],
+                               [calls[-1][0], 2 * calls[-1][1]])
+
+
+check_adaptive_settings()
 check_preparation()
 check_concave_fold()
 check_close_bone(.027, intersects=False, needs_adjustment=False)

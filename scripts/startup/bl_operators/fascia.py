@@ -325,10 +325,13 @@ def issues(sheet, islands, outer, voxel, preview, tolerance):
             for p, normal in zip(mesh.polygons, original_normals):
                 if p.normal.dot(normal) <= 0:
                     bad.update(p.vertices)
-            for a, b in own.overlap(own):
-                if a < b and not set(faces[a]).intersection(faces[b]):
-                    bad.update(faces[a])
-                    bad.update(faces[b])
+    for a, b in own.overlap(own):
+        if a < b and set(faces[a]).isdisjoint(faces[b]):
+            bad.update(faces[a])
+            bad.update(faces[b])
+    for face in mesh.polygons:
+        if not face.area:
+            bad.update(face.vertices)
     for i, co in enumerate(coords):
         near, normal, _, dist = tree.find_nearest(co)
         if dist < minimum or not contained[i]:
@@ -359,6 +362,33 @@ def issues(sheet, islands, outer, voxel, preview, tolerance):
         return ("Disconnected envelope; increase Bridge Distance" if len(islands) != 1 else
                 "Insufficient room for fat; inspect the Envelope Issues group")
     return None
+
+
+def candidates(span, voxel_size, bridge_distance, auto):
+    """Coarsest first. Explicit lengths stay fixed across all attempts."""
+    divisions = (48, 72, 96, 144, 192) if auto and not voxel_size else (48,)
+    widths = (4, 5, 6) if auto and not bridge_distance else (4,)
+    for resolution in divisions:
+        voxel = voxel_size or span / resolution
+        for width in widths:
+            radius = bridge_distance / 2 or voxel * width / 2
+            if voxel >= span / 512 and radius <= 24 * voxel:
+                yield voxel, radius
+
+
+def make_sheet(context, collection, body, geom, outer, voxel, radius, options):
+    points, faces = envelope(geom.values(), voxel, radius)
+    sheet = new_surface(collection, "Fascia - " + body.name, points, faces)
+    try:
+        regularize(context, sheet, 1.8 * voxel)
+        islands = prepare_sheet(sheet)
+        if not islands:
+            raise ValueError("Empty envelope after regularization")
+        problem = issues(sheet, islands, outer, voxel, options.preview, options.clearance_tolerance)
+        return sheet, problem
+    except Exception:
+        delete_object(sheet)
+        raise
 
 
 def delete_collection(collection, *, preview_only=False):
@@ -559,18 +589,28 @@ class OBJECT_OT_generate_fascia_fat(Operator):
             span = float(np.ptp(outer[0], axis=0).max())
             if span == 0:
                 raise ValueError("The outer body has zero size")
-            voxel = self.voxel_size or span / 48
-            radius = self.bridge_distance / 2 or 2 * voxel
-            if voxel < span / 512 or radius > 24 * voxel:
+            settings = list(candidates(span, self.voxel_size, self.bridge_distance, self.auto_prepare))
+            if not settings:
                 raise ValueError("Choose a coarser voxel size or a smaller bridge distance")
-            points, faces = envelope(geom.values(), voxel, radius)
-            sheet = new_surface(collection, "Fascia - " + body.name, points, faces)
-            remesh = sheet.modifiers.new("Regularize fascia triangles", 'REMESH')
-            remesh.mode = 'UNIFORM_TRIANGLES'
-            remesh.target_edge_length = 1.8 * voxel
-            with context.temp_override(object=sheet, active_object=sheet):
-                bpy.ops.object.modifier_apply(modifier=remesh.name)
-            problem = issues(sheet, prepare_sheet(sheet), outer, voxel, self.preview, self.clearance_tolerance)
+            sheet = None
+            for voxel, radius in settings:
+                try:
+                    candidate, problem = make_sheet(context, collection, body, geom, outer, voxel, radius, self)
+                except (ValueError, RuntimeError) as exc:
+                    if not sheet:
+                        error = str(exc)
+                    continue
+                if sheet:
+                    delete_object(sheet)
+                sheet = candidate
+                sheet["fascia_voxel_size"] = voxel
+                sheet["fascia_bridge_distance"] = radius * 2
+                error = problem
+                if not problem:
+                    break
+            if not sheet:
+                raise ValueError(f"{body.name}: envelope generation failed: {error}")
+            problem = error
             if self.preview:
                 collection["fascia_preview_body"] = body
                 collection["fascia_preview_mesh"] = sheet
