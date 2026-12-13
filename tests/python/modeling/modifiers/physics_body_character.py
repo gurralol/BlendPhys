@@ -33,10 +33,11 @@ def group(obj, name, indices):
     vertex_group.add([int(i) for i in indices], 1.0, 'REPLACE')
 
 
-def jiggle_in_flesh(hit, *, single_rig=None, curved=False):
-    """A jiggle bone inside a flesh blob held at its base, its core glued to the bone, and a
-    kinematic ball that sweeps into the blob's side when \\a hit is set. Return the bone's tilt
-    in degrees and the direction its tip moved, for frames 1 to 24."""
+def build_jiggle_scene(hit, *, single_rig=None, curved=False):
+    """Build the flesh, its attached jiggle bone and a ball that can strike it.
+
+    Leave single_rig unset for unskinned flesh, or choose one shared rig or two separate rigs.
+    """
     bpy.ops.wm.read_factory_settings(use_empty=True)
     armature = bpy.data.armatures.new("Rig")
     rig = bpy.data.objects.new("Rig", armature)
@@ -72,6 +73,15 @@ def jiggle_in_flesh(hit, *, single_rig=None, curved=False):
         # Keep the same world-space constraint conversion on the control bone after removing
         # Jiggle. With nonuniform scale its rounding alone can change the contact trajectory.
         rig.pose.bones["Jiggle"].constraints.new('LIMIT_LOCATION')
+        if curved:
+            goal = bpy.data.objects.new("IK goal", None)
+            bpy.context.scene.collection.objects.link(goal)
+            for frame, x in ((1, 0), (12, -0.003), (24, 0)):
+                goal.location = (x, 0, 0.1)
+                goal.keyframe_insert("location", frame=frame)
+            ik = root.constraints.new('IK')
+            ik.target = goal
+            ik.chain_count = 1
         target = rig
         if not single_rig:
             target = rig.copy()
@@ -104,6 +114,12 @@ def jiggle_in_flesh(hit, *, single_rig=None, curved=False):
     ball.location.x = 0.03
     ball.keyframe_insert("location", frame=12)
 
+    return rig, flesh
+
+
+def jiggle_in_flesh(hit, *, single_rig=None, curved=False):
+    """Record the bone motion and, for skinned flesh, the deformed vertices over 24 frames."""
+    rig, flesh = build_jiggle_scene(hit, single_rig=single_rig, curved=curved)
     tilts, tips, samples = [], [], []
     for frame in range(1, 25):
         bpy.context.scene.frame_set(frame)
@@ -205,6 +221,52 @@ def check_animated_input():
         np.testing.assert_allclose(combined, control, atol=1e-6, rtol=0)
 
 
+def check_one_rig_replay():
+    """The input skin sees animation. A strand downstream of the group sees jiggle."""
+    rig, flesh = build_jiggle_scene(True, single_rig=True)
+    scene = bpy.context.scene
+    scene.physics_frame_end = 24
+    mesh = bpy.data.meshes.new("Cord")
+    mesh.from_pydata([(0, 0.045 + i * 0.004, 0.2) for i in range(6)],
+                     [(i, i + 1) for i in range(5)], [])
+    cord = bpy.data.objects.new("Cord", mesh)
+    scene.collection.objects.link(cord)
+    group(cord, "Root pin", [0])
+    group(cord, "Jiggle", range(6))
+    strand = cord.modifiers.new("Simulate", 'STRAND')
+    strand.use_collision = False
+    strand.pin_groups[0].vertex_group = "Root pin"
+    cord.modifiers.new("Follow final pose", 'ARMATURE').object = rig
+    assert len([ob for ob in scene.objects if ob.type == 'ARMATURE']) == 1
+
+    def sample(frame):
+        scene.frame_set(frame)
+        graph = bpy.context.evaluated_depsgraph_get()
+        skeleton = rig.evaluated_get(graph)
+        bone = skeleton.pose.bones["Jiggle"]
+        transform = skeleton.matrix_world @ bone.matrix @ bone.bone.matrix_local.inverted()
+        root = transform @ skeleton.matrix_world.inverted() @ mesh.vertices[0].co
+        points = np.array([v.co[:] for v in cord.evaluated_get(graph).data.vertices])
+        np.testing.assert_allclose(points[0], root[:], rtol=0, atol=1e-6)
+        body = np.array([v.co[:] for v in flesh.evaluated_get(graph).data.vertices])
+        return np.concatenate((points.ravel(), body.ravel(), np.array(bone.matrix).ravel()))
+
+    live = [sample(f) for f in range(1, 25)]
+    assert np.isfinite(live).all()
+    assert np.ptp(np.array(live)[:, 0]) > 0.001
+    cache = scene.physics_groups[0].point_cache
+    with bpy.context.temp_override(point_cache=cache):
+        assert bpy.ops.ptcache.bake(bake=True) == {'FINISHED'}
+    assert cache.is_baked
+    # Rebuild graph relations at the same frame before scrubbing the bake.
+    marker = bpy.data.objects.new("Graph rebuild", None)
+    scene.collection.objects.link(marker)
+    bpy.context.view_layer.update()
+    for frame in (1, 12, 24, 7, 18, 2):
+        np.testing.assert_allclose(sample(frame), live[frame - 1], atol=1e-5, rtol=0)
+
+
+check_one_rig_replay()
 check_animated_input()
 check_hit_swings_jiggle_bone()
 check_gun_in_holster()

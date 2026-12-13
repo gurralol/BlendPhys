@@ -100,9 +100,13 @@ and turn off the individual floors.
 6. **Jiggle bones.** Add a Jiggle constraint to the bones and turn on World, then attach flesh
    to the rig. Each point binds to its nearest jiggle bone. To attach from the bone, open
    **Attachments** on its Jiggle constraint. **Bone Position** places the anchor from head
-   (0) to tail (1), with the tail selected initially. The rig whose jiggle bones simulate in the
-   world can't also deform that flesh above its body modifier, since that would be a loop.
-   Animate and deform the flesh with a separate control rig, or hold it with pin groups.
+   (0) to tail (1), with the tail selected initially.
+   One rig can animate the flesh and receive the simulation. Keep the rig and
+   the flesh in the same physics group. Put **Armature** above **Tetrahedral
+   Soft Body** to skin the input with the animated pose, then pin a vertex group
+   on that mesh. Attach the moving region to the rig's World jiggle bones.
+   To deform a cord with the simulated pose, put **Armature** below **Strand**.
+   A separate control rig or a saved driver still works.
    **Stiffness** is the strength of the spring that pulls a bone toward its animation, set so a
    bone of the default 0.5 kg follows it firmly at 0.5. **Mass** works like real weight: the
    spring stays as strong, so a heavier bone sags further and swings slower, and a heavy bone

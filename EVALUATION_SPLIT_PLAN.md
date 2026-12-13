@@ -91,7 +91,7 @@ Three workarounds cover the gap today:
   *Done when:* a flesh body deformed by the same rig whose World jiggle bones it holds builds
   without a dependency cycle, and moves like the control and deform rig version of the 8.6
   scene.
-- [ ] **E.4** One-rig character. A test scene with one armature that is animated, deforms the
+- [x] **E.4** One-rig character. A test scene with one armature that is animated, deforms the
   flesh, carries World jiggle bones attached to the flesh, and deforms a strand after physics.
   `PHYSICS_GUIDE.md` drops its note about needing a separate control rig.
   *Done when:* the scene plays back stably, its cache replays, and the guide describes the

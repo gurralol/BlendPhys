@@ -1251,7 +1251,7 @@ solver settings. Preview is explicit and has its own disposable cache.
 
 ### Phase 19 — Evaluation and caches
 
-- [ ] **19.1** Complete E.0–E.4 in EVALUATION_SPLIT_PLAN.md for single evaluation
+- [x] **19.1** Complete E.0–E.4 in EVALUATION_SPLIT_PLAN.md for single evaluation
   of body inputs and a single animated and simulated armature.
 - [x] **19.2a** Link source and receiving groups next to assigned objects.
   Warn about stale, missing, disabled and short source bakes before evaluation.
