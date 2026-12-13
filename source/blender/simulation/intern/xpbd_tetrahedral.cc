@@ -18,6 +18,7 @@
 #include "BLI_math_matrix.hh"
 #include "BLI_math_vector.hh"
 #include "BLI_ordered_edge.hh"
+#include "BLI_set.hh"
 
 #include "SIM_xpbd_world.hh"
 #include "xpbd_material_response.hh"
@@ -350,6 +351,9 @@ void TetrahedronSet::update_coloring()
 
 void TetrahedronSet::begin_substep()
 {
+  for (Pressure &row : pressure) {
+    row.lambda = 0;
+  }
   for (Tetrahedron &tet : this->cells) {
     tet.shear_lambda = 0.0;
     tet.volume_lambda = 0.0;
@@ -366,6 +370,44 @@ void TetrahedronSet::solve(Particles &particles, const double inverse_dt_squared
                    this->contraction,
                    plastic.is_empty() ? nullptr : &plastic[i]);
   });
+  if (pressure.is_empty()) {
+    return;
+  }
+  volume_gradients.fill(double3(0));
+  for (Pressure &row : pressure) {
+    double volume = 0;
+    for (const int i : row.cells) {
+      const Tetrahedron &tet = cells[i];
+      const double3x3 edges = edge_matrix(particles.positions, tet.vertices);
+      const double sign = std::copysign(1.0 / 6.0, tet.inverse_rest_determinant);
+      const auto gradients = tet_gradients(double3x3(math::cross(edges[1], edges[2]),
+                                                     math::cross(edges[2], edges[0]),
+                                                     math::cross(edges[0], edges[1])) *
+                                           sign);
+      volume += math::dot(edges[0], gradients[1]);
+      for (const int j : IndexRange(4)) {
+        volume_gradients[tet.vertices[j] - point_start] += gradients[j];
+      }
+    }
+    const double alpha = inverse_dt_squared * row.compliance;
+    const double residual = volume - row.rest_volume + alpha * row.lambda;
+    double denominator = alpha;
+    for (const int v : row.points) {
+      double3 &g = volume_gradients[v - point_start];
+      /* A resting contact cannot contribute downward mobility to the
+       * pressure solve. Leave tangential motion and lift-off free. */
+      if (floor && particles.positions[v].z <= *floor && g.z * residual > 0) {
+        g.z = 0;
+      }
+      denominator += particles.inverse_masses[v] * math::length_squared(g);
+    }
+    const double step = -residual / denominator;
+    row.lambda += step;
+    for (const int v : row.points) {
+      particles.positions[v] += volume_gradients[v - point_start] *
+                                (step * particles.inverse_masses[v]);
+    }
+  }
 }
 
 /* Update stress-free strain once per tick, never once per iteration. Store the
@@ -796,6 +838,63 @@ static void set_pieces(Particles &particles, const Body &body, const Tetrahedron
   }
 }
 
+/* A constant pressure per tetrahedron overconstrains linear elements near
+ * incompressibility. Split the bulk energy into a local dilation penalty and
+ * a mean dilation term per connected solid. Their moduli add to the requested
+ * bulk modulus under uniform compression. Keep the local inversion barrier
+ * and volumetric damping, even for cells on the boundary. */
+static void prepare_pressure(const Particles &sim, const Body &body, TetrahedronSet &set)
+{
+  const BodySettings &settings = body.settings;
+  const double shear_compliance = settings.shear_compliance.base;
+  const double bulk_compliance = settings.volume_compliance.base;
+  if (set.cells.is_empty() || !set.plastic.is_empty() || settings.fiber_modulus > 0 ||
+      !settings.shear_compliance.per_vertex.is_empty() ||
+      !settings.volume_compliance.per_vertex.is_empty() || bulk_compliance <= 0 ||
+      shear_compliance <= 100 * bulk_compliance)
+  {
+    return;
+  }
+  /* A prescribed displacement can sustain a pressure gradient across the
+   * solid. Retain the local bulk response on pieces with anchored points. */
+  Set<int> anchored;
+  for (const int v : body.pins) {
+    anchored.add(sim.pieces[v]);
+  }
+  const double local_modulus = 3.0 / shear_compliance;
+  const double mean_modulus = 1.0 / bulk_compliance - local_modulus;
+  set.floor = settings.use_floor ? std::optional(settings.floor_height) : std::nullopt;
+  set.point_start = int(body.points.start());
+  Map<int, int> pieces;
+  for (const int i : set.cells.index_range()) {
+    Tetrahedron &tet = set.cells[i];
+    const int piece = sim.pieces[tet.vertices[0]];
+    if (anchored.contains(piece)) {
+      continue;
+    }
+    const int index = pieces.lookup_or_add_cb(piece, [&]() {
+      return int(set.pressure.append_and_get_index({}));
+    });
+    TetrahedronSet::Pressure &row = set.pressure[index];
+    const double volume = 1.0 / (6.0 * std::abs(tet.inverse_rest_determinant));
+    tet.volume_compliance = 1.0 / (volume * local_modulus);
+    row.cells.append(i);
+    row.rest_volume += volume;
+  }
+  if (set.pressure.is_empty()) {
+    return;
+  }
+  set.volume_gradients.reinitialize(body.points.size());
+  for (const int v : body.points) {
+    if (const int *index = pieces.lookup_ptr(sim.pieces[v])) {
+      set.pressure[*index].points.append(v);
+    }
+  }
+  for (auto &row : set.pressure) {
+    row.compliance = row.rest_volume / mean_modulus;
+  }
+}
+
 /** Extend the particle arrays to \a size, keeping their contents. */
 template<typename T> static void grow(Array<T> &array, const int64_t size)
 {
@@ -1052,6 +1151,7 @@ std::optional<int> add_deformable_body(World &world,
     body.constraints.append(std::move(bending));
   }
   set_pieces(particles, body, *volume);
+  prepare_pressure(particles, body, *volume);
   body.boundary_faces = boundary_faces(particles, *volume);
   /* A closed volume's object faces, wound like its boundary so that they face out. */
   if (!volume->cells.is_empty() && body.shell_faces.is_empty() && strands.is_empty() &&

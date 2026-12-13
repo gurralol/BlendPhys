@@ -10,10 +10,15 @@
  */
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <iterator>
+#include <numbers>
 
+#include "BLI_disjoint_set.hh"
+#include "BLI_kdtree.hh"
+#include "BLI_map.hh"
 #include "BLI_math_vector.hh"
 
 #include "SIM_xpbd_world.hh"
@@ -215,6 +220,103 @@ static double2 interpolate_cloth_fit(const double2 from, const double2 to, const
   return {std::lerp(from.x, to.x, factor), std::lerp(from.y, to.y, factor)};
 }
 
+/* A fully bonded fabric patch and its substrate share the in-plane strain.
+ * Keep half of each bonded triangle's stiffness in the membrane. Distribute
+ * the other half as shear reinforcement through the supporting solid. Point
+ * bindings alone concentrate the loading into ever smaller cells on refinement. */
+static void reinforce_bonds(World &world, const Body &cloth)
+{
+  const Particles &sim = world.particles;
+  const Span<int> bindings = world.membrane_bindings;
+  const auto support = [&](int v) {
+    return bindings[v] < 0 ? -1 : sim.pieces[world.embeddings[bindings[v]].triangle.x];
+  };
+  struct Sample {
+    SkinTriangle *triangle;
+    double3 center;
+    double area;
+    int piece;
+  };
+  Vector<Sample> samples;
+  DisjointSet<int> islands(cloth.points.size());
+  const int start = int(cloth.points.start());
+  for (SkinTriangle &tri : cloth.cloth_stretch->triangles) {
+    const auto [a, b, c] = tri.vertices;
+    const int piece = support(a);
+    if (piece < 0 || piece != support(b) || piece != support(c) || tri.fabric.warp > 0 ||
+        tri.compliance <= 0)
+    {
+      continue;
+    }
+    const double3 center = (sim.rest[a] + sim.rest[b] + sim.rest[c]) / 3.0;
+    const double area = 0.5 / (tri.inv_x * tri.inv_y);
+    samples.append({&tri, center, area, piece});
+    islands.join(a - start, b - start);
+    islands.join(a - start, c - start);
+  }
+  if (samples.is_empty()) {
+    return;
+  }
+  Map<int, Vector<int>> patches;
+  for (const int i : samples.index_range()) {
+    const int root = islands.find_root(samples[i].triangle->vertices[0] - start);
+    patches.lookup_or_add_default(root).append(i);
+  }
+  for (Body &target : world.bodies) {
+    if (!target.volume || target.volume->pressure.is_empty()) {
+      continue;
+    }
+    for (const auto &row : target.volume->pressure) {
+      const int piece = sim.pieces[row.points.first()];
+      for (const Vector<int> &patch : patches.values()) {
+        if (samples[patch.first()].piece != piece) {
+          continue;
+        }
+        double area = 0;
+        KDTree<double3> *tree = kdtree_new<double3>(patch.size());
+        for (const int i : patch) {
+          area += samples[i].area;
+          kdtree_insert(tree, i, samples[i].center);
+        }
+        kdtree_balance(tree);
+        /* Use the diameter of an equal-area disk, bounded for large sheets.
+         * The biweight integrates to one on a ball. Double it for a surface
+         * bond and use G = Y/2 for the isotropic membrane. */
+        const double radius = std::min(2.0 * std::sqrt(area / std::numbers::pi),
+                                       8.0 * std::sqrt(area / patch.size()));
+        const double scale = 0.5 * 105.0 / (32.0 * std::numbers::pi * radius * radius * radius);
+        std::atomic<bool> supported = false;
+        threading::parallel_for(row.cells.index_range(), 256, [&](const IndexRange range) {
+          for (const int j : range) {
+            Tetrahedron &tet = target.volume->cells[row.cells[j]];
+            const auto [a, b, c, d] = tet.vertices;
+            const double3 center = (sim.rest[a] + sim.rest[b] + sim.rest[c] + sim.rest[d]) * 0.25;
+            double extra = 0;
+            kdtree_range_search_cb(tree, center, radius, [&](int i, const double3 &, double d2) {
+              const double weight = 1.0 - d2 / (radius * radius);
+              extra += weight * weight / samples[i].triangle->compliance;
+              return true;
+            });
+            if (extra == 0) {
+              continue;
+            }
+            supported.store(true, std::memory_order_relaxed);
+            const double volume = 1.0 / (6.0 * std::abs(tet.inverse_rest_determinant));
+            tet.shear_compliance /= 1.0 + 0.5 * tet.shear_compliance * volume * scale * extra;
+          }
+        });
+        kdtree_free(tree);
+        if (!supported) {
+          continue;
+        }
+        for (const int i : patch) {
+          samples[i].triangle->compliance *= 2.0;
+        }
+      }
+    }
+  }
+}
+
 static void prepare_membrane_bindings(World &world)
 {
   /* A zero-offset surface binding is a linear combination of its corners.
@@ -243,6 +345,9 @@ static void prepare_membrane_bindings(World &world)
         break;
       }
       world.embedded_membranes[b] = true;
+    }
+    if (world.embedded_membranes[b]) {
+      reinforce_bonds(world, body);
     }
   }
 }
@@ -503,7 +608,7 @@ static void advance_substep(World &world,
     }
     if (!world.device_solver || body.rod_set || (body.attachments && body.attachments->has_patch) ||
         (!embedded_bodies.is_empty() && embedded_bodies[b]) ||
-        (body.volume && !body.volume->plastic.is_empty()))
+        (body.volume && (!body.volume->plastic.is_empty() || !body.volume->pressure.is_empty())))
     {
       for (std::unique_ptr<ConstraintSet> &set : body.constraints) {
         set->begin_substep();
@@ -655,11 +760,12 @@ static void advance_substep(World &world,
           }
         }
         /* Let the volume respond to surface corrections before projecting contacts. */
-        /* Active plastic strain is stored on the host. Share the synchronized
+        /* Plastic strain and shared pressure use the host. Share the synchronized
          * path with embedded membranes so retries have a single history. */
-        const bool plastic = body.volume && !body.volume->plastic.is_empty();
+        const bool host_volume = body.volume && (!body.volume->plastic.is_empty() ||
+                                                 !body.volume->pressure.is_empty());
         const bool patch = body.attachments && body.attachments->has_patch;
-        if (world.device_solver && !coupled && !plastic && !body.rod_set && !patch) {
+        if (world.device_solver && !coupled && !host_volume && !body.rod_set && !patch) {
           if (!world.device_solver->solve_materials(sim,
                                                     body,
                                                     inverse_dt_squared,

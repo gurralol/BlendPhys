@@ -16,8 +16,6 @@ from mathutils import Vector
 from mathutils.bvhtree import BVHTree
 from mathutils.geometry import barycentric_transform
 
-pad_lift = runpy.run_path(str(Path(__file__).with_name("tetrahedral_softbody_attachments.py")))["pad_lift"]
-
 
 def patch_displacement(mesh, rest, final):
     # Equal-area quadrature over the central 40 mm disk. Locate the samples in
@@ -44,19 +42,21 @@ def patch_displacement(mesh, rest, final):
     return float(np.mean(offsets))
 
 
-def benchmark(size, high_quality, fps, substeps):
+def benchmark(pad_lift, size, high_quality, fps, substeps):
     start = time.perf_counter()
     attached, loose = (pad_lift(strength, substeps, size=size, high_quality=high_quality,
                                 fps=fps, sample=patch_displacement) for strength in (1, 0))
     print(json.dumps(dict(size_mm=size * 1000, high_quality=high_quality, fps=fps, substeps=substeps,
                           lift_mm=1000 * (attached - loose), loose_mm=1000 * loose,
                           seconds=time.perf_counter() - start)), flush=True)
+    return attached - loose
 
 
 if __name__ == "__main__":
+    pad_lift = runpy.run_path(str(Path(__file__).with_name("tetrahedral_softbody_attachments.py")))["pad_lift"]
     full = "--full" in sys.argv
     for target, quality in ((0.02, False), (0.02, True), (0.015, True), (0.01, True)):
         # Integer multiples of 24 sample the same animation and endpoint exactly.
         for rate in ((24, 48, 120) if full else (24,)):
             for steps in ((4, 8, 16, 32) if full else (8, 32)):
-                benchmark(target, quality, rate, steps)
+                benchmark(pad_lift, target, quality, rate, steps)

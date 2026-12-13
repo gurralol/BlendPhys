@@ -165,6 +165,17 @@ class TetrahedronSet final : public ConstraintSet {
  public:
   Kind kind() const override { return Kind::Volume; }
   Array<Tetrahedron> cells;
+  struct Pressure {
+    Vector<int> cells;
+    Vector<int> points;
+    double rest_volume = 0;
+    double compliance = 0;
+    double lambda = 0;
+  };
+  Vector<Pressure> pressure;
+  Array<double3> volume_gradients;
+  int point_start = 0;
+  std::optional<double> floor;
   Array<PlasticStrain> plastic;
   void evolve_plasticity(const Particles &particles, double dt, double yield, double recovery);
   double contraction = 0.0;

@@ -5,6 +5,8 @@
 """Attachments between physics bodies, and soft body pin groups that follow a bone."""
 
 import math
+from pathlib import Path
+import runpy
 
 import bpy
 import numpy as np
@@ -151,6 +153,18 @@ def check_two_way_pull():
     assert abs((attached - loose) - converged) < 0.05 * converged, (attached - loose, converged)
 
 
+def check_pad_convergence():
+    """Compare the same material disk across mesh sizes, triangulations and time steps."""
+    benchmark = runpy.run_path(str(Path(__file__).with_name("physics_solver_benchmark.py")))["benchmark"]
+    meshes = ((0.02, False), (0.02, True), (0.015, True), (0.01, True))
+    lifts = np.array([[benchmark(pad_lift, size, quality, 24, steps) for size, quality in meshes]
+                      for steps in (8, 32)])
+    assert np.isfinite(lifts).all() and (lifts > 0.0014).all(), lifts
+    for axis, tolerance in ((1, 0.10), (0, 0.05)):
+        variation = np.ptp(lifts, axis=axis) / np.min(lifts, axis=axis)
+        assert np.all(variation < tolerance), (lifts, variation)
+
+
 def check_collision_target():
     """Bind the flesh to the middle of a moving triangle, outside the contact collection."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -220,6 +234,7 @@ if __name__ == "__main__":
     check_stitch()
     check_strength()
     check_two_way_pull()
+    check_pad_convergence()
     check_collision_target()
     check_bone_pins()
     print("Tetrahedral soft body attachment checks passed")

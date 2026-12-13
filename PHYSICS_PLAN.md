@@ -1135,8 +1135,17 @@ solver settings. Preview is explicit and has its own disposable cache.
   residual-based stopping for uncoupled CPU material passes.
   The 162, 384 and 750 cell blocks passed. Maximum variation was 6.6% across
   resolutions and 2.0% across substep counts. This does not resolve strip lift.
-- [ ] **12.3b** Meet the same 10% mesh and 5% substep targets on the fixed
+- [x] **12.3b** Meet the same 10% mesh and 5% substep targets on the fixed
   material disk in the attached pad. Preserve the 1.4 mm strip regression.
+  Free, homogeneous, nearly incompressible elastic pieces share a mean pressure
+  while retaining a local dilation penalty. Anchored pieces retain local pressure.
+  Fully bonded isotropic fabric distributes part of its stiffness into the
+  supporting volume. Both backends solve these coupled materials on the host.
+  At 24 fps the 20 mm standard mesh and 20, 15 and 10 mm high-quality meshes
+  lifted the disk by 2.936, 2.885, 2.778 and 2.851 mm at 8 substeps and 2.835,
+  2.852, 2.745 and 2.792 mm at 32. CPU and CUDA matched. Maximum variation
+  was 5.7% across meshes and 3.6% across substep counts. The original
+  vertex-based strip test also passed on both backends.
 
 - [x] **12.4** Evaluate animated field parameters before recording the force
   history. Verify the per-frame impulse against the current wind strength and
