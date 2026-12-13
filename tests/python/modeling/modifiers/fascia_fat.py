@@ -221,6 +221,64 @@ def check_adaptive_settings():
                                [calls[-1][0], 2 * calls[-1][1]])
 
 
+def check_volume_retry():
+    from bl_operators import fascia
+    from unittest.mock import patch
+
+    scene, body, _, _ = setup()
+    group = scene.physics_groups[0]
+    original = set(scene.objects), set(bpy.data.meshes), list(m.object for m in group.members)
+    settings = dict(voxel_size=.013, bridge_distance=.024)
+    op = bpy.ops.object.generate_fascia_fat
+    # Fail after Conform created the volume. Both attempts must be disposable.
+    with patch.object(fascia, "validate_volume", side_effect=ValueError("Invalid cells")):
+        try:
+            op(**settings)
+        except RuntimeError as err:
+            assert "Invalid cells" in str(err)
+        else:
+            raise AssertionError("Invalid volume accepted")
+    assert original == (set(scene.objects), set(bpy.data.meshes), list(m.object for m in group.members))
+    assert bpy.context.object == body and not body.hide_get() and not body.hide_render
+
+    validate = fascia.validate_volume
+    calls = []
+
+    def fail_once(fat, auto):
+        calls.append(fat.name)
+        if len(calls) == 1:
+            raise ValueError("Invalid cells")
+        return validate(fat, auto)
+
+    with patch.object(fascia, "validate_volume", fail_once):
+        assert op(**settings) == {'FINISHED'}
+    assert len(calls) == 2
+    assert bpy.context.object.modifiers[0].is_bound
+    assert len(set(scene.objects) - original[0]) == 3
+    fat = bpy.context.object.modifiers[0].target
+    slide = fat.vertex_groups["Slide Freedom"]
+    weights = {g.weight for v in fat.data.vertices for g in v.groups if g.group == slide.index}
+    assert weights == {0, 1}, weights
+
+
+def check_voxel_repair():
+    from bl_operators import fascia
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    first = ellipsoid("Intersecting bone", (.03, .04, .13), (0, 0, 0))
+    second = ellipsoid("Overlap", (.03, .04, .13), (.025, .001, 0))
+    select(first, [second])
+    bpy.ops.object.join()
+    rest = points(first)
+    notes = []
+    repaired, _ = fascia.prepare_surface(bpy.context, bpy.context.collection, first, notes)
+    assert any("voxel" in note for note in notes), notes
+    assert not fascia.intersections(*repaired)
+    np.testing.assert_array_equal(points(first), rest)
+
+
+check_voxel_repair()
+check_volume_retry()
 check_adaptive_settings()
 check_preparation()
 check_concave_fold()
@@ -264,6 +322,7 @@ assert not source.modifiers and not any(c.get("fascia_preview_body") for c in sc
 np.testing.assert_allclose(points(skin), start, atol=1e-6)
 inner = np.array([v.index for v in fat.data.vertices if any(
     g.group == fat.vertex_groups[link.vertex_group].index for g in v.groups)])
+assert all(fat.vertex_groups[link.slide_group].weight(int(i)) == 1 for i in inner)
 material(sheet, "Over left muscle", (.10, .45, .85))
 material(sheet, "Over right muscle", (.90, .32, .12))
 faces = [p.vertices[:] for p in sheet.data.polygons]

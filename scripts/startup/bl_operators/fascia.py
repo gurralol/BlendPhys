@@ -258,7 +258,7 @@ def prepare_sheet(obj):
         bm.free()
 
 
-def issues(sheet, islands, outer, voxel, preview, tolerance):
+def issues(sheet, islands, outer, voxel, preview, tolerance, *, adjust=True):
     from mathutils.bvhtree import BVHTree
 
     mesh = sheet.data
@@ -286,7 +286,7 @@ def issues(sheet, islands, outer, voxel, preview, tolerance):
 
     contained = classify(bad)
     minimum = voxel * (0.1 if tolerance else 0.5)
-    if tolerance and len(islands) == 1:
+    if adjust and tolerance and len(islands) == 1:
         # Spend a bounded displacement budget on the generated wall only. A
         # true gap smaller than the old half-voxel cutoff is already usable.
         original = [co.copy() for co in coords]
@@ -338,6 +338,8 @@ def issues(sheet, islands, outer, voxel, preview, tolerance):
             bad.add(i)
     for extra in islands[1:]:
         bad.update(extra)
+    if bad and not adjust:
+        return "Insufficient clearance after regularization"
     if bad:
         group = sheet.vertex_groups.new(name="Envelope Issues")
         group.add(list(bad), 1.0, 'REPLACE')
@@ -413,69 +415,126 @@ def make_active(context, obj):
     context.view_layer.objects.active = obj
 
 
-def build_rig(context, collection, sheet, body, outer, bones, voxel, group, keep):
+def validate_volume(fat, auto):
     import numpy as np
-    from mathutils.bvhtree import BVHTree
 
-    cloth = sheet.modifiers.new("Fascia", 'CLOTH')
-    if group:
-        group.assign(sheet)
-    cloth.collision_settings.distance_min = voxel * 0.25
-    cloth.collision_settings.friction = 0.05
-    # Assign a vertex to at most one patch where several bones meet.
-    claimed = set()
-    for bone, geom in bones:
-        tree = BVHTree.FromPolygons(*geom, all_triangles=True)
-        distances = [(tree.find_nearest(v.co)[3], v.index) for v in sheet.data.vertices if v.index not in claimed]
-        if not distances:
-            break
-        closest = min(distances)[0]
-        ids = [i for d, i in sorted(distances)[:max(3, len(distances) // 40)] if d < closest + voxel]
-        patch = sheet.vertex_groups.new(name="Anchor - " + bone.name)
-        patch.add(ids, 1, 'REPLACE')
-        claimed.update(ids)
-        link = cloth.attachments.new()
-        link.target = bone
-        link.vertex_group = patch.name
-        link.max_distance = closest + 2 * voxel
+    mesh = fat.data
+    boundary = fat.vertex_groups.get("Inner Shell")
+    ab = mesh.attributes.get(".blendphys_tet_ab")
+    cd = mesh.attributes.get(".blendphys_tet_cd")
+    if boundary is None or "Outer Shell" not in fat.vertex_groups or ab is None or cd is None:
+        raise ValueError("Conform could not mesh the fat between these walls")
+    ids = [v.index for v in mesh.vertices if any(g.group == boundary.index and g.weight > 0 for g in v.groups)]
+    if not ids:
+        raise ValueError("Conform produced an empty inner shell")
+    cells = np.array([(*a.value, *b.value) for a, b in zip(ab.data, cd.data) if a.value[0] >= 0])
+    if not cells.size or cells.min() < 0 or cells.max() >= len(mesh.vertices):
+        raise ValueError("Conform produced invalid cell indices")
+    points = np.array([v.co[:] for v in mesh.vertices])
+    a, b, c, d = points[cells].transpose(1, 0, 2)
+    volumes = np.einsum("ij,ij->i", b - a, np.cross(c - a, d - a))
+    if not np.all(np.isfinite(volumes) & (volumes > 0)):
+        raise ValueError("Conform produced collapsed or inverted cells")
+    # Cells many orders smaller than the typical cell invert under sliding
+    # even with positive rest determinants. Use a scale-independent cutoff.
+    if auto and volumes.min() < 1e-7 * np.median(volumes):
+        raise ValueError("Conform produced extremely small cells near the boundary")
+    # Sliding across a flat cell can pull its inner corner through the opposite
+    # face. On reconstructed walls, tether those corners to their bind spots.
+    held = []
+    if auto:
+        longest = np.maximum.reduce([np.linalg.norm(edge, axis=1)
+                                     for edge in (a - b, a - c, a - d, b - c, b - d, c - d)])
+        flat = volumes < 0.1 * longest ** 3
+        held = np.intersect1d(ids, cells[flat]).tolist()
+    return ids, held
+
+
+def conform(context, collection, sheet, body, outer, auto):
+    import numpy as np
 
     points, faces = outer
     inner = [v.co[:] for v in sheet.data.vertices]
     walls = [*faces.tolist(), *[[len(points) + i for i in reversed(p.vertices[:])] for p in sheet.data.polygons]]
     fat = new_surface(collection, "Fat - " + body.name, np.concatenate((points, inner)), walls)
-    make_active(context, fat)
-    tet = fat.modifiers.new("Fat volume", 'TETRAHEDRALIZE')
-    tet.method = 'CONFORM'
-    tet.allow_surface_modifications = True
-    # Keep both authored walls. Uniform interior refinement of thin irregular
-    # shells can introduce very small slivers at the sliding interface.
-    tet.target_size = 0
-    bpy.ops.object.modifier_apply(modifier=tet.name)
-    boundary = fat.vertex_groups.get("Inner Shell")
-    if boundary is None or ".blendphys_tet_ab" not in fat.data.attributes:
-        raise ValueError("Conform could not mesh the fat between these walls")
-    ids = [v.index for v in fat.data.vertices if any(g.group == boundary.index for g in v.groups)]
-    freedom = fat.vertex_groups.new(name="Slide Freedom")
-    freedom.add(ids, 1, 'REPLACE')
-    sim = fat.modifiers.new("Fat", 'TETRAHEDRAL_SOFT_BODY')
-    sim.edge_compliance = 0.0002
-    sim.volume_compliance = 0.000002
-    sim.damping = 8
-    # The cavity is already coupled to the sheet. Ordinary body collisions
-    # also see the enclosed muscles and can push the shell a second time.
-    sim.use_collision = False
-    sim.distance_min = voxel * 0.25
-    sim.use_floor = False
-    link = sim.attachments.new()
-    link.mode = 'SURFACE_SLIDE'
-    link.vertex_group = boundary.name
-    link.slide_group = freedom.name
-    link.target = sheet
-    link.max_distance = voxel
-    link.return_time = 0.5
-    link.surface_smoothing = voxel
-    if group:
-        group.assign(fat)
+    try:
+        tet = fat.modifiers.new("Fat volume", 'TETRAHEDRALIZE')
+        tet.method = 'CONFORM'
+        tet.allow_surface_modifications = True
+        # Uniform interior refinement of thin shells can introduce slivers.
+        tet.target_size = 0
+        apply_modifier(context, fat, tet)
+        return fat, validate_volume(fat, auto)
+    except Exception:
+        delete_object(fat)
+        raise
+
+
+def regularized_wall(context, collection, outer, voxel):
+    points, faces = outer
+    work = new_surface(collection, "Regularize outer wall", points, faces.tolist())
+    try:
+        regularize(context, work, 1.8 * voxel)
+        if len(prepare_sheet(work)) != 1:
+            raise ValueError("Regularization disconnected the outer wall")
+        result = surface(work, context.evaluated_depsgraph_get())
+        if intersections(*result):
+            raise ValueError("Regularized outer wall intersects itself")
+        return result
+    finally:
+        delete_object(work)
+
+
+def find_volume(context, collection, body, geom, outer, settings, options, notes):
+    # Test the same walls in preview. Defer physics membership until the rig binds.
+    sheet = None
+    error = "No usable envelope"
+    retry_outer = None
+    for voxel, radius in settings:
+        try:
+            candidate, problem = make_sheet(context, collection, body, geom, outer, voxel, radius, options)
+        except (ValueError, RuntimeError) as exc:
+            if sheet is None:
+                error = str(exc)
+            continue
+        if sheet:
+            delete_object(sheet)
+        sheet = candidate
+        sheet["fascia_voxel_size"] = voxel
+        sheet["fascia_bridge_distance"] = radius * 2
+        if problem:
+            error = problem
+            continue
+        if options.preview and not options.auto_prepare:
+            return sheet, None, None, None
+        try:
+            fat, binding = conform(context, collection, sheet, body, outer, options.auto_prepare)
+            return sheet, fat, binding, None
+        except (ValueError, RuntimeError) as exc:
+            error = str(exc)
+        if not options.auto_prepare or retry_outer == voxel:
+            continue
+        # One regularized wall attempt per resolution. Recheck clearance without
+        # moving the already fitted sheet a second time.
+        retry_outer = voxel
+        try:
+            wall = regularized_wall(context, collection, outer, voxel)
+            if issues(sheet, [range(len(sheet.data.vertices))], wall, voxel, False,
+                      options.clearance_tolerance, adjust=False):
+                continue
+            fat, binding = conform(context, collection, sheet, body, wall, True)
+            sheet["fascia_regularized_wall"] = True
+            notes.append(f"{body.name}: regularized the outer physics wall")
+            return sheet, fat, binding, None
+        except (ValueError, RuntimeError) as exc:
+            error = str(exc)
+    if sheet is None:
+        raise ValueError(f"{body.name}: envelope generation failed: {error}")
+    return sheet, None, None, error
+
+
+def build_rig(context, collection, sheet, body, fat, binding, bones, voxel, group, keep):
+    from mathutils.bvhtree import BVHTree
 
     evaluated = body.evaluated_get(context.evaluated_depsgraph_get())
     mesh = bpy.data.meshes.new_from_object(evaluated, preserve_all_data_layers=True,
@@ -503,6 +562,55 @@ def build_rig(context, collection, sheet, body, outer, bones, voxel, group, keep
     bpy.ops.object.deform_points_bind(modifier=deform.name)
     if not deform.is_bound:
         raise ValueError("Could not bind the display skin to the generated volume")
+
+    cloth = sheet.modifiers.new("Fascia", 'CLOTH')
+    cloth.collision_settings.distance_min = voxel * 0.25
+    cloth.collision_settings.friction = 0.05
+    # Assign a vertex to at most one patch where several bones meet.
+    claimed = set()
+    for bone, geom in bones:
+        tree = BVHTree.FromPolygons(*geom, all_triangles=True)
+        distances = [(tree.find_nearest(v.co)[3], v.index) for v in sheet.data.vertices if v.index not in claimed]
+        if not distances:
+            break
+        closest = min(distances)[0]
+        ids = [i for d, i in sorted(distances)[:max(3, len(distances) // 40)] if d < closest + voxel]
+        patch = sheet.vertex_groups.new(name="Anchor - " + bone.name)
+        patch.add(ids, 1, 'REPLACE')
+        claimed.update(ids)
+        link = cloth.attachments.new()
+        link.target = bone
+        link.vertex_group = patch.name
+        link.max_distance = closest + 2 * voxel
+
+    boundary = fat.vertex_groups["Inner Shell"]
+    freedom = fat.vertex_groups.new(name="Slide Freedom")
+    inner_ids, held = binding
+    freedom.add(inner_ids, 1, 'REPLACE')
+    if sheet.get("fascia_regularized_wall") and 0 < len(held) < len(inner_ids):
+        freedom.add(held, 0, 'REPLACE')
+    sim = fat.modifiers.new("Fat", 'TETRAHEDRAL_SOFT_BODY')
+    sim.edge_compliance = 0.0002
+    sim.volume_compliance = 0.000002
+    sim.damping = 8
+    # The cavity is already coupled to the sheet. Ordinary body collisions
+    # also see the enclosed muscles and can push the shell a second time.
+    sim.use_collision = False
+    sim.distance_min = voxel * 0.25
+    sim.use_floor = False
+    link = sim.attachments.new()
+    link.mode = 'SURFACE_SLIDE'
+    link.vertex_group = boundary.name
+    link.slide_group = freedom.name
+    link.target = sheet
+    link.max_distance = voxel
+    link.return_time = 0.5
+    link.surface_smoothing = voxel
+
+    if link.target != sheet or not cloth.attachments:
+        raise ValueError("Missing fascia attachments")
+    group.assign(sheet)
+    group.assign(fat)
     for obj in (sheet, fat):
         obj.display_type = 'WIRE'
         obj.hide_render = True
@@ -592,26 +700,11 @@ class OBJECT_OT_generate_fascia_fat(Operator):
             settings = list(candidates(span, self.voxel_size, self.bridge_distance, self.auto_prepare))
             if not settings:
                 raise ValueError("Choose a coarser voxel size or a smaller bridge distance")
-            sheet = None
-            for voxel, radius in settings:
-                try:
-                    candidate, problem = make_sheet(context, collection, body, geom, outer, voxel, radius, self)
-                except (ValueError, RuntimeError) as exc:
-                    if not sheet:
-                        error = str(exc)
-                    continue
-                if sheet:
-                    delete_object(sheet)
-                sheet = candidate
-                sheet["fascia_voxel_size"] = voxel
-                sheet["fascia_bridge_distance"] = radius * 2
-                error = problem
-                if not problem:
-                    break
-            if not sheet:
-                raise ValueError(f"{body.name}: envelope generation failed: {error}")
-            problem = error
+            sheet, fat, binding, problem = find_volume(context, collection, body, geom, outer, settings, self, notes)
+            voxel = sheet["fascia_voxel_size"]
             if self.preview:
+                if fat:
+                    delete_object(fat)
                 collection["fascia_preview_body"] = body
                 collection["fascia_preview_mesh"] = sheet
                 sheet.display_type = 'WIRE'
@@ -622,7 +715,8 @@ class OBJECT_OT_generate_fascia_fat(Operator):
             else:
                 if problem:
                     raise ValueError(problem + ". Use Preview Envelope Only to locate the problem")
-                build_rig(context, collection, sheet, body, outer, [(o, geom[o]) for o in bones], voxel, group, keep)
+                build_rig(context, collection, sheet, body, fat, binding, [(o, geom[o]) for o in bones],
+                          voxel, group, keep)
             if notes:
                 self.report({'WARNING'}, "; ".join(notes))
             for previous in list(context.scene.collection.children):
