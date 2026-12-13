@@ -32,6 +32,8 @@
 #include "RNA_prototypes.hh"
 #include "RNA_types.hh"
 
+#include "DEG_depsgraph_physics.hh"
+
 #include "MEM_guardedalloc.h"
 
 #include "MOD_ui_common.hh"
@@ -85,6 +87,11 @@ static void update_depsgraph(ModifierData *md, const ModifierUpdateDepsgraphCont
 {
   ArmatureModifierData *amd = reinterpret_cast<ArmatureModifierData *>(md);
   if (amd->object != nullptr) {
+    if (DEG_add_animated_pose_relation(ctx->node, *ctx->object, *md, *amd->object)) {
+      DEG_add_object_relation(ctx->node, amd->object, DEG_OB_COMP_TRANSFORM, "Armature Modifier");
+      DEG_add_depends_on_transform_relation(ctx->node, "Armature Modifier");
+      return;
+    }
     /* If not using envelopes,
      * create relations to individual bones for more rigging flexibility. */
     if ((amd->deformflag & ARM_DEF_ENVELOPE) == 0 && (amd->object->pose != nullptr) &&
@@ -127,6 +134,9 @@ static void deform_verts(ModifierData *md,
   /* if next modifier needs original vertices */
   MOD_previous_vcos_store(md, reinterpret_cast<float (*)[3]>(positions.data()));
 
+  bPose *animated = ctx->depsgraph ?
+                        DEG_animated_pose(*ctx->depsgraph, *ctx->object, *md, *amd->object) :
+                        nullptr;
   BKE_armature_deform_coords_with_mesh(*amd->object,
                                        *ctx->object,
                                        positions,
@@ -134,7 +144,8 @@ static void deform_verts(ModifierData *md,
                                        std::nullopt,
                                        amd->deformflag,
                                        amd->defgrp_name,
-                                       mesh);
+                                       mesh,
+                                       animated);
 
   /* free cache */
   MEM_SAFE_DELETE(amd->vert_coords_prev);

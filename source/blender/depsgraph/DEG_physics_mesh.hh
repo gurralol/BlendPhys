@@ -15,6 +15,7 @@ namespace blender {
 struct Depsgraph;
 struct Mesh;
 struct Object;
+struct bPose;
 namespace bke {
 struct GeometrySet;
 }

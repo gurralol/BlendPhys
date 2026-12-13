@@ -309,7 +309,8 @@ static ArmatureDeformParams get_armature_deform_params(
     std::optional<MutableSpan<float3x3>> vert_deform_mats,
     const int deformflag,
     StringRefNull defgrp_name,
-    const bool try_use_dverts)
+    const bool try_use_dverts,
+    bPose *animated_pose = nullptr)
 {
   const bool dverts_supported = BKE_object_supports_vertex_groups(&ob_target);
 
@@ -326,7 +327,8 @@ static ArmatureDeformParams get_armature_deform_params(
   deform_params.use_envelope = bool(deformflag & ARM_DEF_ENVELOPE);
   deform_params.invert_vgroup = bool(deformflag & ARM_DEF_INVERT_VGROUP);
 
-  deform_params.pose_channels = {ob_arm.pose->chanbase};
+  bPose *pose = animated_pose ? animated_pose : ob_arm.pose;
+  deform_params.pose_channels = {pose->chanbase};
   deform_params.use_dverts = try_use_dverts && dverts_supported && (deformflag & ARM_DEF_VGROUP);
   if (deform_params.use_dverts) {
     const int defbase_len = defbase->count();
@@ -338,7 +340,7 @@ static ArmatureDeformParams get_armature_deform_params(
 
     BKE_pose_ensure_bone_indices(ob_arm);
     for (const auto [i, dg] : (defbase)->enumerate()) {
-      bPoseChannel *pchan = BKE_pose_channel_find_name(ob_arm.pose, dg.name);
+      bPoseChannel *pchan = BKE_pose_channel_find_name(pose, dg.name);
       /* Exclude non-deforming bones. */
       Bone *bone = pchan ? pchan->bone_get(*armature) : nullptr;
       if (pchan && !(bone->flag & BONE_NO_DEFORM)) {
@@ -509,7 +511,8 @@ static void armature_deform_coords(const Object &ob_arm,
                                    const std::optional<Span<float3>> vert_coords_prev,
                                    StringRefNull defgrp_name,
                                    const std::optional<Span<MDeformVert>> dverts,
-                                   const Mesh *me_target)
+                                   const Mesh *me_target,
+                                   bPose *animated_pose = nullptr)
 {
   ArmatureDeformParams deform_params = get_armature_deform_params(ob_arm,
                                                                   ob_target,
@@ -519,7 +522,8 @@ static void armature_deform_coords(const Object &ob_arm,
                                                                   vert_deform_mats,
                                                                   deformflag,
                                                                   defgrp_name,
-                                                                  dverts.has_value());
+                                                                  dverts.has_value(),
+                                                                  animated_pose);
 
   const bool use_quaternion = bool(deformflag & ARM_DEF_QUATERNION);
   constexpr int grain_size = 32;
@@ -662,7 +666,8 @@ void BKE_armature_deform_coords_with_mesh(const Object &ob_arm,
                                           std::optional<MutableSpan<float3x3>> vert_deform_mats,
                                           int deformflag,
                                           StringRefNull defgrp_name,
-                                          const Mesh *me_target)
+                                          const Mesh *me_target,
+                                          bPose *animated_pose)
 {
   if (!bke::verify_armature_deform_valid(ob_arm)) {
     return;
@@ -710,7 +715,8 @@ void BKE_armature_deform_coords_with_mesh(const Object &ob_arm,
                               vert_coords_prev,
                               defgrp_name,
                               dverts_opt,
-                              me_target);
+                              me_target,
+                              animated_pose);
 }
 
 void BKE_armature_deform_coords_with_editmesh(

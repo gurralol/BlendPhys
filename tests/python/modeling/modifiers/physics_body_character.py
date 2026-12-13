@@ -33,7 +33,7 @@ def group(obj, name, indices):
     vertex_group.add([int(i) for i in indices], 1.0, 'REPLACE')
 
 
-def jiggle_in_flesh(hit):
+def jiggle_in_flesh(hit, *, single_rig=None, curved=False):
     """A jiggle bone inside a flesh blob held at its base, its core glued to the bone, and a
     kinematic ball that sweeps into the blob's side when \\a hit is set. Return the bone's tilt
     in degrees and the direction its tip moved, for frames 1 to 24."""
@@ -61,6 +61,28 @@ def jiggle_in_flesh(hit):
     flesh.name = "Flesh"
     flesh.modifiers.new("Volume", 'TETRAHEDRALIZE').target_size = 0.015
     bpy.ops.object.modifier_apply(modifier="Volume")
+    if single_rig is not None:
+        rig.scale = (1.2, 0.9, 1)
+        if curved:
+            armature.bones["Jiggle"].bbone_segments = 3
+        root = rig.pose.bones["Root"]
+        for frame, x in ((1, 0), (12, -0.003), (24, 0)):
+            root.location.x = x
+            root.keyframe_insert("location", frame=frame)
+        # Keep the same world-space constraint conversion on the control bone after removing
+        # Jiggle. With nonuniform scale its rounding alone can change the contact trajectory.
+        rig.pose.bones["Jiggle"].constraints.new('LIMIT_LOCATION')
+        target = rig
+        if not single_rig:
+            target = rig.copy()
+            target.name = "Control"
+            bpy.context.collection.objects.link(target)
+            constraints = target.pose.bones["Jiggle"].constraints
+            constraints.remove(constraints[0])
+        group(flesh, "Jiggle", range(len(flesh.data.vertices)))
+        skin = flesh.modifiers.new("Animated input", 'ARMATURE')
+        skin.object = target
+        skin.use_deform_preserve_volume = curved
     body = flesh.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY')
     body.use_collision = True
     positions = np.array([v.co for v in flesh.data.vertices]) + np.array([0, 0, 0.15])
@@ -82,7 +104,7 @@ def jiggle_in_flesh(hit):
     ball.location.x = 0.03
     ball.keyframe_insert("location", frame=12)
 
-    tilts, tips = [], []
+    tilts, tips, samples = [], [], []
     for frame in range(1, 25):
         bpy.context.scene.frame_set(frame)
         pose = rig.evaluated_get(bpy.context.evaluated_depsgraph_get()).pose.bones["Jiggle"]
@@ -90,6 +112,16 @@ def jiggle_in_flesh(hit):
         axis /= np.linalg.norm(axis)
         tilts.append(math.degrees(math.acos(np.clip(axis[2], -1.0, 1.0))))
         tips.append(axis[0])
+        if single_rig is not None:
+            graph = bpy.context.evaluated_depsgraph_get()
+            mesh = flesh.evaluated_get(graph).data
+            samples.append(np.concatenate((np.array(pose.matrix).ravel(),
+                                           np.array([v.co[:] for v in mesh.vertices]).ravel())))
+    if single_rig is not None:
+        assert max(tilts) > 1
+        samples = np.array(samples)
+        assert np.isfinite(samples).all()
+        return samples
     if hit:
         scene = bpy.context.scene
         scene.frame_set(1 + int(np.argmax(tilts)))
@@ -166,6 +198,14 @@ def check_gun_in_holster():
     assert running[:, 2].min() > -0.1, running[:, 2].min()
 
 
+def check_animated_input():
+    for curved in (False, True):
+        control = jiggle_in_flesh(True, single_rig=False, curved=curved)
+        combined = jiggle_in_flesh(True, single_rig=True, curved=curved)
+        np.testing.assert_allclose(combined, control, atol=1e-6, rtol=0)
+
+
+check_animated_input()
 check_hit_swings_jiggle_bone()
 check_gun_in_holster()
 print("Character checks passed")

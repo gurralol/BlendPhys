@@ -31,6 +31,7 @@
 #include "intern/eval/deg_eval_copy_on_write.h"
 #include "intern/node/deg_node.hh"
 #include "intern/node/deg_node_component.hh"
+#include "intern/node/deg_node_id.hh"
 #include "intern/node/deg_node_operation.hh"
 
 namespace blender::deg {
@@ -205,6 +206,15 @@ void DepsgraphNodeBuilder::build_rig(Object *object)
   op_node->set_as_exit();
   /* Jiggle bones: one solver step simulates all of them. */
   if (BKE_pose_has_jiggle_bones(*object)) {
+    IDNode *rig_node = find_id_node(&object->id);
+    add_operation_node(&object->id,
+                       NodeType::EVAL_POSE,
+                       OperationCode::POSE_PHYSICS_INPUT,
+                       [object_cow, rig_node](blender::Depsgraph *) {
+                         if (rig_node->needs_animated_pose) {
+                           rig_node->animated_pose = BKE_pose_physics_input(*object_cow);
+                         }
+                       });
     add_operation_node(&object->id,
                        NodeType::EVAL_POSE,
                        OperationCode::POSE_JIGGLE_SOLVER,

@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <memory>
+
 /** \file
  * \ingroup bke
  *
@@ -21,6 +23,11 @@ struct Object;
 struct Scene;
 struct bJiggleConstraint;
 struct bPoseChannel;
+struct bPose;
+
+/** Derive skinning matrices from the constrained pose before World jiggle. */
+std::shared_ptr<bPose> BKE_pose_physics_input(Object &object);
+
 
 /** Whether any bone of the armature object has a Jiggle constraint, muted or not. */
 bool BKE_pose_has_jiggle_bones(const Object &object);

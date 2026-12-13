@@ -85,7 +85,7 @@ Three workarounds cover the gap today:
 
 ## Phase 3: Rigs
 
-- [ ] **E.3** Animated pose stage. Keep each bone's animated pose apart from its final pose.
+- [x] **E.3** Animated pose stage. Keep each bone's animated pose apart from its final pose.
   Armature modifiers in a body's pre-physics stage read the animated pose, and their relations
   point at `BONE_READY` instead of the final pose.
   *Done when:* a flesh body deformed by the same rig whose World jiggle bones it holds builds

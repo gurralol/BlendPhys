@@ -27,6 +27,18 @@ struct EffectorRelation;
 struct EffectorWeights;
 struct ModifierData;
 struct Object;
+struct bPose;
+
+/** Use an animated pose only for an Armature before a body in the rig's own world. */
+bool DEG_add_animated_pose_relation(DepsNodeHandle *handle,
+                                    Object &body,
+                                    ModifierData &modifier,
+                                    Object &rig);
+bPose *DEG_animated_pose(Depsgraph &graph,
+                         const Object &body,
+                         const ModifierData &modifier,
+                         const Object &rig);
+
 
 enum ePhysicsCollisionType {
   DEG_PHYSICS_COLLISION = 0,

@@ -24,8 +24,10 @@
 #include "BKE_action.hh"
 #include "BKE_anim_path.h"
 #include "BKE_armature.hh"
+#include "BKE_armature_jiggle.hh"
 #include "BKE_constraint.h"
 #include "BKE_curve.hh"
+#include "BKE_lib_id.hh"
 #include "BKE_object_types.hh"
 #include "BKE_scene.hh"
 
@@ -944,6 +946,54 @@ static void pose_channel_flush_to_orig_if_needed(Depsgraph *depsgraph,
   pchan_orig->constflag = pchan->constflag;
 }
 
+static void pose_channel_deform_matrices(bPoseChannel &channel, const Bone &bone)
+{
+  float imat[4][4];
+  invert_m4_m4(imat, bone.arm_mat);
+  mul_m4_m4m4(channel.chan_mat, channel.pose_mat, imat);
+  if (!(bone.flag & BONE_NO_DEFORM)) {
+    mat4_to_dquat(&channel.runtime.deform_dual_quat, bone.arm_mat, channel.chan_mat);
+  }
+}
+
+std::shared_ptr<bPose> BKE_pose_physics_input(Object &object)
+{
+  const bArmature *armature = id_cast<bArmature *>(object.data);
+  if (!object.pose || armature->edbo) {
+    return {};
+  }
+  BKE_pose_ensure_bone_indices(object);
+  bPose *pose = nullptr;
+  BKE_pose_copy_data_ex(
+      &pose, object.pose, LIB_ID_CREATE_NO_MAIN | LIB_ID_CREATE_NO_USER_REFCOUNT, false);
+  const auto local_channel = [&](bPoseChannel *channel) {
+    return channel ? BKE_pose_channel_find_name(pose, channel->name) : nullptr;
+  };
+  bPoseChannel *source = object.pose->chanbase.first();
+  for (bPoseChannel &channel : pose->chanbase) {
+    /* The lightweight copy borrows constraints and motion paths. They are never evaluated
+     * or freed by the snapshot. Relink the hierarchy for B-Bone handle evaluation. */
+    BLI_listbase_clear(&channel.constraints);
+    channel.mpath = nullptr;
+    channel.orig_pchan = nullptr;
+    channel.parent = local_channel(channel.parent);
+    channel.child = local_channel(channel.child);
+    channel.runtime.bone_index = source->runtime.bone_index;
+    source = source->next;
+    if (const Bone *bone = channel.bone_get(*armature)) {
+      pose_channel_deform_matrices(channel, *bone);
+    }
+  }
+  BKE_pose_pchan_index_rebuild(pose);
+  for (bPoseChannel &channel : pose->chanbase) {
+    Bone *bone = channel.bone_get(object);
+    if (bone && bone->segments > 1) {
+      BKE_pchan_bbone_segments_cache_compute({&channel, bone}, *armature);
+    }
+  }
+  return std::shared_ptr<bPose>(pose, [](bPose *p) { BKE_pose_free_ex(p, false); });
+}
+
 void BKE_pose_bone_done(Depsgraph *depsgraph, Object *object, int pchan_index)
 {
   /* Note: tests in `armature_deform_test.cc` update pose matrices locally to avoid creating a full
@@ -954,16 +1004,11 @@ void BKE_pose_bone_done(Depsgraph *depsgraph, Object *object, int pchan_index)
     return;
   }
   bPoseChannel *pchan = pose_pchan_get_indexed(object, pchan_index);
-  float imat[4][4];
   DEG_debug_print_eval_subdata(
       depsgraph, __func__, object->id.name, object, "pchan", pchan->name, pchan);
   const Bone *bone = pchan->bone_get(*armature);
   if (bone) {
-    invert_m4_m4(imat, bone->arm_mat);
-    mul_m4_m4m4(pchan->chan_mat, pchan->pose_mat, imat);
-    if (!(bone->flag & BONE_NO_DEFORM)) {
-      mat4_to_dquat(&pchan->runtime.deform_dual_quat, bone->arm_mat, pchan->chan_mat);
-    }
+    pose_channel_deform_matrices(*pchan, *bone);
   }
   pose_channel_flush_to_orig_if_needed(depsgraph, object, pchan);
   if (DEG_is_active(depsgraph)) {

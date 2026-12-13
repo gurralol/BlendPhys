@@ -19,7 +19,10 @@
 #include "BKE_effect.h"
 #include "BKE_modifier.hh"
 #include "BKE_object.hh"
+#include "BKE_physics_input.hh"
+#include "BKE_scene.hh"
 
+#include "DNA_action_types.h"
 #include "DNA_collection_types.h"
 #include "DNA_object_force_types.h"
 #include "DNA_object_types.h"
@@ -32,6 +35,9 @@
 
 #include "depsgraph.hh"
 #include "builder/deg_builder_relations.h"
+#include "intern/node/deg_node_component.hh"
+#include "intern/node/deg_node_id.hh"
+#include "intern/node/deg_node_operation.hh"
 
 namespace blender {
 
@@ -259,6 +265,94 @@ void DEG_add_rigid_world_member_relations(DepsNodeHandle *handle,
       builder.add_relation(group_key, output_key, name);
     }
   }
+}
+
+bool DEG_add_animated_pose_relation(DepsNodeHandle *handle,
+                                    Object &body,
+                                    ModifierData &modifier,
+                                    Object &rig)
+{
+  if (body.type != OB_MESH || rig.type != OB_ARMATURE || !rig.pose || !BKE_pose_jiggle_uses_world(rig)) {
+    return false;
+  }
+  auto &graph = *reinterpret_cast<deg::Depsgraph *>(DEG_get_graph_from_handle(handle));
+  const Scene &scene = *graph.scene;
+  const PhysicsGroup *group = BKE_scene_physics_group_for_object(scene, body);
+  if (!group || BKE_scene_physics_group_for_object(scene, rig) != group) {
+    return false;
+  }
+  const int mode = graph.mode == DAG_EVAL_RENDER ? eModifierMode_Render : eModifierMode_Realtime;
+  const ModifierData *cut = BKE_modifier_physics_cut(scene, body, mode);
+  if (!cut || cut->type == eModifierType_Collision) {
+    return false;
+  }
+  const ModifierData *md = modifier.next;
+  while (md && md != cut) {
+    md = md->next;
+  }
+  if (!md) {
+    return false;
+  }
+
+  auto *node = reinterpret_cast<deg::DepsNodeHandle *>(handle);
+  auto &builder = *node->builder;
+  const deg::OperationKey input(
+      &rig.id, deg::NodeType::EVAL_POSE, deg::OperationCode::POSE_PHYSICS_INPUT);
+  deg::IDNode *rig_node = graph.find_id_node(&rig.id);
+  const auto *pose = rig_node ? rig_node->find_component(deg::NodeType::EVAL_POSE) : nullptr;
+  if (!pose || !pose->has_operation(deg::OperationCode::POSE_PHYSICS_INPUT)) {
+    return false;
+  }
+  graph.find_id_node(&body.id)->animated_pose_modifiers.append(modifier.persistent_uid);
+  builder.add_node_handle_relation(input, node, "Animated Armature");
+  if (rig_node->needs_animated_pose) {
+    return true;
+  }
+  rig_node->needs_animated_pose = true;
+  const auto moved = BKE_pose_jiggle_moved_bones(rig);
+  for (bPoseChannel &channel : rig.pose->chanbase) {
+    const auto opcode = moved.contains(&channel) ? deg::OperationCode::BONE_READY :
+                                                  deg::OperationCode::BONE_DONE;
+    builder.add_relation(deg::OperationKey(&rig.id, deg::NodeType::BONE, channel.name, opcode),
+                         input,
+                         "Constrained Bone -> Animated Pose");
+    /* An IK chain can also contain a World bone. Its READY transform precedes IK. */
+    const auto *chain = rig_node->find_component(deg::NodeType::EVAL_POSE, channel.name);
+    for (const auto solver : {deg::OperationCode::POSE_IK_SOLVER,
+                              deg::OperationCode::POSE_SPLINE_IK_SOLVER})
+    {
+      const deg::OperationKey key(&rig.id, deg::NodeType::EVAL_POSE, channel.name, solver);
+      if (chain && chain->has_operation(solver)) {
+        builder.add_relation(key, input, "IK -> Animated Pose");
+      }
+    }
+    const deg::OperationKey segments(
+        &rig.id, deg::NodeType::BONE, channel.name, deg::OperationCode::BONE_SEGMENTS);
+    if (builder.check_pchan_has_bbone(&rig, &channel)) {
+      builder.add_relation(input, segments, "Animated Pose -> Final B-Bone");
+    }
+  }
+  builder.add_relation(input,
+                       deg::OperationKey(
+                           &rig.id, deg::NodeType::EVAL_POSE, deg::OperationCode::POSE_JIGGLE_SOLVER),
+                       "Animated Pose -> Jiggle");
+  return true;
+}
+
+bPose *DEG_animated_pose(Depsgraph &graph,
+                         const Object &body,
+                         const ModifierData &modifier,
+                         const Object &rig)
+{
+  auto &depsgraph = reinterpret_cast<deg::Depsgraph &>(graph);
+  const deg::IDNode *body_node = depsgraph.find_id_node(DEG_get_original(&body.id));
+  if (!body_node || body_node->id_cow != &body.id ||
+      !body_node->animated_pose_modifiers.contains(modifier.persistent_uid))
+  {
+    return nullptr;
+  }
+  const deg::IDNode *rig_node = depsgraph.find_id_node(DEG_get_original(&rig.id));
+  return rig_node ? rig_node->animated_pose.get() : nullptr;
 }
 
 void DEG_add_jiggle_world_member_relations(DepsNodeHandle *handle,
