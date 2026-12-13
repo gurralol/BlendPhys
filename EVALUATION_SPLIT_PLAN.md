@@ -54,7 +54,7 @@ Three workarounds cover the gap today:
 
 ## Phase 1: Design
 
-- [ ] **E.0** Map the current evaluation and write the design into this file. No code.
+- [x] **E.0** Map the current evaluation and write the design into this file. No code.
   - The geometry operations of an object and its data (`GEOMETRY_EVAL` and its neighbors), and
     where the modifier stack runs (`BKE_object_handle_data_update`, the mesh wrapper).
   - The pose operations (`POSE_INIT`, `BONE_LOCAL` to `BONE_READY` and `BONE_DONE`,
@@ -105,3 +105,88 @@ Three workarounds cover the gap today:
   E.0 has to say how each one gets a fresh result.
 - Rebuilds of the core libraries take much longer than the solver work so far, so the steps
   are sized to change each library as few times as possible.
+
+## E.0 evaluation design
+
+### Current order
+
+The dependency graph builders register a keyed PHYSICS_GROUP_SIM on the
+scene point cache. BKE_modifier_eval_physics_group gathers the evaluated
+members and calls simulate in MOD_physics_world.cc. Time, object parameters,
+the preceding modifier and any source group feed the operation. The result
+feeds the body modifier. DEG_add_world_member_relations supplies membership,
+transforms and the data ID's GEOMETRY_EVAL_DONE. This only guarantees the
+base data. Modifier operations order dependencies and invalidation.
+
+The actual stack runs between GEOMETRY_EVAL_INIT and completion of the
+object's GEOMETRY_EVAL, through BKE_object_eval_uber_data and
+BKE_object_handle_data_update. For meshes, mesh_build_data calls
+mesh_calc_modifiers, which handles virtual shape keys, deformation,
+constructive operations, custom data, mapping and the final geometry set.
+Edit meshes have a separate path. Hair uses Curves geometry sets.
+
+Today member_geometry repeats the prefix using another modifier list or a
+separate Curves loop. It can reuse a viewport checkpoint for a static
+tetrahedral prefix. After simulation, deform_member looks up results by
+original session UID and verifies the point count. Attachment colliders and
+baked source bodies also use member_geometry. Rigid transforms come from
+DEG_add_rigid_world_member_relations. DEG_add_jiggle_world_member_relations
+orders animated bones before the group and the group before POSE_JIGGLE_SOLVER.
+
+### Geometry
+
+Insert PHYSICS_INPUT before the first active body modifier in each graph's
+mode. Connect the preceding modifier or GEOMETRY_EVAL_INIT to this operation,
+then to the group, the body modifier and the suffix. Order visibility,
+transform, parameters, evaluated data and virtual modifiers before the
+input. Keep custom data requirements from the entire stack. A Collision-only
+attachment surface stops at Collision. Its existing geometry dependency
+orders it before the group. Source groups precede receivers.
+
+Keep the intermediate geometry set on the object's graph ID node beside
+PhysicsMeshCheckpoint. Save leading deformation, ORCO meshes, constructive
+state and the cut modifier UID. The group borrows the owned geometry
+read-only. Final evaluation resumes from a copy-on-write reference and
+preserves non-mesh components. Leave the public object data pointer alone.
+Retain regular edit-mode evaluation when the body is disabled.
+
+Changes in data, prefix, masks, visibility or topology invalidate the
+input. A suffix-only edit should reuse it. Rebuilding the graph for undo,
+linked data or library overrides discards the snapshot. No evaluated pointer
+is saved in DNA. Viewport and F12 graphs have separate inputs and modifier
+visibility settings. Frame-change pre handlers see the preceding published
+state and post handlers the finished result.
+
+### Pose
+
+POSE_INIT prepares channels. BONE_LOCAL, parenting, constraints and IK
+lead to BONE_READY and the applicable solver operations. Jiggle sits
+between READY and BONE_DONE on affected bones, before POSE_DONE.
+MOD_armature.cc normally depends on final bones by vertex group or the
+entire pose for envelopes. Feeding that back into the group creates a cycle.
+
+Capture a graph-local animated pose after required READY and IK operations,
+before the group. Derive deform matrices, dual quaternions and B-Bone data
+from that snapshot. Prefix Armature modifiers in the same group depend on
+the animated stage and transform. Never replace the live pose temporarily.
+The group then drives jiggle, final bone matrices and POSE_DONE. Other rigs
+and suffix modifiers retain final-pose dependencies. Keep saved drivers
+working. Test parent chains, IK, constraints, nonuniform transforms, multiple
+groups, motion blur, undo and replay against the two-rig setup.
+
+### Measurements
+
+In the ten-job Release rebuild after the diagnostics DNA change, Ninja
+recorded 24 dependency graph translation units in 8.5 seconds and 111 kernel
+translation units in 174.5 seconds, including 135 seconds for volume.cc.
+These are concurrent incremental build spans excluding the final link.
+
+Across CPU frames 2–40 the dressed hug took 95.36 ms/frame, including
+94.89 ms in the group. The tetrahedralization is applied and pins follow
+bones directly, so this scene duplicates no Armature calls. With an
+Armature before each body it took 97.44 ms/frame including 96.96 ms in
+the group. The two ordinary Armature timers totalled 0.039 ms/frame,
+an estimate of repeated modifier work excluding geometry copies. The
+difference between scenes includes changes in solver inputs. Compare
+ordered float coordinates over all 40 frames in both setups and 2,051
+samples from pins, collisions, frame-rate and world tests after the split.
