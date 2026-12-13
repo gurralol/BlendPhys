@@ -2222,10 +2222,20 @@ static void simulate(const ModifierEvalContext *ctx,
   }
   const double time = std::min(scene_time, float(end));
   const int whole_frame = int(std::floor(time));
-  /* Preserve the timestep used to tune centimeter-scale contact at 60 fps. */
-  const int steps_per_second = 60 * BKE_scene_physics_substeps(
-      scene, std::clamp(substeps, 1, 32), preview);
-  const double steps_per_frame = steps_per_second * double(scene.r.frs_sec_base) / scene.r.frs_sec;
+  /* Zero is an explicit group-only draft setting. At ordinary animation rates advance once
+   * per timeline frame, including fractional frame rates. Bound long timesteps in low-fps
+   * scenes. Keep the original 60 Hz clock for every positive setting and scene default. */
+  const bool draft = (group.overrides & PHYS_GROUP_SUBSTEPS) && substeps == 0;
+  const int quality_steps = BKE_scene_physics_substeps(scene, std::clamp(substeps, 1, 32), preview);
+  const double frame_seconds = double(scene.r.frs_sec_base) / scene.r.frs_sec;
+  /* Allow a 23.976 fps take to use one step. Slower rates get whole subdivisions so
+   * draft playback never needs an extra fractional solve to display a saved frame. */
+  const double draft_steps = std::max(1.0, std::ceil(frame_seconds * 24.0 / 1.001 - 1e-6));
+  const double steps_per_second = draft ? draft_steps * quality_steps / frame_seconds :
+                                          60.0 * quality_steps;
+  const double steps_per_frame = draft ? draft_steps * quality_steps :
+                                         steps_per_second * double(scene.r.frs_sec_base) /
+                                             scene.r.frs_sec;
   const bool timing_changed = cache && cache->steps_per_frame != steps_per_frame;
   const bool empty_bake = (point_cache.flag & PTCACHE_BAKED) &&
                           !BKE_ptcache_id_exist(&pid, start);

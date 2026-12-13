@@ -9782,7 +9782,9 @@ static void rna_def_physics_group(BlenderRNA *brna)
   RNA_def_property_struct_type(prop, "PointCache");
   RNA_def_property_clear_flag(prop, PROP_EDITABLE);
   prop = RNA_def_property(srna, "substeps", PROP_INT, PROP_NONE);
-  RNA_def_property_range(prop, 1, 32);
+  RNA_def_property_range(prop, 0, 32);
+  RNA_def_property_ui_text(
+      prop, "Substeps", "Steps per 1/60 second, or zero for a frame-rate draft (minimum 23.976 Hz)");
   RNA_def_property_update(prop, 0, "rna_Physics_update");
   prop = RNA_def_property(srna, "override_substeps", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "overrides", PHYS_GROUP_SUBSTEPS);
@@ -9801,8 +9803,9 @@ static void rna_def_physics_group(BlenderRNA *brna)
                              "rna_PhysicsGroup_effective_substeps_get",
                              "rna_PhysicsGroup_effective_substeps_set",
                              nullptr);
-  RNA_def_property_range(prop, 1, 32);
-  RNA_def_property_ui_text(prop, "Substeps", "Simulation steps per 1/60 second for this group");
+  RNA_def_property_range(prop, 0, 32);
+  RNA_def_property_ui_text(
+      prop, "Substeps", "Steps per 1/60 second, or zero for a frame-rate draft (minimum 23.976 Hz)");
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   RNA_def_property_update(prop, NC_SCENE, "rna_Physics_update");
   prop = RNA_def_property(srna, "effective_frame_start", PROP_INT, PROP_TIME);

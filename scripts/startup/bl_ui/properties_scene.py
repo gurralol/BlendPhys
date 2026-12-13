@@ -489,6 +489,9 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
             return field
 
         setting_row(layout, "override_substeps").prop(group, "effective_substeps", text="Base Substeps")
+        if group.effective_substeps == 0:
+            layout.label(text="Frame-rate draft (minimum 23.976 Hz)", icon='INFO')
+            layout.label(text="Check fast motion and contact before final use")
         col = layout.column()
         col.enabled = not (group.point_cache.is_baked or group.point_cache.is_baking)
         physics_frame_range_ui(setting_row(col, "override_frame_range"), group,

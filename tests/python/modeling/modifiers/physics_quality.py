@@ -118,3 +118,57 @@ for setup in (mechanism, jiggle, character):
     high, repeated = check(setup, 'HIGH')
     np.testing.assert_array_equal(preview, repeated)
     assert not np.array_equal(standard, high), setup.__name__
+
+
+def check_group_clock():
+    # A freely falling, undamped cell has a distinct analytic displacement for
+    # every number of semi-implicit Euler steps. Measure the clock through motion.
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.physics_device = DEVICE
+    scene.physics_substeps = 1
+    scene.gravity = (0, 0, -9)
+    group = scene.physics_groups[0]
+    mesh = bpy.data.meshes.new("Clock")
+    mesh.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)], [], [(0, 1, 2)])
+    mesh.attributes.new(".blendphys_tet_center", 'INT', 'FACE').data[0].value = 3
+    obj = bpy.data.objects.new("Free fall", mesh)
+    scene.collection.objects.link(obj)
+    body = obj.modifiers.new("Free fall", 'TETRAHEDRAL_SOFT_BODY')
+    body.use_collision = body.use_floor = False
+    body.damping = 0
+
+    def sample(frame):
+        scene.frame_set(frame)
+        graph = bpy.context.evaluated_depsgraph_get()
+        return obj.evaluated_get(graph).data.vertices[0].co.z
+
+    def check_rate(fps, base, steps):
+        scene.render.fps = fps
+        scene.render.fps_base = base
+        dt = scene.render.fps_base / fps / steps
+        heights = np.array([sample(i) for i in range(1, LAST + 1)])
+        ticks = np.arange(LAST) * steps
+        np.testing.assert_allclose(heights, -9 * dt * dt * ticks * (ticks + 1) / 2, atol=1e-6)
+        assert bpy.context.evaluated_depsgraph_get().scene_eval.physics_groups[0].active_device == DEVICE
+        for frame in (4, 13, 2, LAST):
+            assert sample(frame) == heights[frame - 1]
+        scene.frame_set(1)
+        return heights
+
+    default = check_rate(30, 1.0, 2)
+    group.effective_substeps = 0
+    assert group.override_substeps and group.effective_substeps == 0 and scene.physics_substeps == 1
+    draft = check_rate(30, 1.0, 1)
+    assert not np.array_equal(default, draft)
+    check_rate(24, 1.001, 1)
+    check_rate(12, 1.0, 2)
+    scene.physics_quality = 'HIGH'
+    np.testing.assert_array_equal(check_rate(30, 1.0, 2), default)
+    scene.physics_quality = 'STANDARD'
+    group.override_substeps = False
+    np.testing.assert_array_equal(check_rate(30, 1.0, 2), default)
+    print("Group draft, fixed clock and replay passed", DEVICE, flush=True)
+
+
+check_group_clock()

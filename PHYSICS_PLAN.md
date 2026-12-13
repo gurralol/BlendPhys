@@ -1380,3 +1380,8 @@ solver settings. Preview is explicit and has its own disposable cache.
 - [ ] **21.4** Resolve pre-existing intersections in fitted anatomical inputs and
   couple contact, fascia containment and volume in a common solve. Include
   swept edge contacts, attachment clearances and geometric layer thickness.
+- [x] **21.5** Add a per-group frame-rate draft for staged animation bakes.
+  Override base substeps with zero to run once per animation frame at Standard
+  quality, subdividing very slow timelines to keep a minimum rate near 24 Hz.
+  Verify free fall, replay, fractional rates, High quality, and restoration of
+  the inherited fixed clock. Positive values keep the 60 Hz base step.
