@@ -37,6 +37,7 @@
 #include "BKE_mesh_runtime.hh"
 #include "BKE_mesh_wrapper.hh"
 #include "BKE_modifier.hh"
+#include "BKE_physics_input.hh"
 #include "BKE_multires.hh"
 #include "BKE_object.hh"
 #include "BKE_object_types.hh"
@@ -379,7 +380,8 @@ static GeometrySet mesh_calc_modifiers(Depsgraph &depsgraph,
                                        const bool need_mapping,
                                        const CustomData_MeshMasks &dataMask,
                                        const bool use_cache,
-                                       const bool physics_playback = false)
+                                       const bool physics_playback = false,
+                                       ModifierData *cut = nullptr)
 {
   /* Add the deform mesh to the geometry set after evaluating all modifiers in case
    * it's removed. */
@@ -427,9 +429,17 @@ static GeometrySet mesh_calc_modifiers(Depsgraph &depsgraph,
   /* XXX Always copying POLYINDEX, else tessellated data are no more valid! */
   CustomData_MeshMasks append_mask = CD_MASK_BAREMESH_ORIGINDEX;
 
+  const PhysicsGeometryInput *resume = physics_playback && !cut ?
+                                           DEG_physics_input(depsgraph, ob) : nullptr;
+  if (resume) {
+    const ModifierData *body = BKE_modifier_physics_cut(scene, ob, required_mode);
+    if (!resume->geometry || !body || resume->cut_uid != body->persistent_uid) {
+      resume = nullptr;
+    }
+  }
   ModifierData *prefix_end = nullptr;
   PhysicsMeshCheckpoint *checkpoint = nullptr;
-  if (physics_playback && !use_render && !need_mapping && ob.mode == OB_MODE_OBJECT) {
+  if (!resume && physics_playback && !use_render && !need_mapping && ob.mode == OB_MODE_OBJECT) {
     prefix_end = physics_prefix_end(scene, ob, firstmd);
     if (prefix_end) {
       /* ORCO and picking may require a parallel intermediate mesh. */
@@ -447,16 +457,26 @@ static GeometrySet mesh_calc_modifiers(Depsgraph &depsgraph,
   const bool reuse = checkpoint && checkpoint->mesh &&
                      checkpoint->last_uid == prefix_end->persistent_uid &&
                      CustomData_MeshMasks_are_matching(&checkpoint->mask, &dataMask);
-  /* Clear errors before evaluation. */
-  BKE_modifiers_clear_errors(&ob);
-
-  if (!reuse && (ob.modifier_flag & OB_MODIFIER_FLAG_ADD_REST_POSITION)) {
+  if (!resume) {
+    BKE_modifiers_clear_errors(&ob);
+  }
+  if (!resume && !reuse && (ob.modifier_flag & OB_MODIFIER_FLAG_ADD_REST_POSITION)) {
     if (Mesh *mesh = geometry_set.get_mesh_for_write()) {
       set_rest_position(*mesh);
     }
   }
 
-  if (reuse) {
+  if (resume) {
+    geometry_set = *resume->geometry;
+    multires_applied = resume->multires_applied;
+    mesh_orco = resume->orco ? BKE_mesh_copy_for_eval(*resume->orco) : nullptr;
+    mesh_orco_cloth = resume->cloth_orco ? BKE_mesh_copy_for_eval(*resume->cloth_orco) : nullptr;
+    while (md && md->persistent_uid != resume->cut_uid) {
+      md = md->next;
+      md_datamask = md_datamask->next;
+    }
+  }
+  else if (reuse) {
     geometry_set.replace_mesh(BKE_mesh_copy_for_eval(*checkpoint->mesh));
     while (md != prefix_end->next) {
       md->execution_time = 0.0f;
@@ -466,9 +486,10 @@ static GeometrySet mesh_calc_modifiers(Depsgraph &depsgraph,
   }
 
   /* Apply all leading deform modifiers. */
-  const bool resumed_constructive = reuse && checkpoint->constructive;
+  const bool resumed_constructive = resume ? resume->constructive :
+                                              (reuse && checkpoint->constructive);
   if (use_deform && !resumed_constructive) {
-    for (; md; md = md->next, md_datamask = md_datamask->next) {
+    for (; md && md != cut; md = md->next, md_datamask = md_datamask->next) {
       const ModifierTypeInfo *mti = BKE_modifier_get_info(md->type);
 
       if (!BKE_modifier_is_enabled(&scene, md, required_mode)) {
@@ -504,15 +525,14 @@ static GeometrySet mesh_calc_modifiers(Depsgraph &depsgraph,
   }
 
   if (resumed_constructive) {
-    GeometrySet leading = GeometrySet::from_mesh(
-        checkpoint->leading_deform ? BKE_mesh_copy_for_eval(*checkpoint->leading_deform) :
-                                     BKE_mesh_copy_for_eval(mesh_input));
+    const auto &saved = resume ? resume->leading : checkpoint->leading_deform;
+    GeometrySet leading = GeometrySet::from_mesh(BKE_mesh_copy_for_eval(saved ? *saved : mesh_input));
     mesh_deform = leading.get_component_ptr(GeometryComponent::Type::Mesh);
   }
 
   /* Apply all remaining constructive and deforming modifiers. */
   bool have_non_onlydeform_modifiers_applied = resumed_constructive;
-  for (; md; md = md->next, md_datamask = md_datamask->next) {
+  for (; md && md != cut; md = md->next, md_datamask = md_datamask->next) {
     const ModifierTypeInfo *mti = BKE_modifier_get_info(md->type);
 
     if (!BKE_modifier_is_enabled(&scene, md, required_mode)) {
@@ -735,6 +755,36 @@ static GeometrySet mesh_calc_modifiers(Depsgraph &depsgraph,
     if (sculpt_mode && md->type == eModifierType_Multires) {
       multires_applied = true;
     }
+  }
+
+  if (cut) {
+    PhysicsGeometryInput &stage = *DEG_physics_input(depsgraph, ob, true);
+    stage = {};
+    stage.cut_uid = cut->persistent_uid;
+    stage.mask = dataMask;
+    stage.mapping = need_mapping;
+    stage.constructive = have_non_onlydeform_modifiers_applied;
+    stage.multires_applied = multires_applied;
+    if (stage.constructive && mesh_deform) {
+      if (const Mesh *leading = static_cast<const MeshComponent &>(*mesh_deform).get()) {
+        stage.leading = copy_checkpoint_mesh(*leading);
+      }
+    }
+    const auto free_mesh = [](Mesh *mesh) { BKE_id_free(nullptr, mesh); };
+    if (mesh_orco) {
+      stage.orco = std::shared_ptr<Mesh>(mesh_orco, free_mesh);
+    }
+    if (mesh_orco_cloth) {
+      stage.cloth_orco = std::shared_ptr<Mesh>(mesh_orco_cloth, free_mesh);
+    }
+    /* Evaluated data can be replaced during copy-on-evaluation. */
+    geometry_set.ensure_owns_direct_data();
+    stage.geometry = std::make_shared<GeometrySet>(std::move(geometry_set));
+    BLI_linklist_free(reinterpret_cast<LinkNode *>(datamasks), nullptr);
+    for (md = firstmd; md && md != cut; md = md->next) {
+      BKE_modifier_free_temporary_data(md);
+    }
+    return {};
   }
 
   if (mesh_deform) {
@@ -1172,6 +1222,27 @@ static void object_get_datamask(const Depsgraph &depsgraph,
       r_mask.vmask |= CD_MASK_MDEFORMVERT;
     }
   }
+}
+
+void mesh_physics_input(Depsgraph &graph,
+                        const Scene &scene,
+                        Object &object,
+                        ModifierData &cut,
+                        CustomData_MeshMasks mask)
+{
+  bool mapping = false;
+  object_get_datamask(graph, object, mask, &mapping);
+  const PhysicsGeometryInput *stage = DEG_physics_input(graph, object);
+  if (stage && stage->geometry && stage->cut_uid == cut.persistent_uid &&
+      stage->mapping == mapping && CustomData_MeshMasks_are_matching(&stage->mask, &mask) &&
+      object.mode == OB_MODE_OBJECT)
+  {
+    for (ModifierData *md = object.modifiers.first(); md && md != &cut; md = md->next) {
+      md->execution_time = 0.0f;
+    }
+    return;
+  }
+  mesh_calc_modifiers(graph, scene, object, true, mapping, mask, true, true, &cut);
 }
 
 void mesh_data_update(Depsgraph &depsgraph,

@@ -35,12 +35,14 @@
 #include "BKE_lib_query.hh"
 #include "BKE_material.hh"
 #include "BKE_modifier.hh"
+#include "BKE_physics_input.hh"
 #include "BKE_object.hh"
 #include "BKE_object_types.hh"
 
 #include "BLT_translation.hh"
 
 #include "DEG_depsgraph_query.hh"
+#include "DEG_physics_mesh.hh"
 
 #include "BLO_read_write.hh"
 
@@ -203,7 +205,8 @@ Curves *BKE_curves_copy_for_eval(const Curves *curves_src)
 static void curves_evaluate_modifiers(Depsgraph *depsgraph,
                                       Scene *scene,
                                       Object *object,
-                                      bke::GeometrySet &geometry_set)
+                                      bke::GeometrySet &geometry_set,
+                                      ModifierData *cut = nullptr)
 {
   /* Modifier evaluation modes. */
   const bool use_render = (DEG_get_mode(depsgraph) == DAG_EVAL_RENDER);
@@ -214,15 +217,23 @@ static void curves_evaluate_modifiers(Depsgraph *depsgraph,
   ModifierApplyFlag apply_flag = use_render ? MOD_APPLY_RENDER : MOD_APPLY_USECACHE;
   const ModifierEvalContext mectx = {depsgraph, object, apply_flag};
 
-  BKE_modifiers_clear_errors(object);
+  const PhysicsGeometryInput *resume = cut ? nullptr : DEG_physics_input(*depsgraph, *object);
+  ModifierData *start = resume ? BKE_modifier_physics_cut(*scene, *object, required_mode) : nullptr;
+  if (!start || !resume->geometry || start->persistent_uid != resume->cut_uid) {
+    BKE_modifiers_clear_errors(object);
+    resume = nullptr;
+  }
 
   /* Get effective list of modifiers to execute. Some effects like shape keys
    * are added as virtual modifiers before the user created modifiers. */
   VirtualModifierData virtual_modifier_data;
   ModifierData *md = BKE_modifiers_get_virtual_modifierlist(object, &virtual_modifier_data);
 
-  /* Evaluate modifiers. */
-  for (; md; md = md->next) {
+  if (resume) {
+    geometry_set = *resume->geometry;
+    md = start;
+  }
+  for (; md && md != cut; md = md->next) {
     const ModifierTypeInfo *mti = BKE_modifier_get_info(md->type);
 
     if (!BKE_modifier_is_enabled(scene, md, required_mode)) {
@@ -237,13 +248,9 @@ static void curves_evaluate_modifiers(Depsgraph *depsgraph,
   }
 }
 
-void BKE_curves_data_update(Depsgraph *depsgraph, Scene *scene, Object *object)
+static bke::GeometrySet curves_input_geometry(Depsgraph *depsgraph, Object *object)
 {
   using namespace blender::bke;
-  /* Free any evaluated data and restore original data. */
-  BKE_object_free_derived_caches(object);
-
-  /* Evaluate modifiers. */
   Curves *curves = id_cast<Curves *>(object->data);
   GeometrySet geometry_set = GeometrySet::from_curves(curves, GeometryOwnershipType::ReadOnly);
   if (ELEM(object->mode, OB_MODE_EDIT, OB_MODE_SCULPT_CURVES)) {
@@ -255,6 +262,27 @@ void BKE_curves_data_update(Depsgraph *depsgraph, Scene *scene, Object *object)
         *id_cast<const Curves *>(DEG_get_original(object)->data));
   }
   bke::curves_store_surface_in_geometry_bundle(*depsgraph, *curves, geometry_set);
+  return geometry_set;
+}
+
+void BKE_curves_physics_input(Depsgraph *graph, Scene *scene, Object *object, ModifierData *cut)
+{
+  bke::GeometrySet geometry = curves_input_geometry(graph, object);
+  curves_evaluate_modifiers(graph, scene, object, geometry, cut);
+  geometry.ensure_owns_direct_data();
+  PhysicsGeometryInput &input = *DEG_physics_input(*graph, *object, true);
+  input.cut_uid = cut->persistent_uid;
+  input.geometry = std::make_shared<bke::GeometrySet>(std::move(geometry));
+}
+
+void BKE_curves_data_update(Depsgraph *depsgraph, Scene *scene, Object *object)
+{
+  using namespace blender::bke;
+  /* Free any evaluated data and restore original data. */
+  BKE_object_free_derived_caches(object);
+
+  /* Evaluate modifiers. */
+  GeometrySet geometry_set = curves_input_geometry(depsgraph, object);
   curves_evaluate_modifiers(depsgraph, scene, object, geometry_set);
 
   /* Assign evaluated object. */

@@ -190,6 +190,19 @@ std::shared_ptr<jiggle::History> &DEG_jiggle_history(Depsgraph &graph, const Obj
   return node->jiggle_history;
 }
 
+PhysicsGeometryInput *DEG_physics_input(Depsgraph &graph, const Object &object, bool create)
+{
+  auto &depsgraph = reinterpret_cast<deg::Depsgraph &>(graph);
+  deg::IDNode *node = depsgraph.find_id_node(DEG_get_original(&object.id));
+  if (!node || node->id_cow != &object.id) {
+    return nullptr;
+  }
+  if (create && !node->physics_input) {
+    node->physics_input = std::make_unique<PhysicsGeometryInput>();
+  }
+  return node->physics_input.get();
+}
+
 PhysicsMeshCheckpoint *DEG_physics_mesh_checkpoint(Depsgraph &graph, Object &object, bool create)
 {
   auto &depsgraph = reinterpret_cast<deg::Depsgraph &>(graph);

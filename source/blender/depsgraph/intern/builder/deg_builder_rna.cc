@@ -147,14 +147,19 @@ bool RNANodeQuery::contains(const char *prop_identifier, const char *rna_path_co
   return end_ok;
 }
 
-static bool precedes_tetrahedral_body(const ModifierData *md)
+static bool in_physics_stack(const ModifierData &modifier)
 {
-  for (; md; md = md->next) {
-    if (md->type == eModifierType_TetrahedralSoftbody) {
+  const auto is_body = [](const ModifierData &md) {
+    return ELEM(md.type, eModifierType_TetrahedralSoftbody, eModifierType_Cloth, eModifierType_Strand);
+  };
+  for (const ModifierData *md = modifier.prev; md; md = md->prev) {
+    if (is_body(*md)) {
       return true;
     }
-    if (ELEM(md->type, eModifierType_Cloth, eModifierType_Strand)) {
-      break;
+  }
+  for (const ModifierData *md = modifier.next; md; md = md->next) {
+    if (is_body(*md)) {
+      return true;
     }
   }
   return false;
@@ -307,7 +312,7 @@ RNANodeIdentifier RNANodeQuery::construct_node_identifier(const PointerRNA *ptr,
     switch (source) {
       case RNAPointerSource::ENTRY:
         node_identifier.type = NodeType::GEOMETRY;
-        /* A keyframe on a modifier above a tetrahedral body dirties its suffix. Starting at
+        /* A keyframe on a non-body modifier dirties its suffix. Starting at
          * geometry init would also invalidate the static input on every animation tick. */
         if (RNA_struct_is_a(ptr->type, RNA_Modifier) && ptr->owner_id &&
             GS(ptr->owner_id->name) == ID_OB)
@@ -317,7 +322,7 @@ RNANodeIdentifier RNANodeQuery::construct_node_identifier(const PointerRNA *ptr,
                     eModifierType_Cloth,
                     eModifierType_Strand,
                     eModifierType_TetrahedralSoftbody) &&
-              precedes_tetrahedral_body(md->next))
+              in_physics_stack(*md))
           {
             node_identifier.operation_code = OperationCode::MODIFIER;
             node_identifier.operation_name = md->name;

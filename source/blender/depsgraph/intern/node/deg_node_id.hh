@@ -78,6 +78,7 @@ struct IDNode : public Node {
   /* ID Block referenced. */
   ID *id_orig;
   std::unique_ptr<PhysicsMeshCheckpoint> physics_mesh_checkpoint;
+  std::unique_ptr<PhysicsGeometryInput> physics_input;
 
   /* Session-wide UUID of the id_orig.
    * Is used on relations update to map evaluated state from old nodes to the new ones, without

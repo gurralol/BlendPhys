@@ -31,6 +31,7 @@
 #include "BKE_mball.hh"
 #include "BKE_mesh.hh"
 #include "BKE_modifier.hh"
+#include "BKE_physics_input.hh"
 #include "BKE_object.hh"
 #include "BKE_particle.h"
 #include "BKE_pointcache.h"
@@ -176,6 +177,62 @@ static void empty_object_update(Depsgraph *depsgraph, Scene *scene, Object *obje
   object->runtime->geometry_set_eval = new bke::GeometrySet(std::move(geometry_set));
 }
 
+static CustomData_MeshMasks object_mesh_mask(Depsgraph *depsgraph, Scene *scene)
+{
+  CustomData_MeshMasks cddata_masks = scene->customdata_mask;
+  CustomData_MeshMasks_update(&cddata_masks, &CD_MASK_BAREMESH);
+  /* Custom attributes should not be removed automatically. They might be used by the render
+   * engine or scripts. They can still be removed explicitly using geometry nodes.
+   * Vertex groups can be used in arbitrary situations with geometry nodes as well. */
+  cddata_masks.vmask |= CD_MASK_PROP_ALL | CD_MASK_MDEFORMVERT;
+  cddata_masks.emask |= CD_MASK_PROP_ALL;
+  cddata_masks.fmask |= CD_MASK_PROP_ALL;
+  cddata_masks.pmask |= CD_MASK_PROP_ALL;
+  cddata_masks.lmask |= CD_MASK_PROP_ALL;
+  if (DEG_get_mode(depsgraph) == DAG_EVAL_RENDER) {
+    /* Always compute orcos for render. */
+    cddata_masks.vmask |= CD_MASK_ORCO;
+  }
+  return cddata_masks;
+}
+
+ModifierData *BKE_modifier_physics_cut(const Scene &scene, Object &object, const int mode)
+{
+  if (!ELEM(object.type, OB_MESH, OB_CURVES)) {
+    return nullptr;
+  }
+  ModifierData *collision = nullptr;
+  for (ModifierData &md : object.modifiers) {
+    if (ELEM(md.type, eModifierType_TetrahedralSoftbody, eModifierType_Strand,
+             eModifierType_Cloth, eModifierType_Collision) &&
+        BKE_modifier_is_enabled(&scene, &md, mode))
+    {
+      if (md.type != eModifierType_Collision) {
+        return &md;
+      }
+      collision = &md;
+    }
+  }
+  return collision;
+}
+
+void BKE_modifier_eval_physics_input(Depsgraph *graph, Scene *scene, Object *object)
+{
+  const int mode = DEG_get_mode(graph) == DAG_EVAL_RENDER ? eModifierMode_Render :
+                                                            eModifierMode_Realtime;
+  ModifierData *cut = BKE_modifier_physics_cut(*scene, *object, mode);
+  if (!cut) {
+    return;
+  }
+  BKE_object_free_derived_caches(object);
+  if (object->type == OB_MESH) {
+    bke::mesh_physics_input(*graph, *scene, *object, *cut, object_mesh_mask(graph, scene));
+  }
+  else {
+    BKE_curves_physics_input(graph, scene, object, cut);
+  }
+}
+
 void BKE_object_handle_data_update(Depsgraph *depsgraph, Scene *scene, Object *ob)
 {
   DEG_debug_print_eval(depsgraph, __func__, ob->id.name, ob);
@@ -187,20 +244,7 @@ void BKE_object_handle_data_update(Depsgraph *depsgraph, Scene *scene, Object *o
       break;
     }
     case OB_MESH: {
-      CustomData_MeshMasks cddata_masks = scene->customdata_mask;
-      CustomData_MeshMasks_update(&cddata_masks, &CD_MASK_BAREMESH);
-      /* Custom attributes should not be removed automatically. They might be used by the render
-       * engine or scripts. They can still be removed explicitly using geometry nodes.
-       * Vertex groups can be used in arbitrary situations with geometry nodes as well. */
-      cddata_masks.vmask |= CD_MASK_PROP_ALL | CD_MASK_MDEFORMVERT;
-      cddata_masks.emask |= CD_MASK_PROP_ALL;
-      cddata_masks.fmask |= CD_MASK_PROP_ALL;
-      cddata_masks.pmask |= CD_MASK_PROP_ALL;
-      cddata_masks.lmask |= CD_MASK_PROP_ALL;
-      if (DEG_get_mode(depsgraph) == DAG_EVAL_RENDER) {
-        /* Always compute orcos for render. */
-        cddata_masks.vmask |= CD_MASK_ORCO;
-      }
+      const CustomData_MeshMasks cddata_masks = object_mesh_mask(depsgraph, scene);
       bke::mesh_data_update(*depsgraph, *scene, *ob, cddata_masks);
       break;
     }

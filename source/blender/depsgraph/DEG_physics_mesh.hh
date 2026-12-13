@@ -15,6 +15,23 @@ namespace blender {
 struct Depsgraph;
 struct Mesh;
 struct Object;
+namespace bke {
+struct GeometrySet;
+}
+
+/** Owned intermediate geometry and modifier continuation data for one graph. */
+struct PhysicsGeometryInput {
+  std::shared_ptr<const bke::GeometrySet> geometry;
+  std::shared_ptr<const Mesh> leading, orco, cloth_orco;
+  CustomData_MeshMasks mask{};
+  bool mapping = false;
+  int cut_uid = 0;
+  bool constructive = false;
+  bool multires_applied = false;
+};
+
+PhysicsGeometryInput *DEG_physics_input(Depsgraph &graph, const Object &object, bool create = false);
+
 namespace jiggle {
 struct History;
 }

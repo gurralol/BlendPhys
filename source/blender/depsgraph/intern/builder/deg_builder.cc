@@ -34,6 +34,7 @@
 #include "intern/node/deg_node.hh"
 #include "intern/node/deg_node_component.hh"
 #include "intern/node/deg_node_id.hh"
+#include "intern/node/deg_node_operation.hh"
 
 #include "DEG_depsgraph.hh"
 
@@ -198,6 +199,14 @@ void deg_graph_build_finalize(Main *bmain, Depsgraph *graph)
       flag |= ID_RECALC_GEOMETRY;
     }
     const bool is_expanded = deg_eval_copy_is_expanded(id_node->id_cow);
+    if (is_expanded && id_type == ID_OB) {
+      /* A rebuild can reuse the evaluated object, but the new graph has no intermediate
+       * geometry yet. Static colliders in particular may receive no other update. */
+      ComponentNode *geometry = id_node->find_component(NodeType::GEOMETRY);
+      if (geometry && geometry->find_operation(OperationCode::PHYSICS_INPUT)) {
+        flag |= ID_RECALC_GEOMETRY;
+      }
+    }
     if (!is_expanded) {
       flag |= ID_RECALC_SYNC_TO_EVAL;
       /* This means ID is being added to the dependency graph first

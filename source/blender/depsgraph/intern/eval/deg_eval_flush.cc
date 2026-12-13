@@ -338,6 +338,11 @@ void deg_graph_flush_updates(Depsgraph *graph)
       /* Inform corresponding ID and component nodes about the change. */
       ComponentNode *comp_node = op_node->owner;
       IDNode *id_node = comp_node->owner;
+      /* Downstream physics and suffix edits schedule the entire geometry component.
+       * Only a change propagated through the input itself invalidates the snapshot. */
+      if (op_node->opcode == OperationCode::PHYSICS_INPUT) {
+        id_node->physics_input.reset();
+      }
       /* Only propagation through an input invalidates the prefix. The blanket component
        * update also schedules clean upstream operations on every physics tick. */
       if (id_node->physics_mesh_checkpoint &&

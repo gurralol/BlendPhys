@@ -1733,116 +1733,18 @@ static collision::CollisionSettings world_collision(const Span<Object *> world,
   return {};
 }
 
-struct MeshDeleter {
-  void operator()(Mesh *mesh) const
-  {
-    BKE_id_free(nullptr, mesh);
-  }
-};
-using MeshPtr = std::unique_ptr<Mesh, MeshDeleter>;
-
-/** A member's geometry at the input to its body modifier. */
-struct MemberGeometry {
-  MeshPtr mesh;
-  std::shared_ptr<const Mesh> checkpoint;
-  bke::GeometrySet curves;
-
-  BodyGeometry geometry() const
-  {
-    if (checkpoint) {
-      return {checkpoint.get(), nullptr};
-    }
-    if (mesh) {
-      return {mesh.get(), nullptr};
-    }
-    return {nullptr, &curves.get_curves()->geometry.wrap()};
-  }
-};
-
-/**
- * A member's geometry as its own modifier stack hands it to its body modifier: its object data
- * with the modifiers above the body modifier applied.
- */
-static MemberGeometry member_geometry(const ModifierEvalContext &ctx,
-                                      Object &member,
-                                      const ModifierData *stop = nullptr,
-                                      const bool group_input = false)
+/** Borrow the graph's immutable input without evaluating another object's modifiers. */
+static BodyGeometry physics_input(Depsgraph &graph, const Object &object)
 {
-  MemberGeometry result;
-  const ModifierData *body = stop ? stop : find_body_modifier(member);
-  const Scene *scene = DEG_get_evaluated_scene(ctx.depsgraph);
-  const int mode = (ctx.flag & MOD_APPLY_RENDER) ? eModifierMode_Render : eModifierMode_Realtime;
-  const ModifierEvalContext member_ctx = {ctx.depsgraph, &member, ctx.flag};
-  ID *data_orig = static_cast<ID *>(DEG_get_original(&member)->data);
-  if (member.type == OB_CURVES) {
-    const Curves *data = DEG_get_evaluated(ctx.depsgraph, reinterpret_cast<Curves *>(data_orig));
-    result.curves = bke::GeometrySet::from_curves(BKE_curves_copy_for_eval(data));
-    for (ModifierData *md = static_cast<ModifierData *>(member.modifiers.first()); md && md != body;
-         md = md->next)
-    {
-      const ModifierTypeInfo *mti = BKE_modifier_get_info(ModifierType(md->type));
-      if (BKE_modifier_is_enabled(scene, md, mode) && mti->modify_geometry_set) {
-        mti->modify_geometry_set(md, &member_ctx, &result.curves);
-      }
-    }
-    if (!result.curves.has_curves()) {
-      result.curves = bke::GeometrySet::from_curves(BKE_curves_copy_for_eval(data));
-    }
-    return result;
+  const auto *stage = DEG_physics_input(graph, object);
+  if (!stage || !stage->geometry) {
+    return {};
   }
-  const Mesh *data = DEG_get_evaluated(ctx.depsgraph, reinterpret_cast<Mesh *>(data_orig));
-  VirtualModifierData virtual_data;
-  bke::GeometrySet geometry_set;
-  /* A routed strand's evaluated mesh has an extra point and may no longer own shape keys.
-   * Evaluate virtual shape keys against their original input topology. */
-  Object shape_owner = dna::shallow_copy(member);
-  shape_owner.data = &const_cast<Mesh *>(data)->id;
-  const ModifierEvalContext shape_ctx = {ctx.depsgraph, &shape_owner, ctx.flag};
-  ModifierData *md = BKE_modifiers_get_virtual_modifierlist(&shape_owner, &virtual_data);
-  const Mesh *input = data;
-  if (group_input && body && body->type == eModifierType_TetrahedralSoftbody &&
-      member.mode == OB_MODE_OBJECT && mode == eModifierMode_Realtime &&
-      md == member.modifiers.first() && !data->runtime->edit_mesh)
-  {
-    const PhysicsMeshCheckpoint *cache = DEG_physics_mesh_checkpoint(
-        *ctx.depsgraph, member, false);
-    if (cache && cache->mesh) {
-      for (ModifierData *candidate = md; candidate && candidate != body;
-           candidate = candidate->next)
-      {
-        if (candidate->persistent_uid == cache->last_uid) {
-          md = candidate->next;
-          if (md == body) {
-            /* The solver only reads its input. Share the untouched checkpoint directly. */
-            result.checkpoint = cache->mesh;
-            return result;
-          }
-          input = cache->mesh.get();
-          break;
-        }
-      }
-    }
+  if (object.type == OB_CURVES) {
+    const Curves *curves = stage->geometry->get_curves();
+    return {nullptr, curves ? &curves->geometry.wrap() : nullptr};
   }
-  result.mesh.reset(BKE_mesh_copy_for_eval(*input));
-  for (; md && md != body; md = md->next) {
-    if (!BKE_modifier_is_enabled(scene, md, mode)) {
-      continue;
-    }
-    const ModifierTypeInfo *mti = BKE_modifier_get_info(ModifierType(md->type));
-    Mesh *mesh = result.mesh.get();
-    if (mti->type == ModifierTypeType::OnlyDeform) {
-      BKE_modifier_deform_verts(md,
-                                md->type == eModifierType_ShapeKey ? &shape_ctx : &member_ctx,
-                                mesh,
-                                mesh->vert_positions_for_write());
-      mesh->tag_positions_changed();
-      continue;
-    }
-    geometry_set.replace_mesh(result.mesh.release());
-    bke::modifier_modify_mesh_and_geometry_set(md, member_ctx, *input, geometry_set);
-    result.mesh.reset(geometry_set.get_component_for_write<bke::MeshComponent>().release());
-  }
-  return result;
+  return {stage->geometry->get_mesh(), nullptr};
 }
 
 /* Publish the group's result at this modifier's position in the stack. */
@@ -2174,9 +2076,14 @@ static void simulate(const ModifierEvalContext *ctx,
       member_bones.append(bone.pchan->name);
     }
   }
-  Vector<MemberGeometry> member_geometries;
+  Vector<BodyGeometry> member_geometries;
   for (Object *member : members) {
-    member_geometries.append(member_geometry(*ctx, *member, nullptr, true));
+    const BodyGeometry input = physics_input(*ctx->depsgraph, *member);
+    if (!input.mesh && !input.curves) {
+      report(false, "%s: Missing physics input geometry", member->id.name + 2);
+      return;
+    }
+    member_geometries.append(input);
   }
   const int substeps = group.overrides & PHYS_GROUP_SUBSTEPS ? group.substeps :
                                                               scene.physics_settings.substeps;
@@ -2185,7 +2092,7 @@ static void simulate(const ModifierEvalContext *ctx,
   int64_t rigid_start = 0;
   for (const int m : members.index_range()) {
     layout_objects.append(original_uid(*members[m]));
-    const int count = member_geometries[m].geometry().points_num();
+    const int count = member_geometries[m].points_num();
     layout_ranges.append(IndexRange(rigid_start, count));
     rigid_start += count;
   }
@@ -2412,7 +2319,7 @@ static void simulate(const ModifierEvalContext *ctx,
   Vector<BodySource> sources(members.size());
   for (const int i : members.index_range()) {
     const Object &member = *members[i];
-    const BodyGeometry member_input = member_geometries[i].geometry();
+    const BodyGeometry member_input = member_geometries[i];
     if (const char *error = read_body(*ctx->depsgraph,
                                       member,
                                       member_input,
@@ -2468,16 +2375,16 @@ static void simulate(const ModifierEvalContext *ctx,
       return original_uid(*a) < original_uid(*b);
     });
     for (Object *target : targets) {
-      MemberGeometry geometry = member_geometry(*ctx, *target);
+      const BodyGeometry geometry = physics_input(*ctx->depsgraph, *target);
       const int index = sample->output_objects.first_index_of(original_uid(*target));
       const Span<float3> recorded = sample->output.as_span().slice(sample->output_ranges[index]);
-      if (recorded.size() != geometry.geometry().points_num()) {
+      if ((!geometry.mesh && !geometry.curves) || recorded.size() != geometry.points_num()) {
         report(false, "Baked input topology changed");
         runtime.reset();
         return;
       }
       BodySource input{};
-      if (const char *error = read_body(*ctx->depsgraph, *target, geometry.geometry(), recorded,
+      if (const char *error = read_body(*ctx->depsgraph, *target, geometry, recorded,
                                         *find_body_modifier(*target), meters_per_unit, input,
                                         &sample->output_transforms[index])) {
         report(false, "%s", error);
@@ -2547,7 +2454,11 @@ static void simulate(const ModifierEvalContext *ctx,
     if (!collision || !BKE_modifier_is_enabled(&scene, collision, modifier_mode(ctx->depsgraph))) {
       continue;
     }
-    MemberGeometry geometry = member_geometry(*ctx, *target, collision);
+    const BodyGeometry geometry = physics_input(*ctx->depsgraph, *target);
+    if (!geometry.mesh) {
+      report(false, "%s: Missing collision input mesh", target->id.name + 2);
+      return;
+    }
     const Mesh &mesh = *geometry.mesh;
     BodySource input{};
     input.object = target;
@@ -3412,7 +3323,7 @@ static void simulate(const ModifierEvalContext *ctx,
     for (const int m : members.index_range()) {
       const BodySource &source = sources[m];
       const IndexRange points = layout_ranges[m];
-      const Span<float3> rest = member_geometries[m].geometry().positions();
+      const Span<float3> rest = member_geometries[m].positions();
       float4x4 member_to_object;
       if (!invert_m4_m4(member_to_object.ptr(), members[m]->object_to_world().ptr())) {
         report(false, "%s: The object transform must be invertible", members[m]->id.name + 2);

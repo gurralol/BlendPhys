@@ -73,6 +73,7 @@
 #include "BKE_material.hh"
 #include "BKE_mball.hh"
 #include "BKE_modifier.hh"
+#include "BKE_physics_input.hh"
 #include "BKE_nla.hh"
 #include "BKE_node.hh"
 #include "BKE_node_runtime.hh"
@@ -978,8 +979,23 @@ void DepsgraphRelationBuilder::build_object_modifiers(Object *object)
   ctx.scene = scene_;
   ctx.object = object;
 
+  const int input_mode = graph_->mode == DAG_EVAL_RENDER ? eModifierMode_Render :
+                                                            eModifierMode_Realtime;
+  const ModifierData *cut = BKE_modifier_physics_cut(*scene_, *object, input_mode);
   OperationKey previous_key = eval_init_key;
   for (ModifierData &modifier : object->modifiers) {
+    if (&modifier == cut) {
+      const OperationKey input(&object->id, NodeType::GEOMETRY, OperationCode::PHYSICS_INPUT);
+      add_relation(previous_key, input, "Physics Input Geometry");
+      add_relation(modifier_visibility_key, input, "Physics Input Visibility");
+      add_relation(ComponentKey(&object->id, NodeType::TRANSFORM), input, "Physics Input Transform");
+      /* Wait for animated parameters. Their modifier nodes handle precise invalidation. */
+      add_relation(ComponentKey(&object->id, NodeType::PARAMETERS),
+                   input,
+                   "Physics Input Settings",
+                   RELATION_FLAG_NO_FLUSH);
+      previous_key = input;
+    }
     const OperationKey modifier_key(
         &object->id, NodeType::GEOMETRY, OperationCode::MODIFIER, modifier.name);
 

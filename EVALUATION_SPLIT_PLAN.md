@@ -72,7 +72,7 @@ Three workarounds cover the gap today:
 
 ## Phase 2: Bodies
 
-- [ ] **E.1** Pre-physics geometry stage. Split a body object's geometry evaluation at its body
+- [x] **E.1** Pre-physics geometry stage. Split a body object's geometry evaluation at its body
   modifier into two operations. The first keeps its result. The host reads each member's kept
   result instead of running its stack, and `member_geometry` goes away.
   *Done when:* all physics tests pass, the reference dump and a dump of the world scenes are
@@ -190,3 +190,12 @@ an estimate of repeated modifier work excluding geometry copies. The
 difference between scenes includes changes in solver inputs. Compare
 ordered float coordinates over all 40 frames in both setups and 2,051
 samples from pins, collisions, frame-rate and world tests after the split.
+
+### E.1 verification
+
+All 779 non-CUDA and 29 CUDA checks passed. The six coordinate digests
+matched E.0 exactly. The standard hug averaged 93.70 ms/frame and the
+Armature variant 92.25 ms/frame. Other tests ran concurrently, so these
+measurements do not establish a speedup. Reused objects receive fresh
+input on graph rebuild, including static collision surfaces. The stack
+test checks downstream animation, upstream target edits and rewind.

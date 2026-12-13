@@ -73,6 +73,7 @@
 #include "BKE_material.hh"
 #include "BKE_mesh.hh"
 #include "BKE_modifier.hh"
+#include "BKE_physics_input.hh"
 #include "BKE_movieclip.hh"
 #include "BKE_nla.hh"
 #include "BKE_node.hh"
@@ -959,6 +960,17 @@ void DepsgraphNodeBuilder::build_object_modifiers(Object *object)
                      [id_node](blender::Depsgraph *depsgraph) {
                        deg_evaluate_object_modifiers_mode_node_visibility(depsgraph, id_node);
                      });
+
+  if (BKE_modifier_physics_cut(*scene_, *object, modifier_mode)) {
+    Scene *scene_eval = get_cow_datablock(scene_);
+    Object *object_eval = get_cow_datablock(object);
+    add_operation_node(&object->id,
+                       NodeType::GEOMETRY,
+                       OperationCode::PHYSICS_INPUT,
+                       [scene_eval, object_eval](blender::Depsgraph *graph) {
+                         BKE_modifier_eval_physics_input(graph, scene_eval, object_eval);
+                       });
+  }
 
   for (const auto [modifier_index, modifier] : object->modifiers.enumerate()) {
     if (ELEM(modifier.type, eModifierType_TetrahedralSoftbody, eModifierType_Strand,

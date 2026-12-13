@@ -505,6 +505,7 @@ set(SRC
   BKE_particle.h
   BKE_path_templates.hh
   BKE_physics_attachment_preview.hh
+  BKE_physics_input.hh
   BKE_pointcache.h
   BKE_pointcloud.hh
   BKE_pose.hh

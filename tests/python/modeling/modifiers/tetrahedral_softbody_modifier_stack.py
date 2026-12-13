@@ -162,3 +162,34 @@ for frame in (2, 3):
     assert evaluated.modifiers["Relax"].execution_time == 0
     assert all(v.groups[0].weight == 1 for v in evaluated.data.vertices)
     np.testing.assert_allclose(mesh_state(obj)[0], rest, atol=1e-7)
+
+# A Cast is outside the static tetrahedral checkpoint. A suffix change can
+# reuse its graph input, but moving its target must refresh that input.
+scene = bpy.context.scene
+scene.physics_frame_end = 22
+scene.physics_frame_start = 20
+center = bpy.data.objects.new("Center", None)
+scene.collection.objects.link(center)
+center.location.x = 0.1
+cast = obj.modifiers.new("Input", 'CAST')
+cast.object = center
+cast.factor = 0.8
+obj.modifiers.move(len(obj.modifiers) - 1, 1)
+suffix = obj.modifiers.new("Output", 'SMOOTH')
+for frame, factor in ((1, 0), (2, 0.6)):
+    suffix.factor = factor
+    suffix.keyframe_insert("factor", frame=frame)
+scene.frame_set(1)
+base, _ = mesh_state(obj)
+scene.frame_set(2)
+smoothed, _ = mesh_state(obj)
+assert not np.array_equal(smoothed, base)
+evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+assert evaluated.modifiers["Input"].execution_time == 0
+center.location.x = -0.1
+bpy.context.view_layer.update()
+moved, _ = mesh_state(obj)
+assert not np.array_equal(moved, smoothed)
+center.location.x = 0.1
+scene.frame_set(1)
+np.testing.assert_array_equal(mesh_state(obj)[0], base)
