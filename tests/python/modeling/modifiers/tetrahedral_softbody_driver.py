@@ -2,7 +2,9 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-"""Soft body pins that follow a driver: a hidden copy of the body deformed by its rig."""
+"""Compare Armature pins on the body with saved, separately driven bodies."""
+
+import tempfile
 
 import bpy
 import numpy as np
@@ -66,7 +68,7 @@ def pinned(body):
     return [v.index for v in body.data.vertices if v.co.z > 0.019]
 
 
-def check_follow(shared):
+def check_follow(shared, legacy):
     """Pinned vertices follow the driver as the rig moves, alone or in another body's world."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if shared:
@@ -76,12 +78,26 @@ def check_follow(shared):
         bpy.ops.object.modifier_apply(modifier="Volume")
         host.modifiers.new("Simulation", 'TETRAHEDRAL_SOFT_BODY').use_floor = False
     rig, body, softbody = rigged_body((0, 0, 0.3))
-    driver = create_driver(body)
+    if legacy:
+        create_driver(body)
+        name = body.name
+        with tempfile.TemporaryDirectory() as directory:
+            filepath = directory + "/driver.blend"
+            bpy.ops.wm.save_as_mainfile(filepath=filepath)
+            bpy.ops.wm.open_mainfile(filepath=filepath)
+            body = bpy.data.objects[name]
+            driver = body.modifiers["Simulation"].driver_object
+            assert driver is not None and driver.hide_render
+    else:
+        assert softbody.driver_object is None
+        assert body.modifiers[0].type == 'ARMATURE'
     # With collisions on by default, the two bodies share a world.
     top = pinned(body)
+    samples = []
     for frame in range(1, 21):
         bpy.context.scene.frame_set(frame)
-        if frame in (1, 10, 20):
+        samples.append(world_coords(body, frame))
+        if legacy and frame in (1, 10, 20):
             np.testing.assert_allclose(world_coords(body, frame)[top],
                                        world_coords(driver, frame)[top],
                                        rtol=0, atol=1e-6)
@@ -90,6 +106,7 @@ def check_follow(shared):
     # The rest of the body hangs below the pins.
     free = [i for i in range(len(body.data.vertices)) if i not in set(top)]
     assert world_coords(body, 20)[free, 2].min() < 0.3 - 0.02
+    return np.array(samples)
 
 
 def check_cloth_member():
@@ -139,7 +156,8 @@ def check_cloth_member():
 
 
 check_operator()
-check_follow(False)
-check_follow(True)
+for shared in (False, True):
+    np.testing.assert_allclose(check_follow(shared, False), check_follow(shared, True),
+                               rtol=0, atol=1e-6)
 check_cloth_member()
 print("Tetrahedral soft body driver checks passed")

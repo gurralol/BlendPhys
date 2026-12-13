@@ -1104,7 +1104,8 @@ class OBJECT_OT_tetrahedral_softbody_driver_add(Operator):
         """such as its Armature, so that the pins follow the rig"""
     bl_idname = "object.tetrahedral_softbody_driver_add"
     bl_label = "Create Driver"
-    bl_options = {'UNDO', 'REGISTER'}
+    # Retain scripted creation for legacy setups without offering it in operator search.
+    bl_options = {'UNDO', 'INTERNAL'}
 
     # Modifiers that only move vertices. The body hands these over to the driver.
     deform_types = {

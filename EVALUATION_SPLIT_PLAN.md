@@ -78,7 +78,7 @@ Three workarounds cover the gap today:
   *Done when:* all physics tests pass, the reference dump and a dump of the world scenes are
   bit-identical to before, no object evaluates another object's modifiers, and the hug scene's
   playback time is measured.
-- [ ] **E.2** Driver objects retired. Pins read the pre-physics stage directly. Create Driver
+- [x] **E.2** Driver objects retired. Pins read the pre-physics stage directly. Create Driver
   leaves the UI. A driver saved in an old file still drives its body.
   *Done when:* the checks of `tetrahedral_softbody_driver.py` pass with the Armature on the body
   itself, and an old-file case with a driver still plays the same. Tag `split-p2`.
@@ -199,3 +199,11 @@ Armature variant 92.25 ms/frame. Other tests ran concurrently, so these
 measurements do not establish a speedup. Reused objects receive fresh
 input on graph rebuild, including static collision surfaces. The stack
 test checks downstream animation, upstream target edits and rewind.
+
+### E.2 verification
+
+Direct Armature pins and a saved and reloaded driver matched within 1 µm
+over 20 frames in both single-body and shared worlds. The creation operator
+remains available to scripts and is hidden from search. The panel shows
+the driver field only for existing assignments. All 779 non-CUDA and 29
+CUDA checks passed, including the resumed CUDA run.

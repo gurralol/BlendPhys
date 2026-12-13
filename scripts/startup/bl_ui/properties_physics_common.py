@@ -621,10 +621,8 @@ class PHYSICS_PT_tetrahedral_soft_body_shape(TetrahedralSoftBodyPanel, Panel):
         layout.use_property_split = True
         layout.use_property_decorate = False
         layout.active = not physics_group(context.scene, context.object).point_cache.is_baked
-        row = layout.row(align=True)
-        row.prop(modifier, "driver_object")
-        if modifier.driver_object is None:
-            row.operator("object.tetrahedral_softbody_driver_add", text="", icon='ARMATURE_DATA')
+        if modifier.driver_object is not None:
+            layout.prop(modifier, "driver_object")
         pin_groups_ui(layout, physics_vertex_group_source(context, modifier), modifier)
 
 
