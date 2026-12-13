@@ -554,6 +554,15 @@ static OrientationResidual orientation_residual(const World &world, MutableSpan<
   return stats;
 }
 
+static bool tissue_enabled()
+{
+  static const bool enabled = [] {
+    const char *value = BLI_getenv("BLENDPHYS_TISSUE");
+    return value && std::strcmp(value, "1") == 0;
+  }();
+  return enabled;
+}
+
 /* Signed J uses the cell's rest winding, including mirrored islands. Use the current
  * substep's inverse masses, so animated full-strength pins cannot be displaced. */
 static void correct_orientation(Particles &sim,
@@ -561,12 +570,15 @@ static void correct_orientation(Particles &sim,
                                 const Tetrahedron &tet,
                                 const Span<bool> embedded,
                                 const double orientation_target,
-                                const double fraction = 1.0)
+                                const double fraction = 1.0,
+                                const Span<double3> start = {})
 {
   const auto &[a, b, c, d] = tet.vertices;
   const auto point_at = [&](const int i) {
     return fraction == 1.0 ? sim.positions[i] :
-                             math::interpolate(sim.previous[i], sim.positions[i], fraction);
+                             math::interpolate(start.is_empty() ? sim.previous[i] : start[i],
+                                               sim.positions[i],
+                                               fraction);
   };
   const double3 origin = point_at(a);
   const double3 e1 = point_at(b) - origin;
@@ -574,7 +586,8 @@ static void correct_orientation(Particles &sim,
   const double3 e3 = point_at(d) - origin;
   const double3 g1 = math::cross(e2, e3) * tet.inverse_rest_determinant;
   const double ratio = math::dot(e1, g1);
-  if (!(ratio < orientation_target)) {
+  const bool expanded = fraction == 1.0 && ratio > 3.5 && tissue_enabled();
+  if (!expanded && !(ratio < orientation_target)) {
     return;
   }
   const double3 g2 = math::cross(e3, e1) * tet.inverse_rest_determinant;
@@ -602,8 +615,10 @@ static void correct_orientation(Particles &sim,
   /* Nearly collinear edges give tiny gradients. Bound each step relative to the rest
    * volume so this degeneracy cannot launch a vertex across the surrounding tissue. */
   const double limit = 0.1 * std::cbrt(std::abs(1.0 / tet.inverse_rest_determinant));
-  const double step = std::min(1.25 * (orientation_target - ratio) / (denominator * fraction),
-                               limit / std::sqrt(max_motion_squared));
+  const double desired = expanded ? 3.5 : orientation_target;
+  const double bound = limit / std::sqrt(max_motion_squared);
+  const double step = std::clamp(
+      1.25 * (desired - ratio) / (denominator * fraction), -bound, bound);
   if (!std::isfinite(step)) {
     return;
   }
@@ -622,12 +637,15 @@ static void correct_orientation(Particles &sim,
 
 /* Along the straight path between two particle samples the signed determinant is
  * cubic. Evaluating both endpoints alone misses a flip followed by a recovery. */
-static double path_minimum(const Particles &sim, const Tetrahedron &tet, double &fraction)
+static double path_minimum(const Particles &sim,
+                           const Tetrahedron &tet,
+                           double &fraction,
+                           const Span<double3> start)
 {
   const auto &[v, x, y, z] = tet.vertices;
-  const double3 a = sim.previous[x] - sim.previous[v];
-  const double3 b = sim.previous[y] - sim.previous[v];
-  const double3 c = sim.previous[z] - sim.previous[v];
+  const double3 a = start[x] - start[v];
+  const double3 b = start[y] - start[v];
+  const double3 c = start[z] - start[v];
   const double3 da = sim.positions[x] - sim.positions[v] - a;
   const double3 db = sim.positions[y] - sim.positions[v] - b;
   const double3 dc = sim.positions[z] - sim.positions[v] - c;
@@ -706,6 +724,7 @@ struct OrientationReport {
 };
 
 struct OrientationAttempt {
+  Array<double3> frame_start;
   std::map<uint32_t, int> subdivisions;
   Vector<OrientationReport> reports;
   int part = 1, parts = 1;
@@ -718,15 +737,6 @@ struct OrientationAttempt {
 
 /* One bulk constraint on the signed volume of a fiber solid. Keep local shape changes
  * unconstrained here, since those are the responsibility of the cell material. */
-static bool tissue_enabled()
-{
-  static const bool enabled = [] {
-    const char *value = BLI_getenv("BLENDPHYS_TISSUE");
-    return value && std::strcmp(value, "1") == 0;
-  }();
-  return enabled;
-}
-
 static void conserve_fiber_volume(World &world,
                                   const Span<bool> embedded,
                                   const Span<bool> active = {})
@@ -1065,6 +1075,23 @@ static bool repair_orientation(World &world,
     }
   }
   OrientationReport report{tick, initial, stats, sweeps};
+  const bool check_frame = attempt && !attempt->reports.is_empty();
+  const auto minimum_path = [&](const Tetrahedron &tet, double &fraction, Span<double3> &start) {
+    start = sim.previous;
+    double minimum = path_minimum(sim, tet, fraction, start);
+    if (check_frame) {
+      /* A player interpolates the two cached samples, skipping intermediate
+       * ticks. Keep this chord feasible as the solve advances through a frame. */
+      double time;
+      const double chord = path_minimum(sim, tet, time, attempt->frame_start);
+      if (chord < minimum) {
+        minimum = chord;
+        fraction = time;
+        start = attempt->frame_start;
+      }
+    }
+    return minimum;
+  };
   /* A positive endpoint can still hide a flip inside this tick. Project at the
    * minimum of the cubic using the derivative with respect to the endpoint.
    * Recheck the whole affected solid because cells share vertices. */
@@ -1073,13 +1100,34 @@ static bool repair_orientation(World &world,
     if (!body.volume) {
       continue;
     }
-    for (int pass = 0; pass <= 96; pass++) {
+    for (int pass = 0; pass < 448; pass++) {
+      if (pass == 160 || pass == 288) {
+        /* Do not let a soft quality margin turn a close but feasible path
+         * into a failed tick. Retry from the last sample with full pins
+         * held exactly, dropping the extra margin for these two attempts. */
+        for (const int v : body.points) {
+          if (sim.inverse_masses[v] > 0.0 && (embedded.is_empty() || !embedded[v])) {
+            sim.positions[v] = sim.previous[v];
+          }
+        }
+        if (pass == 288) {
+          transport_guess(sim, body, embedded);
+        }
+        if (!world.embeddings.is_empty()) {
+          place_embedded(world);
+        }
+        restarts++;
+      }
       bool changed = false;
       for (const Tetrahedron &tet : body.volume->cells) {
         double fraction;
-        const double minimum = path_minimum(sim, tet, fraction);
-        if (minimum <= 0.0 && fraction > 0.0 && pass < 96) {
-          correct_orientation(sim, body.settings, tet, embedded, 0.006, fraction);
+        Span<double3> start;
+        const double minimum = minimum_path(tet, fraction, start);
+        if (fraction > 0.0 &&
+            (minimum <= 0.0 || (pass < 160 && minimum < (pass < 64 ? 0.0005 : 0.000025))))
+        {
+          correct_orientation(
+              sim, body.settings, tet, embedded, pass < 288 ? 0.006 : 0.0001, fraction, start);
           changed = true;
         }
       }
@@ -1087,8 +1135,23 @@ static bool repair_orientation(World &world,
         break;
       }
       report.sweeps++;
-      if (pass == 47) {
+      if (pass == 31 || pass == 63 || pass == 111) {
+        /* Retain progress toward the material solution when restarting. Reusing the
+         * transported state alone can leave a body stationary on every recovery tick. */
+        const Array<double3> proposal(sim.positions.as_span().slice(body.points));
         transport_guess(sim, body, embedded);
+        const double share = pass == 31 ? 0.3 : (pass == 63 ? 0.06 : 0.0);
+        for (const int v : body.points) {
+          if (sim.inverse_masses[v] > 0.0 && (embedded.is_empty() || !embedded[v])) {
+            sim.positions[v] = math::interpolate(
+                sim.positions[v], proposal[v - body.points.start()], share);
+          }
+        }
+        if (tissue_enabled() && pass != 111) {
+          active.as_mutable_span().fill(false);
+          active[index] = true;
+          conserve_fiber_volume(world, embedded, active);
+        }
         restarts++;
       }
       if (!world.embeddings.is_empty()) {
@@ -1102,7 +1165,8 @@ static bool repair_orientation(World &world,
     if (body.volume) {
       for (const int i : body.volume->cells.index_range()) {
         double fraction;
-        const double minimum = path_minimum(sim, body.volume->cells[i], fraction);
+        Span<double3> start;
+        const double minimum = minimum_path(body.volume->cells[i], fraction, start);
         if (minimum < report.path_min) {
           report.path_min = minimum;
           if (!(minimum > 0.0)) {
@@ -1422,9 +1486,9 @@ static void advance_substep(World &world,
   Vector<MaterialIsland> islands;
   if (!world.device_solver &&
       std::all_of(quality.begin(), quality.end(), [](const int q) { return q == 0; }) &&
-      std::none_of(world.bodies.begin(), world.bodies.end(), [](const Body &body) {
-        return body.routed_strand || body.rod_set;
-      }))
+      std::none_of(world.bodies.begin(),
+                   world.bodies.end(),
+                   [](const Body &body) { return body.routed_strand || body.rod_set; }))
   {
     islands = material_islands(world);
   }
@@ -1764,7 +1828,9 @@ static void advance_substep(World &world,
   }
 
   /* Floor, sliders and re-embedding can invalidate the last material projection. */
-  if (volume_mode() != VolumeMode::Off && !repair_orientation(world, tick, attempt, inputs, colliders, attached_to, dt)) {
+  if (volume_mode() != VolumeMode::Off &&
+      !repair_orientation(world, tick, attempt, inputs, colliders, attached_to, dt))
+  {
     return;
   }
 
@@ -1839,6 +1905,7 @@ static void advance_with_volume_retries(World &world, const RunFrame &run_frame)
   const auto residuals = world.residual_points;
   const double force = world.max_attachment_force;
   OrientationAttempt attempt;
+  attempt.frame_start = world.particles.positions;
   int overflows = 0;
   for (;;) {
     attempt.reports.clear();

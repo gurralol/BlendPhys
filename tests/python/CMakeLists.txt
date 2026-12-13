@@ -878,6 +878,9 @@ function(add_strict_volume_tests device)
   # A fully pinned inversion must issue a modifier error and refuse the bake.
   add_blender_test_allow_error(${test}_enforce --python ${script} -- ${device})
   set_property(TEST ${test}_enforce APPEND PROPERTY ENVIRONMENT "BLENDPHYS_STRICT_VOLUME=2")
+  add_blender_test_allow_error(${test}_tissue --python ${script} -- ${device})
+  set_property(TEST ${test}_tissue APPEND PROPERTY ENVIRONMENT
+    "BLENDPHYS_STRICT_VOLUME=2" "BLENDPHYS_TISSUE=1")
 endfunction()
 
 add_strict_volume_tests(CPU)

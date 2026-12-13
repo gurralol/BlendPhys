@@ -1372,6 +1372,11 @@ solver settings. Preview is explicit and has its own disposable cache.
   impossible targets, cache conversion and recovery on both devices. Add
   optional fiber volume and deep point recovery for tissue experiments.
   This step does not guarantee surface separation or minimum element quality.
-- [ ] **21.3** Resolve pre-existing intersections in fitted anatomical inputs and
+- [x] **21.3** Protect straight interpolation inside one frame advance.
+  Test the determinant along both the solver tick and the line from the start
+  of the advance. Retain some material motion in the first two restarts before
+  retrying at zero margin. Include the bulk row in the tissue test on CPU and CUDA.
+  Check cached samples independently, including any conversions to float.
+- [ ] **21.4** Resolve pre-existing intersections in fitted anatomical inputs and
   couple contact, fascia containment and volume in a common solve. Include
   swept edge contacts, attachment clearances and geometric layer thickness.

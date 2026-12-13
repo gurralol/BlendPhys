@@ -182,6 +182,30 @@ def interior_collapse():
         assert group.active_device == 'NONE'
 
 
+def fiber_volume():
+    # A heavy load on a soft, fully mobile apex tests the bulk row. Its
+    # three other corners remain fixed. Measure against a passive solid.
+    vertices = np.array(((0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1))) / 32
+    scene, obj = build(vertices, [(0, 1, 2, 3)], [0, 1, 2])
+    scene.gravity = (0, 0, -30)
+    passive = obj.copy()
+    passive.data = obj.data.copy()
+    scene.collection.objects.link(passive)
+    passive.location.x = 0.1
+    obj.modifiers[0].fiber_modulus = 1.0
+    passive.modifiers[0].fiber_modulus = 0.0
+    sample(obj, 1)
+    result, group = sample(obj, 2)
+    control, _ = sample(passive, 2)
+    assert group.active_device == DEVICE
+    np.testing.assert_array_equal(result[:3], vertices[:3])
+    print("Bulk volume ratios", result[3, 2] * 32, control[3, 2] * 32)
+    assert abs(result[3, 2] * 32 - 1.0) < 0.001
+    assert control[3, 2] * 32 < 0.95
+
+
+if os.environ.get("BLENDPHYS_TISSUE") == "1":
+    fiber_volume()
 shared_vertices()
 interior_collapse()
 with tempfile.TemporaryDirectory() as temp:

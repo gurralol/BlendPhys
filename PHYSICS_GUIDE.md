@@ -669,9 +669,10 @@ and logs unresolved inversions but can save an invalid result. Lines beginning
 with `XPBD_VOLUME` include the tick, minimum signed ratio, interior path
 minimum, number of paths reaching zero, count below 5% of rest, projection
 sweeps and transported restarts. A restart estimates motion from the previous
-sample and the hard pins. Repeated restarts can restrict local motion. The
-positive-volume check covers solver steps. Interpolating two cached frames
-across several steps can follow a different path.
+sample and the hard pins. Repeated restarts can restrict local motion. Mode 2
+also checks the straight line from the start of the frame advance to each
+accepted tick. Check saved samples independently, especially when using
+fractional steps, skipping frames, or exporting to lower precision.
 
 Add `BLENDPHYS_TISSUE=1` to either mode for an experimental bulk constraint
 on fiber solids and bounded recovery of points inside closed collision
