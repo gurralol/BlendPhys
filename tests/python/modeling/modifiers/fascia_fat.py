@@ -81,7 +81,7 @@ def setup():
     return s, body, bone, muscles
 
 
-def check_close_bone(offset, intersects):
+def check_close_bone(offset, intersects, *, needs_adjustment=True):
     scene, source, bone, _ = setup()
     bone.location.z += offset
     bpy.context.view_layer.update()
@@ -106,9 +106,16 @@ def check_close_bone(offset, intersects):
     assert [p.vertices[:] for p in fitted.data.polygons] == faces
     assert not tree.overlap(BVHTree.FromPolygons(after, faces, all_triangles=True))
     displacement = np.linalg.norm(after - before, axis=1)
-    assert 0 < np.count_nonzero(displacement) < count // 4
+    if needs_adjustment:
+        assert 0 < np.count_nonzero(displacement) < count // 4
+        assert "Adjusted Clearance" in fitted.vertex_groups
+    else:
+        # A usable gap can fail the stricter half-voxel preview.
+        assert min(tree.find_nearest(p)[3] for p in before) >= .1 * settings["voxel_size"]
+        np.testing.assert_array_equal(before, after)
+        assert "Adjusted Clearance" not in fitted.vertex_groups
     assert displacement.max() <= .75 * settings["voxel_size"] + 1e-7
-    assert "Adjusted Clearance" in fitted.vertex_groups and "Envelope Issues" not in fitted.vertex_groups
+    assert "Envelope Issues" not in fitted.vertex_groups
     assert bpy.ops.object.generate_fascia_fat(**settings) == {'FINISHED'}
     display = bpy.context.object
     np.testing.assert_allclose(points(display), sculpt, atol=1e-6)
@@ -145,7 +152,8 @@ def check_concave_fold():
 
 
 check_concave_fold()
-check_close_bone(.027, intersects=False)
+check_close_bone(.027, intersects=False, needs_adjustment=False)
+check_close_bone(.030, intersects=False)
 check_close_bone(.035, intersects=True)
 scene, source, bone, muscles = setup()
 start = points(source)

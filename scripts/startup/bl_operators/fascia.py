@@ -45,7 +45,8 @@ def envelope(parts, voxel, radius):
     # stepping back inward. Retain half a voxel of clearance above the anatomy.
     points, quads = union.convertToQuads(radius)
     field = vdb.FloatGrid.createLevelSetFromPolygons(points, quads=quads, transform=xform, halfWidth=width)
-    points, tris, quads = field.convertToPolygons(0.5 * voxel - radius, 0.18)
+    # Keep enough surface samples across a muscle boundary for sliding attachments.
+    points, tris, quads = field.convertToPolygons(0.5 * voxel - radius, 0.10)
     if not len(points):
         raise ValueError("The anatomy is too thin for this voxel size")
     return points, [*tris.tolist(), *quads.tolist()]
