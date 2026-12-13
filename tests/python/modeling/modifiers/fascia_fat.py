@@ -292,6 +292,79 @@ def check_voxel_repair():
     np.testing.assert_array_equal(points(first), rest)
 
 
+def check_fat_size():
+    from bl_operators import fascia
+
+    scene, body, _, _ = setup()
+    op = bpy.ops.object
+    assert op.generate_fascia_fat(voxel_size=.013, bridge_distance=.024, fat_tet_size=.04) == {'FINISHED'}
+    skin = bpy.context.object
+    deform, fat, sheet = fascia.fat_rig(skin)
+    rest = points(skin)
+    initial = fat.data
+    original = fascia.tet_count(initial)
+    initial_objects = set(scene.objects)
+    sheet_points = points(sheet)
+    inner = next(v for v in initial.vertices if any(g.group == fat.vertex_groups["Inner Shell"].index
+                                                   for g in v.groups))
+    bind_spot = inner.co.copy()
+    fat.vertex_groups["Slide Freedom"].add([inner.index], 0, 'REPLACE')
+    fat.vertex_groups.new(name="Paint").add([inner.index], .375, 'REPLACE')
+
+    assert op.adjust_fat_tet_size() == {'FINISHED'}
+    preview = bpy.context.object
+    tet = preview.modifiers[0]
+    assert abs(tet.target_size - .04) < 1e-6
+    tet.target_size = .025
+    fine = fascia.tet_count(preview.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
+    assert fine > original and fat.data == initial and deform.is_bound
+    assert op.cancel_fat_tet_size() == {'FINISHED'}
+    assert bpy.context.object == skin and fat.data == initial and set(scene.objects) == initial_objects
+
+    assert op.adjust_fat_tet_size() == {'FINISHED'}
+    preview = bpy.context.object
+    preview.modifiers[0].target_size = .00001
+    try:
+        op.apply_fat_tet_size()
+    except RuntimeError as err:
+        assert "larger size" in str(err)
+    else:
+        raise AssertionError("Invalid sizing replaced the working rig")
+    assert bpy.context.object == preview and fat.data == initial and deform.is_bound
+    preview.modifiers[0].target_size = .025
+    assert op.apply_fat_tet_size() == {'FINISHED'}
+    assert bpy.context.object == skin and set(scene.objects) == initial_objects
+    assert fascia.tet_count(fat.data) == fine and deform.is_bound and deform.target == fat
+    assert fat.modifiers[-1].attachments[0].target == sheet
+    np.testing.assert_array_equal(points(sheet), sheet_points)
+    np.testing.assert_allclose(points(skin), rest, atol=1e-6)
+    same = min(fat.data.vertices, key=lambda v: (v.co - bind_spot).length)
+    assert (same.co - bind_spot).length < 1e-6
+    assert fat.vertex_groups["Slide Freedom"].weight(same.index) == 0
+    assert fat.vertex_groups["Paint"].weight(same.index) == .375
+    scene.frame_set(2)
+    assert np.isfinite(points(skin)).all()
+    try:
+        op.adjust_fat_tet_size()
+    except RuntimeError as err:
+        assert "start frame" in str(err)
+    else:
+        raise AssertionError("Allowed a mid-simulation resize")
+    scene.frame_set(1)
+    assert op.adjust_fat_tet_size() == {'FINISHED'}
+    bpy.context.object.modifiers[0].target_size = 0
+    assert op.apply_fat_tet_size() == {'FINISHED'}
+    assert fascia.tet_count(fat.data) < original
+    # A rig saved before sizing support only has the applied boundary.
+    del fat["fascia_rest_walls"]
+    del fat["fascia_tet_size"]
+    assert op.adjust_fat_tet_size() == {'FINISHED'}
+    bpy.context.object.modifiers[0].target_size = .04
+    assert op.apply_fat_tet_size() == {'FINISHED'}
+    assert fat.get("fascia_rest_walls") and deform.is_bound
+
+
+check_fat_size()
 check_voxel_repair()
 check_volume_retry()
 check_adaptive_settings()

@@ -298,6 +298,8 @@ results move slightly. That's fine: the tests check behavior and replay, not sto
 
 - [x] **5.12f** Report fascia preparation, chosen lengths and failure stage. Mark clearance problems and the thinnest regions on diagnostic previews.
 
+- [x] **5.12g** Set Fat Tet Size at generation or preview live Conform spacing on saved walls. Check cancellation, legacy rigs, weight transfer and rebinding in fascia_fat.py.
+
 - [x] **5.13 Bend a mesh strand at a sliding eyelet.** An optional point at the guide splits the evaluated edge. Its two legs share the edge's rest length as the strand slides. Preserve the authored points and record the active edge for baked playback. Cover bending, edge crossings, and replay in the sliding eyelet tests.
 
 - [x] **5.14 Thread an open mesh strand through multiple bending eyelets.** Bind rings in strand order, share the stretch budget when several occupy one edge, and preserve each guide in evaluated geometry and baked playback.

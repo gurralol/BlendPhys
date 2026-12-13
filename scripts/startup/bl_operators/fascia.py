@@ -191,7 +191,10 @@ def prepare_surface(context, collection, obj, notes, anatomy=None):
 
 def delete_object(obj):
     mesh = obj.data
+    walls = obj.get("fascia_rest_walls")
     bpy.data.objects.remove(obj, do_unlink=True)
+    if walls and not walls.users:
+        bpy.data.meshes.remove(walls)
     if not mesh.users:
         bpy.data.meshes.remove(mesh)
 
@@ -471,7 +474,15 @@ def validate_volume(fat, auto):
     return ids, held
 
 
-def conform(context, collection, sheet, body, outer, auto):
+def fat_modifier(obj, size):
+    tet = obj.modifiers.new("Fat volume", 'TETRAHEDRALIZE')
+    tet.method = 'CONFORM'
+    tet.allow_surface_modifications = True
+    tet.target_size = size
+    return tet
+
+
+def conform(context, collection, sheet, body, outer, options):
     import numpy as np
 
     points, faces = outer
@@ -479,13 +490,29 @@ def conform(context, collection, sheet, body, outer, auto):
     walls = [*faces.tolist(), *[[len(points) + i for i in reversed(p.vertices[:])] for p in sheet.data.polygons]]
     fat = new_surface(collection, "Fat - " + body.name, np.concatenate((points, inner)), walls)
     try:
-        tet = fat.modifiers.new("Fat volume", 'TETRAHEDRALIZE')
-        tet.method = 'CONFORM'
-        tet.allow_surface_modifications = True
-        # Uniform interior refinement of thin shells can introduce slivers.
-        tet.target_size = 0
-        apply_modifier(context, fat, tet)
-        return fat, validate_volume(fat, auto)
+        # Validate and anchor the two walls independently of interior spacing.
+        # Refinement can split cells that originally needed support.
+        rest = fat.data.copy()
+        fat["fascia_rest_walls"] = rest
+        fat["fascia_tet_size"] = options.fat_tet_size
+        apply_modifier(context, fat, fat_modifier(fat, 0))
+        binding = validate_volume(fat, options.auto_prepare)
+        if options.fat_tet_size:
+            from mathutils.kdtree import KDTree
+
+            inner_ids, held = binding
+            tree = KDTree(len(inner_ids))
+            for i in inner_ids:
+                tree.insert(fat.data.vertices[i].co, i)
+            tree.balance()
+            old = fat.data
+            fat.data = rest.copy()
+            bpy.data.meshes.remove(old)
+            apply_modifier(context, fat, fat_modifier(fat, options.fat_tet_size))
+            refined, _ = validate_volume(fat, options.auto_prepare)
+            supported = set(held)
+            binding = refined, [i for i in refined if tree.find(fat.data.vertices[i].co)[1] in supported]
+        return fat, binding
     except Exception:
         delete_object(fat)
         raise
@@ -529,7 +556,7 @@ def find_volume(context, collection, body, geom, outer, settings, options, notes
         if options.preview and not options.auto_prepare:
             return sheet, None, None, None
         try:
-            fat, binding = conform(context, collection, sheet, body, outer, options.auto_prepare)
+            fat, binding = conform(context, collection, sheet, body, outer, options)
             return sheet, fat, binding, None
         except (ValueError, RuntimeError) as exc:
             error = str(exc)
@@ -543,7 +570,7 @@ def find_volume(context, collection, body, geom, outer, settings, options, notes
             if issues(sheet, [range(len(sheet.data.vertices))], wall, voxel, False,
                       options.clearance_tolerance, adjust=False):
                 continue
-            fat, binding = conform(context, collection, sheet, body, wall, True)
+            fat, binding = conform(context, collection, sheet, body, wall, options)
             sheet["fascia_regularized_wall"] = True
             notes.append(f"{body.name}: regularized the outer physics wall")
             return sheet, fat, binding, None
@@ -559,6 +586,15 @@ def find_volume(context, collection, body, geom, outer, settings, options, notes
     else:
         error = "Envelope: " + error
     return sheet, None, None, f"{body.name}: {error}"
+
+
+def create_slide_weights(fat, binding, sheet):
+    inner, held = binding
+    slide = fat.vertex_groups.new(name="Slide Freedom")
+    slide.add(inner, 1, 'REPLACE')
+    if sheet.get("fascia_regularized_wall") and 0 < len(held) < len(inner):
+        slide.add(held, 0, 'REPLACE')
+    return slide
 
 
 def build_rig(context, collection, sheet, body, fat, binding, bones, voxel, group, keep):
@@ -612,11 +648,7 @@ def build_rig(context, collection, sheet, body, fat, binding, bones, voxel, grou
         link.max_distance = closest + 2 * voxel
 
     boundary = fat.vertex_groups["Inner Shell"]
-    freedom = fat.vertex_groups.new(name="Slide Freedom")
-    inner_ids, held = binding
-    freedom.add(inner_ids, 1, 'REPLACE')
-    if sheet.get("fascia_regularized_wall") and 0 < len(held) < len(inner_ids):
-        freedom.add(held, 0, 'REPLACE')
+    freedom = create_slide_weights(fat, binding, sheet)
     sim = fat.modifiers.new("Fat", 'TETRAHEDRAL_SOFT_BODY')
     sim.edge_compliance = 0.0002
     sim.volume_compliance = 0.000002
@@ -655,6 +687,8 @@ class OBJECT_OT_generate_fascia_fat(Operator):
     bl_label = "Generate Fascia and Fat"
     bl_options = {'REGISTER', 'UNDO'}
 
+    fat_tet_size: FloatProperty(name="Fat Tet Size", subtype='DISTANCE', min=0, default=0, precision=5,
+                                description="Interior tet spacing. Zero disables refinement and retains the walls")
     auto_prepare: BoolProperty(name="Auto Prepare", default=True,
                                description="Clean temporary physics surfaces and retry automatic meshing settings")
     bridge_distance: FloatProperty(name="Bridge Distance", subtype='DISTANCE', min=0, default=0,
@@ -775,4 +809,276 @@ class OBJECT_OT_generate_fascia_fat(Operator):
             return {'CANCELLED'}
 
 
-classes = (OBJECT_OT_generate_fascia_fat,)
+def fat_rig(skin):
+    if not skin or skin.type != 'MESH':
+        return None
+    for deform in skin.modifiers:
+        if deform.type != 'DEFORM_POINTS' or not deform.target or not deform.is_bound:
+            continue
+        fat = deform.target
+        for sim in fat.modifiers:
+            if sim.type != 'TETRAHEDRAL_SOFT_BODY':
+                continue
+            for link in sim.attachments:
+                if (link.mode == 'SURFACE_SLIDE' and link.target and "fascia_voxel_size" in link.target
+                        and link.vertex_group == "Inner Shell" and link.slide_group == "Slide Freedom"):
+                    return deform, fat, link.target
+    return None
+
+
+def check_resize(context, skin):
+    rig = fat_rig(skin)
+    if not rig:
+        raise ValueError("Select the bound display skin of a generated fascia rig")
+    deform, fat, sheet = rig
+    if not all(name in fat.vertex_groups for name in ("Inner Shell", "Outer Shell", "Slide Freedom")):
+        raise ValueError("The fat layer is missing its generated shell or slide groups")
+    groups = context.scene.physics_groups
+    group = next((g for g in groups if any(m.object == fat for m in g.members)), groups[0])
+    if (context.scene.frame_current_final != group.effective_frame_start or group.point_cache.is_baked
+            or group.point_cache.is_baking or (context.screen and context.screen.is_animation_playing)):
+        raise ValueError("Stop playback and return to the start frame of the unbaked fat group")
+    if not skin.is_editable or not fat.is_editable or fat.data.shape_keys or fat.data.users > 1:
+        raise ValueError("Resizing needs a local rig with a single-user fat mesh without shape keys")
+    if any(m.type == 'DEFORM_POINTS' and m.target == fat and m != deform and m.is_bound
+           for obj in bpy.data.objects for m in obj.modifiers):
+        raise ValueError("Unbind additional Deform Points modifiers targeting the fat before resizing")
+    return rig
+
+
+def preview_modifier(obj):
+    if obj and obj.get("fascia_resize_skin") and len(obj.modifiers) == 1:
+        tet = obj.modifiers[0]
+        if tet.type == 'TETRAHEDRALIZE' and tet.method == 'CONFORM':
+            return tet
+    return None
+
+
+class OBJECT_OT_adjust_fat_tet_size(Operator):
+    """Preview tetrahedron spacing on the original fat walls without changing the simulated rig"""
+
+    bl_idname = "object.adjust_fat_tet_size"
+    bl_label = "Adjust Fat Tet Size"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT' and fat_rig(context.object) is not None
+
+    def execute(self, context):
+        skin = context.object
+        try:
+            _, fat, _ = check_resize(context, skin)
+        except ValueError as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+        for obj in context.view_layer.objects:
+            if obj.get("fascia_resize_skin") == skin:
+                make_active(context, obj)
+                return {'FINISHED'}
+        walls = fat.get("fascia_rest_walls")
+        if walls:
+            preview = bpy.data.objects.new("Fat sizing preview", walls.copy())
+            context.scene.collection.objects.link(preview)
+        else:
+            # Older generated rigs only retained their applied mesh. Use the
+            # two boundary surfaces, ignoring interior points and loose edges.
+            mesh = fat.data
+            used = sorted({i for p in mesh.polygons for i in p.vertices})
+            remap = {i: j for j, i in enumerate(used)}
+            preview = new_surface(context.scene.collection, "Fat sizing preview",
+                                  [mesh.vertices[i].co[:] for i in used],
+                                  [[remap[i] for i in p.vertices] for p in mesh.polygons])
+        preview.matrix_world = fat.matrix_world.copy()
+        preview.display_type = 'WIRE'
+        preview.show_in_front = True
+        preview.hide_render = True
+        preview["fascia_resize_skin"] = skin
+        preview["fascia_resize_fat"] = fat
+        fat_modifier(preview, fat.get("fascia_tet_size", 0.0))
+        make_active(context, preview)
+        self.report({'INFO'}, "Adjust Fat Tet Size in the Item sidebar or Target Size in the modifier")
+        return {'FINISHED'}
+
+
+def transfer_fat_groups(fat, candidate):
+    """Keep generated labels exact and sample painted weights from the same wall."""
+    from mathutils.kdtree import KDTree
+
+    slide = candidate.vertex_groups.new(name="Slide Freedom")
+    # Keep the original bind spots when inserting interior samples changes
+    # cell quality. This includes both automatic tethers and hand-painted zeros.
+    old_slide = fat.vertex_groups["Slide Freedom"].index
+    slide_weights = {}
+
+    for group in fat.vertex_groups:
+        if group.name not in candidate.vertex_groups:
+            candidate.vertex_groups.new(name=group.name)
+
+    def partition(obj):
+        shells = {obj.vertex_groups[name].index: name for name in ("Inner Shell", "Outer Shell")}
+        regions = {"Inner Shell": [], "Outer Shell": [], None: []}
+        for v in obj.data.vertices:
+            region = next((shells[g.group] for g in v.groups if g.group in shells and g.weight > 0), None)
+            regions[region].append(v)
+        return regions
+
+    sources = partition(fat)
+    for region, vertices in partition(candidate).items():
+        old = sources[region]
+        if not old:
+            continue
+        tree = KDTree(len(old))
+        for v in old:
+            tree.insert(v.co, v.index)
+        tree.balance()
+        for v in vertices:
+            _, index, _ = tree.find(v.co)
+            weights = fat.data.vertices[index].groups
+            if region == "Inner Shell":
+                painted = next((g.weight for g in weights if g.group == old_slide), 0.0)
+                slide_weights.setdefault(painted, []).append(v.index)
+            for weight in weights:
+                name = fat.vertex_groups[weight.group].name
+                if name in {"Inner Shell", "Outer Shell", "Slide Freedom"}:
+                    continue
+                candidate.vertex_groups[name].add([v.index], weight.weight, 'REPLACE')
+    for weight, ids in slide_weights.items():
+        slide.add(ids, weight, 'REPLACE')
+
+
+def apply_fat_preview(context, preview, skin, fat, deform):
+    # Applying the modifier creates the inner and outer vertex groups that
+    # are absent from the evaluated wire preview. Keep that preview editable.
+    candidate = preview.copy()
+    candidate.data = preview.data.copy()
+    context.scene.collection.objects.link(candidate)
+    try:
+        apply_modifier(context, candidate, candidate.modifiers[0])
+        mesh = candidate.data
+        validate_volume(candidate, True)
+        transfer_fat_groups(fat, candidate)
+        old = fat.data
+        with context.temp_override(object=skin, active_object=skin):
+            bpy.ops.object.deform_points_bind(modifier=deform.name)
+            try:
+                fat.data = mesh
+                context.view_layer.update()
+                bpy.ops.object.deform_points_bind(modifier=deform.name)
+                if not deform.is_bound:
+                    raise ValueError("Could not rebind the display skin")
+            except Exception:
+                fat.data = old
+                context.view_layer.update()
+                if not deform.is_bound:
+                    bpy.ops.object.deform_points_bind(modifier=deform.name)
+                raise
+        fat["fascia_tet_size"] = preview_modifier(preview).target_size
+        if not fat.get("fascia_rest_walls"):
+            fat["fascia_rest_walls"] = preview.data
+        if not old.users:
+            bpy.data.meshes.remove(old)
+    finally:
+        delete_object(candidate)
+
+
+class OBJECT_OT_apply_fat_tet_size(Operator):
+    """Validate the preview and rebind the display skin to the resized fat volume"""
+
+    bl_idname = "object.apply_fat_tet_size"
+    bl_label = "Apply Fat Tet Size"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT' and preview_modifier(context.object) is not None
+
+    def execute(self, context):
+        preview = context.object
+        skin = preview["fascia_resize_skin"]
+        try:
+            deform, fat, _ = check_resize(context, skin)
+            if fat != preview.get("fascia_resize_fat") or fat.matrix_world != preview.matrix_world:
+                raise ValueError("Rig or transform changed. Cancel and restart the sizing preview")
+            apply_fat_preview(context, preview, skin, fat, deform)
+        except (ValueError, RuntimeError) as exc:
+            self.report({'ERROR'}, f"{exc}. Try a larger size or cancel the preview")
+            return {'CANCELLED'}
+        delete_object(preview)
+        make_active(context, skin)
+        return {'FINISHED'}
+
+
+class OBJECT_OT_cancel_fat_tet_size(Operator):
+    """Discard the wire preview and keep the original rig"""
+
+    bl_idname = "object.cancel_fat_tet_size"
+    bl_label = "Cancel Fat Tet Size"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'OBJECT' and context.object and "fascia_resize_skin" in context.object
+
+    def execute(self, context):
+        preview = context.object
+        skin = preview.get("fascia_resize_skin")
+        delete_object(preview)
+        if skin and skin.name in context.view_layer.objects:
+            make_active(context, skin)
+        return {'FINISHED'}
+
+
+def tet_count(mesh):
+    import numpy as np
+
+    cells = mesh.attributes.get(".blendphys_tet_ab")
+    if cells is None:
+        return 0
+    pairs = np.empty(len(cells.data) * 2, dtype=np.int32)
+    cells.data.foreach_get("value", pairs)
+    return int(np.count_nonzero(pairs[::2] >= 0))
+
+
+class VIEW3D_PT_fat_tet_size(bpy.types.Panel):
+    bl_label = "Fat Volume"
+    bl_space_type = 'VIEW_3D'
+    bl_region_type = 'UI'
+    bl_category = "Item"
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.object
+        return obj and context.mode == 'OBJECT' and ("fascia_resize_skin" in obj or fat_rig(obj) is not None)
+
+    def draw(self, context):
+        layout = self.layout
+        obj = context.object
+        if "fascia_resize_skin" not in obj:
+            _, fat, _ = fat_rig(obj)
+            size = fat.get("fascia_tet_size", 0.0)
+            layout.label(text=f"Fat Tet Size: {size:.5g}" if size else "Fat Tet Size: Auto")
+            layout.label(text=f"{tet_count(fat.data):,} tetrahedra")
+            layout.operator("object.adjust_fat_tet_size")
+            return
+        tet = preview_modifier(obj)
+        if tet:
+            layout.prop(tet, "target_size", text="Fat Tet Size")
+            layout.label(text="Zero disables interior refinement")
+            mesh = obj.evaluated_get(context.evaluated_depsgraph_get()).data
+            count = tet_count(mesh)
+            if count:
+                layout.label(text=f"{count:,} tetrahedra")
+                layout.operator("object.apply_fat_tet_size", text="Apply and Rebind", icon='CHECKMARK')
+            else:
+                layout.label(text="No volume. Try a larger size", icon='ERROR')
+        layout.operator("object.cancel_fat_tet_size", text="Cancel", icon='X')
+
+
+classes = (
+    OBJECT_OT_generate_fascia_fat,
+    OBJECT_OT_adjust_fat_tet_size,
+    OBJECT_OT_apply_fat_tet_size,
+    OBJECT_OT_cancel_fat_tet_size,
+    VIEW3D_PT_fat_tet_size,
+)
