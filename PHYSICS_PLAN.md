@@ -1283,8 +1283,23 @@ solver settings. Preview is explicit and has its own disposable cache.
 
 ### Phase 20 — Performance
 
-- [ ] **20.1** Profile and parallelize independent islands, reuse spatial data,
+- [x] **20.1** Profile and parallelize independent islands, reuse spatial data,
   adapt iterations and sleep settled regions. Target 2x CPU throughput on dense hugs.
+  CPU material passes group attachments and embedded garments with their targets.
+  Routed guides and external collision passes keep their serial ordering. Each
+  substep refits swept inter-body trees and reuses narrow-phase contact buffers
+  across projection sweeps. Fixed blocks accumulate corrections in parallel and
+  merge in order. Isolated materials can skip passes after two quiet sweeps.
+  Unloaded free elastic solids can sleep at rest immediately. Contact motion
+  wakes them and the next substep checks prediction again.
+
+  On the Ryzen 9 3900X, the 40-frame CPU dense hug (12,288 tetrahedra and
+  1,156 cloth faces) went from 889 to 390 ms median per frame (2.28x) and
+  from 28.29 to 12.67 seconds total (2.23x). The new contact order changed
+  positions relative to 12.3b by 0.008 mm on average and 0.254 mm at most.
+  All 40 frames matched exactly between the default thread count and three
+  threads with diagnostics enabled. All 779 non-CUDA and 29 CUDA tests passed,
+  including bonded island independence and wake-up on contact.
 - [ ] **20.2** Complete 10.5–10.7 including mixed precision evaluation, rigid and
   jiggle coverage, replay and device selection. Verify the CPU quality gates on GPU.
 - [ ] **20.3** Add Preview, Standard and High quality. Verify preview isolation,

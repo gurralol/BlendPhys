@@ -432,6 +432,49 @@ static void inflate(Particles &sim, Body &body, double pressure, double dt)
   }
 }
 
+/* Only material constraints run concurrently. Contacts, sliders and rigid
+ * links synchronize all islands between sweeps. Preserve body and embedding
+ * order within each island, including when several garments share a target. */
+struct MaterialIsland {
+  Vector<int> bodies;
+  Vector<int> embeddings;
+  int quiet_sweeps = 0;
+};
+
+static Vector<MaterialIsland> material_islands(const World &world)
+{
+  const Particles &sim = world.particles;
+  Array<int> owner(sim.positions.size());
+  DisjointSet<int> sets(world.bodies.size());
+  for (const int b : world.bodies.index_range()) {
+    owner.as_mutable_span().slice(world.bodies[b].points).fill(b);
+  }
+  for (const Embedding &link : world.embeddings) {
+    sets.join(owner[link.point], owner[link.triangle.x]);
+  }
+  for (const Body &body : world.bodies) {
+    if (body.attachments) {
+      for (const Attachment &link : body.attachments->attachments) {
+        sets.join(owner[link.point], owner[link.triangle[0]]);
+      }
+    }
+  }
+  Array<int> indices(world.bodies.size(), -1);
+  Vector<MaterialIsland> islands;
+  for (const int b : world.bodies.index_range()) {
+    int &index = indices[sets.find_root(b)];
+    if (index < 0) {
+      index = int(islands.append_and_get_index({}));
+    }
+    islands[index].bodies.append(b);
+  }
+  for (const int i : world.embeddings.index_range()) {
+    const int root = sets.find_root(owner[world.embeddings[i].point]);
+    islands[indices[root]].embeddings.append(i);
+  }
+  return islands;
+}
+
 static void advance_substep(World &world,
                             Array<double3> &previous_sweep,
                             const double dt,
@@ -719,32 +762,34 @@ static void advance_substep(World &world,
   }
   passes = std::max(passes, between_quality);
 
-  /* A complete sweep is a fixed-point iteration only when every constraint
-   * runs on every pass. In particular a quiet material pass cannot predict the
-   * next contact, a routed guide or an impulse from a rigid body. Keep device
-   * passes resident instead of reading positions back to check convergence. */
-  const bool check_residual =
-      !world.device_solver && !rigid && passes >= 3 && between_quality == 0 &&
-      world.eyelets.is_empty() && world.pivots.is_empty() && world.sliders.is_empty() &&
-      world.embeddings.is_empty() &&
+  /* Routed guides can read other bodies. External collision passes also
+   * share diagnostic buffers. Keep both paths in their original order. */
+  Vector<MaterialIsland> islands;
+  if (!world.device_solver &&
       std::all_of(quality.begin(), quality.end(), [](const int q) { return q == 0; }) &&
-      std::all_of(world.bodies.begin(), world.bodies.end(), [&](const Body &body) {
-        return body.settings.iterations == passes && !body.attachments && !body.routed_strand && !body.rod_set &&
-               !body.settings.use_floor;
-      });
+      std::none_of(world.bodies.begin(), world.bodies.end(), [](const Body &body) {
+        return body.routed_strand || body.rod_set;
+      }))
+  {
+    islands = material_islands(world);
+  }
+  const bool check_residual = passes >= 3 && !islands.is_empty() && !rigid &&
+                              world.eyelets.is_empty() && world.pivots.is_empty() &&
+                              world.sliders.is_empty();
+  contact::BetweenCache contact_cache;
   const bool measure = world.diagnostics && !world.device_solver;
   world.contact_samples.clear();
   world.residual_points.clear();
   world.max_attachment_force = 0;
-  if ((check_residual || measure) && previous_sweep.size() != sim.positions.size()) {
+  Array<double3> diagnostic_start;
+  if (check_residual && previous_sweep.size() != sim.positions.size()) {
     previous_sweep.reinitialize(sim.positions.size());
   }
-  bool quiet = false;
   for (const int i : IndexRange(passes)) {
-    if (measure || (check_residual && i + 1 < passes)) {
-      previous_sweep.as_mutable_span().copy_from(sim.positions);
+    if (measure && i + 1 == passes) {
+      diagnostic_start = sim.positions;
     }
-    for (const int b : world.bodies.index_range()) {
+    const auto solve_body = [&](const int b, const MaterialIsland *island) {
       Body &body = world.bodies[b];
       const bool coupled = !embedded_bodies.is_empty() && embedded_bodies[b];
       const BodySettings &settings = body.settings;
@@ -752,7 +797,7 @@ static void advance_substep(World &world,
       if ((i + 1) * settings.iterations / passes != i * settings.iterations / passes) {
         if (body.routed_strand) {
           if (world.device_solver && !world.device_solver->host_positions(world)) {
-            return;
+            return false;
           }
           world.prepare_routes(b, from, inputs, target_fraction);
           if (world.device_solver && !body.rod_set) {
@@ -772,7 +817,7 @@ static void advance_substep(World &world,
                                                     i * settings.iterations / passes == 0,
                                                     world.device_error))
           {
-            return;
+            return false;
           }
         }
         else {
@@ -780,7 +825,7 @@ static void advance_substep(World &world,
            * Synchronize only the affected membrane passes, as for routed strands. */
           if (world.device_solver) {
             if (!world.device_solver->host_positions(world)) {
-              return;
+              return false;
             }
             place_embedded(world);
           }
@@ -789,8 +834,21 @@ static void advance_substep(World &world,
                 (set->kind() == ConstraintSet::Kind::Stretch ||
                  set->kind() == ConstraintSet::Kind::Bending))
             {
-              carry_embedded(world);
+              if (island) {
+                carry_embedded(world, island->embeddings);
+              }
+              else {
+                carry_embedded(world);
+              }
               solve_embedded_membrane(world, *set, world.membrane_bindings, inverse_dt_squared);
+              /* Corrections already reached the targets. Only refresh
+               * points owned by this island while other islands run. */
+              if (island) {
+                place_embedded(world, island->embeddings);
+              }
+              else {
+                place_embedded(world);
+              }
             }
             else {
               set->solve(sim, inverse_dt_squared);
@@ -818,7 +876,7 @@ static void advance_substep(World &world,
           if (world.device_solver) {
             carry_embedded(world);
             if (!embed(false)) {
-              return;
+              return false;
             }
           }
         }
@@ -827,7 +885,7 @@ static void advance_substep(World &world,
           (i + 1) * settings.iterations / passes != i * settings.iterations / passes)
       {
         if (world.device_solver && !world.device_solver->host_positions(world)) {
-          return;
+          return false;
         }
         const BodyInputs &start = from.bodies[b];
         const BodyInputs &end = inputs.bodies[b];
@@ -841,7 +899,7 @@ static void advance_substep(World &world,
       if ((i + 1) * quality[b] / passes != i * quality[b] / passes) {
         if (world.device_solver) {
           if (!world.device_solver->contacts(world, inputs, colliders, {}, b, dt)) {
-            return;
+            return false;
           }
         }
         else {
@@ -865,9 +923,66 @@ static void advance_substep(World &world,
         }
       }
       /* Whatever moved an embedded point, or its triangle, the two move together again. */
-      if (!embed(true)) {
-        return;
+      if (island) {
+        carry_embedded(world, island->embeddings);
+        return true;
       }
+      return embed(true);
+    };
+    if (islands.is_empty()) {
+      for (const int b : world.bodies.index_range()) {
+        if (!solve_body(b, nullptr)) {
+          return;
+        }
+      }
+    }
+    else {
+      threading::parallel_for(islands.index_range(), 1, [&](const IndexRange range) {
+        for (const int j : range) {
+          MaterialIsland &island = islands[j];
+          const Body &first = world.bodies[island.bodies.first()];
+          /* Sleep an isolated material after two quiet sweeps. Recheck
+           * positions after each contact barrier and start awake next tick,
+           * when fields, velocities, targets or material inputs can change. */
+          const bool adaptive = check_residual && island.bodies.size() == 1 &&
+                                !first.attachments && island.embeddings.is_empty() &&
+                                first.settings.iterations == passes && !first.settings.use_floor;
+          const Span<double3> current = sim.positions.as_span().slice(first.points);
+          if (adaptive) {
+            MutableSpan<double3> previous = previous_sweep.as_mutable_span().slice(first.points);
+            /* A free elastic solid still at its unloaded rest shape after
+             * prediction can sleep immediately. Contacts still test it. */
+            if (i == 0 && first.volume && first.constraints.size() == 1 &&
+                first.pins.is_empty() && first.volume->plastic.is_empty() &&
+                first.settings.fiber_modulus == 0 && first.settings.pressure_scale == 0 &&
+                first.seam_lambda.is_empty() &&
+                current == sim.rest.as_span().slice(first.points) &&
+                current == sim.previous.as_span().slice(first.points))
+            {
+              previous.copy_from(current);
+              island.quiet_sweeps = 2;
+              continue;
+            }
+            if (island.quiet_sweeps > 0) {
+              if (!sweep_converged(previous, current, dt)) {
+                island.quiet_sweeps = 0;
+              }
+              else if (island.quiet_sweeps >= 2) {
+                continue;
+              }
+            }
+            previous.copy_from(current);
+          }
+          for (const int b : island.bodies) {
+            solve_body(b, &island);
+          }
+          if (adaptive) {
+            const Span<double3> previous = previous_sweep.as_span().slice(first.points);
+            island.quiet_sweeps = sweep_converged(previous, current, dt) ?
+                                      island.quiet_sweeps + 1 : 0;
+          }
+        }
+      });
     }
     if ((i + 1) * between_quality / passes != i * between_quality / passes) {
       if (world.device_solver) {
@@ -887,7 +1002,8 @@ static void advance_substep(World &world,
                                    inputs.bodies[b].collision.impulse_clamp * dt);
           }
         };
-        contact::solve_between_bodies(between,
+        contact::solve_between_bodies(contact_cache,
+                                      between,
                                       sim.rest,
                                       sim.previous,
                                       sim.inverse_masses,
@@ -990,19 +1106,11 @@ static void advance_substep(World &world,
     if (!embed(true)) {
       return;
     }
-    if (check_residual && i + 1 < passes) {
-      /* Require two quiet sweeps to avoid transient cancellation. */
-      const bool converged = sweep_converged(previous_sweep, sim.positions, dt);
-      if (quiet && converged) {
-        break;
-      }
-      quiet = converged;
-    }
   }
 
-  if (measure) {
+  if (measure && passes > 0) {
     for (const int v : sim.positions.index_range()) {
-      if (math::distance(sim.positions[v], previous_sweep[v]) > 0.01 * dt) {
+      if (math::distance(sim.positions[v], diagnostic_start[v]) > 0.01 * dt) {
         world.residual_points.append(v);
       }
     }

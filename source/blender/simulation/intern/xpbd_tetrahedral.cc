@@ -369,7 +369,7 @@ void TetrahedronSet::solve(Particles &particles, const double inverse_dt_squared
                    inverse_dt_squared,
                    this->contraction,
                    plastic.is_empty() ? nullptr : &plastic[i]);
-  });
+  }, 64);
   if (pressure.is_empty()) {
     return;
   }
@@ -590,8 +590,6 @@ void solve_embedded_membrane(World &world,
       solve_skin_bending(world.particles, bend.hinges[i], inverse_dt_squared, &map);
     }
   }
-  /* These corrections have already reached the targets. */
-  place_embedded(world);
 }
 
 /* Find the material boundary from the cell table, independently of displayed faces. Each face

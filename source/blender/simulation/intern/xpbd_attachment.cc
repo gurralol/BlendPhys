@@ -935,22 +935,34 @@ void update_embedded_masses(World &world)
   }
 }
 
-void place_embedded(World &world)
+template<typename Indices> static void place_subset(World &world, const Indices indices)
 {
   Particles &sim = world.particles;
-  for (Embedding &embedding : world.embeddings) {
+  for (const int i : indices) {
+    Embedding &embedding = world.embeddings[i];
     embedding.placed = embedded_position(sim.positions, embedding);
     sim.positions[embedding.point] = embedding.placed;
   }
 }
 
-void carry_embedded(World &world)
+void place_embedded(World &world)
 {
-  if (world.embeddings.is_empty()) {
+  place_subset(world, world.embeddings.index_range());
+}
+
+void place_embedded(World &world, const Span<int> indices)
+{
+  place_subset(world, indices);
+}
+
+template<typename Indices> static void carry_subset(World &world, const Indices indices)
+{
+  if (indices.is_empty()) {
     return;
   }
   Particles &sim = world.particles;
-  for (const Embedding &embedding : world.embeddings) {
+  for (const int i : indices) {
+    const Embedding &embedding = world.embeddings[i];
     const double3 moved = sim.positions[embedding.point] - embedding.placed;
     /* The point's inverse mass is that of its place on the triangle. Moving the triangle's
      * points by their inverse masses times their weights over it moves the place by as much. */
@@ -964,7 +976,17 @@ void carry_embedded(World &world)
     sim.positions[t.y] += moved * (w.y * sim.inverse_masses[t.y] / weight);
     sim.positions[t.z] += moved * (w.z * sim.inverse_masses[t.z] / weight);
   }
-  place_embedded(world);
+  place_subset(world, indices);
+}
+
+void carry_embedded(World &world)
+{
+  carry_subset(world, world.embeddings.index_range());
+}
+
+void carry_embedded(World &world, const Span<int> indices)
+{
+  carry_subset(world, indices);
 }
 
 /**

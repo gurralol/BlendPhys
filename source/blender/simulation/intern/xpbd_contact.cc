@@ -865,12 +865,15 @@ struct ContactPass {
 };
 
 /**
- * Find the contacts of \a pair_count pairs on several threads, then move by them in the order of
- * the pairs, as one thread would. \a find_pair finds the contacts of one pair with the pass it
- * is given. The pinched points found stay in \a pass for its flush.
+ * Find contacts in fixed chunks. Project in pair order for external and self
+ * contacts, or retain the chunks for repeated inter-body sweeps. Pinched
+ * contacts stay in the pass for its ordered flush.
  */
 template<typename FindPair>
-static void find_and_project(ContactPass &pass, const int64_t pair_count, const FindPair &find_pair)
+static void find_and_project(ContactPass &pass,
+                             const int64_t pair_count,
+                             const FindPair &find_pair,
+                             Array<Vector<KeptContact>> *retained = nullptr)
 {
   constexpr int64_t chunk_size = 256;
   const int64_t chunk_count = (pair_count + chunk_size - 1) / chunk_size;
@@ -890,7 +893,9 @@ static void find_and_project(ContactPass &pass, const int64_t pair_count, const 
     }
   });
   for (const int64_t c : IndexRange(chunk_count)) {
-    pass.project_kept(found[c]);
+    if (!retained) {
+      pass.project_kept(found[c]);
+    }
     for (const auto item : pinched[c].items()) {
       pass.pinched.add_or_modify(
           item.key,
@@ -901,6 +906,9 @@ static void find_and_project(ContactPass &pass, const int64_t pair_count, const 
             }
           });
     }
+  }
+  if (retained) {
+    *retained = std::move(found);
   }
 }
 
@@ -1043,7 +1051,72 @@ Array<int> face_area_weights(const Span<int3> faces, const Span<double3> rest)
   return result;
 }
 
-void solve_between_bodies(const Span<BodyFaces> bodies,
+/* Each block accumulates a Jacobi sweep independently. Fixed partitions
+ * and a fixed merge order keep results independent of worker scheduling.
+ * Limit scratch memory for sparse contacts in a large world. */
+struct ContactBlock {
+  Array<double3> corrections;
+  Array<int> counts, supports;
+  Vector<Diagnostic> samples;
+};
+
+static void project_blocks(ContactPass &pass,
+                           MutableSpan<Vector<KeptContact>> chunks,
+                           MutableSpan<ContactBlock> blocks)
+{
+  if (blocks.is_empty()) {
+    for (Vector<KeptContact> &chunk : chunks) {
+      pass.project_kept(chunk);
+    }
+    return;
+  }
+  threading::parallel_for(blocks.index_range(), 1, [&](const IndexRange range) {
+    for (const int b : range) {
+      ContactBlock &block = blocks[b];
+      if (block.counts.is_empty()) {
+        block.corrections = Array<double3>(pass.counts.size(), double3(0));
+        block.counts = Array<int>(pass.counts.size(), 0);
+        block.supports = Array<int>(pass.counts.size(), 0);
+      }
+      ContactPass local = pass;
+      if (pass.diagnostics) {
+        local.diagnostics = &block.samples;
+      }
+      local.corrections = block.corrections;
+      local.counts = block.counts;
+      if (!pass.next_supports.is_empty()) {
+        local.next_supports = block.supports;
+      }
+      const int64_t begin = chunks.size() * b / blocks.size();
+      const int64_t end = chunks.size() * (b + 1) / blocks.size();
+      for (int64_t j = begin; j < end; j++) {
+        local.project_kept(chunks[j]);
+      }
+    }
+  });
+  for (ContactBlock &block : blocks) {
+    if (pass.diagnostics) {
+      const int64_t available = 2048 - pass.diagnostics->size();
+      pass.diagnostics->extend(block.samples.as_span().take_front(
+          std::min(available, block.samples.size())));
+      block.samples.clear();
+    }
+    for (const int i : block.counts.index_range()) {
+      if (block.counts[i]) {
+        pass.corrections[i] += block.corrections[i];
+        pass.counts[i] += block.counts[i];
+        block.corrections[i] = double3(0);
+        block.counts[i] = 0;
+      }
+      if (!pass.next_supports.is_empty()) {
+        pass.next_supports[i] = std::max(pass.next_supports[i], block.supports[i]);
+      }
+    }
+  }
+}
+
+void solve_between_bodies(BetweenCache &cache,
+                          const Span<BodyFaces> bodies,
                           const Span<double3> rest,
                           const Span<double3> previous,
                           const Span<double> inverse_masses,
@@ -1055,37 +1128,44 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
                           const ApplyCorrections apply,
                           Vector<Diagnostic> *diagnostics)
 {
-  Vector<int3> faces;
-  Vector<int> owners, weights;
-  /* The same faces, wound outward for closed volumes. */
-  Vector<int3> wound;
+  auto &[trees, faces, wound, closed_faces, owners, weights, first_face] = cache;
+  if (trees.is_empty()) {
+    trees.reinitialize(bodies.size());
+    first_face.append(0);
+    for (const int b : bodies.index_range()) {
+      const BodyFaces &body = bodies[b];
+      faces.extend(body.faces);
+      wound.extend(body.outward.is_empty() ? body.faces : body.outward);
+      closed_faces.extend(body.outward);
+      owners.append_n_times(b, body.faces.size());
+      weights.extend(face_area_weights(body.faces, rest).as_span());
+      first_face.append(int(faces.size()));
+    }
+  }
   double margin = 0.0;
-  int bodies_with_faces = 0;
-  for (const int b : bodies.index_range()) {
-    faces.extend(bodies[b].faces);
-    wound.extend(bodies[b].outward.is_empty() ? bodies[b].faces : bodies[b].outward);
-    owners.append_n_times(b, bodies[b].faces.size());
-    margin = std::max(margin, bodies[b].distance);
-    bodies_with_faces += bodies[b].faces.is_empty() ? 0 : 1;
-  }
-  if (bodies_with_faces < 2) {
-    return;
-  }
   for (const BodyFaces &body : bodies) {
-    weights.extend(face_area_weights(body.faces, rest).as_span());
+    margin = std::max(margin, body.distance);
   }
-  /* A tree for each body, so that only the faces of different bodies are paired. */
-  Array<int> first_face(bodies.size() + 1);
-  first_face[0] = 0;
-  for (const int b : bodies.index_range()) {
-    first_face[b + 1] = first_face[b] + int(bodies[b].faces.size());
-  }
-  Array<Tree> trees(bodies.size());
+  /* Refit every swept leaf, including points displaced by earlier passes. */
   threading::parallel_for(bodies.index_range(), 1, [&](const IndexRange range) {
     for (const int b : range) {
-      if (!bodies[b].faces.is_empty()) {
-        trees[b] = surface_tree(bodies[b].faces, positions, previous, margin * 0.5);
+      const Span<int3> surface = bodies[b].faces;
+      if (surface.is_empty()) {
+        continue;
       }
+      if (!trees[b]) {
+        trees[b] = surface_tree(surface, positions, previous, margin * 0.5);
+        continue;
+      }
+      for (const int i : surface.index_range()) {
+        float3 points[6];
+        for (const int j : IndexRange(3)) {
+          points[j] = float3(positions[surface[i][j]]);
+          points[j + 3] = float3(previous[surface[i][j]]);
+        }
+        BLI_bvhtree_update_node(trees[b].get(), i, points[0], nullptr, 6);
+      }
+      BLI_bvhtree_update_tree(trees[b].get());
     }
   });
   /* A body whose collision faces are all attached to another doesn't collide with it, like a
@@ -1120,14 +1200,14 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
       MEM_SAFE_DELETE(found);
     }
   }
+  if (pairs.is_empty()) {
+    sticking_faces = {};
+    return;
+  }
   const int64_t count = pairs.size();
   Array<double3> corrections(positions.size(), double3(0));
   Array<int> counts(positions.size(), 0);
   /* The outward normals of the closed volumes' points. */
-  Vector<int3> closed_faces;
-  for (const BodyFaces &faces : bodies) {
-    closed_faces.extend(faces.outward);
-  }
   const Array<double3> normals = closed_faces.is_empty() ?
                                      Array<double3>() :
                                      point_normals(closed_faces, positions, int(positions.size()));
@@ -1139,8 +1219,7 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
   pass.attached_to = attached_to;
   pass.previous_supports = sticking_faces;
   Array<int> next(positions.size(), 0);
-  Vector<KeptContact> kept;
-  pass.kept = &kept;
+  Array<Vector<KeptContact>> chunks;
   find_and_project(pass, count, [&](ContactPass &local, const int64_t p) {
     const BVHTreeOverlap &pair = pairs[p];
     const BodyFaces &a = bodies[owners[pair.indexA]];
@@ -1175,7 +1254,24 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
     else {
       local.triangles(faces[pair.indexA], faces[pair.indexB], body);
     }
-  });
+  }, &chunks);
+  /* Keep the narrow-phase buffers in place for all sweeps. Pinched
+   * contacts have a separate, ordered reduction and are projected last. */
+  int64_t contacts = 0;
+  for (const auto &chunk : chunks) {
+    contacts += chunk.size();
+  }
+  const int64_t limit = (32 * 1024 * 1024) /
+                        (positions.size() * (sizeof(double3) + 2 * sizeof(int)));
+  const int64_t partitions = std::min({int64_t(32), limit, chunks.size(), contacts / 1024});
+  Array<ContactBlock> blocks(partitions < 2 ? 0 : partitions);
+  /* The workers need only the contacts in their own chunks. Keep the
+   * pinched map out of their pass copies. */
+  auto pinched = std::move(pass.pinched);
+  project_blocks(pass, chunks, blocks);
+  pass.pinched = std::move(pinched);
+  Vector<KeptContact> kept;
+  pass.kept = &kept;
   pass.flush_pinched();
   apply(corrections, counts, 0.0);
   pass.kept = nullptr;
@@ -1183,6 +1279,7 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
     if (sweep == between_sweeps - 1) {
       pass.next_supports = next;
     }
+    project_blocks(pass, chunks, blocks);
     pass.project_kept(kept);
     apply(corrections, counts, 0.0);
   }

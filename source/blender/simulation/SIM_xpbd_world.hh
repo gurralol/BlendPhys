@@ -100,7 +100,7 @@ struct Coloring {
   bool last_is_serial = false;
 
   /** Call \a fn with each constraint index, one color after another. */
-  template<typename Fn> void for_each(const Fn &fn) const
+  template<typename Fn> void for_each(const Fn &fn, const int grain_size = 256) const
   {
     const int colors = int(offsets.size()) - 1;
     for (const int color : IndexRange(colors)) {
@@ -111,7 +111,7 @@ struct Coloring {
         }
         continue;
       }
-      threading::parallel_for(range, 256, [&](const IndexRange chunk) {
+      threading::parallel_for(range, grain_size, [&](const IndexRange chunk) {
         for (const int i : chunk) {
           fn(order[i]);
         }
@@ -1085,6 +1085,7 @@ void set_skin(World &world, Body &body, const std::optional<SkinSettings> &setti
 void update_embedded_masses(World &world);
 /** Put the embedded points on their triangles. */
 void place_embedded(World &world);
+void place_embedded(World &world, Span<int> indices);
 double3 embedded_position(Span<double3> positions, const Embedding &embedding);
 void solve_embedded_membrane(World &world,
                              ConstraintSet &set,
@@ -1095,6 +1096,7 @@ void solve_embedded_membrane(World &world,
  * triangle moves as far as the point did since it was placed, then place the points again.
  */
 void carry_embedded(World &world);
+void carry_embedded(World &world, Span<int> indices);
 
 /**
  * Hold \a points of \a body to the nearest point of \a target's surface at rest: its boundary

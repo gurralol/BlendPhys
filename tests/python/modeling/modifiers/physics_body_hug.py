@@ -81,6 +81,45 @@ def check_dressed_characters_hug():
             np.testing.assert_array_equal(before, after)
 
 
+def bonded_islands(separate):
+    """Two zero-offset membranes must only refresh points on their own character."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    objects = []
+    for name, direction in (("A", 1), ("B", -1)):
+        x = -direction * 0.1
+        flesh, _, vest = dressed(name, x, direction, 0.018)
+        vest.location.x = x + direction * 0.03
+        objects.extend((flesh, vest))
+        if separate and name == "B":
+            group = scene.physics_groups.new("B")
+            group.assign(flesh)
+            group.assign(vest)
+    history = [np.concatenate(positions(objects, frame)) for frame in range(1, 13)]
+    groups = bpy.context.evaluated_depsgraph_get().scene_eval.physics_groups
+    assert sum(g.embedded_points for g in groups) == sum(len(v.data.vertices) for v in objects[1::2])
+    return history
+
+
+def check_wake_on_contact():
+    """A free body at rest in zero gravity wakes when a rig presses into it."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.context.scene.gravity = (0, 0, 0)
+    characters["character"]("Moving", -0.04, 1)
+    target, body = characters["block"]("Resting", (0.04, 0, 0.1), 0.015)
+    body.use_floor = False
+    history = np.array([coords(target, frame) for frame in range(1, 25)])
+    np.testing.assert_allclose(history[5], history[0], atol=1e-7)
+    assert (history[-1, :, 0] - history[0, :, 0]).mean() > 0.001
+    np.testing.assert_array_equal(coords(target, 5), history[4])
+    np.testing.assert_array_equal(coords(target, 24), history[-1])
+
+
 if __name__ == "__main__":
     check_dressed_characters_hug()
+    together = bonded_islands(False)
+    np.testing.assert_array_equal(together, bonded_islands(False))
+    # Separate groups can round differently when exporting float mesh coordinates.
+    np.testing.assert_allclose(together, bonded_islands(True), atol=1e-8, rtol=0)
+    check_wake_on_contact()
     print("Hug checks passed")

@@ -152,6 +152,14 @@ struct BodyFaces {
   Filter filter;
 };
 
+/** Topology and broad-phase storage shared by contact passes in one substep.
+ * A new substep starts with empty trees, including on replay. */
+struct BetweenCache {
+  Array<Tree> trees;
+  Vector<int3> faces, wound, closed_faces;
+  Vector<int> owners, weights, first_face;
+};
+
 /**
  * Collide the faces of different bodies with each other. Both sides move, by their masses, and
  * keep the larger of the two distances. Bodies that start a tick closer than that separate at
@@ -160,7 +168,8 @@ struct BodyFaces {
  * \param attached_to: For each point, the index in \a bodies of the body it is attached to, or
  * -1. The attachment holds such a point at its distance from that body, so the two don't collide.
  */
-void solve_between_bodies(Span<BodyFaces> bodies,
+void solve_between_bodies(BetweenCache &cache,
+                          Span<BodyFaces> bodies,
                           Span<double3> rest,
                           Span<double3> previous,
                           Span<double> inverse_masses,
