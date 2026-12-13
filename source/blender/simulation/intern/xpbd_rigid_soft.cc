@@ -712,7 +712,7 @@ void solve_jiggle_links(World &world, const double inverse_dt_squared)
                       &link.turned});
     }
   }
-  rigid::solve_joints(joints, springs, inverse_dt_squared);
+  rigid::solve_joints(joints, springs, inverse_dt_squared, rigid.world.device);
   for (const int i : IndexRange(count)) {
     JiggleLink &link = rigid.jiggle[i];
     if (link.stiffness >= 1.0) {

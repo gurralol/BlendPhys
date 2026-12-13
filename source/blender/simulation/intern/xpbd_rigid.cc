@@ -390,7 +390,8 @@ constexpr double max_joint_turn = 0.25;
 
 void solve_joints(const Span<BallJoint> joints,
                   const Span<FollowSpring> springs,
-                  const double inverse_dt_squared)
+                  const double inverse_dt_squared,
+                  Device *device)
 {
   /* Each constraint's sides: the moving body, if any, the world offset of a joint's point from
    * the body's center, and the sign of an impulse that corrects the constraint. */
@@ -525,7 +526,9 @@ void solve_joints(const Span<BallJoint> joints,
         }
       }
     }
-    if (!cholesky_solve(matrix, impulses, size)) {
+    if (!(device && device->solve_coupling(matrix, impulses)) &&
+        !cholesky_solve(matrix, impulses, size))
+    {
       continue;
     }
     /* The solve is linear in the bodies' turns. Where a light body would turn far in one go,

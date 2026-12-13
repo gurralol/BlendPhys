@@ -33,6 +33,12 @@ std::unique_ptr<DeviceSolver> create_cuda_solver(std::string &error)
 }
 #endif
 
+std::unique_ptr<rigid::Device> rigid::create_cuda_device()
+{
+  std::string error;
+  return create_cuda_solver(error);
+}
+
 static rigid::Rotation to_rotation(const double4 &q)
 {
   return rigid::normalize(rigid::Rotation{q.x, q.y, q.z, q.w});

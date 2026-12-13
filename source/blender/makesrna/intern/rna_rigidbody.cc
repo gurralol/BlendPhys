@@ -19,6 +19,7 @@
 
 #include "DNA_modifier_types.h"
 #include "DNA_rigidbody_types.h"
+#include "DNA_scene_types.h"
 
 #include "WM_types.hh"
 
@@ -132,8 +133,6 @@ static const EnumPropertyItem rigidbody_mesh_source_items[] = {
 
 #ifdef RNA_RUNTIME
 
-#  include "DNA_scene_types.h"
-
 #  ifdef WITH_BULLET
 #    include "RBI_api.h"
 #  include "SIM_xpbd_rigid_world.hh"
@@ -165,6 +164,19 @@ static void rna_RigidBodyWorld_reset(Main * /*bmain*/, Scene * /*scene*/, Pointe
 static std::optional<std::string> rna_RigidBodyWorld_path(const PointerRNA * /*ptr*/)
 {
   return "rigidbody_world";
+}
+
+static int rna_RigidBodyWorld_active_physics_device_get(PointerRNA *ptr)
+{
+#  ifdef WITH_BULLET
+  RigidBodyWorld *rbw = static_cast<RigidBodyWorld *>(ptr->data);
+  if (const rbDynamicsWorld *world = BKE_rigidbody_world_physics(rbw)) {
+    return RB_xpbd_used_cuda(world) ? PHYS_DEVICE_CUDA : PHYS_DEVICE_CPU;
+  }
+#  else
+  UNUSED_VARS(ptr);
+#  endif
+  return PHYS_DEVICE_AUTO;
 }
 
 static void rna_RigidBodyWorld_num_solver_iterations_set(PointerRNA *ptr, int value)
@@ -983,6 +995,18 @@ static void rna_def_rigidbody_world(BlenderRNA *brna)
   RNA_def_struct_ui_text(
       srna, "Rigid Body World", "Self-contained rigid body simulation environment and settings");
   RNA_def_struct_path_func(srna, "rna_RigidBodyWorld_path");
+
+  static const EnumPropertyItem devices[] = {
+      {PHYS_DEVICE_AUTO, "NONE", 0, "No Live Solver", "No standalone rigid world is running"},
+      {PHYS_DEVICE_CPU, "CPU", 0, "CPU", "Rigid bodies use the CPU"},
+      {PHYS_DEVICE_CUDA, "CUDA", 0, "CUDA", "Rigid integration has run on CUDA"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "active_physics_device", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, devices);
+  RNA_def_property_enum_funcs(prop, "rna_RigidBodyWorld_active_physics_device_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+  RNA_def_property_ui_text(prop, "Active Device", "Backend used by the standalone rigid body world");
 
   /* groups */
   prop = RNA_def_property(srna, "collection", PROP_POINTER, PROP_NONE);

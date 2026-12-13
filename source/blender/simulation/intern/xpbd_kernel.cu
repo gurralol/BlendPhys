@@ -534,3 +534,5 @@ extern "C" __global__ void xpbd_strand_groups(Vec *p,
   solve_groups<true>(
       p, previous, m, data, offsets, start, end, serial, kind, inv_dt2, reset, contraction);
 }
+
+#include "xpbd_cuda_rigid.cuh"

@@ -529,7 +529,11 @@ int active_device(const Scene &scene, const int group_id)
   if (!cache || !cache->output_time || cache->history.empty()) {
     return PHYS_DEVICE_AUTO;
   }
-  return cache->device_solver ? PHYS_DEVICE_CUDA : PHYS_DEVICE_CPU;
+  if (cache->device_solver) {
+    return PHYS_DEVICE_CUDA;
+  }
+  return cache->rigid_device && cache->rigid_device->executed && !cache->rigid_device->failed ?
+             PHYS_DEVICE_CUDA : PHYS_DEVICE_CPU;
 }
 
 Span<DiagnosticLine> diagnostic_lines(const Scene &scene, const Object &object)
@@ -2641,7 +2645,7 @@ static void simulate(const ModifierEvalContext *ctx,
     cache->settings = world_settings;
     cache->baked_input_identifier = input_identifier;
     cache->invalid_collider_targets = std::move(invalid_colliders);
-    /* Rigid-only groups use the rigid solver. CUDA accelerates the particle constraints. */
+    /* Rigid-only groups have no particle buffers to upload. */
     if (world_settings.device == xpbd::Device::CUDA && !sources.is_empty()) {
       cache->device_solver = xpbd::create_cuda_solver(cache->device_error);
       if (!cache->device_solver) {
@@ -2761,6 +2765,16 @@ static void simulate(const ModifierEvalContext *ctx,
     if (!rigid_targets.is_empty()) {
       cache->rigid = std::make_unique<xpbd::RigidContents>();
       xpbd::RigidContents &rigid = *cache->rigid;
+      if (world_settings.device == xpbd::Device::CUDA && !cache->device_solver) {
+        cache->rigid_device = xpbd::create_cuda_solver(cache->device_error);
+        if (!cache->rigid_device) {
+          report(false, "CUDA physics: %s", cache->device_error.c_str());
+          runtime.reset();
+          return;
+        }
+      }
+      rigid.world.device = cache->device_solver ? cache->device_solver.get() :
+                                                  cache->rigid_device.get();
       if (members.is_empty()) {
         rigid.attachment_iterations = rbw ? std::max(1, int(rbw->num_solver_iterations)) : 8;
       }

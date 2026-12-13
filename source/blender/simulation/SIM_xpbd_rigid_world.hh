@@ -25,6 +25,7 @@
 
 #include "SIM_xpbd_rigid.hh"
 
+struct rbDynamicsWorld;
 struct rbConstraint;
 struct rbRigidBody;
 
@@ -231,7 +232,19 @@ struct Contact {
   double allowed_overlap = 0.0;
 };
 
+/** Analytic contact geometry without host pointers. */
+struct ContactShape {
+  ShapeType type;
+  double3 half_extents;
+  double radius, half_height, skin, face_tolerance;
+  Span<double4> planes;
+  int thin_axis;
+  double thin_center, thin_half;
+};
+bool contact_shape(const RigidBody &body, ContactShape &shape);
+
 struct RigidWorld {
+  Device *device = nullptr;
   double3 gravity = double3(0.0, 0.0, -9.81);
   /** Position passes per step. */
   int iterations = 10;
@@ -312,5 +325,7 @@ double3 velocity_at(const RigidBody &body, const double3 &arm);
 }  // namespace blender::xpbd::rigid
 
 /** The solver's body and joint behind the handles of the rigid body API. */
+bool RB_xpbd_used_cuda(const rbDynamicsWorld *world);
+void RB_xpbd_set_cuda(rbDynamicsWorld *world, bool enabled);
 blender::xpbd::rigid::RigidBody &RB_xpbd_body(rbRigidBody *body);
 blender::xpbd::rigid::RigidJoint &RB_xpbd_joint(rbConstraint *constraint);

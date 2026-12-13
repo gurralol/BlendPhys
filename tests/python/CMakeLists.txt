@@ -866,6 +866,12 @@ if(WITH_XPBD_CUDA)
       --python ${_physics_dir}/physics_sliding_eyelet.py -- CUDA)
     add_blender_test(modifier_physics_surface_slide_cuda
       --python ${_physics_dir}/physics_surface_slide.py -- CUDA)
+    foreach(_scene physics_rigid_body physics_rigid_constraints physics_body_jiggle_stability)
+      add_blender_test(
+        modifier_${_scene}_cuda
+        --python ${_physics_dir}/physics_run_device.py -- CUDA ${_physics_dir}/${_scene}.py
+      )
+    endforeach()
     get_property(_tests DIRECTORY PROPERTY TESTS)
     foreach(_test IN LISTS _tests)
       if(_test MATCHES "^modifier_(tetrahedral_softbody_.+|physics_body_(floor|cloth|strands|hair|rigid_world|rigid_attachments|character|characters|pinch|hug))$")

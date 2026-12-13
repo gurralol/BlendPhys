@@ -23,6 +23,12 @@ def select_device(*_args):
 def record_device(scene, depsgraph):
     if depsgraph is None:
         return
+    if script.endswith(("physics_rigid_body.py", "physics_rigid_constraints.py")):
+        world = depsgraph.scene_eval.rigidbody_world
+        # The standalone world can be allocated before its first dynamic tick.
+        if world and world.active_physics_device == device:
+            observed.add(device)
+        return
     for group in depsgraph.scene_eval.physics_groups:
         if group.active_device != 'NONE':
             observed.add(group.active_device)

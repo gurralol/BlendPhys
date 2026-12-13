@@ -33,6 +33,7 @@ set(SRC
   intern/implicit.h
   intern/xpbd_sweep.hh
   intern/xpbd_material_response.hh
+  intern/xpbd_rigid_projection.hh
 
   SIM_mass_spring.h
   SIM_xpbd_contact.hh
@@ -68,6 +69,7 @@ if(WITH_XPBD_CUDA)
             --fmad=false --compiler-bindir "${_xpbd_host_compiler}"
             "${CMAKE_CURRENT_SOURCE_DIR}/intern/xpbd_kernel.cu" -o "${kernel}"
     DEPENDS SIM_xpbd_fabric.hh intern/xpbd_material_response.hh intern/xpbd_kernel.cu intern/xpbd_cuda_material.hh intern/xpbd_cuda_strand.cuh
+            intern/xpbd_cuda_rigid.hh intern/xpbd_cuda_rigid.cuh intern/xpbd_rigid_projection.hh
             intern/xpbd_cuda_contact_types.hh intern/xpbd_cuda_contact.cuh intern/xpbd_sweep.hh
     VERBATIM
   )

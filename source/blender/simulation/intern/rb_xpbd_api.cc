@@ -27,6 +27,8 @@ using namespace blender;
 using namespace blender::xpbd::rigid;
 
 struct rbDynamicsWorld {
+  std::unique_ptr<Device> device;
+  bool cuda_requested = false;
   RigidWorld world;
 };
 
@@ -82,6 +84,21 @@ rbDynamicsWorld *RB_dworld_new(const float gravity[3])
   rbDynamicsWorld *world = new rbDynamicsWorld;
   world->world.gravity = to_double3(gravity);
   return world;
+}
+
+bool RB_xpbd_used_cuda(const rbDynamicsWorld *world)
+{
+  return world->device && world->device->executed && !world->device->failed;
+}
+
+void RB_xpbd_set_cuda(rbDynamicsWorld *world, const bool enabled)
+{
+  if (world->cuda_requested == enabled) {
+    return;
+  }
+  world->cuda_requested = enabled;
+  world->device = enabled ? create_cuda_device() : nullptr;
+  world->world.device = world->device.get();
 }
 
 void RB_dworld_delete(rbDynamicsWorld *world)

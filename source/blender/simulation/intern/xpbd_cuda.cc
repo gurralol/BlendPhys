@@ -2,13 +2,17 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <bit>
 #include <cstring>
 #include <numeric>
 #include <unordered_map>
 
+#include "BLI_disjoint_set.hh"
 #include "BLI_map.hh"
+#include "BLI_math_vector.hh"
 
 #include "SIM_xpbd_world.hh"
 
@@ -16,6 +20,7 @@
 #include "xpbd_cuda_contact_host.hh"
 #include "xpbd_cuda_driver.hh"
 #include "xpbd_cuda_material.hh"
+#include "xpbd_cuda_rigid.hh"
 
 extern "C" const char datatoc_xpbd_kernel_ptx[];
 
@@ -219,6 +224,293 @@ class CudaSolver final : public DeviceSolver {
     return status;
   }
 
+  /* Rigid broad phase and cross-domain contacts consume the bodies after
+   * each pass. Publish only a fully completed batch. On failure no state
+   * was committed, so the caller can immediately repeat the pass on CPU. */
+  CUfunction integrate_kernel = nullptr, project_kernel = nullptr, coupling_kernel = nullptr;
+  CUdeviceptr rigid_storage = 0;
+  size_t rigid_capacity = 0;
+
+  struct Buffer {
+    void *data;
+    size_t bytes;
+    bool read_back;
+
+    template<typename T> explicit Buffer(MutableSpan<T> span, bool read_back = true)
+        : data(span.data()), bytes(span.size() * sizeof(T)), read_back(read_back)
+    {
+      static_assert(sizeof(T) % 8 == 0);
+    }
+  };
+
+  template<typename Launch>
+  bool rigid_batch(const std::initializer_list<Buffer> arrays, const Launch &launch)
+  {
+    if (failed) {
+      return false;
+    }
+    ContextScope current(context);
+    if (!current.active) {
+      failed = true;
+      return false;
+    }
+    size_t total = 0;
+    for (const Buffer &buffer : arrays) {
+      total += buffer.bytes;
+    }
+    if (total > rigid_capacity) {
+      CUdeviceptr storage_new;
+      if (cuMemAlloc(&storage_new, total) != CUDA_SUCCESS) {
+        failed = true;
+        return false;
+      }
+      if (rigid_storage) {
+        cuMemFree(rigid_storage);
+      }
+      rigid_storage = storage_new;
+      rigid_capacity = total;
+    }
+    std::array<CUdeviceptr, 5> pointers{};
+    int index = 0;
+    CUdeviceptr at = rigid_storage;
+    CUresult status = CUDA_SUCCESS;
+    for (const Buffer &buffer : arrays) {
+      pointers[index++] = at;
+      if (status == CUDA_SUCCESS && buffer.bytes) {
+        status = cuMemcpyHtoDAsync(at, buffer.data, buffer.bytes, stream);
+      }
+      at += buffer.bytes;
+    }
+    if (status == CUDA_SUCCESS) {
+      status = launch(pointers);
+    }
+    index = 0;
+    for (const Buffer &buffer : arrays) {
+      if (status == CUDA_SUCCESS && buffer.read_back && buffer.bytes) {
+        status = cuMemcpyDtoHAsync(buffer.data, pointers[index], buffer.bytes, stream);
+      }
+      index++;
+    }
+    const CUresult finished = cuStreamSynchronize(stream);
+    failed = status != CUDA_SUCCESS || finished != CUDA_SUCCESS;
+    executed |= !failed;
+    return !failed;
+  }
+
+  static xpbd_gpu::Vector pack(const double3 &v) { return {v.x, v.y, v.z}; }
+  static xpbd_gpu::Rotation pack(const rigid::Rotation &r) { return {r.w, r.x, r.y, r.z}; }
+  static double3 unpack(const xpbd_gpu::Vector &v) { return {v.x, v.y, v.z}; }
+
+  static xpbd_gpu::Body pack(const rigid::RigidBody &body)
+  {
+    const rigid::Body &s = body.state;
+    return {{pack(s.position), pack(s.previous_position), pack(s.rotation),
+             pack(s.previous_rotation), pack(s.inverse_inertia), s.inverse_mass},
+            pack(body.linear_factor), pack(body.angular_factor), pack(s.velocity),
+            pack(s.angular_velocity), {}, 0, 0};
+  }
+
+  static void publish(rigid::Body &s, const xpbd_gpu::State &result)
+  {
+    s.position = unpack(result.position);
+    const auto &q = result.rotation;
+    s.rotation = {q.w, q.x, q.y, q.z};
+  }
+
+  bool integrate(Span<rigid::RigidBody *> bodies, const double3 &gravity, double dt) override
+  {
+    Vector<xpbd_gpu::Body> records;
+    for (const rigid::RigidBody *body : bodies) {
+      if (!body->is_moving()) {
+        continue;
+      }
+      auto record = pack(*body);
+      record.acceleration = pack(gravity * body->gravity_factor + body->force / body->mass);
+      record.linear_decay = std::pow(std::clamp(1.0 - body->linear_damping, 0.0, 1.0), dt);
+      record.angular_decay = std::pow(std::clamp(1.0 - body->angular_damping, 0.0, 1.0), dt);
+      records.append(record);
+    }
+    int count = int(records.size());
+    if (!count) {
+      return true;
+    }
+    if (!rigid_batch({Buffer(records.as_mutable_span())}, [&](auto ptr) {
+          void *args[] = {&ptr[0], &count, &dt};
+          return cuLaunchKernel(integrate_kernel, blocks(count, 128), 1, 1, 128, 1, 1, 0,
+                                stream, args, nullptr);
+        }))
+    {
+      return false;
+    }
+    int i = 0;
+    for (rigid::RigidBody *body : bodies) {
+      if (body->is_moving()) {
+        rigid::Body &s = body->state;
+        body->velocity_before = s.velocity;
+        body->angular_velocity_before = s.angular_velocity;
+        s.previous_position = s.position;
+        s.previous_rotation = s.rotation;
+        const auto &record = records[i++];
+        publish(s, record.state);
+        s.velocity = unpack(record.velocity);
+        s.angular_velocity = unpack(record.angular_velocity);
+      }
+    }
+    return true;
+  }
+
+  bool project(Span<rigid::RigidBody *> bodies,
+               Span<rigid::RigidJoint *> joints,
+               MutableSpan<rigid::Contact> contacts,
+               double dt) override
+  {
+    if (joints.is_empty() && contacts.is_empty()) {
+      return true;
+    }
+    DisjointSet<int> sets(bodies.size());
+    Map<const rigid::RigidBody *, int> ids;
+    Vector<xpbd_gpu::Body> states;
+    for (const int i : bodies.index_range()) {
+      ids.add_new(bodies[i], i);
+      states.append(pack(*bodies[i]));
+    }
+    for (const auto *joint : joints) {
+      if (joint->enabled && !joint->broken) {
+        sets.join(ids.lookup(joint->a), ids.lookup(joint->b));
+      }
+    }
+    for (const auto &contact : contacts) {
+      sets.join(ids.lookup(contact.a), ids.lookup(contact.b));
+    }
+    struct Component {
+      Vector<rigid::RigidJoint *> joints;
+      Vector<rigid::Contact *> contacts;
+    };
+    Map<int, Component> components;
+    for (auto *joint : joints) {
+      if (joint->enabled && !joint->broken) {
+        components.lookup_or_add_default(sets.find_root(ids.lookup(joint->a))).joints.append(joint);
+      }
+    }
+    for (auto &contact : contacts) {
+      components.lookup_or_add_default(sets.find_root(ids.lookup(contact.a))).contacts.append(&contact);
+    }
+    Vector<xpbd_gpu::Island> islands;
+    Vector<xpbd_gpu::Joint> constraints;
+    Vector<xpbd_gpu::Contact> hits;
+    Vector<xpbd_gpu::Plane> planes;
+    Map<const rigid::RigidBody *, int> plane_offsets;
+    for (const Component &component : components.values()) {
+      xpbd_gpu::Island island{};
+      island.first_joint = int(constraints.size());
+      island.first_contact = int(hits.size());
+      for (const auto *j : component.joints) {
+        xpbd_gpu::Joint row{};
+        row.a = ids.lookup(j->a);
+        row.b = ids.lookup(j->b);
+        row.point_a = pack(j->point_a);
+        row.point_b = pack(j->point_b);
+        row.frame_a = pack(j->frame_a);
+        row.frame_b = pack(j->frame_b);
+        row.linear_load = pack(j->linear_load);
+        row.angular_load = pack(j->angular_load);
+        row.linear_lambda = j->linear_lambda;
+        row.angular_lambda = j->angular_lambda;
+        for (const int i : IndexRange(6)) {
+          const auto &axis = j->axes[i];
+          row.axes[i] = {axis.lower, axis.upper, axis.stiffness, axis.equilibrium, axis.spring};
+          row.spring_lambdas[i] = j->spring_lambdas[i];
+        }
+        constraints.append(row);
+      }
+      for (const auto *c : component.contacts) {
+        rigid::ContactShape shape;
+        if (!rigid::contact_shape(*c->b, shape)) {
+          /* Host BVHs and recursive compounds keep the complete ordered
+           * sweep on the host, including any connected joints. */
+          return false;
+        }
+        static_assert(int(rigid::ShapeType::ConvexHull) == int(xpbd_gpu::Hull));
+        const auto type = static_cast<xpbd_gpu::Shape>(shape.type);
+        const int offset = plane_offsets.lookup_or_add_cb(c->b, [&]() {
+          const int first = int(planes.size());
+          for (const double4 &p : shape.planes) {
+            planes.append({{p.x, p.y, p.z}, p.w});
+          }
+          return first;
+        });
+        hits.append({ids.lookup(c->a), ids.lookup(c->b), pack(c->local), pack(c->local_normal),
+                     pack(c->normal), pack(c->arm_a), pack(c->arm_b), c->radius,
+                     c->allowed_overlap, c->friction, c->lambda_normal, c->lambda_tangent,
+                     type, pack(shape.half_extents), shape.radius, shape.half_height,
+                     shape.face_tolerance, shape.skin, offset, int(shape.planes.size()),
+                     shape.thin_axis, shape.thin_center, shape.thin_half, c->side});
+      }
+      island.end_joint = int(constraints.size());
+      island.end_contact = int(hits.size());
+      islands.append(island);
+    }
+    int count = int(islands.size()), nj = int(joints.size()), nc = int(contacts.size());
+    if (!count) {
+      return true;
+    }
+    if (!rigid_batch({Buffer(states.as_mutable_span()), Buffer(constraints.as_mutable_span()),
+                      Buffer(hits.as_mutable_span()), Buffer(islands.as_mutable_span(), false),
+                      Buffer(planes.as_mutable_span(), false)},
+                     [&](auto ptr) {
+                       void *args[] = {&ptr[0], &ptr[1], &ptr[2], &ptr[3], &ptr[4],
+                                       &count, &dt, &nj, &nc};
+                       return cuLaunchKernel(project_kernel, blocks(count, 32), 1, 1, 32, 1, 1,
+                                             0, stream, args, nullptr);
+                     }))
+    {
+      return false;
+    }
+    for (const int i : bodies.index_range()) {
+      publish(bodies[i]->state, states[i].state);
+    }
+    int ji = 0, ci = 0;
+    for (const Component &component : components.values()) {
+      for (auto *j : component.joints) {
+        const auto &row = constraints[ji++];
+        j->linear_load = unpack(row.linear_load);
+        j->angular_load = unpack(row.angular_load);
+        j->linear_lambda = row.linear_lambda;
+        j->angular_lambda = row.angular_lambda;
+        std::copy_n(row.spring_lambdas, 6, j->spring_lambdas.begin());
+      }
+      for (auto *c : component.contacts) {
+        const auto &hit = hits[ci++];
+        c->side = hit.side;
+        c->lambda_normal = hit.lambda_normal;
+        c->lambda_tangent = hit.lambda_tangent;
+        c->arm_a = unpack(hit.arm_a);
+        c->arm_b = unpack(hit.arm_b);
+        c->normal = unpack(hit.normal);
+      }
+    }
+    return true;
+  }
+
+  bool solve_coupling(Span<double> matrix, MutableSpan<double> impulses) override
+  {
+    int n = int(impulses.size());
+    Array<double> result{Span<double>(impulses)};
+    Array<double> factors(matrix);
+    if (!rigid_batch({Buffer(factors.as_mutable_span(), false), Buffer(result.as_mutable_span())},
+                     [&](auto ptr) {
+                       void *args[] = {&ptr[0], &ptr[1], &n};
+                       return cuLaunchKernel(coupling_kernel, 1, 1, 1, 128, 1, 1, 0,
+                                             stream, args, nullptr);
+                     }) ||
+        !std::isfinite(result[0]))
+    {
+      return false;
+    }
+    impulses.copy_from(result);
+    return true;
+  }
+
   ~CudaSolver() override
   {
     if (!context) {
@@ -233,6 +525,9 @@ class CudaSolver final : public DeviceSolver {
         clear_graphs();
         contact_solver.reset();
         clear_materials();
+        if (rigid_storage) {
+          cuMemFree(rigid_storage);
+        }
         if (storage) {
           cuMemFree(storage);
         }
@@ -299,6 +594,15 @@ class CudaSolver final : public DeviceSolver {
     }
     if (status == CUDA_SUCCESS) {
       status = cuModuleGetFunction(&embedding_kernel, module, "xpbd_embed");
+    }
+    if (status == CUDA_SUCCESS) {
+      status = cuModuleGetFunction(&integrate_kernel, module, "xpbd_rigid_integrate");
+    }
+    if (status == CUDA_SUCCESS) {
+      status = cuModuleGetFunction(&project_kernel, module, "xpbd_rigid_project");
+    }
+    if (status == CUDA_SUCCESS) {
+      status = cuModuleGetFunction(&coupling_kernel, module, "xpbd_rigid_coupling");
     }
     if (status == CUDA_SUCCESS) {
       status = cuStreamCreate(&stream, CU_STREAM_NON_BLOCKING);

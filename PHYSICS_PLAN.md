@@ -983,8 +983,13 @@ Tagged `physics-p9`.
   - **Measuring.** Nsight Systems with `--cuda-graph-trace=node` shows each kernel inside the
     graphs. Nsight Compute also needs GPU performance counters allowed for all users (NVIDIA
     Control Panel > Developer). That's an administrator setting, so only the user changes it.
-- [ ] **10.6** Port rigid integration, constraints, contacts and jiggle coupling in both world
+- [x] **10.6** Port rigid integration, constraints, contacts and jiggle coupling in both world
   entry points, in the precision 10.5 settled on.
+  Double precision CUDA integrates bodies, projects independent mechanisms in parallel
+  with ordered joint and contact sweeps, and solves coupled jiggle impulses. Mesh and
+  compound contact projections, broad phase, friction, motors and soft-rigid coupling
+  remain on the host. A failed rigid batch reuses the unchanged host input on CPU.
+  All 47 targeted CPU and CUDA checks passed, including long chains and standalone worlds.
 - [ ] **10.7** Verify cache/replay, fallback and background/viewport evaluation. Run both test
   configurations and benchmark the RTX 4070. Enable automatic selection, decide whether it
   picks mixed precision, and update the guide.

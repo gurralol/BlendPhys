@@ -818,7 +818,7 @@ struct PinTick {
   Array<double3> target_velocities;
 };
 
-class DeviceSolver {
+class DeviceSolver : public rigid::Device {
  public:
   virtual ~DeviceSolver() = default;
   virtual bool predict(World &world, Span<PinTick> pins, double dt) = 0;
@@ -877,6 +877,7 @@ struct World {
   double max_attachment_force = 0.0;
   WorldSettings settings;
   std::unique_ptr<DeviceSolver> device_solver;
+  std::unique_ptr<rigid::Device> rigid_device;
   std::string device_error;
   Particles particles;
   Vector<Body> bodies;

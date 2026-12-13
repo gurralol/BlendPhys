@@ -13,12 +13,36 @@
  * the motion of each substep. Bodies with zero inverse mass follow their targets only.
  */
 
+#include <memory>
+
 #include "BLI_array.hh"
 #include "BLI_math_matrix_types.hh"
 #include "BLI_math_vector_types.hh"
 #include "BLI_span.hh"
 
 namespace blender::xpbd::rigid {
+
+struct RigidBody;
+struct RigidJoint;
+struct Contact;
+
+/** Synchronous boundaries with the ordered rigid solver. A failed operation
+ * leaves its inputs untouched so the host can solve the same pass. */
+class Device {
+ public:
+  virtual ~Device() = default;
+  /** A device can be allocated before its first successful rigid pass. */
+  bool executed = false;
+  bool failed = false;
+  virtual bool integrate(Span<RigidBody *> bodies, const double3 &gravity, double dt) = 0;
+  virtual bool project(Span<RigidBody *> bodies,
+                       Span<RigidJoint *> joints,
+                       MutableSpan<Contact> contacts,
+                       double dt) = 0;
+  virtual bool solve_coupling(Span<double> matrix, MutableSpan<double> impulses) = 0;
+};
+
+std::unique_ptr<Device> create_cuda_device();
 
 /** A rotation as a unit quaternion. */
 struct Rotation {
@@ -150,7 +174,10 @@ struct FollowSpring {
  * system. One after another, a light bone holding a heavy one converges slowly across the mass
  * ratio, and a stiff spring turning a bone about its center fights the joint at its head.
  */
-void solve_joints(Span<BallJoint> joints, Span<FollowSpring> springs, double inverse_dt_squared);
+void solve_joints(Span<BallJoint> joints,
+                  Span<FollowSpring> springs,
+                  double inverse_dt_squared,
+                  Device *device = nullptr);
 
 /** The mass, in kilograms, that a follow spring's strength is tuned for. */
 constexpr double spring_reference_mass = 0.5;

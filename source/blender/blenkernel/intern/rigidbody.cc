@@ -1694,6 +1694,8 @@ static void rigidbody_update_sim_world(Scene *scene, RigidBodyWorld *rbw)
 
   /* update gravity, since this RNA setting is not part of RigidBody settings */
   RB_dworld_set_gravity(rbw->shared->runtime->physics_world, adj_gravity);
+  RB_xpbd_set_cuda(rbw->shared->runtime->physics_world,
+                   scene->physics_settings.device == PHYS_DEVICE_CUDA);
 
   /* update object array in case there are changes */
   rigidbody_update_ob_array(rbw);

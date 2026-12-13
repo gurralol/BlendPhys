@@ -307,6 +307,7 @@ struct Setup {
   /** Pairs of capsules that may touch: a jiggle bone, then a jiggle bone or -1 - obstacle. */
   Vector<int2> pairs;
   bool use_collision = false;
+  bool cuda = false;
   int steps = 1;
   double frame_seconds = 1.0 / 24.0;
   double3 gravity = double3(0);
@@ -320,7 +321,7 @@ struct Setup {
 
   bool operator==(const Setup &other) const
   {
-    if (!this->same_layout(other) || this->bones.size() != other.bones.size() ||
+    if (cuda != other.cuda || !this->same_layout(other) || this->bones.size() != other.bones.size() ||
         this->pairs != other.pairs || this->use_collision != other.use_collision ||
         this->steps != other.steps || this->frame_seconds != other.frame_seconds ||
         this->gravity != other.gravity || this->start_frame != other.start_frame)
@@ -350,6 +351,7 @@ struct Setup {
 /** The frame history of one armature. */
 struct History {
   Setup setup;
+  std::unique_ptr<rigid::Device> device;
   std::map<int, Inputs> inputs;
   std::map<int, State> states;
 };
@@ -418,7 +420,11 @@ static Vector<ColliderTree> collider_trees(const Inputs &inputs)
 constexpr int iterations = 4;
 
 /** Advance \a state by one frame, from the inputs of the previous frame to those of this one. */
-static void step(const Setup &setup, const Inputs &from, const Inputs &to, State &state)
+static void step(const Setup &setup,
+                 const Inputs &from,
+                 const Inputs &to,
+                 State &state,
+                 rigid::Device *device)
 {
   const int bones_num = setup.bones.size();
   const double dt = setup.frame_seconds / setup.steps;
@@ -498,7 +504,7 @@ static void step(const Setup &setup, const Inputs &from, const Inputs &to, State
                           &turned[b]});
         }
       }
-      rigid::solve_joints(joints, springs, inverse_dt_squared);
+      rigid::solve_joints(joints, springs, inverse_dt_squared, device);
       for (const int b : IndexRange(bones_num)) {
         const Bone &bone = setup.bones[b];
         if (follows_exactly(bone)) {
@@ -605,6 +611,7 @@ static Setup make_setup(const Scene &scene,
                         Vector<bPoseChannel *> &r_obstacles)
 {
   Setup setup;
+  setup.cuda = scene.physics_settings.device == PHYS_DEVICE_CUDA;
   const double scale = object_scale(object);
   Map<const bPoseChannel *, int> moved_index;
   for (const int i : moved.index_range()) {
@@ -804,7 +811,7 @@ static const State &solve(History &history, const int frame)
     state = later->second;
   }
   for (int f = first + 1; f <= frame; f++) {
-    step(setup, inputs_at(history, f - 1), inputs_at(history, f), state);
+    step(setup, inputs_at(history, f - 1), inputs_at(history, f), state, history.device.get());
     history.states[f] = state;
   }
   return history.states[frame];
@@ -914,10 +921,13 @@ void BKE_pose_jiggle_evaluate(Depsgraph *depsgraph, Scene *scene, Object *object
       const double fraction = time - frame;
       setup.frame_seconds *= fraction;
       setup.steps = std::max(1, int(std::ceil(setup.steps * fraction)));
-      step(setup, inputs_at(*history, frame), inputs, state);
+      step(setup, inputs_at(*history, frame), inputs, state, history->device.get());
     }
     write_pose(*object, moved, setup, inputs, state);
     return;
+  }
+  if (history->setup.cuda != setup.cuda) {
+    history->device = setup.cuda ? rigid::create_cuda_device() : nullptr;
   }
   if (!(history->setup == setup)) {
     /* New settings re-solve the recorded frames. A new layout starts the record over. */

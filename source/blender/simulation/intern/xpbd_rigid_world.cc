@@ -19,6 +19,7 @@
 #include "BLI_utildefines.hh"
 
 #include "SIM_xpbd_rigid_world.hh"
+#include "xpbd_rigid_projection.hh"
 
 namespace blender::xpbd::rigid {
 
@@ -891,6 +892,14 @@ static double signed_distance(const ShapeGeometry &g,
 /** \name Bodies and Joints
  * \{ */
 
+bool contact_shape(const RigidBody &body, ContactShape &shape)
+{
+  const ShapeGeometry &g = *body.geometry;
+  shape = {g.type, g.half_extents, g.radius, g.half_height, g.skin, g.face_tolerance,
+           g.planes, g.thin_axis, g.thin_center, g.thin_half};
+  return !ELEM(g.type, ShapeType::Mesh, ShapeType::Compound);
+}
+
 RigidBody::RigidBody() = default;
 RigidBody::~RigidBody() = default;
 
@@ -964,7 +973,7 @@ static double3 to_euler(const Rotation &q)
   return double3(std::atan2(-m12, m22), std::asin(std::clamp(m02, -1.0, 1.0)), std::atan2(-m01, m00));
 }
 
-static Rotation from_euler(const double3 &angles)
+static Rotation from_euler(const double3 &angles, const Rotation & /*frame*/)
 {
   const Rotation x{std::cos(0.5 * angles.x), std::sin(0.5 * angles.x), 0.0, 0.0};
   const Rotation y{std::cos(0.5 * angles.y), 0.0, std::sin(0.5 * angles.y), 0.0};
@@ -1271,194 +1280,37 @@ void RigidWorld::find_contacts(const double dt)
   }
 }
 
-static void solve_contact(Contact &c)
+static double contact_distance(const RigidBody &body,
+                               const double3 &point,
+                               const double3 &hint,
+                               Contact &c,
+                               double3 &normal)
 {
-  RigidBody &a = *c.a;
-  RigidBody &b = *c.b;
-  if (!a.state.is_dynamic() && !b.state.is_dynamic()) {
-    return;
-  }
-  const double3 point = a.state.to_world(c.local);
-  double3 normal_local;
-  const double3 hint = rotate(conjugate(b.state.rotation),
-                              rotate(a.state.rotation, c.local_normal));
-  const double distance = signed_distance(
-      *b.geometry, to_local(b.state, point), c.side, normal_local, &hint);
-  const double penetration = c.radius - distance - c.allowed_overlap;
-  if (penetration <= 0.0) {
-    return;
-  }
-  const double3 normal = rotate(b.state.rotation, normal_local);
-  const double3 on_a = point - normal * c.radius;
-  const double3 on_b = point - normal * (distance + c.allowed_overlap);
-  const double3 arm_a = on_a - a.state.position;
-  const double3 arm_b = on_b - b.state.position;
-  const double weight = a.state.positional_weight(arm_a, normal) +
-                        b.state.positional_weight(arm_b, normal);
-  if (!(weight > 0.0)) {
-    return;
-  }
-  const double3 local_a = to_local(a.state, on_a);
-  const double3 local_b = to_local(b.state, on_b);
-  const double step = penetration / weight;
-  push(a, normal * step, arm_a);
-  push(b, -normal * step, arm_b);
-  c.lambda_normal += step;
-
-  /* Static friction holds the contact points together while the normal force allows it. */
-  const double3 now_a = a.state.to_world(local_a);
-  const double3 now_b = b.state.to_world(local_b);
-  const double3 motion = (now_a - previous_to_world(a.state, local_a)) -
-                         (now_b - previous_to_world(b.state, local_b));
-  const double3 slip = motion - normal * dot(motion, normal);
-  c.normal = normal;
-  c.arm_a = now_a - a.state.position;
-  c.arm_b = now_b - b.state.position;
-  const double slip_length = length(slip);
-  if (slip_length < 1e-12 || c.friction <= 0.0) {
-    return;
-  }
-  const double3 tangent = slip / slip_length;
-  const double tangent_weight = a.state.positional_weight(c.arm_a, tangent) +
-                                b.state.positional_weight(c.arm_b, tangent);
-  if (!(tangent_weight > 0.0)) {
-    return;
-  }
-  /* Each point of a resting face holds its share: up to the friction cone of its own load. */
-  const double tangent_step = std::min(slip_length / tangent_weight,
-                                       c.friction * c.lambda_normal - c.lambda_tangent);
-  if (tangent_step > 0.0) {
-    push(a, -tangent * tangent_step, c.arm_a);
-    push(b, tangent * tangent_step, c.arm_b);
-    c.lambda_tangent += tangent_step;
-  }
+  return signed_distance(*body.geometry, to_local(body.state, point), c.side, normal, &hint);
 }
 
-static double clamp_error(const JointAxis &axis, const double value)
+static void solve_contact(Contact &contact)
 {
-  if (axis.is_locked()) {
-    return value - axis.lower;
-  }
-  if (axis.is_free()) {
-    return 0.0;
-  }
-  if (value < axis.lower) {
-    return value - axis.lower;
-  }
-  if (value > axis.upper) {
-    return value - axis.upper;
-  }
-  return 0.0;
+  projection::contact(contact, *contact.a, *contact.b);
+}
+
+static JointPose joint_pose(const RigidJoint &joint, const RigidBody &, const RigidBody &)
+{
+  return joint_pose(joint);
 }
 
 static void solve_joint(RigidJoint &joint, const double dt)
 {
-  if (!joint.enabled || joint.broken) {
-    return;
-  }
-  RigidBody &a = *joint.a;
-  RigidBody &b = *joint.b;
-  if (!a.state.is_dynamic() && !b.state.is_dynamic()) {
-    return;
-  }
-  const double inverse_dt_squared = 1.0 / (dt * dt);
-  /* Linear axes, in the first body's joint frame. */
-  {
-    const JointPose pose = joint_pose(joint);
-    const double3 offset = pose.point_b - pose.point_a;
-    double3 correction(0);
-    for (const int i : IndexRange(3)) {
-      const double3 axis = axis_of(pose.frame_a, i);
-      correction += axis * clamp_error(joint.axes[i], dot(offset, axis));
-    }
-    const double error = length(correction);
-    if (error > 1e-12) {
-      const double3 direction = correction / error;
-      const double3 arm_a = pose.point_a - a.state.position;
-      const double3 arm_b = pose.point_b - b.state.position;
-      const double weight = a.state.positional_weight(arm_a, direction) +
-                            b.state.positional_weight(arm_b, direction);
-      if (weight > 0.0) {
-        const double step = error / weight;
-        push(a, direction * step, arm_a);
-        push(b, -direction * step, arm_b);
-        joint.linear_lambda += step;
-        joint.linear_load += direction * step;
-      }
-    }
-    for (const int i : IndexRange(3)) {
-      const JointAxis &axis_settings = joint.axes[i];
-      if (!axis_settings.spring || axis_settings.is_locked() || axis_settings.stiffness <= 0.0) {
-        continue;
-      }
-      const JointPose now = joint_pose(joint);
-      const double3 axis = axis_of(now.frame_a, i);
-      const double value = dot(now.point_b - now.point_a, axis) - axis_settings.equilibrium;
-      const double3 arm_a = now.point_a - a.state.position;
-      const double3 arm_b = now.point_b - b.state.position;
-      const double weight = a.state.positional_weight(arm_a, axis) +
-                            b.state.positional_weight(arm_b, axis);
-      const double alpha = inverse_dt_squared / axis_settings.stiffness;
-      double &lambda = joint.spring_lambdas[i];
-      const double step = (value - alpha * lambda) / (weight + alpha);
-      joint.linear_load += axis * step;
-      lambda += step;
-      push(a, axis * step, arm_a);
-      push(b, -axis * step, arm_b);
-    }
-  }
-  /* Angular axes: Euler angles of the second frame in the first. */
-  {
-    const JointPose pose = joint_pose(joint);
-    const double3 angles = to_euler(conjugate(pose.frame_a) * pose.frame_b);
-    double3 target = angles;
-    bool limited = false;
-    for (const int i : IndexRange(3)) {
-      const double error = clamp_error(joint.axes[3 + i], angles[i]);
-      if (error != 0.0) {
-        target[i] -= error;
-        limited = true;
-      }
-    }
-    if (limited) {
-      const double3 error = rotation_vector(pose.frame_b, pose.frame_a * from_euler(target));
-      const double angle = length(error);
-      if (angle > 1e-12) {
-        const double3 direction = error / angle;
-        const double weight = a.state.angular_weight(direction) +
-                              b.state.angular_weight(direction);
-        if (weight > 0.0) {
-          const double step = angle / weight;
-          twist(b, direction * step);
-          twist(a, -direction * step);
-          joint.angular_lambda += step;
-          joint.angular_load += -direction * step;
-        }
-      }
-    }
-    for (const int i : IndexRange(3)) {
-      const JointAxis &axis_settings = joint.axes[3 + i];
-      if (!axis_settings.spring || axis_settings.is_locked() || axis_settings.stiffness <= 0.0) {
-        continue;
-      }
-      const JointPose now = joint_pose(joint);
-      const double value = to_euler(conjugate(now.frame_a) * now.frame_b)[i] -
-                           axis_settings.equilibrium;
-      const double3 axis = axis_of(now.frame_a, i);
-      const double weight = a.state.angular_weight(axis) + b.state.angular_weight(axis);
-      const double alpha = inverse_dt_squared / axis_settings.stiffness;
-      double &lambda = joint.spring_lambdas[3 + i];
-      const double step = (value - alpha * lambda) / (weight + alpha);
-      joint.angular_load += axis * step;
-      lambda += step;
-      twist(b, -axis * step);
-      twist(a, axis * step);
-    }
+  if (joint.enabled && !joint.broken) {
+    projection::joint(joint, *joint.a, *joint.b, dt);
   }
 }
 
 void RigidWorld::solve_pass(const double dt)
 {
+  if (device && device->project(bodies, joints, contacts_, dt)) {
+    return;
+  }
   for (RigidJoint *joint : this->joints) {
     solve_joint(*joint, dt);
   }
@@ -1733,8 +1585,14 @@ void RigidWorld::begin_step(const double dt)
       wake(*body);
     }
     update_inverse_mass(*body);
+  }
+  const bool integrated = device && device->integrate(bodies, gravity, dt);
+  for (RigidBody *body : this->bodies) {
     Body &s = body->state;
     if (body->is_moving()) {
+      if (integrated) {
+        continue;
+      }
       body->velocity_before = s.velocity;
       body->angular_velocity_before = s.angular_velocity;
       s.previous_position = s.position;
