@@ -212,6 +212,8 @@ def envelope(parts, voxel, radius):
     # Close grooves by expanding the union, rebuilding its distance field and
     # stepping back inward. Retain half a voxel of clearance above the anatomy.
     points, quads = union.convertToQuads(radius)
+    if not len(quads):
+        raise ValueError("The anatomy is too thin for this voxel size")
     field = vdb.FloatGrid.createLevelSetFromPolygons(points, quads=quads, transform=xform, halfWidth=width)
     # Keep enough surface samples across a muscle boundary for sliding attachments.
     points, tris, quads = field.convertToPolygons(0.5 * voxel - radius, 0.10)
@@ -237,6 +239,8 @@ def prepare_sheet(obj):
         bm.from_mesh(obj.data)
         bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
         bmesh.ops.triangulate(bm, faces=list(bm.faces))
+        if any(not v.is_manifold for v in bm.verts) or any(not e.is_contiguous for e in bm.edges):
+            raise ValueError(f"{obj.name}: non-manifold surface after regularization")
         bm.verts.index_update()
         unseen = set(bm.verts)
         islands = []
@@ -341,29 +345,46 @@ def issues(sheet, islands, outer, voxel, preview, tolerance, *, adjust=True):
     if bad and not adjust:
         return "Insufficient clearance after regularization"
     if bad:
-        group = sheet.vertex_groups.new(name="Envelope Issues")
-        group.add(list(bad), 1.0, 'REPLACE')
-        for face in mesh.polygons:
-            face.select = any(i in bad for i in face.vertices)
-        if preview:
-            # Crosses stay visible on top of the original sculpt. Only add
-            # this loose geometry to the disposable wire preview.
-            import bmesh
-            from mathutils import Vector
-            bm = bmesh.new()
-            try:
-                bm.from_mesh(mesh)
-                for i in sorted(bad)[::max(1, len(bad) // 160)]:
-                    for axis in range(3):
-                        offset = Vector((0, 0, 0))
-                        offset[axis] = voxel * 0.6
-                        bm.edges.new((bm.verts.new(coords[i] - offset), bm.verts.new(coords[i] + offset)))
-                bm.to_mesh(mesh)
-            finally:
-                bm.free()
+        mark_issues(sheet, bad, voxel, preview, "Envelope Issues")
         return ("Disconnected envelope; increase Bridge Distance" if len(islands) != 1 else
                 "Insufficient room for fat; inspect the Envelope Issues group")
     return None
+
+
+def mark_issues(sheet, bad, voxel, preview, name):
+    mesh = sheet.data
+    coords = [v.co for v in mesh.vertices]
+    group = sheet.vertex_groups.new(name=name)
+    group.add(list(bad), 1.0, 'REPLACE')
+    for face in mesh.polygons:
+        face.select = any(i in bad for i in face.vertices)
+    if preview:
+        # Crosses stay visible on top of the original sculpt. Only add
+        # this loose geometry to the disposable wire preview.
+        import bmesh
+        from mathutils import Vector
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(mesh)
+            for i in sorted(bad)[::max(1, len(bad) // 160)]:
+                for axis in range(3):
+                    offset = Vector((0, 0, 0))
+                    offset[axis] = voxel * 0.6
+                    bm.edges.new((bm.verts.new(coords[i] - offset), bm.verts.new(coords[i] + offset)))
+            bm.to_mesh(mesh)
+        finally:
+            bm.free()
+
+
+def mark_thin_regions(sheet, outer, voxel):
+    """Show the thinnest wall regions when Conform has no offending face IDs."""
+    from mathutils.bvhtree import BVHTree
+
+    tree = BVHTree.FromPolygons(*outer, all_triangles=True)
+    distances = [(tree.find_nearest(v.co)[3], v.index) for v in sheet.data.vertices]
+    limit = min(distances)[0] + .25 * voxel
+    ids = {i for distance, i in distances if distance <= limit}
+    mark_issues(sheet, ids, voxel, True, "Thinnest Regions")
 
 
 def candidates(span, voxel_size, bridge_distance, auto):
@@ -530,7 +551,14 @@ def find_volume(context, collection, body, geom, outer, settings, options, notes
             error = str(exc)
     if sheet is None:
         raise ValueError(f"{body.name}: envelope generation failed: {error}")
-    return sheet, None, None, error
+    if "Envelope Issues" not in sheet.vertex_groups:
+        error = "Fat volume: " + error
+        if options.preview:
+            mark_thin_regions(sheet, outer, sheet["fascia_voxel_size"])
+            error += ". Crosses show the thinnest regions"
+    else:
+        error = "Envelope: " + error
+    return sheet, None, None, f"{body.name}: {error}"
 
 
 def build_rig(context, collection, sheet, body, fat, binding, bones, voxel, group, keep):
@@ -621,7 +649,7 @@ def build_rig(context, collection, sheet, body, fat, binding, bones, voxel, grou
 
 
 class OBJECT_OT_generate_fascia_fat(Operator):
-    """Wrap selected physics anatomy inside the active closed body mesh"""
+    """Wrap selected physics anatomy inside the active body mesh using temporary physics surfaces"""
 
     bl_idname = "object.generate_fascia_fat"
     bl_label = "Generate Fascia and Fat"
@@ -630,14 +658,14 @@ class OBJECT_OT_generate_fascia_fat(Operator):
     auto_prepare: BoolProperty(name="Auto Prepare", default=True,
                                description="Clean temporary physics surfaces and retry automatic meshing settings")
     bridge_distance: FloatProperty(name="Bridge Distance", subtype='DISTANCE', min=0, default=0,
-                                   description="Approximate gap width to bridge (zero uses four voxels)")
+                                   description="Gap width (zero starts at four voxels, Auto Prepare tries up to six)")
     voxel_size: FloatProperty(name="Voxel Size", subtype='DISTANCE', min=0, default=0,
-                              description="Envelope sampling distance (zero uses 1/48 of body length)")
+                              description="Sampling distance (zero starts at 1/48 of the body and allows refinement)")
     clearance_tolerance: FloatProperty(name="Clearance Tolerance (voxels)", min=0, max=3, default=0.75,
                                        description="Maximum local inward adjustment of the fascia in voxel widths; "
                                        "zero restores the strict half-voxel clearance check")
     preview: BoolProperty(name="Preview Envelope Only", default=False,
-                          description="Show a wire envelope and mark problem vertices without creating physics")
+                          description="Mark problems on a wire envelope. Auto Prepare checks the volume and discards it")
 
     @classmethod
     def poll(cls, context):
@@ -653,6 +681,7 @@ class OBJECT_OT_generate_fascia_fat(Operator):
         selected = list(context.selected_objects)
         parts = sorted((obj for obj in selected if obj != body), key=lambda o: o.name)
         collection = None
+        stage = "Selection"
         try:
             if body not in selected or not parts or any(obj.type != 'MESH' for obj in parts):
                 raise ValueError("Select the bone and muscle meshes, with the closed body mesh active")
@@ -661,8 +690,9 @@ class OBJECT_OT_generate_fascia_fat(Operator):
             if any(m.type in {'COLLISION', 'CLOTH', 'TETRAHEDRAL_SOFT_BODY'} for m in body.modifiers):
                 raise ValueError("Use the outer sculpt before adding body physics")
             types = {obj: {m.type for m in obj.modifiers if m.show_viewport} for obj in parts}
-            if any(not t.intersection({'COLLISION', 'TETRAHEDRAL_SOFT_BODY'}) for t in types.values()):
-                raise ValueError("Each anatomy mesh needs Collision or Tetrahedral Soft Body")
+            for obj, modifiers in types.items():
+                if not modifiers.intersection({'COLLISION', 'TETRAHEDRAL_SOFT_BODY'}):
+                    raise ValueError(f"{obj.name} needs Collision or Tetrahedral Soft Body")
             bones = [obj for obj in parts if 'COLLISION' in types[obj] and 'TETRAHEDRAL_SOFT_BODY' not in types[obj]]
             if not bones:
                 raise ValueError("Select at least one Collision bone mesh to anchor the sheet")
@@ -683,8 +713,10 @@ class OBJECT_OT_generate_fascia_fat(Operator):
             colliders = group.effective_colliders
             if colliders and any(o.name not in colliders.all_objects for o in bones):
                 raise ValueError("Include each selected bone in the physics group's collider collection")
-            collection = bpy.data.collections.new(("Fascia preview - " if self.preview else "Fascia rig - ") + body.name)
+            prefix = "Fascia preview - " if self.preview else "Fascia rig - "
+            collection = bpy.data.collections.new(prefix + body.name)
             context.scene.collection.children.link(collection)
+            stage = "Input preparation"
             notes = []
             keep = None
             if self.auto_prepare:
@@ -697,6 +729,7 @@ class OBJECT_OT_generate_fascia_fat(Operator):
             span = float(np.ptp(outer[0], axis=0).max())
             if span == 0:
                 raise ValueError("The outer body has zero size")
+            stage = "Envelope and volume"
             settings = list(candidates(span, self.voxel_size, self.bridge_distance, self.auto_prepare))
             if not settings:
                 raise ValueError("Choose a coarser voxel size or a smaller bridge distance")
@@ -715,10 +748,19 @@ class OBJECT_OT_generate_fascia_fat(Operator):
             else:
                 if problem:
                     raise ValueError(problem + ". Use Preview Envelope Only to locate the problem")
+                stage = f"{body.name} rig binding"
                 build_rig(context, collection, sheet, body, fat, binding, [(o, geom[o]) for o in bones],
                           voxel, group, keep)
-            if notes:
-                self.report({'WARNING'}, "; ".join(notes))
+            if self.auto_prepare:
+                bridge = sheet["fascia_bridge_distance"]
+                if "Adjusted Clearance" in sheet.vertex_groups:
+                    notes.append("adjusted fascia clearance")
+                if not self.preview and sheet.get("fascia_regularized_wall") and 0 < len(binding[1]) < len(binding[0]):
+                    notes.append(f"supported {len(binding[1])} of {len(binding[0])} inner vertices with Slide Freedom")
+                summary = f"{body.name}: voxel size {voxel:.6g}, bridge distance {bridge:.6g}"
+                if notes:
+                    summary += " (" + ", ".join(notes) + ")"
+                self.report({'WARNING'} if problem or any("excluded" in n for n in notes) else {'INFO'}, summary)
             for previous in list(context.scene.collection.children):
                 if previous != collection and previous.get("fascia_preview_body") == body:
                     delete_collection(previous, preview_only=True)
@@ -729,7 +771,7 @@ class OBJECT_OT_generate_fascia_fat(Operator):
             for obj in selected:
                 obj.select_set(True)
             context.view_layer.objects.active = body
-            self.report({'ERROR'}, str(exc))
+            self.report({'ERROR'}, f"{stage}: {exc}")
             return {'CANCELLED'}
 
 

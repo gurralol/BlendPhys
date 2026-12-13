@@ -199,6 +199,14 @@ def check_adaptive_settings():
     assert list(fascia.candidates(.72, .005, .025, True)) == [(.005, .0125)]
     assert len(list(fascia.candidates(.72, 0, 0, False))) == 1
     scene, body, _, _ = setup()
+    # Run the Rachel manual settings through the complete preview, including
+    # Conform, on this smaller fixture without depending on the artist's file.
+    assert bpy.ops.object.generate_fascia_fat(preview=True, voxel_size=.005, bridge_distance=.025) == {'FINISHED'}
+    preview = next(c for c in scene.collection.children if c.get("fascia_preview_body") == body)
+    manual = preview.objects[0]
+    assert "Envelope Issues" not in manual.vertex_groups and "Thinnest Regions" not in manual.vertex_groups
+    np.testing.assert_allclose([manual["fascia_voxel_size"], manual["fascia_bridge_distance"]], [.005, .025])
+
     # Simulate unresolved thin anatomy through the first resolution and first
     # bridge of the next. Exercise the real meshing path for the winning pair.
     original = fascia.envelope
@@ -240,6 +248,13 @@ def check_volume_retry():
             raise AssertionError("Invalid volume accepted")
     assert original == (set(scene.objects), set(bpy.data.meshes), list(m.object for m in group.members))
     assert bpy.context.object == body and not body.hide_get() and not body.hide_render
+
+    with patch.object(fascia, "validate_volume", side_effect=ValueError("Invalid cells")):
+        assert op(preview=True, **settings) == {'FINISHED'}
+    preview = next(c for c in scene.collection.children if c.get("fascia_preview_body") == body)
+    assert len(preview.objects) == 1
+    assert "Thinnest Regions" in preview.objects[0].vertex_groups
+    assert bpy.context.object == body and not body.hide_get()
 
     validate = fascia.validate_volume
     calls = []
