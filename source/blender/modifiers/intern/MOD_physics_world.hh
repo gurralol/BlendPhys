@@ -45,6 +45,14 @@ struct GroupStatistics {
   int rigid_bodies = 0;
   int embedded_points = 0;
   float solve_ms = 0;
+  float peak_strain = 0;
+  int inverted_cells = 0;
+  int sleeping_bodies = 0;
+  int unsettled_points = 0;
+  float peak_penetration = 0;
+  float peak_friction = 0;
+  float attachment_force = 0;
+  float state_kib = 0;
 };
 GroupStatistics group_statistics(const Scene &scene, int group_id);
 

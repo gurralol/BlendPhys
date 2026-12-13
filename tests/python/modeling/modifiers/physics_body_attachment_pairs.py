@@ -288,6 +288,8 @@ def patch_drop(kind, capacity, duration=0, sample=False, slide=False):
         attachment.mode = 'SURFACE_SLIDE'
     attachment.break_force = capacity
     attachment.release_time = duration
+    measure_force = kind == 'STRAND' and capacity == 100 and not slide
+    scene.physics_groups[0].show_diagnostics = measure_force
 
     def drop(f):
         scene.frame_set(f)
@@ -300,6 +302,9 @@ def patch_drop(kind, capacity, duration=0, sample=False, slide=False):
             scene.frame_set(frame, subframe=0.5)
             measured_point(source, kind, index, 1)
     final = drop(31)
+    if measure_force:
+        group = bpy.context.evaluated_depsgraph_get().scene_eval.physics_groups[0]
+        assert 0 < group.attachment_force < capacity, group.attachment_force
     drop(1)
     assert abs(drop(31) - final) < 1e-5
     return final - start

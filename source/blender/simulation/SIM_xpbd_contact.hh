@@ -135,6 +135,12 @@ void apply_average(IndexRange points,
 constexpr int between_sweeps = 8;
 double mix_friction(double a, double b);
 
+/** Sampled normal and tangential corrections before averaging. */
+struct Diagnostic {
+  double3 point, normal, tangent;
+  double penetration;
+};
+
 /** One body's collision faces and settings, for contact between the bodies of a world. */
 struct BodyFaces {
   /** In world point indices. */
@@ -163,7 +169,8 @@ void solve_between_bodies(Span<BodyFaces> bodies,
                           Array<int> &sticking_faces,
                           MutableSpan<double3> positions,
                           double dt,
-                          ApplyCorrections apply);
+                          ApplyCorrections apply,
+                          Vector<Diagnostic> *diagnostics = nullptr);
 
 /* One swept tree per moving collider covers the whole frame. Static colliders reuse their tree. */
 class Frame {
@@ -200,7 +207,8 @@ class Frame {
              Span<int> pieces,
              MutableSpan<double3> positions,
              double dt,
-             ApplyCorrections apply) const;
+             ApplyCorrections apply,
+             Vector<Diagnostic> *diagnostics = nullptr) const;
 };
 
 }  // namespace blender::xpbd::contact

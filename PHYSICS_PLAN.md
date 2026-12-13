@@ -1245,8 +1245,9 @@ solver settings. Preview is explicit and has its own disposable cache.
   six new presets and retained independent floors. All 26 CPU checks passed.
 - [x] **18.2a** Report group solve time, geometry counts and device in Scene
   Properties and benchmarks. Validate the evaluated group in the pad benchmark.
-- [ ] **18.2b** Show strain, inversion, penetration, contact normals, friction, attachment
-  forces, sleep and unconverged regions. Report memory usage.
+- [x] **18.2b** Show strain, inversion, penetration, contact normals, friction, attachment
+  forces, sleep and unconverged regions. Report estimated host memory.
+  Contact and residual samples require CPU projection. Cache hits clear live samples.
 
 ### Phase 19 — Evaluation and caches
 

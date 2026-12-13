@@ -502,6 +502,25 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
                 members.label(text=obj.name, translate=False, icon='OBJECT_DATA')
         self.draw_group_settings(layout, context, group, index)
 
+        layout.prop(group, "show_diagnostics")
+        if group.show_diagnostics:
+            values = scene.evaluated_get(context.evaluated_depsgraph_get()).physics_groups[index]
+            info = layout.box()
+            if values.active_device == 'NONE':
+                info.label(text="Advance a live simulation to sample", icon='INFO')
+            else:
+                info.use_property_split = True
+                info.use_property_decorate = False
+                for field in ("state_kib", "peak_strain", "inverted_cells", "sleeping_bodies"):
+                    info.prop(values, field)
+                info.label(text="Orange: >10% strain   Red: inversion   Blue: asleep")
+                if values.active_device == 'CPU':
+                    for field in ("unsettled_points", "peak_penetration", "peak_friction", "attachment_force"):
+                        info.prop(values, field)
+                    info.label(text="Pink: unsettled   Cyan: normal   Yellow: friction")
+                else:
+                    info.label(text="Use CPU for contact, force and pass diagnostics", icon='INFO')
+
         header, stats = layout.panel("physics_group_stats", default_closed=True)
         header.label(text="Simulation Statistics")
         if stats:

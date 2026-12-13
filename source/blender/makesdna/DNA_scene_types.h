@@ -2570,6 +2570,7 @@ enum ePhysicsGroupOverride : int {
   PHYS_GROUP_RANGE = 1 << 1,
   PHYS_GROUP_COLLIDERS = 1 << 2,
   PHYS_GROUP_DISABLED = 1 << 3,
+  PHYS_GROUP_DIAGNOSTICS = 1 << 4,
 };
 
 struct PhysicsGroup {

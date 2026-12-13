@@ -443,7 +443,7 @@ void Binding::release(const double force, const double dt)
 template<typename Fn> static void visit_bindings(World &world, const Fn &visit)
 {
   for (Body &body : world.bodies) {
-    if (body.attachments && body.attachments->has_patch) {
+    if (body.attachments && (body.attachments->has_patch || world.diagnostics)) {
       for (Attachment &a : body.attachments->attachments) {
         visit(a.binding, math::length(a.lambda));
       }
@@ -492,7 +492,11 @@ void World::restore_damage(const Span<double> snapshot)
 void World::release_bindings(const double dt)
 {
   visit_bindings(*this, [&](Binding &binding, const double lambda) {
-    binding.release(lambda / (dt * dt), dt);
+    const double force = lambda / (dt * dt);
+    if (diagnostics) {
+      max_attachment_force = std::max(max_attachment_force, force);
+    }
+    binding.release(force, dt);
   });
 }
 

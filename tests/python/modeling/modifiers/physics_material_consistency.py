@@ -65,6 +65,7 @@ def measure(n, steps, fps):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.physics_device = 'CPU'
+    scene.physics_groups[0].show_diagnostics = True
     scene.physics_substeps = steps
     scene.render.fps = fps
     scene.gravity = (3, 0, -9.81)
@@ -75,6 +76,8 @@ def measure(n, steps, fps):
         scene.frame_set(frame)
     graph = bpy.context.evaluated_depsgraph_get()
     group = graph.scene_eval.physics_groups[0]
+    assert group.inverted_cells == 0 and group.peak_strain > 0
+    assert group.state_kib > 0
     assert group.active_device == 'CPU' and group.tetrahedra == 3 * len(cells)
     result = []
     for i, obj in enumerate(objects):

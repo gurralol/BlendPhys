@@ -1976,6 +1976,46 @@ static int rna_PhysicsGroup_embedded_points_get(PointerRNA *ptr)
   return rna_PhysicsGroup_statistics(ptr).embedded_points;
 }
 
+static float rna_PhysicsGroup_peak_strain_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).peak_strain;
+}
+
+static int rna_PhysicsGroup_inverted_cells_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).inverted_cells;
+}
+
+static int rna_PhysicsGroup_sleeping_bodies_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).sleeping_bodies;
+}
+
+static int rna_PhysicsGroup_unsettled_points_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).unsettled_points;
+}
+
+static float rna_PhysicsGroup_peak_penetration_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).peak_penetration;
+}
+
+static float rna_PhysicsGroup_peak_friction_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).peak_friction;
+}
+
+static float rna_PhysicsGroup_attachment_force_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).attachment_force;
+}
+
+static float rna_PhysicsGroup_state_kib_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).state_kib;
+}
+
 static float rna_PhysicsGroup_solve_ms_get(PointerRNA *ptr)
 {
   return rna_PhysicsGroup_statistics(ptr).solve_ms;
@@ -9608,6 +9648,43 @@ static void rna_def_physics_group(BlenderRNA *brna)
   RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_rigid_bodies_get", nullptr, nullptr);
   RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
   RNA_def_property_ui_text(prop, "Rigid Bodies", "Rigid members including jiggle bone capsules");
+  prop = RNA_def_property(srna, "show_diagnostics", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "overrides", PHYS_GROUP_DIAGNOSTICS);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Live Diagnostics", "Sample the next live physics step and draw problem areas");
+  RNA_def_property_update(prop, NC_SCENE | ND_FRAME, nullptr);
+  prop = RNA_def_property(srna, "peak_strain", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_float_funcs(prop, "rna_PhysicsGroup_peak_strain_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Peak Edge Strain", "Largest absolute fractional edge extension or compression");
+  prop = RNA_def_property(srna, "inverted_cells", PROP_INT, PROP_NONE);
+  RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_inverted_cells_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Inverted Cells", "Volume cells with nonpositive signed volume ratio");
+  prop = RNA_def_property(srna, "sleeping_bodies", PROP_INT, PROP_NONE);
+  RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_sleeping_bodies_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Sleeping Bodies", "Rigid members currently asleep");
+  prop = RNA_def_property(srna, "unsettled_points", PROP_INT, PROP_NONE);
+  RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_unsettled_points_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Unsettled Points", "Points corrected faster than 1 cm/s on the last CPU pass");
+  prop = RNA_def_property(srna, "peak_penetration", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_float_funcs(prop, "rna_PhysicsGroup_peak_penetration_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Contact Depth (mm)", "Maximum sampled contact correction before projection on CPU");
+  prop = RNA_def_property(srna, "peak_friction", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_float_funcs(prop, "rna_PhysicsGroup_peak_friction_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Friction Correction (mm)", "Largest sampled tangential correction on CPU");
+  prop = RNA_def_property(srna, "attachment_force", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_float_funcs(prop, "rna_PhysicsGroup_attachment_force_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Peak Link Load (N)", "Largest measured load on a solved attachment, excluding embedded points");
+  prop = RNA_def_property(srna, "state_kib", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_float_funcs(prop, "rna_PhysicsGroup_state_kib_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Tracked State (KiB)", "Estimated host particle, tetrahedron, output and recorded animation storage");
   prop = RNA_def_property(srna, "embedded_points", PROP_INT, PROP_NONE);
   RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_embedded_points_get", nullptr, nullptr);
   RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);

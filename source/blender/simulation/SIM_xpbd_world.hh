@@ -860,6 +860,10 @@ struct EyeletPosition {
 };
 
 struct World {
+  bool diagnostics = false;
+  Vector<contact::Diagnostic> contact_samples;
+  Vector<int> residual_points;
+  double max_attachment_force = 0.0;
   WorldSettings settings;
   std::unique_ptr<DeviceSolver> device_solver;
   std::string device_error;
@@ -964,6 +968,9 @@ struct World {
     particles.positions.as_mutable_span().copy_from(particles.rest);
     particles.velocities.fill(double3(0));
     sticking_faces = {};
+    contact_samples.clear();
+    residual_points.clear();
+    max_attachment_force = 0;
     for (Body &body : bodies) {
       if (body.volume) {
         body.volume->plastic.fill(PlasticStrain{});

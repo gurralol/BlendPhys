@@ -627,12 +627,16 @@ static void advance_substep(World &world,
         return body.settings.iterations == passes && !body.attachments && !body.routed_strand && !body.rod_set &&
                !body.settings.use_floor;
       });
-  if (check_residual && previous_sweep.size() != sim.positions.size()) {
+  const bool measure = world.diagnostics && !world.device_solver;
+  world.contact_samples.clear();
+  world.residual_points.clear();
+  world.max_attachment_force = 0;
+  if ((check_residual || measure) && previous_sweep.size() != sim.positions.size()) {
     previous_sweep.reinitialize(sim.positions.size());
   }
   bool quiet = false;
   for (const int i : IndexRange(passes)) {
-    if (check_residual && i + 1 < passes) {
+    if (measure || (check_residual && i + 1 < passes)) {
       previous_sweep.as_mutable_span().copy_from(sim.positions);
     }
     for (const int b : world.bodies.index_range()) {
@@ -750,7 +754,8 @@ static void advance_substep(World &world,
                           sim.pieces,
                           sim.positions,
                           dt,
-                          apply);
+                          apply,
+                          world.diagnostics ? &world.contact_samples : nullptr);
         }
       }
       /* Whatever moved an embedded point, or its triangle, the two move together again. */
@@ -785,7 +790,8 @@ static void advance_substep(World &world,
                                       world.sticking_faces,
                                       sim.positions,
                                       dt,
-                                      apply);
+                                      apply,
+                                      world.diagnostics ? &world.contact_samples : nullptr);
       }
       if (!embed(true)) {
         return;
@@ -817,6 +823,24 @@ static void advance_substep(World &world,
         }
         if (!settings.use_floor) {
           continue;
+        }
+        if (measure) {
+          for (const int v : body.points) {
+            if (world.contact_samples.size() >= 2048) {
+              break;
+            }
+            const double3 point = sim.positions[v];
+            const double depth = settings.floor_height - point.z;
+            if (sim.inverse_masses[v] > 0 && depth > 0) {
+              double3 slip = sim.previous[v] - point;
+              slip.z = 0;
+              const double length = math::length(slip);
+              if (length > 0) {
+                slip *= std::min(1.0, settings.floor_friction * depth / length);
+              }
+              world.contact_samples.append({point, double3(0, 0, 1), slip, depth});
+            }
+          }
         }
         threading::parallel_for(body.points, 1024, [&](const IndexRange range) {
           for (const int vertex : range) {
@@ -870,6 +894,13 @@ static void advance_substep(World &world,
     }
   }
 
+  if (measure) {
+    for (const int v : sim.positions.index_range()) {
+      if (math::distance(sim.positions[v], previous_sweep[v]) > 0.01 * dt) {
+        world.residual_points.append(v);
+      }
+    }
+  }
   world.release_bindings(dt);
   for (Body &body : world.bodies) {
     if (body.rod_set) {

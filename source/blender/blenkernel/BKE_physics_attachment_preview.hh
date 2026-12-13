@@ -15,6 +15,12 @@ struct Scene;
 
 namespace physics_world {
 
+struct DiagnosticLine {
+  float3 a, b;
+  float4 color;
+};
+Span<DiagnosticLine> diagnostic_lines(const Scene &scene, const Object &object);
+
 /** Accepted links at the published physics frame, in world-space scene units. */
 Span<std::array<float3, 2>> attachment_links(const Scene &scene,
                                             const Object &object,

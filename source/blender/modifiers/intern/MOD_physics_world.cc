@@ -457,6 +457,9 @@ struct TetSoftbodyCache : xpbd::World {
   Map<unsigned int, Vector<std::array<float3, 2>>> routed_paths;
   std::optional<double> output_time;
   float solve_ms = 0;
+  GroupStatistics diagnostic_stats;
+  Vector<DiagnosticLine> lines;
+  unsigned int diagnostic_owner = 0;
 };
 
 /* The volume's cells, or none for a mesh without Tetrahedralize data, which is all cloth. */
@@ -528,6 +531,108 @@ int active_device(const Scene &scene, const int group_id)
   return cache->device_solver ? PHYS_DEVICE_CUDA : PHYS_DEVICE_CPU;
 }
 
+Span<DiagnosticLine> diagnostic_lines(const Scene &scene, const Object &object)
+{
+  const auto *cache = group_runtime(scene, object);
+  if (!cache || !cache->output_time || !cache->diagnostics ||
+      cache->diagnostic_owner != DEG_get_original_id(&object.id)->session_uid)
+  {
+    return {};
+  }
+  return cache->lines;
+}
+
+static void sample_diagnostics(TetSoftbodyCache &cache, const double unit)
+{
+  cache.lines.clear();
+  cache.diagnostic_stats = {};
+  if (!cache.diagnostics) {
+    return;
+  }
+  GroupStatistics &stats = cache.diagnostic_stats;
+  const auto &sim = cache.particles;
+  const auto &x = sim.positions;
+  const auto line = [&](const double3 &a, const double3 &b, const float4 color) {
+    if (cache.lines.size() < 16384) {
+      cache.lines.append({float3(a / unit), float3(b / unit), color});
+    }
+  };
+  stats.unsettled_points = cache.residual_points.size();
+  for (const int v : cache.residual_points) {
+    line(x[v], x[v], float4(1, 0.1f, 0.8f, 1));
+  }
+  stats.attachment_force = cache.max_attachment_force;
+  for (const auto &s : cache.contact_samples) {
+    stats.peak_penetration = std::max(stats.peak_penetration, float(s.penetration * 1000));
+    stats.peak_friction = std::max(stats.peak_friction, float(math::length(s.tangent) * 1000));
+    line(s.point, s.point + s.normal * (0.01 + s.penetration), float4(0, 0.8f, 1, 1));
+    if (!math::is_zero(s.tangent)) {
+      line(s.point, s.point + s.tangent * 10.0, float4(1, 1, 0, 1));
+    }
+  }
+  if (cache.rigid) {
+    for (const int i : cache.rigid->members.index_range()) {
+      const auto &body = cache.rigid->body(i);
+      if (body.sleeping) {
+        stats.sleeping_bodies++;
+        line(body.state.position, body.state.position, float4(0.3f, 0.5f, 1, 1));
+      }
+    }
+  }
+  const auto edge = [&](const int i, const int j) {
+    const double rest = math::distance(sim.rest[i], sim.rest[j]);
+    if (rest > 1e-12) {
+      const float strain = float(std::abs(math::distance(x[i], x[j]) / rest - 1.0));
+      stats.peak_strain = std::max(stats.peak_strain, strain);
+      if (strain > 0.1f) {
+        line(x[i], x[j], float4(1, 0.4f, 0, 1));
+      }
+    }
+  };
+  for (const auto &body : cache.bodies) {
+    for (const int2 &pair : body.strand_edges) {
+      edge(pair.x, pair.y);
+    }
+    for (const int3 &face : body.shell_faces) {
+      for (int i = 0; i < 3; i++) {
+        edge(face[i], face[(i + 1) % 3]);
+      }
+    }
+    if (body.volume) {
+      for (const auto &tet : body.volume->cells) {
+        const auto &[a, b, c, d] = tet.vertices;
+        const double det = math::dot(x[b] - x[a], math::cross(x[c] - x[a], x[d] - x[a]));
+        const bool flipped = det * tet.inverse_rest_determinant <= 0;
+        stats.inverted_cells += flipped;
+        for (int i = 0; i < 4; i++) {
+          for (int j = i + 1; j < 4; j++) {
+            edge(tet.vertices[i], tet.vertices[j]);
+            if (flipped) {
+              line(x[tet.vertices[i]], x[tet.vertices[j]], float4(1, 0, 0, 1));
+            }
+          }
+        }
+      }
+    }
+  }
+  int64_t bytes = x.size() * (4 * sizeof(double3) + 2 * sizeof(double) + sizeof(int)) +
+                  cache.output.size() * sizeof(float3) + cache.lines.size() * sizeof(DiagnosticLine);
+  for (const auto &body : cache.bodies) {
+    if (body.volume) {
+      bytes += body.volume->cells.size() * sizeof(xpbd::Tetrahedron);
+    }
+  }
+  for (const auto &item : cache.history) {
+    const auto &inputs = item.second;
+    bytes += sizeof(inputs) + inputs.rigid.size() * sizeof(xpbd::RigidInputs);
+    for (const auto &body : inputs.bodies) {
+      bytes += sizeof(body) + (body.pins.size() + body.guides.size()) * sizeof(double3) +
+               body.pin_strengths.size() * sizeof(double);
+    }
+  }
+  stats.state_kib = float(bytes / 1024.0);
+}
+
 GroupStatistics group_statistics(const Scene &scene, const int group_id)
 {
   const auto *slot = scene.runtime->physics_groups.lookup_ptr(group_id);
@@ -536,6 +641,7 @@ GroupStatistics group_statistics(const Scene &scene, const int group_id)
   if (!cache || !cache->output_time || cache->history.empty()) {
     return result;
   }
+  result = cache->diagnostic_stats;
   result.solve_ms = cache->solve_ms;
   result.particles = int(cache->particles.positions.size());
   result.rigid_bodies = cache->rigid ? int(cache->rigid->members.size()) : 0;
@@ -2275,6 +2381,9 @@ static void simulate(const ModifierEvalContext *ctx,
       }
       cache->slot = &point_cache;
       cache->steps_per_frame = steps_per_frame;
+      /* Position caches do not contain live diagnostic samples. */
+      cache->diagnostic_stats = {};
+      cache->lines.clear();
       publish(cached, time);
       return;
     }
@@ -3149,6 +3258,8 @@ static void simulate(const ModifierEvalContext *ctx,
           !frame.error)
       {
         publish_links(world_frame);
+        cache->diagnostic_stats = {};
+        cache->lines.clear();
         publish(world_frame, time);
         return;
       }
@@ -3181,6 +3292,8 @@ static void simulate(const ModifierEvalContext *ctx,
     return std::make_unique<force_fields::Evaluator>(fields, depsgraph, scene, meters_per_unit);
   };
   const double start_time = BLI_time_now_seconds();
+  cache->diagnostics = (group.overrides & PHYS_GROUP_DIAGNOSTICS) != 0;
+  cache->diagnostic_owner = original_uid(*ctx->object);
   xpbd::advance_to_frame(*cache, time, inputs);
   cache->solve_ms = float((BLI_time_now_seconds() - start_time) * 1000.0);
 
@@ -3189,6 +3302,7 @@ static void simulate(const ModifierEvalContext *ctx,
   Array<double3> sampled_positions;
   Vector<float4x4> rigid_output;
   const auto sample_links = [&]() {
+    sample_diagnostics(*cache, meters_per_unit);
     for (const int r : route_members.index_range()) {
       const int m = route_members[r].x;
       const int64_t k = route_start + 2 * r;

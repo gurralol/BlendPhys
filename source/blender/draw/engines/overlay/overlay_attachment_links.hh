@@ -35,6 +35,10 @@ class AttachmentLinks : Overlay {
       return;
     }
     const Object &object = *ob_ref.object;
+    for (const auto &line : physics_world::diagnostic_lines(*state.scene, object)) {
+      lines_.append(line.a, line.b, line.color);
+      points_.append(line.a, line.color);
+    }
     /* The checkbox only requests a redraw. Read it directly from the editable modifier. */
     const Object *original = DEG_get_original(&object);
     for (const ModifierData &md : original->modifiers) {

@@ -554,3 +554,22 @@ per metre for strands, per square metre for cloth and per cubic metre
 for volumes. Classic Soft Body uses point mass and its own solver.
 Expand Diagnostics under a shared simulation group to inspect the cache,
 live device and solve time.
+
+### Live diagnostics
+
+In Scene Properties, select a physics group, turn on **Live Diagnostics**
+and advance the simulation. Enable viewport overlays. Orange edges exceed
+10% strain in either direction. Red cells are inverted. Blue points are
+sleeping rigid bodies. The group shows peak absolute edge strain and an
+estimate of tracked host storage in KiB. That estimate includes particle
+arrays, tetrahedra, output, diagnostic lines and recorded body inputs.
+It excludes GPU allocations, allocator overhead and temporary work buffers.
+
+On CPU, pink points moved faster than 1 cm/s due to the last solver pass.
+They flag places to inspect for convergence. Cyan lines show sampled
+contact normals and yellow lines show tangential corrections magnified
+ten times. Depth is measured during projection, so a large sample can
+represent contact the solver successfully resolved. Sampling covers
+deformable contacts and built-in floors, up to 2,048 samples per tick
+and 16,384 displayed lines per group. Peak link force excludes embedded
+points. Cached playback has no live diagnostic samples.

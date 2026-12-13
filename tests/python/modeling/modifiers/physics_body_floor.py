@@ -131,6 +131,37 @@ def check_material_presets():
                 assert md.settings.use_edges and md.settings.damping == damping
 
 
+def diagnostic_drop(enabled):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    obj, body = make_body('STRAND')
+    scene.gravity = (3, 0, -9.81)
+    body.use_floor = True
+    body.floor_friction = 0.3
+    group = scene.physics_groups[0]
+    assert not group.show_diagnostics
+    group.show_diagnostics = enabled
+    play(16)
+    values = bpy.context.evaluated_depsgraph_get().scene_eval.physics_groups[0]
+    if enabled:
+        assert values.state_kib > 0
+        if values.active_device == 'CPU':
+            assert values.peak_penetration > 0 and values.peak_friction > 0
+        else:
+            assert values.active_device == 'CUDA'
+            # Device projections do not export contact samples to the host.
+            assert values.peak_penetration == values.peak_friction == 0
+        assert values.inverted_cells == 0
+    else:
+        assert values.state_kib == values.peak_penetration == values.peak_friction == 0
+    final = positions(obj)
+    scene.frame_set(1)
+    reset = bpy.context.evaluated_depsgraph_get().scene_eval.physics_groups[0]
+    assert reset.peak_penetration == reset.peak_friction == 0
+    return final
+
+
+np.testing.assert_array_equal(diagnostic_drop(False), diagnostic_drop(True))
 check_material_presets()
 for panel in ("cloth", "strand", "softbody", "tetrahedral_soft_body"):
     assert hasattr(bpy.types, "PHYSICS_PT_" + panel + "_floor")

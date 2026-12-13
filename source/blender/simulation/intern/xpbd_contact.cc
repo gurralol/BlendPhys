@@ -378,6 +378,7 @@ struct ContactPass {
   Vector<KeptContact> *kept = nullptr;
   /** When set, the contacts found are only added to it, without moving anything. */
   Vector<KeptContact> *found = nullptr;
+  Vector<Diagnostic> *diagnostics = nullptr;
 
   void feature(const ContactMesh &a,
                const ContactMesh &b,
@@ -596,6 +597,13 @@ struct ContactPass {
     }
     const double3 tangent = length > threshold ? trial * (limit / length) : trial;
     const double3 correction = normal * depth + (tangent - previous);
+    if (diagnostics && depth > 0 && diagnostics->size() < 2048) {
+      double3 point(0);
+      for (int j = 0; j < first_count; j++) {
+        point += now[j] * w[j];
+      }
+      diagnostics->append({point, normal, tangent, depth});
+    }
     if (state) {
       state->load = load + depth;
       state->tangent = tangent;
@@ -925,7 +933,8 @@ void Frame::solve(const Surface &surface,
                   const Span<int> pieces,
                   MutableSpan<double3> positions,
                   const double dt,
-                  const ApplyCorrections apply) const
+                  const ApplyCorrections apply,
+                  Vector<Diagnostic> *diagnostics) const
 {
   const bool objects = !surface.object_faces.is_empty() && !colliders_.is_empty();
   Array<double3> corrections(positions.size(), double3(0));
@@ -938,6 +947,7 @@ void Frame::solve(const Surface &surface,
                                                     Array<double3>();
   const ContactMesh body{previous, positions, inverse_masses, body_normals};
   ContactPass pass{body, rest, pieces, corrections, counts, settings.distance, 0.0, 0.0, false};
+  pass.diagnostics = diagnostics;
   if (objects) {
     const Span<int3> body_faces = body_closed ? surface.outward_faces.as_span() :
                                                 surface.object_faces.as_span();
@@ -1042,7 +1052,8 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
                           Array<int> &sticking_faces,
                           MutableSpan<double3> positions,
                           const double dt,
-                          const ApplyCorrections apply)
+                          const ApplyCorrections apply,
+                          Vector<Diagnostic> *diagnostics)
 {
   Vector<int3> faces;
   Vector<int> owners, weights;
@@ -1123,6 +1134,7 @@ void solve_between_bodies(const Span<BodyFaces> bodies,
   const ContactMesh body{previous, positions, inverse_masses, normals};
   /* Different bodies never share a piece, so these contacts keep the full gap. */
   ContactPass pass{body, rest, pieces, corrections, counts, 0.0, 0.0, 0.0, true};
+  pass.diagnostics = diagnostics;
   pass.push_out = push_out_speed * dt;
   pass.attached_to = attached_to;
   pass.previous_supports = sticking_faces;
