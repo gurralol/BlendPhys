@@ -6,9 +6,12 @@
 
 from itertools import permutations, product
 import math
+import sys
 
 import bpy
 import numpy as np
+
+DEVICE = sys.argv[sys.argv.index("--") + 1] if "--" in sys.argv else 'CPU'
 
 
 def lattice(n):
@@ -64,7 +67,7 @@ def strain(rest, cells, positions):
 def measure(n, steps, fps):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    scene.physics_device = 'CPU'
+    scene.physics_device = DEVICE
     scene.physics_groups[0].show_diagnostics = True
     scene.physics_substeps = steps
     scene.render.fps = fps
@@ -78,7 +81,7 @@ def measure(n, steps, fps):
     group = graph.scene_eval.physics_groups[0]
     assert group.inverted_cells == 0 and group.peak_strain > 0
     assert group.state_kib > 0
-    assert group.active_device == 'CPU' and group.tetrahedra == 3 * len(cells)
+    assert group.active_device == DEVICE and group.tetrahedra == 3 * len(cells)
     result = []
     for i, obj in enumerate(objects):
         x = np.array([v.co[:] for v in obj.evaluated_get(graph).data.vertices])

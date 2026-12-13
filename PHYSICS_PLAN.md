@@ -1336,7 +1336,13 @@ solver settings. Preview is explicit and has its own disposable cache.
   All 40 frames matched exactly between the default thread count and three
   threads with diagnostics enabled. All 779 non-CUDA and 29 CUDA tests passed,
   including bonded island independence and wake-up on contact.
-- [ ] **20.2** Complete 10.5–10.7 including mixed precision evaluation, rigid and
+- [x] **20.2** Complete 10.5–10.7 including mixed precision evaluation, rigid and
   jiggle coverage, replay and device selection. Verify the CPU quality gates on GPU.
+  All 780 non-CUDA and 35 CUDA tests passed. The RTX 4070 passed the same
+  shear, stretch, compression, strain energy and damped flight checks as CPU
+  across three resolutions, 8 and 32 substeps, and 24, 60 and 120 fps.
+  The CUDA suite also exercises the 34,560-cell arm at the origin and 50 m,
+  long jiggle chains, rigid mechanisms, attachments and replay. Automatic
+  reduced dense hug median frame time from 362.16 to 133.70 ms (2.71x).
 - [ ] **20.3** Add Preview, Standard and High quality. Verify preview isolation,
   viewport/bake agreement and deterministic replay on characters and mechanisms.
