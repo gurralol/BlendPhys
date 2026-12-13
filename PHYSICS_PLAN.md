@@ -1355,3 +1355,12 @@ solver settings. Preview is explicit and has its own disposable cache.
   Character, hinge and standalone jiggle replay passed on CPU and CUDA.
   Character and hinge bakes matched playback within 1e-5, including Standard
   bakes started in Preview. All 781 non-CUDA and 36 CUDA tests passed.
+
+## 21. Animated tissue under compression
+
+- [x] **21.1** Reuse the static modifier prefix when only fiber contraction changes.
+  Route viewport animation of the active soft body's contraction to the physics input.
+  Check the result against applied and passive controls, edits to the source mesh
+  and resolution, and animation upstream. In four paired 20-frame CPU bakes,
+  the live tetrahedralizer went from 72 warm evaluations to zero. Median wall
+  time fell from 734 to 452 ms. The applied control took 459 ms after the change.

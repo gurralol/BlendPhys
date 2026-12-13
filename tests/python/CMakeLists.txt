@@ -844,6 +844,11 @@ add_blender_test(
 )
 
 add_blender_test(
+  modifier_physics_fiber_checkpoint
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_fiber_checkpoint.py
+)
+
+add_blender_test(
   modifier_tetrahedral_softbody_modifier_stack
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/tetrahedral_softbody_modifier_stack.py
 )
