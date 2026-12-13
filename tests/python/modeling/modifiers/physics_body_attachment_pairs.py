@@ -185,8 +185,7 @@ def check_pair(source_kind, target_kind, fraction=1.0, roundtrip=False, dual_rol
         assert (end - baked).length < 1e-6
     else:
         group = bpy.context.evaluated_depsgraph_get().scene_eval.physics_groups[0]
-        rigid_only = source_kind in {'RIGID', 'JIGGLE'} and target_kind in {'RIGID', 'JIGGLE'}
-        assert group.active_device == ('CPU' if rigid_only else DEVICE), (
+        assert group.active_device == DEVICE, (
             source_kind, target_kind, group.active_device)
     delta = end - start
     assert abs(delta.x - 0.01) < 0.003, (source_kind, target_kind, fraction, delta[:])

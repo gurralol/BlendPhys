@@ -44,7 +44,11 @@ def benchmark(scene_name, setup, *, measure_edit=False):
                              "embedded_points": g.embedded_points, "rigid_bodies": g.rigid_bodies,
                              "last_solve_ms": g.solve_ms}
               for g in depsgraph.scene_eval.physics_groups if g.active_device != 'NONE'}
-    if hasattr(bpy.context.scene, "physics_device") and scene_name != "rigid_stack":
+    if scene_name == "rigid_stack" and hasattr(depsgraph.scene_eval.rigidbody_world, "active_physics_device"):
+        active = depsgraph.scene_eval.rigidbody_world.active_physics_device
+        assert active == ('CPU' if device == 'AUTO' else device), active
+        groups["standalone"] = {"device": active}
+    elif hasattr(bpy.context.scene, "physics_device") and scene_name != "rigid_stack":
         assert groups and (device == 'AUTO' or all(g["device"] == device for g in groups.values())), groups
     if measure_edit:
         assert len(groups) == (2 if scene_name == "unrelated_independent" else 1), groups

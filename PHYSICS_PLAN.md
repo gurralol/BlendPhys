@@ -990,9 +990,25 @@ Tagged `physics-p9`.
   compound contact projections, broad phase, friction, motors and soft-rigid coupling
   remain on the host. A failed rigid batch reuses the unchanged host input on CPU.
   All 47 targeted CPU and CUDA checks passed, including long chains and standalone worlds.
-- [ ] **10.7** Verify cache/replay, fallback and background/viewport evaluation. Run both test
+- [x] **10.7** Verify cache/replay, fallback and background/viewport evaluation. Run both test
   configurations and benchmark the RTX 4070. Enable automatic selection, decide whether it
   picks mixed precision, and update the guide.
+
+  Automatic keeps double precision and chooses CUDA for eligible deformable groups
+  at 4,096 tetrahedra and cloth triangles combined. It falls back to CPU on
+  initialization failure or after restoring a failed frame. The 5,760-cell arm
+  replay, including fractional samples and backward seeks, produced identical
+  vertex hashes in the viewport and background. All 42 CPU physics checks passed
+  in both the CPU-only build and the CUDA build with the GPU hidden. All 17 CUDA
+  checks for selection, replay, attachments and tetrahedral soft bodies passed.
+
+  Median milliseconds per frame over frames 2–40 on the RTX 4070 system:
+
+  | Scene | CPU | CUDA | Automatic | Selected |
+  | --- | ---: | ---: | ---: | --- |
+  | Dressed hug | 75.81 | 68.28 | 74.76 | CPU |
+  | Dense dressed hug | 362.16 | 132.24 | 133.70 | CUDA |
+  | Rigid stack | 12.28 | 277.18 | 12.18 | CPU |
 
 ## Phase 11: Physics interpolation for armatures
 

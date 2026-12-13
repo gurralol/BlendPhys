@@ -37,7 +37,7 @@ def drop(device):
         sample(frame, 0.3)
     assert history[2][:, 2].mean() < history[0][:, 2].mean() - 0.01
     evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
-    assert evaluated.modifiers["Physics"].active_physics_device == device
+    assert evaluated.modifiers["Physics"].active_physics_device == ('CPU' if device == 'AUTO' else device)
     for frame in (12, 4, 15):
         np.testing.assert_array_equal(sample(frame), history[frame - 1])
     return history
@@ -87,6 +87,7 @@ def cramped_hug(with_rigid=False):
 
 
 cpu = drop('CPU')
+np.testing.assert_array_equal(drop('AUTO'), cpu)
 cuda = drop('CUDA')
 np.testing.assert_allclose(cuda, cpu, rtol=0.0, atol=1e-6)
 np.testing.assert_array_equal(drop('CUDA'), cuda)

@@ -18,6 +18,31 @@ Each material is its own modifier with its own Physics tab button.
 
 The skeleton follows its keyframes. Physics is the secondary motion on top.
 
+## Choosing a physics device
+
+Set **Physics Device** in **Scene Properties > Simulation**. Both backends use
+double precision. **Automatic** chooses once per group when building the solver.
+It tries CUDA at 4,096 or more tetrahedra and cloth triangles combined. A volume
+counts only its tetrahedra. Groups with rigid or jiggle coupling, plasticity or
+sliding volume attachments stay on CPU. This conservative threshold keeps
+small workloads off the GPU when transfers can cost more than the solve.
+
+Automatic uses CPU if CUDA is unavailable. If a CUDA frame fails after retries,
+the solver restores the frame's starting state and continues on CPU. For a
+repeatable backend across machines, select **CPU** or **CUDA** explicitly.
+CUDA requires a build with `WITH_XPBD_CUDA` and a compatible NVIDIA driver.
+Forced CUDA reports deformable solver failures on the modifier.
+
+CUDA accelerates particle dynamics, rigid integration, ordered joint and contact
+projections and coupled jiggle impulses. The CPU still handles rigid broad phase,
+mesh and compound contact projections, motors, friction and soft-rigid coupling.
+Rigid operations can fall back individually to CPU. For small mechanisms use CPU.
+
+Check the evaluated group's `active_device` or the host modifier's
+`active_physics_device` in Python. For a standalone rigid world, check
+`depsgraph.scene_eval.rigidbody_world.active_physics_device` after advancing
+a frame. A CUDA reading means the solver used GPU acceleration for part of the work.
+
 ## Worlds
 
 In **Scene Properties > Simulation**, choose the **Physics Device**, **Substeps**, and

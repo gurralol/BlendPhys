@@ -853,12 +853,20 @@ add_blender_test(
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_group_compatibility.py
 )
 
+add_blender_test(
+  modifier_physics_device_auto_fallback
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_device_auto.py -- CPU
+)
+set_property(TEST modifier_physics_device_auto_fallback APPEND PROPERTY ENVIRONMENT "CUDA_VISIBLE_DEVICES=")
+
 if(WITH_XPBD_CUDA)
   option(WITH_XPBD_CUDA_TESTS "Run character physics tests on a local CUDA device" OFF)
   if(WITH_XPBD_CUDA_TESTS)
     set(_physics_dir ${TEST_PYTHON_DIR}/modeling/modifiers)
     add_blender_test(modifier_fascia_fat_cuda
       --python ${_physics_dir}/fascia_fat.py -- --device CUDA)
+    add_blender_test(modifier_physics_device_auto_cuda
+      --python ${_physics_dir}/physics_device_auto.py -- CUDA)
     add_blender_test(physics_cuda_drop --python ${_physics_dir}/physics_device_cuda.py)
     add_blender_test(modifier_physics_body_attachment_pairs_cuda
       --python ${_physics_dir}/physics_body_attachment_pairs.py -- CUDA)

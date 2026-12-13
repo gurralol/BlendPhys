@@ -9653,7 +9653,7 @@ static void rna_def_physics_group(BlenderRNA *brna)
   static const EnumPropertyItem devices[] = {
       {PHYS_DEVICE_AUTO, "NONE", 0, "No Live Solver", "The group has no live solver"},
       {PHYS_DEVICE_CPU, "CPU", 0, "CPU", "Physics runs on the CPU"},
-      {PHYS_DEVICE_CUDA, "CUDA", 0, "CUDA", "Deformable dynamics run on CUDA"},
+      {PHYS_DEVICE_CUDA, "CUDA", 0, "CUDA", "Physics uses CUDA acceleration"},
       {0, nullptr, 0, nullptr, nullptr},
   };
   prop = RNA_def_property(srna, "enabled", PROP_BOOLEAN, PROP_NONE);
@@ -10281,9 +10281,9 @@ void RNA_def_scene(BlenderRNA *brna)
   prop = RNA_def_property(srna, "active_physics_group_index", PROP_INT, PROP_NONE);
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
   static const EnumPropertyItem physics_devices[] = {
-      {PHYS_DEVICE_AUTO, "AUTO", 0, "Automatic", "Use the default physics backend"},
+      {PHYS_DEVICE_AUTO, "AUTO", 0, "Automatic", "Use CUDA for large deformable groups when available, otherwise use CPU"},
       {PHYS_DEVICE_CPU, "CPU", 0, "CPU", "Use the CPU solver"},
-      {PHYS_DEVICE_CUDA, "CUDA", 0, "CUDA", "Use CUDA for deformable dynamics and material constraints"},
+      {PHYS_DEVICE_CUDA, "CUDA", 0, "CUDA", "Use CUDA for particles, rigid bodies, joints and jiggle coupling"},
       {0, nullptr, 0, nullptr, nullptr},
   };
   prop = RNA_def_property(srna, "physics_device", PROP_ENUM, PROP_NONE);

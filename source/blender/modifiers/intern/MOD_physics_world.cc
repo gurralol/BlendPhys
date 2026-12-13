@@ -727,6 +727,24 @@ struct BodySource {
   xpbd::BodyInputs inputs;
 };
 
+/* Decide once per rebuild from the group's topology. Avoid changing
+ * devices partway through playback based on transient load or timings.
+ * Rigid coupling needs synchronous transfers and small solves favor CPU. */
+static bool prefer_cuda(const Span<BodySource> sources)
+{
+  int64_t elements = 0;
+  for (const BodySource &source : sources) {
+    if (source.settings.plasticity.base > 0 ||
+        !source.settings.plasticity.per_vertex.is_empty() || source.has_sliding_volume())
+    {
+      return false;
+    }
+    elements += source.key.cells.is_empty() ? source.key.triangles.size() :
+                                              source.key.cells.size();
+  }
+  return elements >= 4096;
+}
+
 static unsigned int original_uid(const Object &object)
 {
   return DEG_get_original_id(&object.id)->session_uid;
@@ -2646,9 +2664,14 @@ static void simulate(const ModifierEvalContext *ctx,
     cache->baked_input_identifier = input_identifier;
     cache->invalid_collider_targets = std::move(invalid_colliders);
     /* Rigid-only groups have no particle buffers to upload. */
-    if (world_settings.device == xpbd::Device::CUDA && !sources.is_empty()) {
+    const bool automatic = world_settings.device == xpbd::Device::Auto &&
+                           rigid_targets.is_empty() && prefer_cuda(sources);
+    if ((world_settings.device == xpbd::Device::CUDA || automatic) && !sources.is_empty()) {
       cache->device_solver = xpbd::create_cuda_solver(cache->device_error);
-      if (!cache->device_solver) {
+      if (!cache->device_solver && automatic) {
+        cache->device_error.clear();
+      }
+      else if (!cache->device_solver) {
         report(false, "CUDA physics: %s", cache->device_error.c_str());
         runtime.reset();
         return;

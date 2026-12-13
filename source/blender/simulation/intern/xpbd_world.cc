@@ -1264,16 +1264,25 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
   }
   for (int attempt = 0;; attempt++) {
     advance_ticks();
-    if (!world.device_error.empty() || !world.device_solver->host_positions(world)) {
-      return;
-    }
     bool overflowed = false;
-    if (!world.device_solver->contacts_overflowed(world, overflowed) || !overflowed) {
+    const bool completed = world.device_error.empty() &&
+                           world.device_solver->host_positions(world) &&
+                           world.device_solver->contacts_overflowed(world, overflowed);
+    if (completed && !overflowed) {
       return;
     }
-    if (!retry || attempt == 3) {
-      world.device_error = "Contacts found more hits than the device has room for";
+    const bool failed = !completed || attempt == 3 || !retry;
+    if (failed && (!retry || world.settings.device != Device::Auto)) {
+      if (completed) {
+        world.device_error = "Contacts found more hits than the device has room for";
+      }
       return;
+    }
+    if (failed) {
+      /* Destroy the stream before restoring the host snapshot. A queued
+       * transfer must not overwrite the CPU retry's initial conditions. */
+      world.device_solver.reset();
+      world.device_error.clear();
     }
     sim.positions.as_mutable_span().copy_from(start_positions);
     sim.previous.as_mutable_span().copy_from(start_previous);
@@ -1283,6 +1292,10 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
     world.slide_states = start_sliders;
     world.eyelet_positions = start_eyelets;
     sim.velocities.as_mutable_span().copy_from(start_velocities);
+    if (failed) {
+      advance_ticks();
+      return;
+    }
   }
 }
 
