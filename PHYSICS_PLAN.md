@@ -1364,3 +1364,14 @@ solver settings. Preview is explicit and has its own disposable cache.
   and resolution, and animation upstream. In four paired 20-frame CPU bakes,
   the live tetrahedralizer went from 72 warm evaluations to zero. Median wall
   time fell from 734 to 452 ms. The applied control took 459 ms after the change.
+- [x] **21.2** Trial an opt-in signed-volume safeguard on CPU and CUDA. Measure
+  the minimum determinant along the straight segment of each substep, correct
+  affected cells after contacts and sliders, and retry failed ticks with half
+  and quarter steps. Refuse an incomplete strict bake. Exercise shared cells,
+  an intermediate collapse with valid endpoints, near-flat pinned cells,
+  impossible targets, cache conversion and recovery on both devices. Add
+  optional fiber volume and deep point recovery for tissue experiments.
+  This step does not guarantee surface separation or minimum element quality.
+- [ ] **21.3** Resolve pre-existing intersections in fitted anatomical inputs and
+  couple contact, fascia containment and volume in a common solve. Include
+  swept edge contacts, attachment clearances and geometric layer thickness.

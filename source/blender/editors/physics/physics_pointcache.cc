@@ -13,6 +13,7 @@
 #include "DNA_scene_types.h"
 
 #include "BLI_listbase.hh"
+#include "BLI_path_utils.hh"
 #include "BLI_utildefines.hh"
 
 #include "BKE_context.hh"
@@ -467,6 +468,18 @@ static wmOperatorStatus ptcache_bake_from_cache_exec(bContext *C, wmOperator *op
   baker.pid = BKE_ptcache_id_find(ob, baker.scene, cache);
   if (!ptcache_validate_group_inputs(baker, op->reports)) {
     return OPERATOR_CANCELLED;
+  }
+  /* Conversion bypasses the solver. Never lock a gap left by a rejected volume step. */
+  const char *volume_mode = BLI_getenv("BLENDPHYS_STRICT_VOLUME");
+  if (volume_mode && STREQ(volume_mode, "2") && baker.pid.owner_id == &baker.scene->id &&
+      baker.pid.type == PTCACHE_TYPE_TETRAHEDRAL_SOFTBODY)
+  {
+    for (int frame = cache->startframe; frame <= cache->endframe; frame++) {
+      if (!BKE_ptcache_id_exist(&baker.pid, frame)) {
+        BKE_reportf(op->reports, RPT_ERROR, "Missing physics frame %d. Rebuild the bake", frame);
+        return OPERATOR_CANCELLED;
+      }
+    }
   }
   cache->flag |= PTCACHE_BAKED;
 

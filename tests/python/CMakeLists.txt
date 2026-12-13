@@ -869,9 +869,23 @@ add_blender_test(
 )
 set_property(TEST modifier_physics_device_auto_fallback APPEND PROPERTY ENVIRONMENT "CUDA_VISIBLE_DEVICES=")
 
+function(add_strict_volume_tests device)
+  string(TOLOWER "${device}" backend)
+  set(script ${TEST_PYTHON_DIR}/modeling/modifiers/physics_strict_volume.py)
+  set(test modifier_physics_strict_volume_${backend})
+  add_blender_test(${test}_diagnose --python ${script} -- ${device})
+  set_property(TEST ${test}_diagnose APPEND PROPERTY ENVIRONMENT "BLENDPHYS_STRICT_VOLUME=1")
+  # A fully pinned inversion must issue a modifier error and refuse the bake.
+  add_blender_test_allow_error(${test}_enforce --python ${script} -- ${device})
+  set_property(TEST ${test}_enforce APPEND PROPERTY ENVIRONMENT "BLENDPHYS_STRICT_VOLUME=2")
+endfunction()
+
+add_strict_volume_tests(CPU)
+
 if(WITH_XPBD_CUDA)
   option(WITH_XPBD_CUDA_TESTS "Run character physics tests on a local CUDA device" OFF)
   if(WITH_XPBD_CUDA_TESTS)
+    add_strict_volume_tests(CUDA)
     set(_physics_dir ${TEST_PYTHON_DIR}/modeling/modifiers)
     add_blender_test(modifier_fascia_fat_cuda
       --python ${_physics_dir}/fascia_fat.py -- --device CUDA)

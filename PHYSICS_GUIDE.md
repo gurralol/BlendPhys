@@ -647,3 +647,37 @@ represent contact the solver successfully resolved. Sampling covers
 deformable contacts and built-in floors, up to 2,048 samples per tick
 and 16,384 displayed lines per group. Peak link force excludes embedded
 points. Cached playback has no live diagnostic samples.
+
+## Experimental tetrahedral volume safeguards
+
+Start BlendPhys in a fresh process with `BLENDPHYS_STRICT_VOLUME=2` and bake
+from the start. The switch is process-wide. The file does not store it.
+Free earlier caches before changing modes. Existing locked takes play as saved.
+With the variable unset, the usual solver and cache behavior apply.
+
+The experimental pass projects signed cell volumes after the last positional
+constraints. It checks the cubic determinant along each straight substep path.
+If a group cannot accept a tick, the solver rolls the frame back, tries two
+then four smaller steps for that tick, and reports a failure if it still cannot
+proceed. Check the named group, then the body and cell indices in the error.
+Look for fully constrained corners or intersecting motion targets. After
+fixing an input, free the cache and restart. In this mode a full group bake
+requires a complete frame sequence for conversion from a live cache.
+
+Use `BLENDPHYS_STRICT_VOLUME=1` for diagnosis only. It attempts projection
+and logs unresolved inversions but can save an invalid result. Lines beginning
+with `XPBD_VOLUME` include the tick, minimum signed ratio, interior path
+minimum, number of paths reaching zero, count below 5% of rest, projection
+sweeps and transported restarts. A restart estimates motion from the previous
+sample and the hard pins. Repeated restarts can restrict local motion. The
+positive-volume check covers solver steps. Interpolating two cached frames
+across several steps can follow a different path.
+
+Add `BLENDPHYS_TISSUE=1` to either mode for an experimental bulk constraint
+on fiber solids and bounded recovery of points inside closed collision
+surfaces. Use a single connected muscle per fiber body. The bulk constraint
+targets its total rest volume, with compressed cells reserved for orientation
+protection. Deep recovery is a discrete vertex test. It cannot guarantee
+separation at edges or prevent contact changes during orientation projection.
+The CUDA path synchronizes with the host for these extra passes. Inspect
+deformation, element quality, attachment motion and contact independently.

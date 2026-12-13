@@ -461,6 +461,8 @@ struct TetSoftbodyCache : xpbd::World {
   /* Open chain start, second vertex and continuous material edge coordinate; local guide. */
   Map<unsigned int, Vector<std::array<float3, 2>>> routed_paths;
   std::optional<double> output_time;
+  /* Retain the last accepted state until this frame can be solved from its own inputs. */
+  std::optional<int> rejected_volume_frame;
   float solve_ms = 0;
   GroupStatistics diagnostic_stats;
   Vector<DiagnosticLine> lines;
@@ -2311,6 +2313,17 @@ static void simulate(const ModifierEvalContext *ctx,
     runtime.reset();
     cache = nullptr;
   }
+  const auto reject_volume = [&](const char *message) {
+    report(false, "%s", message);
+    if (!partial && (point_cache.flag & PTCACHE_BAKING)) {
+      /* A full bake also needs a failure signal. A partial bake already checks each write. */
+      point_cache.physics_rebake = PHYS_REBAKE_MISMATCH;
+    }
+  };
+  if (cache && cache->rejected_volume_frame && time > *cache->rejected_volume_frame) {
+    reject_volume("Strict volume solve failed earlier. Revisit the rejected frame or restart");
+    return;
+  }
   const double meters_per_unit = BKE_unit_value_scale(scene.unit, B_UNIT_LENGTH, 1.0);
   const double3 gravity = (scene.physics_settings.flag & PHYS_GLOBAL_GRAVITY) ?
                               double3(scene.physics_settings.gravity) :
@@ -3314,10 +3327,24 @@ static void simulate(const ModifierEvalContext *ctx,
     sample_links();
     rigid_output = rigid_transforms(*cache, meters_per_unit);
   }
+  if (cache->device_error.starts_with("Strict volume solve failed")) {
+    /* The solver restored the start of the failed frame. Rebuilding the runtime from the
+     * rejected pose would silently make it the rest mesh on the next evaluation. A short
+     * output-only sample cannot invalidate a previously completed tick. */
+    if (cache->frame < whole_frame) {
+      cache->rejected_volume_frame = cache->frame + 1;
+    }
+    reject_volume(cache->device_error.c_str());
+    cache->device_error.clear();
+    return;
+  }
   if (!cache->device_error.empty()) {
     report(false, "CUDA physics: %s", cache->device_error.c_str());
     runtime.reset();
     return;
+  }
+  if (cache->rejected_volume_frame && time == *cache->rejected_volume_frame) {
+    cache->rejected_volume_frame.reset();
   }
   for (const float4x4 &transform : rigid_output) {
     if (!std::all_of(transform.base_ptr(), transform.base_ptr() + 16, [](const float v) {

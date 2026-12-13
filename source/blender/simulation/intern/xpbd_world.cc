@@ -13,13 +13,19 @@
 #include <atomic>
 #include <bit>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <iterator>
+#include <limits>
+#include <map>
 #include <numbers>
 
 #include "BLI_disjoint_set.hh"
 #include "BLI_kdtree.hh"
 #include "BLI_map.hh"
+#include "BLI_math_geom_c.hh"
 #include "BLI_math_vector.hh"
+#include "BLI_path_utils.hh"
 
 #include "SIM_xpbd_world.hh"
 
@@ -481,6 +487,648 @@ static Vector<MaterialIsland> material_islands(const World &world)
   return islands;
 }
 
+/* Experimental final-tick orientation repair. Opt in before startup, and bake from scratch.
+ * Use the same projection on CPU and CUDA. host_positions() marks the host authoritative;
+ * update_velocities() uploads the resulting positions before computing device velocities. */
+enum class VolumeMode { Off, Diagnose, Enforce };
+
+static VolumeMode volume_mode()
+{
+  static const VolumeMode mode = [] {
+    const char *value = BLI_getenv("BLENDPHYS_STRICT_VOLUME");
+    if (value && std::strcmp(value, "2") == 0) {
+      return VolumeMode::Enforce;
+    }
+    return value && std::strcmp(value, "1") == 0 ? VolumeMode::Diagnose : VolumeMode::Off;
+  }();
+  return mode;
+}
+
+struct OrientationResidual {
+  double minimum = std::numeric_limits<double>::infinity();
+  int body = -1;
+  int cell = -1;
+  int nonpositive = 0;
+  int nonfinite = 0;
+  int below_margin = 0;
+};
+
+/* Leave room for rounding on output. The initial target matches preserve_cell_orientation().
+ * A positive residual below the margin is tracked separately from a true inversion. */
+static constexpr double orientation_margin = 0.005;
+
+static OrientationResidual orientation_residual(const World &world, MutableSpan<bool> active)
+{
+  OrientationResidual stats;
+  const Span<double3> x = world.particles.positions;
+  for (const int b : world.bodies.index_range()) {
+    active[b] = false;
+    const TetrahedronSet *set = world.bodies[b].volume;
+    if (!set) {
+      continue;
+    }
+    for (const int i : set->cells.index_range()) {
+      const Tetrahedron &tet = set->cells[i];
+      const auto &[a, p, q, r] = tet.vertices;
+      const double ratio = math::dot(x[p] - x[a], math::cross(x[q] - x[a], x[r] - x[a])) *
+                           tet.inverse_rest_determinant;
+      if (!std::isfinite(ratio)) {
+        stats.nonfinite++;
+        stats.minimum = -std::numeric_limits<double>::infinity();
+        stats.body = b;
+        stats.cell = i;
+        continue;
+      }
+      if (ratio < stats.minimum) {
+        stats.minimum = ratio;
+        stats.body = b;
+        stats.cell = i;
+      }
+      if (ratio < orientation_margin) {
+        stats.nonpositive += ratio <= 0.0;
+        stats.below_margin++;
+        active[b] = true;
+      }
+    }
+  }
+  return stats;
+}
+
+/* Signed J uses the cell's rest winding, including mirrored islands. Use the current
+ * substep's inverse masses, so animated full-strength pins cannot be displaced. */
+static void correct_orientation(Particles &sim,
+                                const BodySettings &settings,
+                                const Tetrahedron &tet,
+                                const Span<bool> embedded,
+                                const double orientation_target,
+                                const double fraction = 1.0)
+{
+  const auto &[a, b, c, d] = tet.vertices;
+  const auto point_at = [&](const int i) {
+    return fraction == 1.0 ? sim.positions[i] :
+                             math::interpolate(sim.previous[i], sim.positions[i], fraction);
+  };
+  const double3 origin = point_at(a);
+  const double3 e1 = point_at(b) - origin;
+  const double3 e2 = point_at(c) - origin;
+  const double3 e3 = point_at(d) - origin;
+  const double3 g1 = math::cross(e2, e3) * tet.inverse_rest_determinant;
+  const double ratio = math::dot(e1, g1);
+  if (!(ratio < orientation_target)) {
+    return;
+  }
+  const double3 g2 = math::cross(e3, e1) * tet.inverse_rest_determinant;
+  const double3 g3 = math::cross(e1, e2) * tet.inverse_rest_determinant;
+  double3 gradients[4] = {-g1 - g2 - g3, g1, g2, g3};
+  double denominator = 0.0;
+  double max_motion_squared = 0.0;
+  for (int j = 0; j < 4; j++) {
+    const int v = tet.vertices[j];
+    if ((!embedded.is_empty() && embedded[v]) || sim.inverse_masses[v] == 0.0) {
+      gradients[j] = double3(0);
+      continue;
+    }
+    if (settings.use_floor && sim.positions[v].z <= settings.floor_height) {
+      gradients[j].z = std::max(0.0, gradients[j].z);
+    }
+    const double w = sim.inverse_masses[v];
+    const double weighted = w * math::length_squared(gradients[j]);
+    denominator += weighted;
+    max_motion_squared = std::max(max_motion_squared, w * weighted);
+  }
+  if (!(denominator > 0.0) || !std::isfinite(denominator)) {
+    return;
+  }
+  /* Nearly collinear edges give tiny gradients. Bound each step relative to the rest
+   * volume so this degeneracy cannot launch a vertex across the surrounding tissue. */
+  const double limit = 0.1 * std::cbrt(std::abs(1.0 / tet.inverse_rest_determinant));
+  const double step = std::min(1.25 * (orientation_target - ratio) / (denominator * fraction),
+                               limit / std::sqrt(max_motion_squared));
+  if (!std::isfinite(step)) {
+    return;
+  }
+  for (int j = 0; j < 4; j++) {
+    const int v = tet.vertices[j];
+    if (sim.inverse_masses[v] == 0.0 || (!embedded.is_empty() && embedded[v])) {
+      continue;
+    }
+    double3 &point = sim.positions[v];
+    point += gradients[j] * (sim.inverse_masses[v] * step);
+    if (settings.use_floor) {
+      point.z = std::max(point.z, settings.floor_height);
+    }
+  }
+}
+
+/* Along the straight path between two particle samples the signed determinant is
+ * cubic. Evaluating both endpoints alone misses a flip followed by a recovery. */
+static double path_minimum(const Particles &sim, const Tetrahedron &tet, double &fraction)
+{
+  const auto &[v, x, y, z] = tet.vertices;
+  const double3 a = sim.previous[x] - sim.previous[v];
+  const double3 b = sim.previous[y] - sim.previous[v];
+  const double3 c = sim.previous[z] - sim.previous[v];
+  const double3 da = sim.positions[x] - sim.positions[v] - a;
+  const double3 db = sim.positions[y] - sim.positions[v] - b;
+  const double3 dc = sim.positions[z] - sim.positions[v] - c;
+  const double3 yz = math::cross(b, c);
+  const double3 mixed = math::cross(b, dc) + math::cross(db, c);
+  const double3 delta = math::cross(db, dc);
+  const double scale = tet.inverse_rest_determinant;
+  const double p = scale * math::dot(a, yz);
+  const double q = scale * (math::dot(da, yz) + math::dot(a, mixed));
+  const double r = scale * (math::dot(da, mixed) + math::dot(a, delta));
+  const double s = scale * math::dot(da, delta);
+  const auto value = [&](const double t) { return p + t * (q + t * (r + t * s)); };
+  double minimum = std::min(p, value(1.0));
+  fraction = minimum == p ? 0.0 : 1.0;
+  const double discriminant = r * r - 3.0 * s * q;
+  if (discriminant > 0) {
+    const double root = -r - std::copysign(std::sqrt(discriminant), r);
+    const auto test = [&](const double t) {
+      if (t > 0.0 && t < 1.0 && value(t) < minimum) {
+        minimum = value(t);
+        fraction = t;
+      }
+    };
+    if (s != 0.0) {
+      test(root / (3.0 * s));
+    }
+    if (root != 0.0) {
+      test(q / root);
+    }
+  }
+  return minimum;
+}
+
+struct OrientationReport {
+  uint32_t tick;
+  OrientationResidual initial, final;
+  int sweeps;
+  double path_min = std::numeric_limits<double>::infinity();
+  int crossed = 0;
+  int near_flat = 0;
+  int restarts = 0;
+  int part = 1, parts = 1;
+
+  bool rejected() const
+  {
+    return final.nonfinite || final.nonpositive || crossed;
+  }
+
+  void trace(const char *event, const World &world) const
+  {
+    if (final.body != -1) {
+      std::fprintf(stderr,
+                   "%s tick=%u device=%s before=%d min_before=%.9g sweeps=%d "
+                   "after=%d nonfinite=%d below_margin=%d min_after=%.9g body=%d cell=%d "
+                   "part=%d parts=%d path_min=%.9g crossed=%d near_flat=%d restarts=%d\n",
+                   event,
+                   unsigned(tick),
+                   world.device_solver ? "CUDA+host" : "CPU",
+                   initial.nonpositive,
+                   initial.minimum,
+                   sweeps,
+                   final.nonpositive,
+                   final.nonfinite,
+                   final.below_margin,
+                   final.minimum,
+                   final.body,
+                   final.cell,
+                   part,
+                   parts,
+                   path_min,
+                   crossed,
+                   near_flat,
+                   restarts);
+    }
+  }
+};
+
+struct OrientationAttempt {
+  std::map<uint32_t, int> subdivisions;
+  Vector<OrientationReport> reports;
+  int part = 1, parts = 1;
+
+  bool rejected() const
+  {
+    return !reports.is_empty() && reports.last().rejected();
+  }
+};
+
+/* One bulk constraint on the signed volume of a fiber solid. Keep local shape changes
+ * unconstrained here, since those are the responsibility of the cell material. */
+static bool tissue_enabled()
+{
+  static const bool enabled = [] {
+    const char *value = BLI_getenv("BLENDPHYS_TISSUE");
+    return value && std::strcmp(value, "1") == 0;
+  }();
+  return enabled;
+}
+
+static void conserve_fiber_volume(World &world,
+                                  const Span<bool> embedded,
+                                  const Span<bool> active = {})
+{
+  Particles &sim = world.particles;
+  Array<double3> gradient(sim.positions.size(), double3(0));
+  Array<bool> congested(sim.positions.size(), false);
+  for (const int index : world.bodies.index_range()) {
+    const Body &body = world.bodies[index];
+    if ((!active.is_empty() && !active[index]) || !body.volume || body.volume->cells.is_empty() ||
+        body.settings.fiber_modulus <= 0.0)
+    {
+      continue;
+    }
+    double rest = 0.0, current = 0.0;
+    for (const Tetrahedron &tet : body.volume->cells) {
+      const auto &[a, b, c, d] = tet.vertices;
+      const double3 e1 = sim.positions[b] - sim.positions[a];
+      const double3 e2 = sim.positions[c] - sim.positions[a];
+      const double3 e3 = sim.positions[d] - sim.positions[a];
+      const double sign = std::copysign(1.0, tet.inverse_rest_determinant);
+      const double3 g1 = math::cross(e2, e3) * sign;
+      const double3 g2 = math::cross(e3, e1) * sign;
+      const double3 g3 = math::cross(e1, e2) * sign;
+      gradient[a] -= g1 + g2 + g3;
+      gradient[b] += g1;
+      gradient[c] += g2;
+      gradient[d] += g3;
+      rest += sign / tet.inverse_rest_determinant;
+      const double vol = math::dot(e1, g1);
+      current += vol;
+      /* Leave the orientation constraints in control at severely compressed cells. */
+      if (vol * std::abs(tet.inverse_rest_determinant) < 0.12) {
+        congested[a] = congested[b] = congested[c] = congested[d] = true;
+      }
+    }
+    double denominator = 0.0, max_gradient = 0.0;
+    for (const int v : body.points) {
+      if (congested[v] || (!embedded.is_empty() && embedded[v])) {
+        gradient[v] = double3(0);
+        continue;
+      }
+      const double w = sim.inverse_masses[v];
+      const double weighted = w * math::length_squared(gradient[v]);
+      denominator += weighted;
+      max_gradient = std::max(max_gradient, w * weighted);
+    }
+    if (!(denominator > 0.0) || !std::isfinite(current)) {
+      continue;
+    }
+    const double limit = 0.13 * std::cbrt(rest / body.volume->cells.size()) /
+                         std::sqrt(max_gradient);
+    const double step = std::clamp((rest - current) / denominator, -limit, limit);
+    for (const int v : body.points) {
+      if (sim.inverse_masses[v] <= 0.0 || (!embedded.is_empty() && embedded[v])) {
+        continue;
+      }
+      double3 &point = sim.positions[v];
+      point += gradient[v] * (sim.inverse_masses[v] * step);
+      if (body.settings.use_floor) {
+        point.z = std::max(point.z, body.settings.floor_height);
+      }
+    }
+  }
+}
+
+/* If local projections stall in a folded configuration, restart from the last
+ * accepted configuration transported by the hard pin motion. This supplies a new
+ * initial guess only. Re-evaluate every cell, and never move the pin targets. */
+static void transport_guess(Particles &sim, const Body &body, const Span<bool> embedded)
+{
+  Vector<int> fixed;
+  for (const int p : body.pins) {
+    if (sim.inverse_masses[p] == 0.0) {
+      fixed.append(p);
+    }
+  }
+  for (const int v : body.points) {
+    if (sim.inverse_masses[v] <= 0.0 || (!embedded.is_empty() && embedded[v])) {
+      continue;
+    }
+    double weight = 0.0;
+    double3 motion(0.0);
+    for (const int p : fixed) {
+      const double d = std::max(1.0e-16, math::distance_squared(sim.rest[v], sim.rest[p]));
+      const double w = 1.0 / (d * d);
+      motion += (sim.positions[p] - sim.previous[p]) * w;
+      weight += w;
+    }
+    double3 &point = sim.positions[v];
+    const double3 seed = sim.previous[v] + (weight > 0.0 ? motion / weight : double3(0));
+    point = seed;
+    if (body.settings.use_floor) {
+      point.z = std::max(point.z, body.settings.floor_height);
+    }
+  }
+}
+
+/* A bounded recovery pass for points already behind a closed contact surface.
+ * The usual swept contact solver handles entry. A deeply trapped point may no
+ * longer be found by the normal margin query, particularly near moving pins. */
+static void recover_tissue_contacts(World &world,
+                                    const FrameInputs &inputs,
+                                    const contact::Frame &colliders,
+                                    const Span<int> attached_to,
+                                    const Span<bool> embedded,
+                                    const double dt)
+{
+  Particles &sim = world.particles;
+  const Span<double3> x = sim.positions;
+  Array<bool> visited(x.size(), false);
+  Array<Vector<int>> sources(world.bodies.size());
+  for (const int b : world.bodies.index_range()) {
+    const Body &body = world.bodies[b];
+    if (!body.volume || inputs.bodies[b].collision.impulse_clamp > 0.0) {
+      continue;
+    }
+    for (const int3 &face : body.surface.object_faces) {
+      for (const int j : IndexRange(3)) {
+        const int v = face[j];
+        if (!visited[v] && sim.inverse_masses[v] > 0.0 && (embedded.is_empty() || !embedded[v])) {
+          sources[b].append(v);
+          visited[v] = true;
+        }
+      }
+    }
+  }
+  Array<double3> delta(x.size(), double3(0));
+  Array<int> count(x.size(), 0);
+  const auto recover =
+      [&](const int target, const Span<int3> faces, const Span<double3> y, const double margin) {
+        if (faces.is_empty()) {
+          return;
+        }
+        double3 lo = y[faces.first().x], hi = lo;
+        for (const int3 &f : faces) {
+          for (const int i : IndexRange(3)) {
+            lo = math::min(lo, y[f[i]]);
+            hi = math::max(hi, y[f[i]]);
+          }
+        }
+        for (const int b : world.bodies.index_range()) {
+          const contact::Settings &settings = inputs.bodies[b].collision;
+          if (b == target || sources[b].is_empty() ||
+              (target >= 0 &&
+               !contact::accepts(settings.filter, inputs.bodies[target].collision.filter)))
+          {
+            continue;
+          }
+          for (const int v : sources[b]) {
+            const double3 p = x[v];
+            if (p.z < lo.z || p.z > hi.z || p.y < lo.y || p.y > hi.y || p.x < lo.x || p.x > hi.x ||
+                (target >= 0 && !attached_to.is_empty() && attached_to[v] == target))
+            {
+              continue;
+            }
+            /* Oriented crossing count along +X. Ignore projected degeneracies. */
+            int winding = 0;
+            for (const int3 &f : faces) {
+              const double3 a = y[f.x], c = y[f.z], q = y[f.y];
+              if (p.z < std::min({a.z, q.z, c.z}) || p.z > std::max({a.z, q.z, c.z}) ||
+                  p.y < std::min({a.y, q.y, c.y}) || p.y > std::max({a.y, q.y, c.y}))
+              {
+                continue;
+              }
+              const double3 e = q - a, h = c - a, r = p - a;
+              const double det = e.y * h.z - h.y * e.z;
+              if (det == 0.0) {
+                continue;
+              }
+              const double u = (r.y * h.z - r.z * h.y) / det;
+              const double w = (r.z * e.y - r.y * e.z) / det;
+              if (u >= 0.0 && w >= 0.0 && u + w <= 1.0 && e.x * u + h.x * w > r.x) {
+                winding += det > 0.0 ? 1 : -1;
+              }
+            }
+            if (winding <= 0) {
+              continue;
+            }
+            double best = std::numeric_limits<double>::infinity();
+            double3 offset(0), weights(0);
+            int3 nearest(-1);
+            for (const int3 &f : faces) {
+              float3 closest, bary;
+              closest_on_tri_to_point_v3(closest,
+                                         bary,
+                                         float3(0),
+                                         float3(y[f.x] - p),
+                                         float3(y[f.y] - p),
+                                         float3(y[f.z] - p));
+              const double d = math::length_squared(closest);
+              if (d < best) {
+                best = d;
+                offset = double3(closest);
+                weights = double3(bary);
+                nearest = f;
+              }
+            }
+            if (!(best > 1e-22) || nearest.x < 0) {
+              continue;
+            }
+            const double depth = std::sqrt(best);
+            const double gap = target >= 0 ? std::max(settings.distance, margin) :
+                                             settings.distance + margin;
+            const double3 push = offset * (std::min(depth + gap, dt * 0.9) / depth);
+            double denom = sim.inverse_masses[v];
+            if (target >= 0) {
+              for (const int j : IndexRange(3)) {
+                const int z = nearest[j];
+                if ((!embedded.is_empty() && embedded[z]) ||
+                    (!attached_to.is_empty() && attached_to[z] == b))
+                {
+                  weights[j] = 0.0;
+                }
+                denom += weights[j] * weights[j] * sim.inverse_masses[z];
+              }
+              for (const int j : IndexRange(3)) {
+                const int z = nearest[j];
+                if (weights[j] > 0.0 && sim.inverse_masses[z] > 0.0) {
+                  delta[z] -= push * (sim.inverse_masses[z] * weights[j] / denom);
+                  count[z]++;
+                }
+              }
+            }
+            delta[v] += push * (sim.inverse_masses[v] / denom);
+            count[v]++;
+          }
+        }
+      };
+  for (const int b : world.bodies.index_range()) {
+    const Body &body = world.bodies[b];
+    const auto &settings = inputs.bodies[b].collision;
+    if (body.volume && !body.boundary_faces.is_empty() &&
+        body.boundary_faces.size() == body.surface.outward_faces.size() &&
+        settings.impulse_clamp == 0.0)
+    {
+      recover(b, body.surface.outward_faces, x, settings.distance);
+    }
+  }
+  for (const contact::Frame::Motion &motion : colliders.motions()) {
+    if (motion.outward) {
+      recover(-1,
+              *motion.outward,
+              motion.from ? motion.current.as_span() : motion.to->positions.as_span(),
+              motion.to->thickness);
+    }
+  }
+  for (const Body &body : world.bodies) {
+    for (const int v : body.points) {
+      if (count[v]) {
+        sim.positions[v] += delta[v] /
+                            std::max(double(count[v]), math::length(delta[v]) / (0.9 * dt));
+        if (body.settings.use_floor) {
+          sim.positions[v].z = std::max(sim.positions[v].z, body.settings.floor_height);
+        }
+      }
+    }
+  }
+}
+
+static bool repair_orientation(World &world,
+                               const uint32_t tick,
+                               OrientationAttempt *attempt,
+                               const FrameInputs &inputs,
+                               const contact::Frame &colliders,
+                               const Span<int> attached_to,
+                               const double dt)
+{
+  if (world.device_solver && !world.device_solver->host_positions(world)) {
+    return false;
+  }
+  Particles &sim = world.particles;
+  Array<bool> embedded;
+  if (!world.embeddings.is_empty()) {
+    embedded = Array<bool>(sim.positions.size(), false);
+    for (const Embedding &binding : world.embeddings) {
+      embedded[binding.point] = true;
+    }
+  }
+  if (tissue_enabled()) {
+    recover_tissue_contacts(world, inputs, colliders, attached_to, embedded, dt);
+    for (int pass = 0; pass < 3; pass++) {
+      conserve_fiber_volume(world, embedded);
+    }
+    if (!world.embeddings.is_empty()) {
+      place_embedded(world);
+    }
+  }
+  Array<bool> active(world.bodies.size(), false);
+  const OrientationResidual initial = orientation_residual(world, active);
+  OrientationResidual stats = initial;
+  int sweeps = 0, restarts = 0;
+  if (initial.below_margin > 0 && !initial.nonfinite) {
+    /* Always visit neighbors too. A later constraint can undo an earlier one, so testing
+     * only the previously inverted cells would incorrectly report success. Alternate the
+     * order to reduce directional bias. Recheck all bodies after every group of sweeps,
+     * including bodies moved indirectly through embeddings. */
+    constexpr int sweep_limit = 512;
+    while (sweeps < sweep_limit && stats.below_margin && !stats.nonfinite) {
+      if (sweeps == 128 && stats.nonpositive) {
+        for (const int b : world.bodies.index_range()) {
+          if (active[b]) {
+            transport_guess(sim, world.bodies[b], embedded);
+            restarts++;
+          }
+        }
+      }
+      const int batch = sweeps < 4 ? 1 : (sweeps < 32 ? 4 : 16);
+      for (int pass = 0; pass < batch; pass++, sweeps++) {
+        for (const int b : world.bodies.index_range()) {
+          if (!active[b]) {
+            continue;
+          }
+          const Body &body = world.bodies[b];
+          const Span<Tetrahedron> cells = body.volume->cells;
+          for (const int j : cells.index_range()) {
+            const int i = (sweeps & 1) ? int(cells.size()) - 1 - j : j;
+            correct_orientation(sim,
+                                body.settings,
+                                cells[i],
+                                embedded,
+                                sweeps < 32 ? 0.05 : (sweeps < 128 ? 0.012 : 0.006));
+          }
+        }
+        if (!world.embeddings.is_empty()) {
+          place_embedded(world);
+        }
+      }
+      if (tissue_enabled() && (sweeps <= 8 || sweeps == 144)) {
+        conserve_fiber_volume(world, embedded, active);
+        if (!world.embeddings.is_empty()) {
+          place_embedded(world);
+        }
+      }
+      stats = orientation_residual(world, active);
+    }
+  }
+  OrientationReport report{tick, initial, stats, sweeps};
+  /* A positive endpoint can still hide a flip inside this tick. Project at the
+   * minimum of the cubic using the derivative with respect to the endpoint.
+   * Recheck the whole affected solid because cells share vertices. */
+  for (const int index : world.bodies.index_range()) {
+    const Body &body = world.bodies[index];
+    if (!body.volume) {
+      continue;
+    }
+    for (int pass = 0; pass <= 96; pass++) {
+      bool changed = false;
+      for (const Tetrahedron &tet : body.volume->cells) {
+        double fraction;
+        const double minimum = path_minimum(sim, tet, fraction);
+        if (minimum <= 0.0 && fraction > 0.0 && pass < 96) {
+          correct_orientation(sim, body.settings, tet, embedded, 0.006, fraction);
+          changed = true;
+        }
+      }
+      if (!changed) {
+        break;
+      }
+      report.sweeps++;
+      if (pass == 47) {
+        transport_guess(sim, body, embedded);
+        restarts++;
+      }
+      if (!world.embeddings.is_empty()) {
+        place_embedded(world);
+      }
+    }
+  }
+  report.final = orientation_residual(world, active);
+  report.restarts = restarts;
+  for (const Body &body : world.bodies) {
+    if (body.volume) {
+      for (const int i : body.volume->cells.index_range()) {
+        double fraction;
+        const double minimum = path_minimum(sim, body.volume->cells[i], fraction);
+        if (minimum < report.path_min) {
+          report.path_min = minimum;
+          if (!(minimum > 0.0)) {
+            report.final.body = int(&body - world.bodies.data());
+            report.final.cell = i;
+          }
+        }
+        report.crossed += !(minimum > 0.0);
+        report.near_flat += minimum < 0.05;
+      }
+    }
+  }
+  if (attempt) {
+    attempt->reports.append(report);
+    attempt->reports.last().part = attempt->part;
+    attempt->reports.last().parts = attempt->parts;
+    return !report.rejected();
+  }
+  report.trace("XPBD_VOLUME", world);
+  if (report.final.nonfinite) {
+    world.device_error = "Non-finite tetrahedral volume in strict volume solve";
+    return false;
+  }
+  return true;
+}
+
 static void advance_substep(World &world,
                             Array<double3> &previous_sweep,
                             const double dt,
@@ -490,7 +1138,8 @@ static void advance_substep(World &world,
                             const double target_fraction,
                             const contact::Frame &colliders,
                             FieldEvaluator *fields,
-                            const uint32_t tick)
+                            const uint32_t tick,
+                            OrientationAttempt *attempt)
 {
   Particles &sim = world.particles;
   const double inverse_dt_squared = 1.0 / (dt * dt);
@@ -1114,6 +1763,11 @@ static void advance_substep(World &world,
     }
   }
 
+  /* Floor, sliders and re-embedding can invalidate the last material projection. */
+  if (volume_mode() != VolumeMode::Off && !repair_orientation(world, tick, attempt, inputs, colliders, attached_to, dt)) {
+    return;
+  }
+
   if (measure && passes > 0) {
     for (const int v : sim.positions.index_range()) {
       if (math::distance(sim.positions[v], diagnostic_start[v]) > 0.01 * dt) {
@@ -1172,8 +1826,87 @@ static void advance_substep(World &world,
   }
 }
 
+/* A CUDA contact pass retains the active friction anchors until contacts_overflowed().
+ * Roll back to that same boundary, including the accepted prefix of an unsuccessful frame.
+ * Refine only the failed tick. The public time grid and field noise seed remain unchanged. */
+template<typename RunFrame>
+static void advance_with_volume_retries(World &world, const RunFrame &run_frame)
+{
+  const World::Checkpoint saved = world.snapshot();
+  const Array<double3> previous = world.particles.previous;
+  const Array<double> masses = world.particles.inverse_masses;
+  const auto contacts = world.contact_samples;
+  const auto residuals = world.residual_points;
+  const double force = world.max_attachment_force;
+  OrientationAttempt attempt;
+  int overflows = 0;
+  for (;;) {
+    attempt.reports.clear();
+    run_frame(&attempt);
+    bool overflowed = false;
+    const bool completed = world.device_error.empty() &&
+                           (!world.device_solver ||
+                            (world.device_solver->host_positions(world) &&
+                             world.device_solver->contacts_overflowed(world, overflowed)));
+    if (completed && !overflowed && !attempt.rejected()) {
+      /* A failed attempt's prefix must never count as accepted in the diagnostics. */
+      for (const OrientationReport &report : attempt.reports) {
+        report.trace("XPBD_VOLUME", world);
+      }
+      return;
+    }
+    const bool device_failure = !completed || (overflowed && (++overflows > 3 || world.rigid));
+    const bool fallback = device_failure && world.device_solver && !world.rigid &&
+                          world.settings.device == Device::Auto;
+    if (device_failure && world.device_solver) {
+      /* A failed stream may still have outstanding writes to host arrays. */
+      if (world.rigid && world.rigid->world.device == world.device_solver.get()) {
+        world.rigid->world.device = nullptr;
+      }
+      world.device_solver.reset();
+    }
+    world.restore(saved);
+    world.particles.previous = previous;
+    world.particles.inverse_masses = masses;
+    world.contact_samples = contacts;
+    world.residual_points = residuals;
+    world.max_attachment_force = force;
+    if (device_failure) {
+      if (fallback) {
+        world.device_error.clear();
+        attempt.subdivisions.clear();
+        continue;
+      }
+      if (world.device_error.empty()) {
+        world.device_error = overflowed ? "Contacts found more hits than the device has room for" :
+                                          "Physics device failed during strict volume solve";
+      }
+      return;
+    }
+    if (overflowed) {
+      /* A missed contact can cause the inversion. Retry with full contacts first. */
+      continue;
+    }
+    const OrientationReport &failed = attempt.reports.last();
+    constexpr int max_parts = 4;
+    if (failed.parts >= max_parts) {
+      failed.trace("XPBD_VOLUME_FAIL", world);
+      world.device_error = "Strict volume solve failed at tick " + std::to_string(failed.tick) +
+                           ", part " + std::to_string(failed.part) + "/" +
+                           std::to_string(failed.parts) + ", body " +
+                           std::to_string(failed.final.body) + ", cell " +
+                           std::to_string(failed.final.cell);
+      return;
+    }
+    failed.trace("XPBD_VOLUME_RETRY", world);
+    attempt.subdivisions[failed.tick] = 2 * failed.parts;
+  }
+}
 
-void advance(World &world, const double time, const FrameInputs &inputs, const bool sample_remainder)
+void advance(World &world,
+             const double time,
+             const FrameInputs &inputs,
+             const bool sample_remainder)
 {
   /* The persistent state lives on a fixed grid measured from the cache start. A frame may
    * contain zero, one or several ticks. Only an output sample may take a final short step. */
@@ -1193,14 +1926,46 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
   const auto fraction_at = [&](const double tick) {
     return end == start ? 1.0 : std::clamp((tick - start) / (end - start), 0.0, 1.0);
   };
-  Array<double3> previous_sweep;
-  const auto advance_ticks = [&]() {
+  const auto advance_ticks = [&](OrientationAttempt *attempt = nullptr) {
+    Array<double3> previous_sweep;
     double step = first_step;
     while (step < stop && world.device_error.empty()) {
       const double next = std::min(step + 1.0, stop);
+      const double start_factor = fraction_at(step);
       const double factor = fraction_at(next);
       const double dt = (next - step) * world.settings.step_seconds;
       const uint32_t tick = uint32_t(int64_t(step));
+      const auto solve = [&](contact::Frame &frame, const bool crossing) {
+        int parts = 1;
+        if (attempt && attempt->subdivisions.contains(tick)) {
+          parts = attempt->subdivisions.at(tick);
+        }
+        for (int i = 0; i < parts; i++) {
+          const double a = double(i) / parts, b = double(i + 1) / parts;
+          const double lo = i == 0 ? start_factor : std::lerp(start_factor, factor, a);
+          const double hi = i + 1 == parts ? factor : std::lerp(start_factor, factor, b);
+          frame.set_substep(crossing ? a : lo, crossing ? b : hi);
+          if (attempt) {
+            attempt->part = i + 1;
+            attempt->parts = parts;
+          }
+          advance_substep(world,
+                          previous_sweep,
+                          dt / parts,
+                          from,
+                          inputs,
+                          lo,
+                          hi,
+                          frame,
+                          fields.get(),
+                          tick,
+                          attempt);
+          if (!world.device_error.empty() || (attempt && attempt->rejected())) {
+            return false;
+          }
+        }
+        return true;
+      };
       if (step < start && !inputs.colliders.empty()) {
         /* A tick can straddle scene frames. Sweep from the pose at its actual start. */
         const double frame = world.settings.start_frame + step / world.steps_per_frame;
@@ -1208,34 +1973,26 @@ void advance(World &world, const double time, const FrameInputs &inputs, const b
         const contact::Colliders current = contact::interpolate(
             from.colliders, inputs.colliders, factor);
         contact::Frame crossing(previous, current);
-        crossing.set_substep(0.0, 1.0);
-        advance_substep(world,
-                        previous_sweep,
-                        dt,
-                        from,
-                        inputs,
-                        fraction_at(step),
-                        factor,
-                        crossing,
-                        fields.get(),
-                        tick);
+        if (!solve(crossing, true)) {
+          return;
+        }
       }
-      else {
-        colliders.set_substep(fraction_at(step), factor);
-        advance_substep(world,
-                        previous_sweep,
-                        dt,
-                        from,
-                        inputs,
-                        fraction_at(step),
-                        factor,
-                        colliders,
-                        fields.get(),
-                        tick);
+      else if (!solve(colliders, false)) {
+        return;
       }
       step = next;
     }
   };
+  if (volume_mode() == VolumeMode::Enforce &&
+      std::any_of(world.bodies.begin(), world.bodies.end(), [](const Body &body) {
+        return body.volume && !body.volume->cells.is_empty();
+      }))
+  {
+    if (world.device_error.empty()) {
+      advance_with_volume_retries(world, advance_ticks);
+    }
+    return;
+  }
   if (!world.device_solver) {
     advance_ticks();
     return;
@@ -1551,6 +2308,9 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
   }
   while (world.frame < std::min(whole_frame, world.history_end) && world.device_error.empty()) {
     advance(world, world.frame + 1, world.inputs_at(world.frame + 1));
+    if (!world.device_error.empty() && volume_mode() == VolumeMode::Enforce) {
+      return;
+    }
     world.frame++;
   }
   while (world.frame < whole_frame && world.device_error.empty()) {
@@ -1558,12 +2318,18 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
     const FrameInputs &from = world.inputs_at(world.frame);
     if (from == inputs) {
       advance(world, world.frame + 1, from);
+      if (!world.device_error.empty() && volume_mode() == VolumeMode::Enforce) {
+        return;
+      }
     }
     else if (world.frame + 1 == time) {
       /* Record the sampled endpoint exactly. Even at factor one, interpolating
        * can renormalize a quaternion or round a pin. A later exact comparison
        * would mistake that for an edit and discard the following animation. */
       advance(world, world.frame + 1, inputs);
+      if (!world.device_error.empty() && volume_mode() == VolumeMode::Enforce) {
+        return;
+      }
       world.history.emplace(world.frame + 1, inputs);
     }
     else {
@@ -1601,6 +2367,9 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
         }
       }
       advance(world, world.frame + 1, next);
+      if (!world.device_error.empty() && volume_mode() == VolumeMode::Enforce) {
+        return;
+      }
       world.history.emplace(world.frame + 1, std::move(next));
     }
     world.frame++;
