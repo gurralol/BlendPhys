@@ -132,3 +132,17 @@ free(receiver)
 pad.location.x = 0.0
 bake(receiver)
 assert not receiver.needs_rebake
+
+# A partial source update also invalidates dependent bakes, leaving other groups alone.
+pad.location.x = 2.0  # Restore the transform used by the source bake.
+scene.frame_set(9)
+assert cache_op(source, bpy.ops.ptcache.bake, bake=True, from_current_frame=True) == {'FINISHED'}
+assert source.point_cache.is_baked and receiver.point_cache.is_baked
+assert receiver.needs_rebake and not independent.needs_rebake
+assert receiver.invalidation_reason == "Input motion changed"
+try:
+    cache_op(receiver, bpy.ops.ptcache.bake, bake=True, from_current_frame=True)
+except RuntimeError as error:
+    assert "Input motion changed" in str(error)
+else:
+    raise AssertionError("A stale input was accepted for partial baking")

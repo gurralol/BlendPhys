@@ -276,19 +276,122 @@ def check_preroll(directory, disk):
     bpy.ops.wm.save_as_mainfile(filepath=str(path))
     bpy.ops.wm.open_mainfile(filepath=str(path))
     obj = bpy.context.object
+    group = bpy.context.scene.physics_groups[obj.name]
+    bpy.context.scene.frame_set(0)
+    run_cache_op(group, bpy.ops.ptcache.bake, bake=True, from_current_frame=True)
+    assert group.point_cache.is_baked
     for f in (0, -1, 2, -2, 1):
         np.testing.assert_array_equal(points(obj, f), expected[f])
     np.testing.assert_allclose(points(obj, -1, 0.5), (expected[-1] + expected[0]) / 2, atol=1e-7)
 
 
+def check_default_members():
+    from bl_ui.properties_scene import physics_group_members
+
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    obj, group = new_body()
+    scene = bpy.context.scene
+    bpy.ops.mesh.primitive_grid_add()
+    cloth = bpy.context.object
+    cloth.modifiers.new("Cloth", 'CLOTH')
+    bpy.ops.mesh.primitive_cube_add()
+    assert physics_group_members(scene, scene.physics_groups[0]) == ([], [cloth])
+    assert physics_group_members(scene, group) == ([obj], [])
+    group.assign(cloth)
+    assert physics_group_members(scene, scene.physics_groups[0]) == ([], [])
+    assert set(physics_group_members(scene, group)[0]) == {obj, cloth}
+
+
+def check_checkpoint_replay():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    obj, group = new_body()
+    group.point_cache.frame_end = 81
+
+    def stats():
+        return bpy.context.evaluated_depsgraph_get().scene_eval.physics_groups[group.name]
+
+    for frame in range(3, 82):
+        points(obj, frame)
+    assert stats().checkpoint_count == 4, stats().checkpoint_count
+    # Fractional sampling needs solver state even with whole-frame cache hits.
+    rewound = points(obj, 57, 0.5)
+    assert stats().restored_frame == 51, stats().restored_frame
+    points(obj, 4, 0.5)
+    np.testing.assert_array_equal(points(obj, 57, 0.5), rewound)
+    bpy.context.scene.gravity.z = 0.0
+    points(obj, 5)
+    assert stats().checkpoint_count == 0
+    assert "World settings" in stats().invalidation_reason, stats().invalidation_reason
+
+
+def check_partial_bake(directory, disk):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    obj, group = new_body()
+    other, independent = new_body()
+    path = directory / ("partial_%d.blend" % disk)
+    name, other_name = obj.name, other.name
+    bpy.ops.wm.save_as_mainfile(filepath=str(path))
+    group.point_cache.use_disk_cache = disk
+    run_cache_op(independent, bpy.ops.ptcache.bake, bake=True)
+    run_cache_op(group, bpy.ops.ptcache.bake, bake=True)
+    before = [points(obj, f) for f in range(3, 11)]
+    other_end = points(other, 10)
+    bpy.ops.wm.save_as_mainfile(filepath=str(path))
+    bpy.ops.wm.open_mainfile(filepath=str(path))
+    scene = bpy.context.scene
+    obj, other = bpy.data.objects[name], bpy.data.objects[other_name]
+    group, independent = scene.physics_groups[name], scene.physics_groups[other_name]
+    assert group.cache_version == 1
+    if disk:
+        folder = directory / ("blendcache_" + path.stem)
+        prefix = {file: file.stat().st_mtime_ns for file in folder.glob("*.bphys")
+                  if int(file.stem.rsplit("_", 2)[1]) < 7}
+        assert len(prefix) == 4, prefix
+
+    def rebake(frame, error=None):
+        scene.frame_set(frame)
+        try:
+            run_cache_op(group, bpy.ops.ptcache.bake, bake=True, from_current_frame=True)
+        except RuntimeError as exc:
+            assert error and error in str(exc), exc
+        else:
+            assert not error, error
+        assert group.point_cache.is_baked and independent.point_cache.is_baked
+        assert scene.frame_current == frame
+
+    rebake(3, "within the baked range")
+    scene.gravity.z = 0.0
+    rebake(7, "Earlier physics frames")
+    for f, expected in enumerate(before, start=3):
+        np.testing.assert_array_equal(points(obj, f), expected)
+    scene.gravity.z = -9.81
+    obj.keyframe_insert("location", frame=6)
+    obj.location.x += 0.1
+    obj.keyframe_insert("location", frame=10)
+    rebake(7)
+    after = [points(obj, f) for f in range(3, 11)]
+    np.testing.assert_array_equal(after[:4], before[:4])
+    if disk:
+        assert all(file.stat().st_mtime_ns == timestamp for file, timestamp in prefix.items())
+    assert not np.array_equal(after[-1], before[-1])
+    np.testing.assert_array_equal(points(other, 10), other_end)
+    run_cache_op(group, bpy.ops.ptcache.free_bake)
+    run_cache_op(group, bpy.ops.ptcache.bake, bake=True)
+    for f, expected in enumerate(after, start=3):
+        np.testing.assert_array_equal(points(obj, f), expected)
+
+
 assert hasattr(bpy.types, "SCENE_PT_physics_groups")
 assert not hasattr(bpy.types, "PHYSICS_PT_tetrahedral_soft_body_cache")
+check_default_members()
+check_checkpoint_replay()
 check_delete_unsaved_cloth_bake()
 with TemporaryDirectory() as temp:
     check_group_removal(Path(temp))
     check_group_settings(Path(temp))
     check_group_isolation(Path(temp))
     for disk in (False, True):
+        check_partial_bake(Path(temp), disk)
         check_bake(Path(temp), disk)
         check_preroll(Path(temp), disk)
 check_scene_bake()

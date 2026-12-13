@@ -49,6 +49,28 @@ group with body attachments can also simulate rigid bodies and jiggle bones on t
   animated parts of a character that should push but not be pushed.
 - A Jiggle constraint joins the world when its World checkbox is on.
 
+## Revising a bake
+
+Expand **Group Members** to see assigned objects. In **Default**, **Included by Default**
+also lists physics objects that have no explicit assignment.
+
+If only the end of a take changes, select its group and baked slot, move to the first
+frame to replace, and click **Rebake from Current Frame**. Choose a frame after the
+start and up to the last baked frame. Blender replays the earlier animation to recover
+velocities and material state, then compares it with the stored frames. This takes time
+even for a short edit. If earlier motion or membership differs, the original bake stays
+locked. Use **Delete Bake** and **Bake** to replace the entire take.
+
+The operation replaces the selected frame through the end of that slot. Dependent
+groups keep their recordings and show a warning until you rebake them. If you interrupt
+writing, the incomplete take is unlocked. Legacy bakes need one full bake to support
+partial updates. The cache version appears next to the baked range.
+
+During live playback, each group keeps up to four solver checkpoints, spaced 12 frames
+apart. A backward seek can resume from the nearest earlier checkpoint. Checkpoints
+live in memory and disappear when you reopen the file. **Simulation Statistics** shows
+the checkpoint count, the last restored frame and the reason for the last cache reset.
+
 ## Built-in floor
 
 New Cloth, Strand (including hair) and Tetrahedral Soft Body modifiers start

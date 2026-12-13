@@ -424,6 +424,25 @@ def physics_bake_warning(group):
     return None
 
 
+def physics_group_members(scene, group):
+    """Include unassigned bodies in the first group, preserving explicit assignments."""
+    explicit = [member.object for member in group.members if member.object is not None]
+    if group != scene.physics_groups[0]:
+        return explicit, []
+    assigned = {member.object for other in scene.physics_groups for member in other.members}
+    implicit = []
+    for obj in scene.objects:
+        if obj in assigned:
+            continue
+        if (obj.rigid_body and scene.rigidbody_world) or any(m.type in {'TETRAHEDRAL_SOFT_BODY', 'STRAND', 'CLOTH'}
+                                 for m in obj.modifiers):
+            implicit.append(obj)
+        elif obj.pose and any(con.type == 'JIGGLE' and con.use_world and con.is_valid and not con.mute
+                              for bone in obj.pose.bones for con in bone.constraints):
+            implicit.append(obj)
+    return explicit, implicit
+
+
 class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
     bl_label = "Physics Groups"
     bl_parent_id = "SCENE_PT_simulation"
@@ -492,14 +511,18 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
         layout.label(text=iface_("Group · %s") % group.name, translate=False)
         layout.operator("scene.physics_group_assign")
         members = layout.box()
-        objects = [member.object for member in group.members if member.object is not None]
-        heading = iface_("Explicitly Assigned Objects (%d)") if index == 0 else iface_("Assigned Objects (%d)")
+        objects, implicit = physics_group_members(scene, group)
         expanded = context.window_manager.show_physics_group_members
-        members.prop(context.window_manager, "show_physics_group_members", text=heading % len(objects),
+        heading = iface_("Group Members (%d)") % (len(objects) + len(implicit))
+        members.prop(context.window_manager, "show_physics_group_members", text=heading,
                      translate=False, emboss=False, icon='TRIA_DOWN' if expanded else 'TRIA_RIGHT')
         if expanded:
             for obj in objects:
                 members.label(text=obj.name, translate=False, icon='OBJECT_DATA')
+            if implicit:
+                members.label(text="Included by Default")
+                for obj in implicit:
+                    members.label(text=obj.name, translate=False, icon='OBJECT_DATA')
         self.draw_group_settings(layout, context, group, index)
 
         layout.prop(group, "show_diagnostics")
@@ -532,6 +555,11 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
                 stats.use_property_decorate = False
                 stats.prop(evaluated, "active_device")
                 stats.prop(evaluated, "solve_ms")
+                stats.prop(evaluated, "checkpoint_count")
+                if evaluated.restored_frame:
+                    stats.prop(evaluated, "restored_frame")
+                if evaluated.invalidation_reason:
+                    stats.label(text=iface_("Last reset · %s") % evaluated.invalidation_reason, translate=False)
                 for name in ("particles", "tetrahedra", "cloth_faces", "strand_edges",
                              "rigid_bodies", "embedded_points"):
                     if getattr(evaluated, name):
@@ -564,10 +592,23 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
         if warning:
             layout.label(text=warning, translate=False, icon='ERROR')
         if group.needs_rebake:
-            layout.label(text="This group needs a new bake.", icon='ERROR')
+            layout.label(text="Input motion changed. Rebake this group.", icon='ERROR')
         cache = group.point_cache
         if cache.is_baked:
             layout.label(text=iface_("Baked Frames: %d – %d") % (cache.frame_start, cache.frame_end), translate=False)
+            layout.label(text=iface_("Cache version %d") % group.cache_version, translate=False)
+            if group.cache_version == 0:
+                layout.label(text="Legacy cache. Bake again to enable partial updates.", icon='INFO')
+            elif group.invalidation_reason and not group.needs_rebake:
+                layout.label(text=group.invalidation_reason, icon='ERROR')
+            elif not warning and not group.needs_rebake:
+                row = layout.row()
+                row.context_pointer_set("point_cache", cache)
+                row.enabled = (scene.physics_enabled and group.enabled and not cache.is_baking and
+                               cache.frame_start < scene.frame_current <= cache.frame_end)
+                op = row.operator("ptcache.bake", text="Rebake from Current Frame", icon='RECOVER_LAST')
+                op.bake = True
+                op.from_current_frame = True
         can_simulate = scene.physics_enabled and group.enabled
         point_cache_ui(self, cache, can_simulate and not (cache.is_baked or cache.is_baking),
                        'PHYSICS_GROUP', show_frame_range=False)

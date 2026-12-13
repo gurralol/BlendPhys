@@ -1200,6 +1200,93 @@ static void update_static_body_inputs(World &world,
   }
 }
 
+World::Checkpoint World::snapshot()
+{
+  Checkpoint state;
+  state.positions = particles.positions;
+  state.velocities = particles.velocities;
+  state.sticking = sticking_faces;
+  state.damage = save_damage();
+  state.spin = save_spin();
+  state.plastic = save_plasticity();
+  state.eyelets = eyelet_positions;
+  state.sliders = slide_states;
+  if (rigid) {
+    for (const int i : rigid->members.index_range()) {
+      const auto &body = rigid->body(i);
+      state.bodies.append({body.state, body.velocity_before, body.angular_velocity_before,
+                           body.force, body.sleeping, body.still_time});
+    }
+    state.supports = rigid->supports;
+    state.jiggle = rigid->jiggle;
+    for (const auto *joint : rigid->world.joints) {
+      state.broken.append(joint->broken);
+    }
+  }
+  return state;
+}
+
+void World::restore(Checkpoint state)
+{
+  if (device_solver) {
+    device_solver->invalidate_materials();
+  }
+  particles.positions = std::move(state.positions);
+  particles.velocities = std::move(state.velocities);
+  sticking_faces = std::move(state.sticking);
+  restore_damage(state.damage);
+  restore_spin(state.spin);
+  restore_plasticity(state.plastic);
+  eyelet_positions = std::move(state.eyelets);
+  slide_states = std::move(state.sliders);
+  if (rigid) {
+    for (const int i : rigid->members.index_range()) {
+      auto &body = rigid->body(i);
+      const auto &saved = state.bodies[i];
+      body.state = saved.state;
+      body.velocity_before = saved.velocity_before;
+      body.angular_velocity_before = saved.angular_velocity_before;
+      body.force = saved.force;
+      body.sleeping = saved.sleeping;
+      body.still_time = saved.still_time;
+    }
+    rigid->supports = std::move(state.supports);
+    rigid->jiggle = std::move(state.jiggle);
+    for (const int i : rigid->world.joints.index_range()) {
+      rigid->world.joints[i]->broken = state.broken[i];
+    }
+  }
+}
+
+void World::remember_frame()
+{
+  if ((frame - settings.start_frame) % 12 || !device_error.empty() ||
+      checkpoints.contains(frame))
+  {
+    return;
+  }
+  /* Bound the number of particle-array copies retained per group. */
+  if (checkpoints.size() >= 4) {
+    checkpoints.erase(checkpoints.begin());
+  }
+  checkpoints.emplace(frame, snapshot());
+}
+
+void World::rewind_to(const int target)
+{
+  auto it = checkpoints.upper_bound(target);
+  if (it == checkpoints.begin()) {
+    reset(false);
+    return;
+  }
+  --it;
+  restore(it->second);
+  last_checkpoint = frame = it->first;
+  contact_samples.clear();
+  residual_points.clear();
+  max_attachment_force = 0;
+}
+
 void advance_to_frame(World &world, const double time, const FrameInputs &inputs)
 {
   const int whole_frame = int(std::floor(time));
@@ -1219,6 +1306,7 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
       update_static_samples(world, whole_frame, &FrameInputs::fields, inputs.fields);
       world.reset();
     }
+    world.checkpoints.erase(world.checkpoints.lower_bound(whole_frame), world.checkpoints.end());
     world.history.erase(world.history.lower_bound(whole_frame), world.history.end());
     world.history_end = std::max(start_frame, whole_frame - 1);
     if (whole_frame == start_frame) {
@@ -1226,7 +1314,7 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
     }
   }
   if (whole_frame < world.frame || world.frame > world.history_end) {
-    world.reset();
+    world.rewind_to(std::min(whole_frame, world.history_end));
   }
   while (world.frame < std::min(whole_frame, world.history_end) && world.device_error.empty()) {
     advance(world, world.frame + 1, world.inputs_at(world.frame + 1));
@@ -1277,6 +1365,7 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
     }
     world.frame++;
     world.history_end = world.frame;
+    world.remember_frame();
   }
 }
 

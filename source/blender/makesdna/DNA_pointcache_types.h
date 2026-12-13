@@ -117,6 +117,17 @@ struct PhysicsCacheMember {
   char bone[64] = "";
 };
 
+/** Zero denotes an unversioned bake. */
+inline constexpr int PHYSICS_CACHE_VERSION = 1;
+
+enum ePhysicsRebake : int {
+  PHYS_REBAKE_NONE = 0,
+  PHYS_REBAKE_VERIFY,
+  PHYS_REBAKE_WRITE,
+  PHYS_REBAKE_DONE,
+  PHYS_REBAKE_MISMATCH,
+};
+
 struct PointCache {
   struct PointCache *next = nullptr, *prev = nullptr;
   /** Generic flag. */
@@ -149,7 +160,7 @@ struct PointCache {
   int last_exact = 0;
   /** Used for editing cache - what is the last baked frame. */
   int last_valid = 0;
-  char _pad[4] = {};
+  int physics_version = 0;
 
   /* for external cache files */
   /** Number of cached points. */
@@ -174,7 +185,8 @@ struct PointCache {
    */
   char *cached_frames = nullptr;
   int cached_frames_len = 0;
-  char _pad1[4] = {};
+  /** Runtime only. Handshake between the group solver and the point cache baker. */
+  ePhysicsRebake physics_rebake = PHYS_REBAKE_NONE;
 
   ListBaseT<PTCacheMem> mem_cache = {nullptr, nullptr};
   /** Scene group frame layout, in storage order, shared by memory and disk frames. */

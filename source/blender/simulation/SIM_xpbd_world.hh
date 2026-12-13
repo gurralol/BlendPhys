@@ -959,9 +959,41 @@ struct World {
     }
   }
 
+  /** A checkpoint contains history-dependent values only. Topology, immutable rest
+   * data, device handles and animated input samples stay with their owning world. */
+  struct Checkpoint {
+    Array<double3> positions, velocities;
+    Array<int> sticking;
+    Vector<double> damage;
+    SpinSnapshot spin;
+    PlasticSnapshot plastic;
+    Vector<EyeletPosition> eyelets;
+    Vector<SlideState> sliders;
+    struct RigidState {
+      rigid::Body state;
+      double3 velocity_before, angular_velocity_before, force;
+      bool sleeping;
+      double still_time;
+    };
+    Vector<RigidState> bodies;
+    Vector<RigidContents::Support> supports;
+    Vector<JiggleLink> jiggle;
+    Vector<bool> broken;
+  };
+  std::map<int, Checkpoint> checkpoints;
+  Checkpoint snapshot();
+  void restore(Checkpoint state);
+  void remember_frame();
+  void rewind_to(int target);
+  int last_checkpoint = 0;
+
   /** Return every body to its rest pose at the start frame. */
-  void reset()
+  void reset(bool discard_checkpoints = true)
   {
+    if (discard_checkpoints) {
+      checkpoints.clear();
+    }
+    last_checkpoint = 0;
     if (device_solver) {
       device_solver->invalidate_materials();
     }

@@ -1080,7 +1080,9 @@ void BKE_ptcache_id_from_physics_group(PTCacheID *pid,
   pid->type = PTCACHE_TYPE_TETRAHEDRAL_SOFTBODY;
   pid->cache_ptr = &group.cache->active;
   pid->ptcaches = &group.cache->slots;
-  if (!(group.overrides & PHYS_GROUP_RANGE) && !(group.cache->active->flag & PTCACHE_BAKED)) {
+  if (!(group.overrides & PHYS_GROUP_RANGE) && !(group.cache->active->flag & PTCACHE_BAKED) &&
+      group.cache->active->physics_rebake == PHYS_REBAKE_NONE)
+  {
     group.cache->active->startframe = scene.physics_settings.frame_start;
     group.cache->active->endframe = scene.physics_settings.frame_end;
   }
@@ -3329,7 +3331,13 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
   if (pid->owner_id) {
     /* cache/bake a single object */
     cache = pid->cache;
-    if ((cache->flag & PTCACHE_BAKED) == 0) {
+    if (baker->from_current_frame) {
+      /* Keep the saved take locked until the first replacement frame is ready. */
+      cache->flag |= PTCACHE_BAKING;
+      startframe = cache->startframe;
+      endframe = cache->endframe;
+    }
+    else if ((cache->flag & PTCACHE_BAKED) == 0) {
       if (pid->type == PTCACHE_TYPE_PARTICLES) {
         ParticleSystem *psys = static_cast<ParticleSystem *>(pid->calldata);
 
@@ -3450,7 +3458,17 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
   stime = ptime = BLI_time_now_seconds();
 
   for (int fr = scene->r.cfra; fr <= endframe; fr += baker->quick_step, scene->r.cfra = fr) {
+    if (baker->from_current_frame) {
+      cache->physics_rebake = fr < cfrao ? PHYS_REBAKE_VERIFY : PHYS_REBAKE_WRITE;
+    }
     BKE_scene_graph_update_for_newframe(depsgraph);
+    if (baker->from_current_frame && cache->physics_rebake != PHYS_REBAKE_DONE) {
+      baker->physics_error = cache->physics_rebake == PHYS_REBAKE_MISMATCH ?
+                                 "Earlier physics frames or members changed. Rebuild the entire bake" :
+                                 "Could not evaluate or write the physics group. Check its diagnostics";
+      cancel = 1;
+      break;
+    }
 
     if (baker->update_progress) {
       float progress = (float(scene->r.cfra - startframe) / float(endframe - startframe));
@@ -3502,6 +3520,21 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
 
   /* clear baking flag */
   if (pid && cache) {
+    if (baker->from_current_frame) {
+      const bool changed = !(cache->flag & PTCACHE_BAKED);
+      if (changed) {
+        for (PhysicsGroup &group : scene->physics_groups) {
+          if (group.cache->active == cache) {
+            BKE_scene_physics_source_changed(*scene, group);
+            break;
+          }
+        }
+      }
+      cache->physics_rebake = PHYS_REBAKE_NONE;
+      if ((cancel || G.is_break) && changed) {
+        bake = false;
+      }
+    }
     if (!cancel && bake && (cache->flag & PTCACHE_BAKING)) {
       cache->flag &= ~PTCACHE_SOURCE_CHANGED;
     }
@@ -3586,7 +3619,7 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
   scene->r.cfra = cfrao;
   scene->r.subframe = original_subframe;
 
-  if (bake || original_subframe != 0.0f) {
+  if (bake || baker->from_current_frame || original_subframe != 0.0f) {
     BKE_scene_graph_update_for_newframe(depsgraph);
   }
 
@@ -4068,6 +4101,7 @@ static void direct_link_pointcache_mem(BlendDataReader *reader, PTCacheMem *pm)
 static void direct_link_pointcache(BlendDataReader *reader, PointCache *cache)
 {
   BLO_read_struct_list(reader, PhysicsCacheMember, &cache->physics_members);
+  cache->physics_rebake = PHYS_REBAKE_NONE;
   if ((cache->flag & PTCACHE_DISK_CACHE) == 0) {
     BLO_read_struct_list(reader, PTCacheMem, &cache->mem_cache);
     for (PTCacheMem &pm : cache->mem_cache) {

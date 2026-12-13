@@ -428,6 +428,7 @@ struct TetSoftbodyCache : xpbd::World {
   /* Runtime history belongs to one editable cache slot. */
   const PointCache *slot;
   int baked_input_identifier = 0;
+  const char *invalidation_reason = "";
   Vector<BodyKey> keys;
   Map<std::pair<unsigned int, int>, AttachmentPreview> preview_anchors;
   /** Published segments in world-space scene units. */
@@ -630,6 +631,11 @@ static void sample_diagnostics(TetSoftbodyCache &cache, const double unit)
                body.pin_strengths.size() * sizeof(double);
     }
   }
+  for (const auto &entry : cache.checkpoints) {
+    const auto &state = entry.second;
+    bytes += sizeof(state) + 2 * state.positions.size() * sizeof(double3) +
+             state.sticking.size() * sizeof(int) + state.damage.size() * sizeof(double);
+  }
   stats.state_kib = float(bytes / 1024.0);
 }
 
@@ -642,6 +648,9 @@ GroupStatistics group_statistics(const Scene &scene, const int group_id)
     return result;
   }
   result = cache->diagnostic_stats;
+  result.checkpoint_count = int(cache->checkpoints.size());
+  result.restored_frame = cache->last_checkpoint;
+  result.invalidation_reason = cache->invalidation_reason;
   result.solve_ms = cache->solve_ms;
   result.particles = int(cache->particles.positions.size());
   result.rigid_bodies = cache->rigid ? int(cache->rigid->members.size()) : 0;
@@ -1985,45 +1994,6 @@ static bool sample_baked_input(Scene &scene, PhysicsGroup &group, const double t
   return true;
 }
 
-/** Copy a rigid body's solver state, to step it ahead for a sample and come back. */
-struct RigidSnapshot {
-  xpbd::rigid::Body state;
-  double3 velocity_before, angular_velocity_before, force;
-  bool sleeping;
-  double still_time;
-};
-
-static Vector<RigidSnapshot> save_rigid(const xpbd::World &world)
-{
-  Vector<RigidSnapshot> result;
-  if (world.rigid) {
-    for (const int i : world.rigid->members.index_range()) {
-      const xpbd::rigid::RigidBody &body = world.rigid->body(i);
-      result.append({body.state,
-                     body.velocity_before,
-                     body.angular_velocity_before,
-                     body.force,
-                     body.sleeping,
-                     body.still_time});
-    }
-  }
-  return result;
-}
-
-static void restore_rigid(xpbd::World &world, const Span<RigidSnapshot> saved)
-{
-  for (const int i : saved.index_range()) {
-    xpbd::rigid::RigidBody &body = world.rigid->body(i);
-    const RigidSnapshot &snapshot = saved[i];
-    body.state = snapshot.state;
-    body.velocity_before = snapshot.velocity_before;
-    body.angular_velocity_before = snapshot.angular_velocity_before;
-    body.force = snapshot.force;
-    body.sleeping = snapshot.sleeping;
-    body.still_time = snapshot.still_time;
-  }
-}
-
 static void simulate(const ModifierEvalContext *ctx,
                      const Vector<Object *> &world,
                      std::shared_ptr<TetSoftbodyCache> &runtime)
@@ -2098,6 +2068,7 @@ static void simulate(const ModifierEvalContext *ctx,
   }
   const int64_t transform_start = rigid_start + 3 * member_objects.size();
   PointCache &point_cache = *group.cache->active;
+  const bool partial = point_cache.physics_rebake != PHYS_REBAKE_NONE;
   /* The first group-cache format stored only local points. Its playback still uses the
    * object's animated transform. New bakes record the complete affine transform per frame. */
   constexpr const char *transform_key = "@object_to_world";
@@ -2228,7 +2199,11 @@ static void simulate(const ModifierEvalContext *ctx,
   const bool timing_changed = cache && cache->steps_per_frame != steps_per_frame;
   const bool empty_bake = (point_cache.flag & PTCACHE_BAKED) &&
                           !BKE_ptcache_id_exist(&pid, start);
-  const bool baked = (point_cache.flag & PTCACHE_BAKED) && !empty_bake;
+  const bool baked = !partial && (point_cache.flag & PTCACHE_BAKED) && !empty_bake;
+  if (baked && point_cache.physics_version > PHYSICS_CACHE_VERSION) {
+    report(false, "%s", "Unsupported physics cache version. Rebuild the bake");
+    return;
+  }
   if (baked) {
     /* Replay the final evaluated local positions, including animated pins. No solver state,
      * rest mesh or collider sampling is needed, even on the first evaluation after loading. */
@@ -2601,21 +2576,35 @@ static void simulate(const ModifierEvalContext *ctx,
   }
   /* An upstream modifier can animate even a completely free soft body. Capture its rest pose
    * at the start of the run and allow editing that pose at the start frame. */
-  const auto world_matches = [&]() {
-    if (!has_history || cache->baked_input_identifier != input_identifier ||
-        !(cache->settings == world_settings) ||
-        cache->bodies.size() != sources.size() || cache->rigid_keys != rigid_keys ||
-        cache->joint_keys != joint_keys || cache->jiggle_keys != jiggle_keys ||
-        cache->recorded_rigid != recorded_rigid)
+  const auto rebuild_reason = [&]() -> const char * {
+    if (!has_history) {
+      return "";
+    }
+    if (cache->baked_input_identifier != input_identifier) {
+      return "Baked input changed";
+    }
+    if (!(cache->settings == world_settings)) {
+      return "World settings changed";
+    }
+    if (cache->bodies.size() != sources.size()) {
+      return "Group membership changed";
+    }
+    if (cache->rigid_keys != rigid_keys || cache->joint_keys != joint_keys ||
+        cache->jiggle_keys != jiggle_keys || cache->recorded_rigid != recorded_rigid)
     {
-      return false;
+      return "Rigid bodies, joints or jiggle bones changed";
     }
     for (const int b : sources.index_range()) {
       const BodySource &source = sources[b];
       const BodyKey &key = cache->keys[b];
       const xpbd::Body &body = cache->bodies[b];
-      if (key.object != source.key.object || !(body.settings == source.settings) ||
-          body.points.size() != source.input.size() || !(key.surface == source.key.surface) ||
+      if (key.object != source.key.object) {
+        return "Group membership changed";
+      }
+      if (!(body.settings == source.settings)) {
+        return "Material or solver settings changed";
+      }
+      if (body.points.size() != source.input.size() || !(key.surface == source.key.surface) ||
           key.pins.as_span() != source.key.pins.as_span() ||
           key.triangles.as_span() != source.key.triangles.as_span() ||
           key.cloth_fit != source.key.cloth_fit || key.fit_warning != source.key.fit_warning ||
@@ -2624,20 +2613,23 @@ static void simulate(const ModifierEvalContext *ctx,
           key.strands.as_span() != source.key.strands.as_span() ||
           (time == world_settings.start_frame && known.bodies[b].guides != source.inputs.guides))
       {
-        return false;
+        return "Topology, pins or attachments changed";
       }
       if ((!source.has_animated_input || time == world_settings.start_frame) &&
           cache->particles.rest.as_span().slice(body.points) != source.input.as_span())
       {
-        return false;
+        return "Rest geometry changed";
       }
     }
-    return true;
+    return nullptr;
   };
-  const bool can_write = DEG_is_active(ctx->depsgraph) && !(point_cache.flag & PTCACHE_BAKED);
+  const bool checking_prefix = point_cache.physics_rebake == PHYS_REBAKE_VERIFY;
+  const bool can_write = DEG_is_active(ctx->depsgraph) &&
+                         (partial ? point_cache.physics_rebake == PHYS_REBAKE_WRITE :
+                                    !(point_cache.flag & PTCACHE_BAKED));
   bool solver_changed = false;
-  if (!world_matches()) {
-    if (can_write && (cache || time == start || (point_cache.flag & PTCACHE_OUTDATED))) {
+  if (const char *reason = rebuild_reason()) {
+    if (can_write && !partial && (cache || time == start || (point_cache.flag & PTCACHE_OUTDATED))) {
       BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
     }
     runtime.reset();
@@ -2645,6 +2637,7 @@ static void simulate(const ModifierEvalContext *ctx,
     cache = runtime.get();
     solver_changed = true;
     cache->slot = &point_cache;
+    cache->invalidation_reason = reason;
     cache->settings = world_settings;
     cache->baked_input_identifier = input_identifier;
     cache->invalid_collider_targets = std::move(invalid_colliders);
@@ -3131,6 +3124,7 @@ static void simulate(const ModifierEvalContext *ctx,
            }))
   {
     solver_changed = true;
+    cache->invalidation_reason = timing_changed ? "Frame rate changed" : "Skin settings changed";
     /* Keep the original rest mesh and replay the recorded pin, collider and field
      * trajectories. */
     for (const int b : sources.index_range()) {
@@ -3140,7 +3134,7 @@ static void simulate(const ModifierEvalContext *ctx,
     }
     cache->steps_per_frame = steps_per_frame;
     cache->reset();
-    if (can_write) {
+    if (can_write && !partial) {
       BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
     }
   }
@@ -3161,7 +3155,7 @@ static void simulate(const ModifierEvalContext *ctx,
       frame.positions = world_frame.as_mutable_span();
     }
   }
-  if (!solver_changed && time == whole_frame && whole_frame <= cache->history_end) {
+  if (!partial && !solver_changed && time == whole_frame && whole_frame <= cache->history_end) {
     const xpbd::FrameInputs &saved = cache->inputs_at(whole_frame);
     if (saved == inputs) {
       if (!baked && !(point_cache.flag & PTCACHE_REDO_NEEDED) && BKE_ptcache_id_exist(&pid, whole_frame) &&
@@ -3188,9 +3182,13 @@ static void simulate(const ModifierEvalContext *ctx,
                    a.root_roll == b.root_roll && a.rest_twist == b.rest_twist;
           });
       if (body_edit || saved.colliders != inputs.colliders || saved.fields != inputs.fields) {
+        cache->invalidation_reason = body_edit ? "Body controls changed" :
+                                     saved.colliders != inputs.colliders ? "Colliders changed" :
+                                                                          "Force fields changed";
         BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
       }
       else {
+        cache->invalidation_reason = "Animated inputs changed";
         BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_AFTER, whole_frame - 1);
         point_cache.last_exact = std::min(point_cache.last_exact, whole_frame - 1);
       }
@@ -3259,36 +3257,14 @@ static void simulate(const ModifierEvalContext *ctx,
   if (sample_step > std::floor(cache->step_at_frame(cache->frame))) {
     /* Preserve path-dependent material and contact state. Keep the sampled
      * positions for output and restore the solver to its last completed tick. */
-    sampled_positions = particles.positions;
-    Array<double3> saved_velocities = particles.velocities;
-    const auto saved_damage = cache->save_damage();
-    const auto saved_spin = cache->save_spin();
-    const auto saved_plastic = cache->save_plasticity();
-    Array<int> saved_faces = cache->sticking_faces;
-    const Vector<RigidSnapshot> saved_rigid = save_rigid(*cache);
-    Vector<xpbd::RigidContents::Support> saved_supports;
-    if (cache->rigid) {
-      saved_supports = cache->rigid->supports;
-    }
-    Vector<xpbd::EyeletPosition> saved_eyelets = cache->eyelet_positions;
-    Vector<xpbd::SlideState> saved_sliders = cache->slide_states;
+    auto saved = cache->snapshot();
     const double sample_start = BLI_time_now_seconds();
     xpbd::advance(*cache, time, inputs, true);
     cache->solve_ms += float((BLI_time_now_seconds() - sample_start) * 1000.0);
     sample_links();
-    std::swap(particles.positions, sampled_positions);
-    particles.velocities = std::move(saved_velocities);
-    cache->restore_damage(saved_damage);
-    cache->restore_spin(saved_spin);
-    cache->restore_plasticity(saved_plastic);
-    cache->sticking_faces = std::move(saved_faces);
+    sampled_positions = std::move(particles.positions);
     rigid_output = rigid_transforms(*cache, meters_per_unit);
-    restore_rigid(*cache, saved_rigid);
-    if (cache->rigid) {
-      cache->rigid->supports = std::move(saved_supports);
-    }
-    cache->slide_states = std::move(saved_sliders);
-    cache->eyelet_positions = std::move(saved_eyelets);
+    cache->restore(std::move(saved));
   }
   else {
     sample_links();
@@ -3356,14 +3332,7 @@ static void simulate(const ModifierEvalContext *ctx,
     publish_links(world_frame);
     publish(world_frame, time);
   }
-  if (can_write && time == whole_frame) {
-    /* A fresh solver can replace an existing frame after a file load or Delete Bake.
-     * Discard its old continuation before appending to the native point cache. */
-    if ((point_cache.flag & PTCACHE_OUTDATED) || BKE_ptcache_id_exist(&pid, whole_frame)) {
-      BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_AFTER, whole_frame - 1);
-      point_cache.last_exact = std::min(point_cache.last_exact, whole_frame - 1);
-      point_cache.flag &= ~PTCACHE_OUTDATED;
-    }
+  if ((checking_prefix || can_write) && time == whole_frame) {
     bool layout_changed = point_cache.physics_members.count() != frame_members.size();
     if (!layout_changed) {
       for (auto [index, saved] : point_cache.physics_members.enumerate()) {
@@ -3376,6 +3345,32 @@ static void simulate(const ModifierEvalContext *ctx,
         }
       }
     }
+    if (partial && layout_changed) {
+      point_cache.physics_rebake = PHYS_REBAKE_MISMATCH;
+      return;
+    }
+    if (checking_prefix) {
+      /* Reconstruct velocities and material state from animation. Verify the baked
+       * output before replacing any later frames, including after a file reload. */
+      Array<float3> saved(world_frame.size());
+      frame.positions = saved;
+      frame.has_positions = false;
+      const bool match = BKE_ptcache_read(&pid, time, false) == PTCACHE_READ_EXACT &&
+                         frame.has_positions && !frame.error &&
+                         saved.as_span() == world_frame.as_span();
+      point_cache.physics_rebake = match ? PHYS_REBAKE_DONE : PHYS_REBAKE_MISMATCH;
+      return;
+    }
+    if (partial) {
+      point_cache.flag &= ~PTCACHE_BAKED;
+    }
+    /* A fresh solver can replace an existing frame after a file load or Delete Bake.
+     * Discard its old continuation before appending to the native point cache. */
+    if ((point_cache.flag & PTCACHE_OUTDATED) || BKE_ptcache_id_exist(&pid, whole_frame)) {
+      BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_AFTER, whole_frame - 1);
+      point_cache.last_exact = std::min(point_cache.last_exact, whole_frame - 1);
+      point_cache.flag &= ~PTCACHE_OUTDATED;
+    }
     if (layout_changed) {
       BKE_ptcache_id_clear(&pid, PTCACHE_CLEAR_ALL, 0);
       point_cache.physics_members.free_no_destruct();
@@ -3383,8 +3378,11 @@ static void simulate(const ModifierEvalContext *ctx,
         BLI_addtail(&point_cache.physics_members, MEM_new<PhysicsCacheMember>(__func__, member));
       }
     }
+    point_cache.physics_version = PHYSICS_CACHE_VERSION;
     BKE_ptcache_validate(&point_cache, whole_frame);
-    BKE_ptcache_write(&pid, whole_frame);
+    if (BKE_ptcache_write(&pid, whole_frame) && partial) {
+      point_cache.physics_rebake = PHYS_REBAKE_DONE;
+    }
   }
 }
 

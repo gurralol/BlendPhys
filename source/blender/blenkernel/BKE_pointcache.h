@@ -184,6 +184,8 @@ struct PTCacheBaker {
   bool render;
   bool anim_init;
   int quick_step;
+  bool from_current_frame;
+  const char *physics_error;
   struct PTCacheID pid;
 
   void (*update_progress)(void *data, float progress, int *cancel);

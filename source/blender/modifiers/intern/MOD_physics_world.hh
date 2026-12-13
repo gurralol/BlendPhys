@@ -53,6 +53,9 @@ struct GroupStatistics {
   float peak_friction = 0;
   float attachment_force = 0;
   float state_kib = 0;
+  int checkpoint_count = 0;
+  int restored_frame = 0;
+  const char *invalidation_reason = "";
 };
 GroupStatistics group_statistics(const Scene &scene, int group_id);
 

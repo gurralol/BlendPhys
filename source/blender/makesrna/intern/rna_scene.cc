@@ -1946,6 +1946,44 @@ static physics_world::GroupStatistics rna_PhysicsGroup_statistics(PointerRNA *pt
   return physics_world::group_statistics(*id_cast<Scene *>(ptr->owner_id), group.identifier);
 }
 
+static const char *rna_PhysicsGroup_invalidation_reason_text(PointerRNA *ptr)
+{
+  const auto *group = static_cast<PhysicsGroup *>(ptr->data);
+  const PointCache &cache = *group->cache->active;
+  if (cache.flag & PTCACHE_SOURCE_CHANGED) {
+    return "Input motion changed";
+  }
+  if (cache.physics_version > PHYSICS_CACHE_VERSION) {
+    return "Unsupported cache version";
+  }
+  return rna_PhysicsGroup_statistics(ptr).invalidation_reason;
+}
+
+static void rna_PhysicsGroup_invalidation_reason_get(PointerRNA *ptr, char *value)
+{
+  strcpy(value, rna_PhysicsGroup_invalidation_reason_text(ptr));
+}
+
+static int rna_PhysicsGroup_invalidation_reason_length(PointerRNA *ptr)
+{
+  return strlen(rna_PhysicsGroup_invalidation_reason_text(ptr));
+}
+
+static int rna_PhysicsGroup_cache_version_get(PointerRNA *ptr)
+{
+  return static_cast<PhysicsGroup *>(ptr->data)->cache->active->physics_version;
+}
+
+static int rna_PhysicsGroup_checkpoint_count_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).checkpoint_count;
+}
+
+static int rna_PhysicsGroup_restored_frame_get(PointerRNA *ptr)
+{
+  return rna_PhysicsGroup_statistics(ptr).restored_frame;
+}
+
 static int rna_PhysicsGroup_particles_get(PointerRNA *ptr)
 {
   return rna_PhysicsGroup_statistics(ptr).particles;
@@ -9689,6 +9727,25 @@ static void rna_def_physics_group(BlenderRNA *brna)
   RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_embedded_points_get", nullptr, nullptr);
   RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
   RNA_def_property_ui_text(prop, "Embedded Points", "Points held at a fixed offset from a target triangle");
+  prop = RNA_def_property(srna, "invalidation_reason", PROP_STRING, PROP_NONE);
+  RNA_def_property_string_funcs(prop,
+                                "rna_PhysicsGroup_invalidation_reason_get",
+                                "rna_PhysicsGroup_invalidation_reason_length",
+                                nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Last Invalidation", "Why the group last discarded cached results");
+  prop = RNA_def_property(srna, "checkpoint_count", PROP_INT, PROP_NONE);
+  RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_checkpoint_count_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Checkpoints", "Number of retained solver states");
+  prop = RNA_def_property(srna, "restored_frame", PROP_INT, PROP_NONE);
+  RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_restored_frame_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Restored Frame", "Last checkpoint used to replay a frame");
+  prop = RNA_def_property(srna, "cache_version", PROP_INT, PROP_NONE);
+  RNA_def_property_int_funcs(prop, "rna_PhysicsGroup_cache_version_get", nullptr, nullptr);
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Cache Version", "Storage format of this physics group cache");
   prop = RNA_def_property(srna, "solve_ms", PROP_FLOAT, PROP_NONE);
   RNA_def_property_float_funcs(prop, "rna_PhysicsGroup_solve_ms_get", nullptr, nullptr);
   RNA_def_property_clear_flag(prop, PROP_EDITABLE | PROP_ANIMATABLE);

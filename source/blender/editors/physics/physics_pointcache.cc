@@ -96,6 +96,7 @@ struct PointCacheJob {
   float *progress;
 
   PTCacheBaker *baker;
+  ReportList *reports;
 };
 
 static void ptcache_job_free(void *customdata)
@@ -159,6 +160,9 @@ static void ptcache_job_endjob(void *customdata)
   Scene *scene = job->baker->scene;
 
   WM_locked_interface_set(job->wm, false);
+  if (job->baker->physics_error) {
+    BKE_report(job->reports, RPT_ERROR, job->baker->physics_error);
+  }
 
   WM_main_add_notifier(NC_SCENE | ND_FRAME, scene);
   WM_main_add_notifier(NC_OBJECT | ND_POINTCACHE, job->baker->pid.owner_id);
@@ -216,6 +220,7 @@ static PTCacheBaker *ptcache_baker_create(bContext *C, wmOperator *op, bool all)
     Object *ob = (GS(id->name) == ID_OB) ? id_cast<Object *>(id) : nullptr;
     PointCache *cache = static_cast<PointCache *>(ptr.data);
     baker->pid = BKE_ptcache_id_find(ob, baker->scene, cache);
+    baker->from_current_frame = RNA_boolean_get(op->ptr, "from_current_frame");
   }
 
   return baker;
@@ -224,6 +229,31 @@ static PTCacheBaker *ptcache_baker_create(bContext *C, wmOperator *op, bool all)
 static bool ptcache_validate_group_inputs(PTCacheBaker &baker, ReportList *reports)
 {
   Scene &scene = *baker.scene;
+  if (baker.from_current_frame) {
+    PointCache *cache = baker.pid.cache;
+    if (!cache || baker.pid.owner_id != &scene.id ||
+        baker.pid.type != PTCACHE_TYPE_TETRAHEDRAL_SOFTBODY || !baker.bake ||
+        !(cache->flag & PTCACHE_BAKED) || (cache->flag & PTCACHE_BAKING) ||
+        cache->physics_version != PHYSICS_CACHE_VERSION)
+    {
+      BKE_report(reports, RPT_ERROR, "Select a current-version physics group bake");
+      return false;
+    }
+    if (cache->flag & PTCACHE_SOURCE_CHANGED) {
+      BKE_report(reports, RPT_ERROR, "Input motion changed. Rebuild the entire bake");
+      return false;
+    }
+    if (scene.r.cfra <= cache->startframe || scene.r.cfra > cache->endframe) {
+      BKE_report(reports, RPT_ERROR, "Choose a frame after the first and within the baked range");
+      return false;
+    }
+    for (int f = cache->startframe; f < scene.r.cfra; f++) {
+      if (!BKE_ptcache_id_exist(&baker.pid, f)) {
+        BKE_reportf(reports, RPT_ERROR, "Missing frame %d. Rebuild the entire bake", f);
+        return false;
+      }
+    }
+  }
   for (PhysicsGroup &receiver : scene.physics_groups) {
     if (!BKE_scene_physics_group_is_enabled(scene, receiver)) {
       if (baker.pid.cache == receiver.cache->active) {
@@ -234,12 +264,16 @@ static bool ptcache_validate_group_inputs(PTCacheBaker &baker, ReportList *repor
     }
     if (!receiver.source_identifier ||
         (baker.pid.owner_id && baker.pid.cache != receiver.cache->active) ||
-        (receiver.cache->active->flag & PTCACHE_BAKED))
+        (!baker.from_current_frame && (receiver.cache->active->flag & PTCACHE_BAKED)))
     {
       continue;
     }
     PhysicsGroup *source = BKE_scene_physics_group_find(scene, receiver.source_identifier);
     if (source && !BKE_scene_physics_group_is_enabled(scene, *source)) {
+      if (baker.from_current_frame) {
+        BKE_reportf(reports, RPT_ERROR, "Enable the input group '%s' first", source->name);
+        return false;
+      }
       continue;
     }
     if (!source || !(source->cache->active->flag & PTCACHE_BAKED) ||
@@ -281,6 +315,11 @@ static wmOperatorStatus ptcache_bake_exec(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
   BKE_ptcache_bake(baker);
+  if (baker->physics_error) {
+    BKE_report(op->reports, RPT_ERROR, baker->physics_error);
+    MEM_delete(baker);
+    return OPERATOR_CANCELLED;
+  }
   MEM_delete(baker);
 
   return OPERATOR_FINISHED;
@@ -298,6 +337,8 @@ static wmOperatorStatus ptcache_bake_invoke(bContext *C, wmOperator *op, const w
   PointCacheJob *job = MEM_new_uninitialized<PointCacheJob>("PointCacheJob");
   job->wm = CTX_wm_manager(C);
   job->baker = baker;
+  job->reports = op->reports;
+  op->customdata = baker->scene;
   job->baker->bake_job = job;
   job->baker->update_progress = ptcache_job_update;
 
@@ -451,6 +492,11 @@ void PTCACHE_OT_bake(wmOperatorType *ot)
   ot->flag = OPTYPE_REGISTER | OPTYPE_UNDO;
 
   RNA_def_boolean(ot->srna, "bake", false, "Bake", "");
+  RNA_def_boolean(ot->srna,
+                  "from_current_frame",
+                  false,
+                  "From Current Frame",
+                  "Verify earlier frames and replace only the remainder of this physics group bake");
 }
 void PTCACHE_OT_free_bake(wmOperatorType *ot)
 {

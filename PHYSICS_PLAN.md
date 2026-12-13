@@ -1263,8 +1263,12 @@ solver settings. Preview is explicit and has its own disposable cache.
   of body inputs and a single animated and simulated armature.
 - [x] **19.2a** Link source and receiving groups next to assigned objects.
   Warn about stale, missing, disabled and short source bakes before evaluation.
-- [ ] **19.2b** Include implicit default world members. Add checkpoints, cache
+- [x] **19.2b** Include implicit default world members. Add checkpoints, cache
   versions and per-group partial rebaking with explicit invalidation reasons.
+  Live groups retain four solver checkpoints at 12-frame intervals. Version 1
+  bakes replay and verify the earlier frames before writing the selected slot
+  from the current frame onward. All 779 non-CUDA and 29 CUDA tests passed.
+  All six CPU reference dumps matched the baseline exactly.
 
 ### Phase 20 — Performance
 
