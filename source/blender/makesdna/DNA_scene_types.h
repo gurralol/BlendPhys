@@ -2548,6 +2548,12 @@ enum ePhysics_Flag : int {
 };
 ENUM_OPERATORS(ePhysics_Flag)
 
+enum ePhysics_Quality : int {
+  PHYS_QUALITY_STANDARD = 0,
+  PHYS_QUALITY_PREVIEW = 1,
+  PHYS_QUALITY_HIGH = 2,
+};
+
 enum ePhysics_Device : int {
   PHYS_DEVICE_AUTO = 0,
   PHYS_DEVICE_CPU = 1,
@@ -2592,7 +2598,7 @@ struct PhysicsSettings {
   ePhysics_Device device = PHYS_DEVICE_AUTO;
   int substeps = 8;
   int frame_start = 1, frame_end = 250;
-  int _pad_group = 0;
+  ePhysics_Quality quality = PHYS_QUALITY_STANDARD;
   struct Collection *colliders = nullptr;
   void *_pad_group_ptr = nullptr;
 };

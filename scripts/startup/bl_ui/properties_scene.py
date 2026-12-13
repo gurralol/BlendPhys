@@ -337,7 +337,13 @@ class SCENE_PT_simulation(SceneButtonsPanel, Panel):
         layout.label(text="Scene Settings")
         layout.prop(scene, "physics_enabled")
         layout.prop(scene, "physics_device")
-        layout.prop(scene, "physics_substeps", text="Substeps")
+        layout.prop(scene, "physics_quality", text="Quality", expand=True)
+        layout.prop(scene, "physics_substeps", text="Base Substeps")
+        if scene.physics_quality == 'PREVIEW':
+            layout.label(text="Half the steps during live playback", icon='INFO')
+            layout.label(text="Bakes and renders use Standard")
+        elif scene.physics_quality == 'HIGH':
+            layout.label(text="Twice the steps for playback and output", icon='INFO')
         split = layout.split(factor=0.4)
         split.label(text="Frame Range")
         frames = split.row(align=True)
@@ -482,7 +488,7 @@ class SCENE_PT_physics_groups(SceneButtonsPanel, Panel):
                 op.value = False
             return field
 
-        setting_row(layout, "override_substeps").prop(group, "effective_substeps")
+        setting_row(layout, "override_substeps").prop(group, "effective_substeps", text="Base Substeps")
         col = layout.column()
         col.enabled = not (group.point_cache.is_baked or group.point_cache.is_baking)
         physics_frame_range_ui(setting_row(col, "override_frame_range"), group,

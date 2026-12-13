@@ -2574,6 +2574,18 @@ static void rna_Physics_relations_update(Main *bmain, Scene * /*scene*/, Pointer
   DEG_relations_tag_update(bmain);
 }
 
+static void rna_Physics_quality_update(Main *, Scene *, PointerRNA *ptr)
+{
+  Scene &scene = *id_cast<Scene *>(ptr->owner_id);
+  FOREACH_SCENE_OBJECT_BEGIN (&scene, object) {
+    if (object->type == OB_ARMATURE) {
+      DEG_id_tag_update(&object->id, ID_RECALC_GEOMETRY);
+    }
+  }
+  FOREACH_SCENE_OBJECT_END;
+  DEG_id_tag_update(&scene.id, ID_RECALC_SYNC_TO_EVAL);
+}
+
 static void rna_Physics_update(Main * /*bmain*/, Scene * /*scene*/, PointerRNA *ptr)
 {
   Scene *scene = id_cast<Scene *>(ptr->owner_id);
@@ -10280,6 +10292,23 @@ void RNA_def_scene(BlenderRNA *brna)
   RNA_def_property_srna(prop, "PhysicsGroups");
   prop = RNA_def_property(srna, "active_physics_group_index", PROP_INT, PROP_NONE);
   RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  static const EnumPropertyItem physics_quality[] = {
+      {PHYS_QUALITY_PREVIEW,
+       "PREVIEW",
+       0,
+       "Preview",
+       "Use half the base substeps for live playback. Bake and render at Standard quality"},
+      {PHYS_QUALITY_STANDARD, "STANDARD", 0, "Standard", "Use the configured substeps"},
+      {PHYS_QUALITY_HIGH, "HIGH", 0, "High", "Double the substeps for playback, baking and rendering"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "physics_quality", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_sdna(prop, nullptr, "physics_settings.quality");
+  RNA_def_property_enum_items(prop, physics_quality);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Physics Quality", "Time resolution for physics simulation");
+  RNA_def_property_update(prop, NC_SCENE | ND_FRAME, "rna_Physics_quality_update");
+
   static const EnumPropertyItem physics_devices[] = {
       {PHYS_DEVICE_AUTO, "AUTO", 0, "Automatic", "Use CUDA for large deformable groups when available, otherwise use CPU"},
       {PHYS_DEVICE_CPU, "CPU", 0, "CPU", "Use the CPU solver"},

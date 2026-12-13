@@ -43,9 +43,32 @@ Check the evaluated group's `active_device` or the host modifier's
 `depsgraph.scene_eval.rigidbody_world.active_physics_device` after advancing
 a frame. A CUDA reading means the solver used GPU acceleration for part of the work.
 
+## Choosing simulation quality
+
+Choose **Quality** in **Scene Properties > Simulation**. Start with **Standard**.
+The setting changes how often the solver steps without editing your material
+parameters, group overrides or base substeps.
+
+| Quality | Live viewport | Bake and render |
+| --- | --- | --- |
+| Preview | Half the base substeps, rounded up to at least one | Standard |
+| Standard (default) | Base substeps | Base substeps |
+| High | Twice the base substeps | Twice the base substeps |
+
+For example, a group with eight base substeps at 24 fps runs 10 ticks per
+frame in Preview, 20 in Standard and 40 in High. Standalone rigid mechanisms
+use their rigid world’s substeps per frame as the base. Standalone jiggle
+chains use their constraint settings.
+
+Use **Preview** to check timing. Faster motion and contacts can differ from
+the final simulation. Replay from the start after switching quality so the
+solver sees the full animation. Preview uses disposable memory and does not
+write to bake slots. Existing bakes always play their recorded motion.
+To replace a bake at a different quality, delete it and bake again.
+
 ## Worlds
 
-In **Scene Properties > Simulation**, choose the **Physics Device**, **Substeps**, and
+In **Scene Properties > Simulation**, choose the **Physics Device**, **Base Substeps**, and
 **Start** and **End** frames. For a single simulation, leave **Default** selected and press
 **Bake** under **Bakes for Default**. The list there holds that group's cache slots. Select
 a slot to bake, replay, or delete its bake. **Bake Tools** contains disk storage and the

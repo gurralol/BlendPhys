@@ -67,6 +67,9 @@ enum eSceneCopyMethod {
 Base *_setlooper_base_step(const Main &bmain, Scene **sce_iter, ViewLayer *view_layer, Base *base);
 
 Scene *BKE_scene_add(Main *bmain, const char *name);
+/** Preview applies only to live viewport playback, never to a bake or render. */
+bool BKE_scene_physics_preview(const Scene &scene, const Depsgraph *depsgraph);
+int BKE_scene_physics_substeps(const Scene &scene, int base, bool preview);
 PhysicsGroup *BKE_scene_physics_group_add(Scene &scene, const char *name);
 PhysicsGroup *BKE_scene_physics_group_for_object(const Scene &scene, const Object &object);
 PhysicsGroup *BKE_scene_physics_group_find(const Scene &scene, int identifier);

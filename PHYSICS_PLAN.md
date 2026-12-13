@@ -1344,5 +1344,14 @@ solver settings. Preview is explicit and has its own disposable cache.
   The CUDA suite also exercises the 34,560-cell arm at the origin and 50 m,
   long jiggle chains, rigid mechanisms, attachments and replay. Automatic
   reduced dense hug median frame time from 362.16 to 133.70 ms (2.71x).
-- [ ] **20.3** Add Preview, Standard and High quality. Verify preview isolation,
+- [x] **20.3** Add Preview, Standard and High quality. Verify preview isolation,
   viewport/bake agreement and deterministic replay on characters and mechanisms.
+  Standard uses the configured substeps. High doubles them. Preview halves
+  them rounded up, uses disposable playback state and switches to Standard
+  for bakes and renders. Existing locked bakes keep their recorded result.
+  Store animated endpoints exactly to avoid mistaking interpolation rounding
+  for a rig edit. On the shared rig, a 14 → 6 → 13 seek previously displaced
+  vertices by up to 5.9 mm. The mesh and pose now repeat exactly.
+  Character, hinge and standalone jiggle replay passed on CPU and CUDA.
+  Character and hinge bakes matched playback within 1e-5, including Standard
+  bakes started in Preview. All 781 non-CUDA and 36 CUDA tests passed.

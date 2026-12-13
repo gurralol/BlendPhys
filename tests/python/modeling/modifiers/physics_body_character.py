@@ -266,8 +266,9 @@ def check_one_rig_replay():
         np.testing.assert_allclose(sample(frame), live[frame - 1], atol=1e-5, rtol=0)
 
 
-check_one_rig_replay()
-check_animated_input()
-check_hit_swings_jiggle_bone()
-check_gun_in_holster()
-print("Character checks passed")
+if __name__ == "__main__":
+    check_one_rig_replay()
+    check_animated_input()
+    check_hit_swings_jiggle_bone()
+    check_gun_in_holster()
+    print("Character checks passed")

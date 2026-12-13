@@ -425,6 +425,10 @@ struct AttachmentPreview {
 };
 
 struct TetSoftbodyCache : xpbd::World {
+  /* While previewing, keep production checkpoints and solver state untouched.
+   * Only the preview may hold a reference to the other runtime. */
+  bool preview = false;
+  std::shared_ptr<TetSoftbodyCache> production;
   /* Runtime history belongs to one editable cache slot. */
   const PointCache *slot;
   int baked_input_identifier = 0;
@@ -2018,6 +2022,7 @@ static bool sample_baked_input(Scene &scene, PhysicsGroup &group, const double t
 
 static void simulate(const ModifierEvalContext *ctx,
                      const Vector<Object *> &world,
+                     const bool preview,
                      std::shared_ptr<TetSoftbodyCache> &runtime)
 {
   Scene &scene = *DEG_get_evaluated_scene(ctx->depsgraph);
@@ -2216,7 +2221,8 @@ static void simulate(const ModifierEvalContext *ctx,
   const double time = std::min(scene_time, float(end));
   const int whole_frame = int(std::floor(time));
   /* Preserve the timestep used to tune centimeter-scale contact at 60 fps. */
-  const int steps_per_second = 60 * std::clamp(substeps, 1, 32);
+  const int steps_per_second = 60 * BKE_scene_physics_substeps(
+      scene, std::clamp(substeps, 1, 32), preview);
   const double steps_per_frame = steps_per_second * double(scene.r.frs_sec_base) / scene.r.frs_sec;
   const bool timing_changed = cache && cache->steps_per_frame != steps_per_frame;
   const bool empty_bake = (point_cache.flag & PTCACHE_BAKED) &&
@@ -2646,7 +2652,7 @@ static void simulate(const ModifierEvalContext *ctx,
     return nullptr;
   };
   const bool checking_prefix = point_cache.physics_rebake == PHYS_REBAKE_VERIFY;
-  const bool can_write = DEG_is_active(ctx->depsgraph) &&
+  const bool can_write = !preview && DEG_is_active(ctx->depsgraph) &&
                          (partial ? point_cache.physics_rebake == PHYS_REBAKE_WRITE :
                                     !(point_cache.flag & PTCACHE_BAKED));
   bool solver_changed = false;
@@ -3195,7 +3201,8 @@ static void simulate(const ModifierEvalContext *ctx,
   if (!partial && !solver_changed && time == whole_frame && whole_frame <= cache->history_end) {
     const xpbd::FrameInputs &saved = cache->inputs_at(whole_frame);
     if (saved == inputs) {
-      if (!baked && !(point_cache.flag & PTCACHE_REDO_NEEDED) && BKE_ptcache_id_exist(&pid, whole_frame) &&
+      if (!preview && !baked && !(point_cache.flag & PTCACHE_REDO_NEEDED) &&
+          BKE_ptcache_id_exist(&pid, whole_frame) &&
           BKE_ptcache_read(&pid, time, false) == PTCACHE_READ_EXACT && frame.has_positions &&
           !frame.error)
       {
@@ -3808,7 +3815,34 @@ void BKE_modifier_eval_physics_group(Depsgraph *graph, Scene *scene, int group_i
   Object *first = world.first();
   ModifierEvalContext ctx{graph, first, mode == eModifierMode_Render ? MOD_APPLY_RENDER :
                                                                       MOD_APPLY_USECACHE};
-  simulate(&ctx, world, *runtime);
+  /* Locked bakes always play their saved result. Live previews publish through
+   * the normal graph slot so downstream modifiers and rigs see the preview. */
+  const bool preview = !(group->cache->active->flag & PTCACHE_BAKED) &&
+                       BKE_scene_physics_preview(*scene, graph);
+  if (!preview) {
+    if (*runtime && (*runtime)->preview) {
+      auto production = std::move((*runtime)->production);
+      *runtime = std::move(production);
+    }
+    simulate(&ctx, world, false, *runtime);
+    return;
+  }
+  std::shared_ptr<TetSoftbodyCache> production;
+  if (*runtime && (*runtime)->preview) {
+    production = std::move((*runtime)->production);
+  }
+  else {
+    production = std::move(*runtime);
+  }
+  simulate(&ctx, world, true, *runtime);
+  if (*runtime) {
+    (*runtime)->preview = true;
+    (*runtime)->production = std::move(production);
+  }
+  else if (production) {
+    production->output_time.reset();
+    *runtime = std::move(production);
+  }
 }
 int BKE_modifier_version_physics_groups(Scene &scene, const bool has_xpbd_cloth)
 {

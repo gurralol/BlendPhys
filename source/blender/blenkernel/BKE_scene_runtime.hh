@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <memory>
 
 #include "BKE_compositor.hh"
@@ -67,6 +68,8 @@ class SceneRuntime : NonCopyable, NonMovable {
   CompositorRuntime compositor;
   SequencerRuntime sequencer;
   SceneAudioRuntime audio;
+  /** On the original scene, includes partial and multi-cache bakes. */
+  std::atomic<int> point_cache_bakes{0};
   /** One slot per group on this evaluated scene. Group operations only update their own slot. */
   Map<int, std::shared_ptr<physics_world::TetSoftbodyCache>> physics_groups;
 };

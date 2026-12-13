@@ -67,6 +67,7 @@
 #include "BKE_particle.h"
 #include "BKE_pointcache.h"
 #include "BKE_scene.hh"
+#include "BKE_scene_runtime.hh"
 #include "BKE_softbody.h"
 
 #include "BLO_read_write.hh"
@@ -3457,6 +3458,10 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
 
   stime = ptime = BLI_time_now_seconds();
 
+  /* Every input to a bake must use production quality, including live groups
+   * whose own point caches are not being written. */
+  auto &bakes = DEG_get_input_scene(depsgraph)->runtime->point_cache_bakes;
+  bakes++;
   for (int fr = scene->r.cfra; fr <= endframe; fr += baker->quick_step, scene->r.cfra = fr) {
     if (baker->from_current_frame) {
       cache->physics_rebake = fr < cfrao ? PHYS_REBAKE_VERIFY : PHYS_REBAKE_WRITE;
@@ -3508,6 +3513,8 @@ void BKE_ptcache_bake(PTCacheBaker *baker)
 
     scene->r.cfra += 1;
   }
+
+  bakes--;
 
   if (use_timer) {
     /* start with newline because of \r above */

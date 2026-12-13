@@ -170,6 +170,21 @@ bool BKE_scene_physics_group_is_enabled(const Scene &scene, const PhysicsGroup &
          !(group.overrides & PHYS_GROUP_DISABLED);
 }
 
+bool BKE_scene_physics_preview(const Scene &scene, const Depsgraph *depsgraph)
+{
+  return scene.physics_settings.quality == PHYS_QUALITY_PREVIEW &&
+         DEG_get_mode(depsgraph) == DAG_EVAL_VIEWPORT &&
+         DEG_get_input_scene(depsgraph)->runtime->point_cache_bakes == 0;
+}
+
+int BKE_scene_physics_substeps(const Scene &scene, const int base, const bool preview)
+{
+  if (preview) {
+    return std::max(1, (base + 1) / 2);
+  }
+  return scene.physics_settings.quality == PHYS_QUALITY_HIGH ? 2 * base : base;
+}
+
 PhysicsGroup *BKE_scene_physics_group_add(Scene &scene, const char *name)
 {
   PhysicsGroup *group = MEM_new<PhysicsGroup>(__func__);

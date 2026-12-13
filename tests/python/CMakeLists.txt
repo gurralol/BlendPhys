@@ -799,6 +799,11 @@ add_blender_test(
 )
 
 add_blender_test(
+  modifier_physics_quality
+  --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_quality.py
+)
+
+add_blender_test(
   modifier_physics_material_consistency
   --python ${TEST_PYTHON_DIR}/modeling/modifiers/physics_material_consistency.py
 )
@@ -865,6 +870,8 @@ if(WITH_XPBD_CUDA)
     set(_physics_dir ${TEST_PYTHON_DIR}/modeling/modifiers)
     add_blender_test(modifier_fascia_fat_cuda
       --python ${_physics_dir}/fascia_fat.py -- --device CUDA)
+    add_blender_test(modifier_physics_quality_cuda
+      --python ${_physics_dir}/physics_quality.py -- CUDA)
     add_blender_test(modifier_physics_material_consistency_cuda
       --python ${_physics_dir}/physics_material_consistency.py -- CUDA)
     add_blender_test(modifier_physics_device_tissue_cuda

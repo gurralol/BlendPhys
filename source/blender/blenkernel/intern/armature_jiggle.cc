@@ -33,6 +33,7 @@
 #include "BKE_armature_jiggle.hh"
 #include "BKE_collision.h"
 #include "BKE_modifier.hh"
+#include "BKE_scene.hh"
 
 #include "DEG_depsgraph.hh"
 #include "DEG_depsgraph_query.hh"
@@ -308,6 +309,7 @@ struct Setup {
   Vector<int2> pairs;
   bool use_collision = false;
   bool cuda = false;
+  bool preview = false;
   int steps = 1;
   double frame_seconds = 1.0 / 24.0;
   double3 gravity = double3(0);
@@ -321,7 +323,8 @@ struct Setup {
 
   bool operator==(const Setup &other) const
   {
-    if (cuda != other.cuda || !this->same_layout(other) || this->bones.size() != other.bones.size() ||
+    if (cuda != other.cuda || preview != other.preview || !this->same_layout(other) ||
+        this->bones.size() != other.bones.size() ||
         this->pairs != other.pairs || this->use_collision != other.use_collision ||
         this->steps != other.steps || this->frame_seconds != other.frame_seconds ||
         this->gravity != other.gravity || this->start_frame != other.start_frame)
@@ -606,6 +609,7 @@ static double object_scale(const Object &object)
 }
 
 static Setup make_setup(const Scene &scene,
+                        const Depsgraph *depsgraph,
                         Object &object,
                         const Span<bPoseChannel *> moved,
                         Vector<bPoseChannel *> &r_obstacles)
@@ -709,6 +713,8 @@ static Setup make_setup(const Scene &scene,
   }
   const double fps = double(scene.r.frs_sec) / double(scene.r.frs_sec_base);
   setup.frame_seconds = 1.0 / fps;
+  setup.preview = BKE_scene_physics_preview(scene, depsgraph);
+  substeps = BKE_scene_physics_substeps(scene, substeps, setup.preview);
   setup.steps = std::max(1, int(std::lround(60.0 * substeps / fps)));
   if (scene.physics_settings.flag & PHYS_GLOBAL_GRAVITY) {
     const double unit = scene.unit.scale_length > 0.0f ? scene.unit.scale_length : 1.0;
@@ -876,7 +882,7 @@ void BKE_pose_jiggle_evaluate(Depsgraph *depsgraph, Scene *scene, Object *object
     return;
   }
   Vector<bPoseChannel *> obstacles;
-  Setup setup = make_setup(*scene, *object, moved, obstacles);
+  Setup setup = make_setup(*scene, depsgraph, *object, moved, obstacles);
   if (setup.bones.is_empty()) {
     /* Every jiggle constraint is muted: the bones keep their animation. */
     return;

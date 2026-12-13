@@ -88,9 +88,14 @@ static void RB_constraint_delete(void * /*con*/) {}
 struct RigidBodyWorld_Runtime {
   rbDynamicsWorld *physics_world = nullptr;
   Mutex mutex;
+  ListBaseT<PointCache> preview_caches = {nullptr, nullptr};
+  PointCache *preview = nullptr;
+  int production_steps = 0;
+  int preview_steps = 0;
 
   ~RigidBodyWorld_Runtime()
   {
+    BKE_ptcache_free_list(&preview_caches);
     if (physics_world) {
       RB_dworld_delete(physics_world);
     }
@@ -2227,10 +2232,27 @@ void BKE_rigidbody_cache_reset(RigidBodyWorld *rbw)
 {
   if (rbw) {
     rbw->shared->pointcache->flag |= PTCACHE_OUTDATED;
+    if (rbw->shared->runtime && rbw->shared->runtime->preview) {
+      rbw->shared->runtime->preview->flag |= PTCACHE_OUTDATED;
+    }
   }
 }
 
 /* ------------------ */
+
+/* Standalone rigid bodies use native point-cache reads for backward seeks.
+ * Give preview its own memory-only cache, never a user slot or a disk file. */
+static void rigidbody_cache_id(PTCacheID &pid, RigidBodyWorld &rbw, const bool preview)
+{
+  BKE_ptcache_id_from_rigidbody(&pid, nullptr, &rbw);
+  if (preview) {
+    RigidBodyWorld_Runtime &runtime = *rbw.shared->runtime;
+    pid.cache = runtime.preview;
+    pid.cache_ptr = &runtime.preview;
+    pid.ptcaches = &runtime.preview_caches;
+    pid.stack_index = runtime.preview->index;
+  }
+}
 
 void BKE_rigidbody_rebuild_world(Depsgraph *depsgraph, Scene *scene, float ctime)
 {
@@ -2242,9 +2264,42 @@ void BKE_rigidbody_rebuild_world(Depsgraph *depsgraph, Scene *scene, float ctime
   /* Avoid multiple depsgraph evaluations accessing the same shared data. */
   std::unique_lock lock(rbw->shared->runtime->mutex);
 
-  BKE_ptcache_id_from_rigidbody(&pid, nullptr, rbw);
+  RigidBodyWorld_Runtime &runtime = *rbw->shared->runtime;
+  PointCache &production = *rbw->shared->pointcache;
+  const bool preview = !(production.flag & PTCACHE_BAKED) &&
+                       BKE_scene_physics_preview(*scene, depsgraph);
+  if (preview) {
+    const int steps = BKE_scene_physics_substeps(*scene, rbw->substeps_per_frame, true);
+    if (!runtime.preview || runtime.preview_steps != steps ||
+        runtime.preview->startframe != production.startframe ||
+        runtime.preview->endframe != production.endframe)
+    {
+      BKE_ptcache_free_list(&runtime.preview_caches);
+      runtime.preview = BKE_ptcache_add(&runtime.preview_caches);
+      runtime.preview_steps = steps;
+      runtime.preview->startframe = production.startframe;
+      runtime.preview->endframe = production.endframe;
+      runtime.preview->flag |= PTCACHE_OUTDATED;
+      rbw->ltime = production.startframe;
+    }
+  }
+  else if (DEG_is_active(depsgraph)) {
+    const int steps = BKE_scene_physics_substeps(*scene, rbw->substeps_per_frame, false);
+    if (runtime.preview || (runtime.production_steps && runtime.production_steps != steps)) {
+      BKE_ptcache_free_list(&runtime.preview_caches);
+      runtime.preview = nullptr;
+      /* Cached positions do not restore the mechanism's internal velocities.
+       * Rebuild at the start before advancing in the new mode. */
+      if (!(production.flag & PTCACHE_BAKED)) {
+        production.flag |= PTCACHE_OUTDATED;
+        rbw->ltime = production.startframe;
+      }
+    }
+    runtime.production_steps = steps;
+  }
+  rigidbody_cache_id(pid, *rbw, preview);
   BKE_ptcache_id_time(&pid, scene, ctime, &startframe, &endframe, nullptr);
-  cache = rbw->shared->pointcache;
+  cache = pid.cache;
 
   /* Flag cache as outdated if we don't have a world or number of objects
    * in the simulation has changed. */
@@ -2282,9 +2337,16 @@ void BKE_rigidbody_do_simulation(Depsgraph *depsgraph, Scene *scene, float ctime
   PTCacheID pid;
   int startframe, endframe;
 
-  BKE_ptcache_id_from_rigidbody(&pid, nullptr, rbw);
+  /* A second graph may switch caches between rebuild and evaluation. */
+  std::unique_lock lock(rbw->shared->runtime->mutex);
+  const bool preview = !(rbw->shared->pointcache->flag & PTCACHE_BAKED) &&
+                       BKE_scene_physics_preview(*scene, depsgraph);
+  if (preview && !rbw->shared->runtime->preview) {
+    return;
+  }
+  rigidbody_cache_id(pid, *rbw, preview);
   BKE_ptcache_id_time(&pid, scene, ctime, &startframe, &endframe, nullptr);
-  cache = rbw->shared->pointcache;
+  cache = pid.cache;
 
   if (ctime <= startframe) {
     rbw->ltime = startframe;
@@ -2328,17 +2390,18 @@ void BKE_rigidbody_do_simulation(Depsgraph *depsgraph, Scene *scene, float ctime
     /* calculate how much time elapsed since last step in seconds */
     const float timestep = 1.0f / float(scene->frames_per_second()) * frame_diff * rbw->time_scale;
 
-    const float substep = timestep / rbw->substeps_per_frame;
+    const int steps = BKE_scene_physics_substeps(*scene, rbw->substeps_per_frame, preview);
+    const float substep = timestep / steps;
 
     ListBaseT<LinkData> kinematic_substep_targets = rigidbody_create_substep_data(rbw);
 
-    const float interp_step = 1.0f / rbw->substeps_per_frame;
+    const float interp_step = 1.0f / steps;
     float cur_interp_val = interp_step;
 
     /* update and validate simulation */
     rigidbody_update_simulation(depsgraph, scene, rbw, false);
 
-    for (int i = 0; i < rbw->substeps_per_frame; i++) {
+    for (int i = 0; i < steps; i++) {
       rigidbody_update_external_forces(depsgraph, scene, rbw);
       rigidbody_update_kinematic_obj_substep(&kinematic_substep_targets, cur_interp_val);
       RB_dworld_step_simulation(rbw->shared->runtime->physics_world, substep, 0, substep);

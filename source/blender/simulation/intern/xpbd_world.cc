@@ -1556,7 +1556,17 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
   while (world.frame < whole_frame && world.device_error.empty()) {
     /* The depsgraph supplies one pose per evaluation. Interpolate across any skipped frames. */
     const FrameInputs &from = world.inputs_at(world.frame);
-    if (!(from == inputs)) {
+    if (from == inputs) {
+      advance(world, world.frame + 1, from);
+    }
+    else if (world.frame + 1 == time) {
+      /* Record the sampled endpoint exactly. Even at factor one, interpolating
+       * can renormalize a quaternion or round a pin. A later exact comparison
+       * would mistake that for an edit and discard the following animation. */
+      advance(world, world.frame + 1, inputs);
+      world.history.emplace(world.frame + 1, inputs);
+    }
+    else {
       const double factor = 1.0 / (time - world.frame);
       /* Fields are not interpolated. Skipped frames use the fields of the evaluated frame. */
       FrameInputs next{inputs.bodies,
@@ -1592,9 +1602,6 @@ void advance_to_frame(World &world, const double time, const FrameInputs &inputs
       }
       advance(world, world.frame + 1, next);
       world.history.emplace(world.frame + 1, std::move(next));
-    }
-    else {
-      advance(world, world.frame + 1, from);
     }
     world.frame++;
     world.history_end = world.frame;
