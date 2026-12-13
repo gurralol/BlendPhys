@@ -151,6 +151,44 @@ def check_concave_fold():
         np.testing.assert_array_equal(points(sheet), rest)
 
 
+def check_preparation():
+    import bmesh
+
+    scene, body, bone, muscles = setup()
+    bm = bmesh.new()
+    bm.from_mesh(body.data)
+    bm.faces.ensure_lookup_table()
+    bm.faces[1].normal_flip()
+    bm.faces.remove(bm.faces[0])
+    # A collapsed flap and a remote component must not affect the physics wall.
+    edge = next(iter(bm.edges))
+    a, b = edge.verts
+    bm.faces.new((a, b, bm.verts.new(a.co)))
+    count = len(bm.verts)
+    remote = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=.01)
+    bmesh.ops.translate(bm, verts=remote['verts'], vec=(0, 0, 2))
+    bm.to_mesh(body.data)
+    bm.free()
+    select(body, [bone, *muscles])
+    original = points(body)
+    op = bpy.ops.object.generate_fascia_fat
+    settings = dict(voxel_size=.013, bridge_distance=.024)
+    try:
+        op(auto_prepare=False, **settings)
+    except RuntimeError as err:
+        assert "closed manifold" in str(err)
+    else:
+        raise AssertionError("Strict mode accepted an open wall")
+    assert op(**settings) == {'FINISHED'}
+    display = bpy.context.object
+    np.testing.assert_array_equal(points(body), original)
+    np.testing.assert_allclose(points(display), original[:count], atol=1e-6)
+    assert display.data.materials[0] == body.data.materials[0]
+    assert display.vertex_groups["Skin weights"].weight(0) == .75
+    assert not body.modifiers and not any(o.name.startswith("Prepare - ") for o in scene.objects)
+
+
+check_preparation()
 check_concave_fold()
 check_close_bone(.027, intersects=False, needs_adjustment=False)
 check_close_bone(.030, intersects=False)

@@ -9,7 +9,7 @@ from bpy.props import BoolProperty, FloatProperty
 from bpy.types import Operator
 
 
-def surface(obj, depsgraph):
+def read_surface(obj, depsgraph):
     import numpy as np
 
     evaluated = obj.evaluated_get(depsgraph)
@@ -22,10 +22,178 @@ def surface(obj, depsgraph):
     used, remap = np.unique(faces, return_inverse=True)
     points = np.array([evaluated.matrix_world @ mesh.vertices[int(i)].co for i in used], dtype=np.float32)
     faces = remap.reshape(faces.shape).astype(np.uint32)
+    return points, faces, used
+
+
+def surface(obj, depsgraph):
+    import numpy as np
+
+    points, faces, _ = read_surface(obj, depsgraph)
     edges = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
     if not np.all(np.unique(edges, axis=0, return_counts=True)[1] == 2):
         raise ValueError(f"{obj.name} needs a closed manifold surface")
     return points, faces
+
+
+def components(faces, count):
+    """Vertex indices of connected surface islands, in source order."""
+    import numpy as np
+
+    labels = np.arange(count)
+    while True:
+        roots = labels[faces].min(axis=1)
+        previous = labels.copy()
+        for column in faces.T:
+            np.minimum.at(labels, column, roots)
+        labels = labels[labels]
+        if np.array_equal(previous, labels):
+            break
+    order = labels.argsort(kind='stable')
+    return np.split(order, np.flatnonzero(np.diff(labels[order])) + 1)
+
+
+def inside_body(tree, co, winding=1):
+    # A nearest triangle can end at a concave edge. Vote across non-axis-aligned
+    # rays so a ray through an edge or a nearly tangent face isn't decisive.
+    exits = 0
+    for direction in ((.73, .41, .55), (-.37, .82, .43), (.51, -.32, .80)):
+        _, n, face, _ = tree.ray_cast(co, direction)
+        exits += face is not None and winding * n.dot(direction) > 0
+    return exits >= 2
+
+
+def select_wall(name, points, faces, anatomy):
+    """Keep the one wall surrounding the anatomy, before estimating any lengths."""
+    import numpy as np
+    from mathutils.bvhtree import BVHTree
+
+    # Split normals or imported seams can give adjacent faces distinct vertex IDs.
+    # Group exact duplicates for connectivity only, retaining the display indices.
+    _, welded = np.unique(points, axis=0, return_inverse=True)
+    welded = welded.ravel()
+    islands = components(welded[faces], int(welded.max()) + 1)
+    if len(islands) == 1:
+        return np.arange(len(points)), faces
+    samples = np.concatenate([p for p, _ in anatomy])
+    candidates = []
+    for island in islands:
+        ids = np.flatnonzero(np.isin(welded, island))
+        wall = points[ids]
+        if np.any(wall.min(0) > samples.min(0)) or np.any(wall.max(0) < samples.max(0)):
+            continue
+        remap = np.full(len(points), -1)
+        remap[ids] = np.arange(len(ids))
+        tris = remap[faces[remap[faces[:, 0]] >= 0]].astype(np.uint32)
+        candidates.append((ids, tris))
+    if len(candidates) > 1:
+        def contains(ids, tris):
+            tree = BVHTree.FromPolygons(points[ids], tris, all_triangles=True)
+            return any(all(inside_body(tree, p, sign) for p in samples) for sign in (1, -1))
+        candidates = [pair for pair in candidates if contains(*pair)]
+    if len(candidates) != 1:
+        raise ValueError(f"{name}: cannot identify a unique body island enclosing the selected anatomy")
+    return candidates[0]
+
+
+def apply_modifier(context, obj, mod):
+    with context.temp_override(object=obj, active_object=obj):
+        if bpy.ops.object.modifier_apply(modifier=mod.name) != {'FINISHED'}:
+            raise ValueError(f"{obj.name}: could not apply {mod.name}")
+
+
+def regularize(context, obj, length):
+    remesh = obj.modifiers.new("Regularize triangles", 'REMESH')
+    remesh.mode = 'UNIFORM_TRIANGLES'
+    remesh.target_edge_length = length
+    apply_modifier(context, obj, remesh)
+
+
+def intersections(points, faces):
+    from mathutils.bvhtree import BVHTree
+
+    tree = BVHTree.FromPolygons(points, faces, all_triangles=True)
+    return {i for a, b in tree.overlap(tree) if a < b and set(faces[a]).isdisjoint(faces[b])
+            for tri in (faces[a], faces[b]) for i in tri}
+
+
+def prepare_surface(context, collection, obj, notes, anatomy=None):
+    """Repair a world-space triangle copy. Never apply modifiers to a physics source."""
+    import bmesh
+    import numpy as np
+
+    points, faces, used = read_surface(obj, context.evaluated_depsgraph_get())
+    keep = None
+    if anatomy is not None:
+        ids, faces = select_wall(obj.name, points, faces, anatomy)
+        keep = set(map(int, used[ids]))
+        if len(ids) != len(points):
+            notes.append(f"{obj.name}: excluded {len(points) - len(ids)} unrelated vertices")
+        points = points[ids]
+    span = float(np.ptp(points, axis=0).max())
+    if not np.isfinite(points).all() or not span:
+        raise ValueError(f"{obj.name}: invalid surface coordinates")
+    work = new_surface(collection, "Prepare - " + obj.name, points, faces.tolist())
+    try:
+        cleaned = work.data.validate()
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(work.data)
+            bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=span * 1e-7)
+            bmesh.ops.dissolve_degenerate(bm, edges=list(bm.edges), dist=span * 1e-7)
+            loose = [v for v in bm.verts if not v.link_faces]
+            bmesh.ops.delete(bm, geom=loose, context='VERTS')
+            if not bm.faces:
+                raise ValueError(f"{obj.name}: cleanup left no surface")
+            bm.normal_update()
+            normals = [f.normal.copy() for f in bm.faces]
+            bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
+            bm.normal_update()
+            if cleaned or len(bm.verts) != len(points) or len(bm.faces) != len(faces) or any(
+                    f.normal.dot(n) < 0 for f, n in zip(bm.faces, normals)):
+                notes.append(f"{obj.name}: cleaned topology and normals")
+            holes = any(e.is_boundary for e in bm.edges)
+            bm.to_mesh(work.data)
+        finally:
+            bm.free()
+        if holes:
+            fill = work.modifiers.new("Close holes", 'POLYFILL')
+            fill.fill_mode = 'TRIANGLES'
+            apply_modifier(context, work, fill)
+            notes.append(f"{obj.name}: filled open boundaries")
+        for attempt in range(2):
+            try:
+                bm = bmesh.new()
+                try:
+                    bm.from_mesh(work.data)
+                    if any(not v.is_manifold for v in bm.verts) or any(not e.is_contiguous for e in bm.edges):
+                        raise ValueError("non-manifold or inconsistently wound surface")
+                finally:
+                    bm.free()
+                result = surface(work, context.evaluated_depsgraph_get())
+                if intersections(*result):
+                    raise ValueError("self-intersecting triangles")
+                if anatomy is not None and len(components(result[1], len(result[0]))) != 1:
+                    raise ValueError("disconnected body wall")
+                return result, keep
+            except ValueError as exc:
+                if attempt:
+                    raise ValueError(f"{obj.name}: surface repair failed ({exc})") from exc
+                remesh = work.modifiers.new("Repair surface", 'REMESH')
+                remesh.mode = 'VOXEL'
+                remesh.voxel_size = span / 192
+                apply_modifier(context, work, remesh)
+                regularize(context, work, span / 96)
+                prepare_sheet(work)
+                notes.append(f"{obj.name}: voxel repaired surface")
+    finally:
+        delete_object(work)
+
+
+def delete_object(obj):
+    mesh = obj.data
+    bpy.data.objects.remove(obj, do_unlink=True)
+    if not mesh.users:
+        bpy.data.meshes.remove(mesh)
 
 
 def envelope(parts, voxel, radius):
@@ -105,24 +273,13 @@ def issues(sheet, islands, outer, voxel, preview, tolerance):
     a, b, c = (points - points[0])[tris].transpose(1, 0, 2)
     winding = 1 if np.einsum("ij,ij->", a, np.cross(b, c)) > 0 else -1
 
-    def inside_body(co):
-        # A nearest triangle can end at a concave edge. Its plane does not
-        # determine containment there. For a closed oriented body the first
-        # ray hit from inside is an exit. Vote across non-axis-aligned rays
-        # so a ray through an edge or a nearly tangent face isn't decisive.
-        exits = 0
-        for direction in ((.73, .41, .55), (-.37, .82, .43), (.51, -.32, .80)):
-            _, n, face, _ = tree.ray_cast(co, direction)
-            exits += face is not None and winding * n.dot(direction) > 0
-        return exits >= 2
-
     def classify(crossings):
         if crossings:
-            return [inside_body(co) for co in coords]
+            return [inside_body(tree, co, winding) for co in coords]
         # With no crossing, containment is constant on each connected wall.
         result = [False] * len(coords)
         for island in islands:
-            inside = inside_body(coords[island[0]])
+            inside = inside_body(tree, coords[island[0]], winding)
             for i in island:
                 result[i] = inside
         return result
@@ -211,10 +368,7 @@ def delete_collection(collection, *, preview_only=False):
         if preview_only and len(obj.users_collection) > 1:
             collection.objects.unlink(obj)
             continue
-        mesh = obj.data
-        bpy.data.objects.remove(obj, do_unlink=True)
-        if not mesh.users:
-            bpy.data.meshes.remove(mesh)
+        delete_object(obj)
     if not collection.objects and not collection.children:
         bpy.data.collections.remove(collection)
     elif preview_only:
@@ -229,7 +383,7 @@ def make_active(context, obj):
     context.view_layer.objects.active = obj
 
 
-def build_rig(context, collection, sheet, body, outer, bones, voxel, group):
+def build_rig(context, collection, sheet, body, outer, bones, voxel, group, keep):
     import numpy as np
     from mathutils.bvhtree import BVHTree
 
@@ -296,6 +450,15 @@ def build_rig(context, collection, sheet, body, outer, bones, voxel, group):
     evaluated = body.evaluated_get(context.evaluated_depsgraph_get())
     mesh = bpy.data.meshes.new_from_object(evaluated, preserve_all_data_layers=True,
                                            depsgraph=context.evaluated_depsgraph_get())
+    if keep is not None and len(keep) != len(mesh.vertices):
+        import bmesh
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(mesh)
+            bmesh.ops.delete(bm, geom=[v for v in bm.verts if v.index not in keep], context='VERTS')
+            bm.to_mesh(mesh)
+        finally:
+            bm.free()
     skin = bpy.data.objects.new("Skin - " + body.name, mesh)
     collection.objects.link(skin)
     skin.matrix_world = evaluated.matrix_world.copy()
@@ -326,6 +489,8 @@ class OBJECT_OT_generate_fascia_fat(Operator):
     bl_label = "Generate Fascia and Fat"
     bl_options = {'REGISTER', 'UNDO'}
 
+    auto_prepare: BoolProperty(name="Auto Prepare", default=True,
+                               description="Clean temporary physics surfaces and retry automatic meshing settings")
     bridge_distance: FloatProperty(name="Bridge Distance", subtype='DISTANCE', min=0, default=0,
                                    description="Approximate gap width to bridge (zero uses four voxels)")
     voxel_size: FloatProperty(name="Voxel Size", subtype='DISTANCE', min=0, default=0,
@@ -380,9 +545,17 @@ class OBJECT_OT_generate_fascia_fat(Operator):
             colliders = group.effective_colliders
             if colliders and any(o.name not in colliders.all_objects for o in bones):
                 raise ValueError("Include each selected bone in the physics group's collider collection")
-            graph = context.evaluated_depsgraph_get()
-            outer = surface(body, graph)
-            geom = {obj: surface(obj, graph) for obj in parts}
+            collection = bpy.data.collections.new(("Fascia preview - " if self.preview else "Fascia rig - ") + body.name)
+            context.scene.collection.children.link(collection)
+            notes = []
+            keep = None
+            if self.auto_prepare:
+                geom = {obj: prepare_surface(context, collection, obj, notes)[0] for obj in parts}
+                outer, keep = prepare_surface(context, collection, body, notes, geom.values())
+            else:
+                graph = context.evaluated_depsgraph_get()
+                outer = surface(body, graph)
+                geom = {obj: surface(obj, graph) for obj in parts}
             span = float(np.ptp(outer[0], axis=0).max())
             if span == 0:
                 raise ValueError("The outer body has zero size")
@@ -391,8 +564,6 @@ class OBJECT_OT_generate_fascia_fat(Operator):
             if voxel < span / 512 or radius > 24 * voxel:
                 raise ValueError("Choose a coarser voxel size or a smaller bridge distance")
             points, faces = envelope(geom.values(), voxel, radius)
-            collection = bpy.data.collections.new(("Fascia preview - " if self.preview else "Fascia rig - ") + body.name)
-            context.scene.collection.children.link(collection)
             sheet = new_surface(collection, "Fascia - " + body.name, points, faces)
             remesh = sheet.modifiers.new("Regularize fascia triangles", 'REMESH')
             remesh.mode = 'UNIFORM_TRIANGLES'
@@ -411,7 +582,9 @@ class OBJECT_OT_generate_fascia_fat(Operator):
             else:
                 if problem:
                     raise ValueError(problem + ". Use Preview Envelope Only to locate the problem")
-                build_rig(context, collection, sheet, body, outer, [(o, geom[o]) for o in bones], voxel, group)
+                build_rig(context, collection, sheet, body, outer, [(o, geom[o]) for o in bones], voxel, group, keep)
+            if notes:
+                self.report({'WARNING'}, "; ".join(notes))
             for previous in list(context.scene.collection.children):
                 if previous != collection and previous.get("fascia_preview_body") == body:
                     delete_collection(previous, preview_only=True)
