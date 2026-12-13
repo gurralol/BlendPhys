@@ -98,7 +98,11 @@ def unrelated(joint):
     return objects
 
 
-if "--world-groups" in sys.argv:
+if "--tissue" in sys.argv:
+    tissue = runpy.run_path(str(Path(__file__).with_name("physics_device_tissue.py")))
+    for offset in (0, 50):
+        tissue["measure"](sys.argv[sys.argv.index("--") + 1], offset)
+elif "--world-groups" in sys.argv:
     benchmark("unrelated_independent", lambda: unrelated(False), measure_edit=True)
     benchmark("unrelated_joint", lambda: unrelated(True), measure_edit=True)
 else:

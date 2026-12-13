@@ -924,7 +924,22 @@ Tagged `physics-p9`.
     frames the GPU is busy 94% of the time, mostly in the narrow phase and the material passes.
     Both are double precision, which the RTX 4070 runs at 1/64 of its single-precision rate.
     Single precision is the next large gain, if the solver stays accurate enough.
-- [ ] **10.5** Run the CUDA solver in mixed precision. The RTX 4070 does double-precision math
+- [x] **10.5** Evaluate mixed precision. **No go on the RTX 4070.** Three
+  40-frame dense hugs measured 131.63 ms in double and 66.21 ms in the
+  packed float prototype (median of frame medians, 1.99x). The 34,560-cell
+  arm measured 57.97 vs 29.70 ms at the origin (1.95x) and 57.42 vs
+  29.60 ms at 50 m (1.94x). Even the best arm run missed 2x. The first
+  hold frames include settling (0.142 mm maximum motion even in double).
+  Keep double throughout and omit the precision switch. Reproduce the arm
+  with `physics_device_benchmark.py -- CUDA --tissue`. The prototype used
+  float local element and feature math with packed material rows. World
+  positions, contact accumulation and host interfaces stayed double or
+  fixed point. The experimental kernels were discarded. All 36 tetrahedral
+  and CUDA drop checks passed after restoring the shipping kernels.
+
+  Original proposal and decision criteria follow.
+
+  Run the CUDA solver in mixed precision. The RTX 4070 does double-precision math
   at 1/64 of its single-precision rate. In 10.4's contact frames the GPU is busy 94% of the
   time, nearly all of it on that math: the contact narrow phase (`xpbd_contact_find`, about
   1.7 ms per call and 48 calls per frame) and the material passes (`xpbd_material_groups`).
