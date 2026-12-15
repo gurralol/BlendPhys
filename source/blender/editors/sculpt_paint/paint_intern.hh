@@ -23,6 +23,7 @@
 
 #include "ED_view3d.hh"
 
+#include <deque>
 #include <optional>
 
 namespace blender {
@@ -154,6 +155,26 @@ struct PaintStroke : NonCopyable, NonMovable {
   int tot_samples_ = 0;
   /** Negative for non-texture operators, which retain their own random streams. */
   int texture_seed_ = -1;
+  struct PendingDab {
+    StrokeStep step;
+    int sample;
+    float distance;
+    float2 mask_center;
+    float mask_rotation;
+    float aspect;
+    float flow;
+    float pressure_size;
+  };
+  struct StrokeDynamics {
+    wmOperator *op = nullptr;
+    std::deque<PendingDab> tail;
+    float2 previous = float2(0.0f);
+    double time = 0.0;
+    float distance = 0.0f;
+    float speed = 0.0f;
+    bool started = false;
+  };
+  std::unique_ptr<StrokeDynamics> dynamics_;
   std::optional<float2> scatter_previous_;
   float2 scatter_tangent_ = float2(1.0f, 0.0f);
 
@@ -294,7 +315,9 @@ struct PaintStroke : NonCopyable, NonMovable {
               float pressure,
               float r_location[3],
               bool *r_location_is_set);
-  void emit_step(wmOperator *op, const StrokeStep &step);
+  void emit_step(wmOperator *op, const StrokeStep &step, double time);
+  void scatter_step(wmOperator *op, const StrokeStep &step, int sample);
+  void flush_tail(bool final);
   void add_step(bContext *C, wmOperator *op, float2 mval, float pressure);
 
   void add_sample(int input_samples, float x, float y, float pressure);

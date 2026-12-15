@@ -150,3 +150,33 @@ if __name__ == '__main__':
     assert np.count_nonzero(dab != color_stroke(29, True)) > 100
     assert np.count_nonzero(dab != color_stroke(31, False)) > 100
     np.testing.assert_array_equal(color_stroke(29, False, True), color_stroke(31, False, True))
+
+
+def check_taper():
+    def run(start, end, speed=0.0, duration=1, click=False):
+        ctx, image, transform = setup(512, True, False, 96)
+        brush = bpy.context.tool_settings.image_paint.brush
+        brush.stroke_method = 'SPACE'
+        settings = brush.texture_paint_settings
+        settings.use_deposition = True
+        settings.start_taper = start
+        settings.end_taper = end
+        settings.speed_size = speed
+        before = pixels(image)
+        events = samples(transform, 'line', 96)
+        for event in events:
+            event['time'] *= duration
+        paint(ctx, events[:1] if click else events)
+        return (before-pixels(image))[::4].reshape(512, 512)
+
+    full = run(0, 0)
+    tapered = run(.24, .24)
+    assert 0 < np.count_nonzero(tapered) < np.count_nonzero(full)
+    for region in (slice(0, 150), slice(362, 512)):
+        assert tapered[:, region].sum() < full[:, region].sum()
+    assert run(0, 0, speed=.9, duration=.1).sum() < run(0, 0, speed=.9, duration=2).sum()
+    np.testing.assert_array_equal(run(0, 0, click=True), run(.5, .5, click=True))
+
+
+if __name__ == '__main__':
+    check_taper()

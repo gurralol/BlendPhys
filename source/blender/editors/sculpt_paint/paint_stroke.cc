@@ -18,6 +18,7 @@
 #include "BLI_math_vector_c.hh"
 #include "BLI_hash_c.hh"
 #include "BLI_rand.hh"
+#include "BLI_time.hh"
 #include "BLI_utildefines.hh"
 
 #include "DNA_brush_types.h"
@@ -573,7 +574,87 @@ float2 paint_stroke_jitter_pos(Paint *paint,
   return mval;
 }
 
-void PaintStroke::emit_step(wmOperator *op, const StrokeStep &step)
+void PaintStroke::flush_tail(const bool final)
+{
+  StrokeDynamics &stroke = *dynamics_;
+  auto &runtime = *paint->runtime;
+  const auto &settings = brush->texture_paint_settings;
+  const float span = 10.0f * BKE_brush_radius_get(paint, brush);
+  while (!stroke.tail.empty()) {
+    const PendingDab &dab = stroke.tail.front();
+    const float left = stroke.distance - dab.distance;
+    if (!final && left < span * settings.end_taper && stroke.tail.size() < 1024) {
+      break;
+    }
+    StrokeStep step = dab.step;
+    float scale = 1.0f;
+    if (stroke.distance > 0.0f) {
+      if (settings.start_taper > 0.0f) {
+        scale = std::min(scale, dab.distance / (span * settings.start_taper));
+      }
+      if (final && settings.end_taper > 0.0f) {
+        scale = std::min(scale, left / (span * settings.end_taper));
+      }
+    }
+    step.size = std::max(0.5f, step.size * scale);
+    runtime.pixel_radius = step.size;
+    runtime.mask_tex_mouse = dab.mask_center;
+    runtime.brush_rotation_sec = dab.mask_rotation;
+    runtime.texture_tip_aspect = dab.aspect;
+    runtime.texture_flow_factor = dab.flow;
+    runtime.size_pressure_value = dab.pressure_size;
+    this->scatter_step(stroke.op, step, dab.sample);
+    stroke.tail.pop_front();
+  }
+}
+
+void PaintStroke::emit_step(wmOperator *op, const StrokeStep &step, const double time)
+{
+  const auto &settings = brush->texture_paint_settings;
+  if (texture_seed_ < 0 || !paint_deposition_enabled(*brush) ||
+      brush_switch_mode_ != BrushSwitchMode::None || brush->stroke_method != BRUSH_STROKE_SPACE ||
+      (settings.start_taper == 0.0f && settings.end_taper == 0.0f &&
+       settings.speed_size == 0.0f && settings.speed_flow == 0.0f))
+  {
+    this->scatter_step(op, step, tot_samples_);
+    return;
+  }
+  if (!dynamics_) {
+    dynamics_ = std::make_unique<StrokeDynamics>();
+  }
+  StrokeDynamics &stroke = *dynamics_;
+  stroke.op = op;
+  if (stroke.started) {
+    const float travel = math::length(step.mouse_event - stroke.previous) / zoom_2d_;
+    const double dt = time - stroke.time;
+    stroke.distance += travel;
+    if (dt > 0.0) {
+      const float speed = std::min(1.0f, float(travel / (dt * 1600.0)));
+      const float weight = -std::expm1(-float(dt) * 24.0f);
+      stroke.speed += (speed - stroke.speed) * weight;
+    }
+  }
+  stroke.started = true;
+  stroke.time = time;
+  stroke.previous = step.mouse_event;
+  const auto &runtime = *paint->runtime;
+  StrokeStep dab = step;
+  dab.size *= 1.0f - settings.speed_size * stroke.speed;
+  stroke.tail.push_back({dab,
+                         tot_samples_,
+                         stroke.distance,
+                         runtime.mask_tex_mouse,
+                         runtime.brush_rotation_sec,
+                         runtime.texture_tip_aspect,
+                         runtime.texture_flow_factor * (1.0f - settings.speed_flow * stroke.speed),
+                         runtime.size_pressure_value});
+  /* Delay only the potential tail. Keep a single starting click intact on release. */
+  if (stroke.distance > 0.0f || settings.start_taper == 0.0f || stroke.tail.size() >= 1024) {
+    this->flush_tail(false);
+  }
+}
+
+void PaintStroke::scatter_step(wmOperator *op, const StrokeStep &step, const int sample)
 {
   const auto &settings = brush->texture_paint_settings;
   if (texture_seed_ < 0 || !paint_deposition_enabled(*brush) ||
@@ -596,7 +677,7 @@ void PaintStroke::emit_step(wmOperator *op, const StrokeStep &step)
   const float2 mask_center = paint->runtime->mask_tex_mouse;
   for (int i = 0; i <= settings.extra_stamps; i++) {
     auto random = [&](int axis) {
-      return 2.0f * BLI_hash_int_3d_to_float(texture_seed_, tot_samples_, 32 + 2 * i + axis) -
+      return 2.0f * BLI_hash_int_3d_to_float(texture_seed_, sample, 32 + 2 * i + axis) -
              1.0f;
     };
     StrokeStep dab = step;
@@ -700,7 +781,7 @@ void PaintStroke::add_step(bContext *C, wmOperator *op, const float2 mval, float
     step.pressure = pressure;
     step.tilt = tilt_;
 
-    this->emit_step(op, step);
+    this->emit_step(op, step, texture_seed_ >= 0 ? BLI_time_now_seconds() : 0.0);
   }
 
   tot_samples_++;
@@ -1115,6 +1196,10 @@ void PaintStroke::done(bContext *C, const bool is_cancel)
     ED_workspace_status_text(C, nullptr);
   }
   bke::PaintRuntime *paint_runtime = this->paint->runtime;
+
+  if (dynamics_ && !is_cancel && stroke_started_) {
+    this->flush_tail(true);
+  }
 
   /* reset rotation here to avoid doing so in cursor display */
   if (this->brush) {
@@ -1848,11 +1933,11 @@ wmOperatorStatus PaintStroke::exec(bContext *C, wmOperator *op)
     if (override_location) {
       if (std::optional<float3> location = this->get_location(step.mouse, false)) {
         step.location = *location;
-        this->emit_step(op, step);
+        this->emit_step(op, step, texture_seed_ >= 0 ? RNA_float_get(&itemptr, "time") : 0.0);
       }
     }
     else {
-      this->emit_step(op, step);
+      this->emit_step(op, step, texture_seed_ >= 0 ? RNA_float_get(&itemptr, "time") : 0.0);
     }
     tot_samples_++;
   }

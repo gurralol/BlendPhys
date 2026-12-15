@@ -1511,6 +1511,11 @@ def brush_settings_advanced(layout, context, settings, brush, popover=False):
                 container.prop(deposition, "tilt_influence")
             if brush.mask_texture and brush.mask_texture_slot.use_rake:
                 container.prop(deposition, "direction_smoothing")
+            if brush.stroke_method == 'SPACE':
+                container.prop(deposition, "start_taper")
+                container.prop(deposition, "end_taper")
+                container.prop(deposition, "speed_size")
+                container.prop(deposition, "speed_flow")
             container.prop(deposition, "grain_strength")
             if deposition.grain_strength:
                 container.prop(deposition, "grain_scale")
