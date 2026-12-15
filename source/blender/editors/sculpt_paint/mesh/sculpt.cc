@@ -3735,6 +3735,7 @@ void cache_calc_brushdata_symm(StrokeCache &cache,
                                const char axis,
                                const float angle)
 {
+  cache.frame_axis = axis;
   cache.location_symm = symmetry_flip(cache.location, symm);
   cache.last_location_symm = symmetry_flip(cache.last_location, symm);
   cache.grab_delta_symm = symmetry_flip(cache.grab_delta, symm);

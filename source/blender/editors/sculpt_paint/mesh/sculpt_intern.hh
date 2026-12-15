@@ -22,6 +22,7 @@
 #include "BLI_math_quaternion_types.hh"
 #include "BLI_math_vector_types.hh"
 #include "BLI_set.hh"
+#include "BLI_map.hh"
 #include "BLI_span.hh"
 #include "BLI_vector.hh"
 
@@ -233,6 +234,16 @@ struct StrokeCache {
     float width = 1.0f;
     float depth = 1.0f;
   } clay;
+
+  struct LocalPlane {
+    bool valid = false;
+    float3 location = float3(0);
+    float3 normal = float3(0);
+    float3 center = float3(0);
+  };
+  int frame_axis = 0;
+  Map<int4, LocalPlane> form_frames;
+  Map<int, Vector<int3>> material_triangles;
 
   float3 last_location = float3(0);
   float3 location_symm = float3(0);
