@@ -291,3 +291,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **9.16** Foreground Soft Tissue at one million points fell from 48.12 ms to 18.22 ms median with connected clusters. Retain the CPU solver to share native deformation, undo and mask semantics. Five million point physics remains expensive.
 
 - **10.8** Reviewed Sunstone front with shaped fringe, stylized folds, smile creases and cheek transitions. The finish remains editable on separate objects.
+
+- **11.6** The jittered three-dimensional pore field is anchored in object coordinates and sampled on the surface without UV seams. The temporal detail pass changed 187 points on Sienna.

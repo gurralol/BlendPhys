@@ -172,7 +172,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 11.3 Skin Tension
 - [x] 11.4 Wrinkle profiles
 - [x] 11.5 Branching
-- [ ] 11.6 Surface-space pores
+- [x] 11.6 Surface-space pores
 - [x] 11.7 Grain
 - [ ] 11.8 Microdetail smooth
 - [x] 11.9 Detail preservation
