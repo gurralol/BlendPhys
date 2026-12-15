@@ -35,3 +35,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 ## Verified cases
 
 - **1.4** Scripted mouse and pressure ramps produced different Ribbon strokes. The same ramp repeated within 1e-5.
+
+- **1.5** Flat, masked, ridged, separated sheet and sphere fixtures exercised deposition, smoothing, protection and transfer.
