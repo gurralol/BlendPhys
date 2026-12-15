@@ -1118,8 +1118,7 @@ def brush_settings(layout, context, brush, popover=False):
             layout.prop(brush, "stabilize_normal")
             layout.prop(brush, "stabilize_plane", text="Stabilize Height")
             settings = brush.sculpt_settings
-            layout.menu("VIEW3D_MT_sculpt_form_profile",
-                        text=settings.bl_rna.properties["profile"].enum_items[settings.profile].name)
+            layout.prop_with_menu(settings, "profile", menu="VIEW3D_MT_sculpt_form_profile")
             if settings.profile == 'STANDARD':
                 layout.prop(brush, "clay_pressure_smoothing")
             else:
