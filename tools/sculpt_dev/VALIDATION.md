@@ -1,0 +1,37 @@
+# Sculpt Dev validation · 15 December 2026
+
+This is a development branch. The checklist tracks verified work. Some tools cover a subset of longer term goals.
+
+## Installation
+
+The Release build uses the pinned Linux libraries and the existing developer SDKs, with Cycles, sm_89 CUDA binaries, OptiX, XPBD CUDA and DLSS enabled. Both processes ran concurrently in background mode. Daily used ~/.config/blender/5.3/config and Sculpt Dev used the build's profile/config and profile/temp. The foreground development window loaded Soft Clay on factory startup. The old prototype was removed separately. Existing daily binaries and the original studies remain unchanged.
+
+## Measurements
+
+The benchmark uses a regular grid, a 0.11 radius on a four-unit surface and 43 explicit ray-cast samples per measured stroke after warmup. These are elapsed operator times per sample, and separate layer hide and show times in milliseconds. Visibility measurements include delta capture and the sculpt undo record. Timings exclude viewport display and real tablet input. Peak resident memory is process-wide. The benchmark must not be interpreted as viewport FPS.
+
+| Points | Brush | ms/sample | Hide ms | Show ms | Peak MiB |
+|---:|---|---:|---:|---:|---:|
+| 100,489 | Soft Clay | 0.222 | 0.85 | 0.76 | 393 |
+| 100,489 | Ribbon | 0.259 | 1.03 | 0.84 | 393 |
+| 100,489 | Soft Tissue | 0.958 | 1.21 | 0.96 | 393 |
+| 1,000,000 | Soft Clay | 0.397 | 8.12 | 6.76 | 1,339 |
+| 1,000,000 | Ribbon | 0.391 | 9.54 | 7.82 | 1,339 |
+| 1,000,000 | Soft Tissue | 6.657 | 16.81 | 13.04 | 1,339 |
+| 4,999,696 | Soft Clay | 0.513 | 72.64 | 54.77 | 5,457 |
+| 4,999,696 | Ribbon | 0.593 | 76.36 | 58.26 | 5,457 |
+| 4,999,696 | Soft Tissue | 15.303 | 77.80 | 60.55 | 5,457 |
+
+Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7,731 MiB peak process RSS. On that earlier build, five-million-point visibility took 274–362 ms. Rebuilding the entire tree dominated the layer cost. The current fast path retains the tree on undeformed meshes and tags changed leaves. Multires and deformed meshes can require a full refresh.
+
+## Limitations and remaining work
+
+- Some assets tune existing native brush engines. All 44 activate, with geometry tests on representative profiles. Many previews use the same planar fixture. Silhouette Grab needs a stronger silhouette example.
+- Local XPBD uses a transient surface membrane, bending and approximate rim redistribution. It has no self-contact solve, persistent volume mesh or GPU execution for these brushes. The scene solver remains independent. Contact projects toward selected surfaces.
+- Layer offsets are sparse. Capture and composition still inspect the surface at stack boundaries. Layer undo keeps changed positions and a metadata snapshot, including existing sparse offsets. The rest array is transferred across ordinary undo states. There is no live slider preview. Topology changes outside supported copy paths can invalidate the stack, including point reordering with unchanged count. Subdivision-count changes, full Multires transfer and destructive editing outside the brush path are not covered.
+- Height and mask transfers are explicit snapshots. Tangent-normal baking, coordinated live sculpt and paint strokes, seam padding and per-tile refresh remain open. Cross-tile faces need splitting for import.
+- Hardware tablet behavior, full end-to-end frame timing, quantitative volume preservation and legacy performance comparisons remain unverified. These studies adapt the existing source portraits. They do not constitute production sign-off.
+
+## Verified cases
+
+- **1.4** Scripted mouse and pressure ramps produced different Ribbon strokes. The same ramp repeated within 1e-5.

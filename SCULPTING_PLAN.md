@@ -23,7 +23,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 1.1 Audit stroke dispatch, PBVH and undo
 - [ ] 1.2 Audit Clay sampling
 - [ ] 1.3 Audit paint settings and assets
-- [ ] 1.4 Replay mouse and pen
+- [x] 1.4 Replay mouse and pen
 - [ ] 1.5 Surface fixtures
 - [ ] 1.6 Anatomical fixtures
 - [x] 1.7 100K through 10M vertex sweeps
