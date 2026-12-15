@@ -753,7 +753,7 @@ static void rna_Brush_update(Main * /*bmain*/, Scene * /*scene*/, PointerRNA *pt
   // WM_main_add_notifier(NC_SPACE | ND_SPACE_VIEW3D, nullptr);
 }
 
-static void rna_BrushTexturePaintSettings_update(Main * /*bmain*/, Scene * /*scene*/, PointerRNA *ptr)
+static void rna_BrushSettings_update(Main * /*bmain*/, Scene * /*scene*/, PointerRNA *ptr)
 {
   Brush *brush = reinterpret_cast<Brush *>(ptr->owner_id);
   BKE_brush_tag_unsaved_changes(brush);
@@ -2346,6 +2346,128 @@ static void rna_def_curves_sculpt_options(BlenderRNA *brna)
   RNA_def_property_update(prop, 0, "rna_BrushCurvesSculptSettings_update");
 }
 
+static void rna_def_brush_sculpt_settings(BlenderRNA *brna)
+{
+  StructRNA *srna = RNA_def_struct(brna, "BrushSculptSettings", nullptr);
+  RNA_def_struct_ui_text(srna, "Sculpt Settings", "Surface profiles and material response");
+  PropertyRNA *prop;
+
+  static const EnumPropertyItem profile_items[] = {
+      {SCULPT_FORM_STANDARD, "STANDARD", 0, "Standard", ""},
+      {SCULPT_FORM_CHISEL, "CHISEL", 0, "Chisel", ""},
+      {SCULPT_FORM_SOFT_BEVEL, "SOFT_BEVEL", 0, "Soft Bevel", ""},
+      {SCULPT_FORM_EDGE_DEFINE, "EDGE_DEFINE", 0, "Edge Define", ""},
+      {SCULPT_FORM_HAIR_CLUMP, "HAIR_CLUMP", 0, "Hair Clump", ""},
+      {SCULPT_FORM_HAIR_GROOVE, "HAIR_GROOVE", 0, "Hair Groove", ""},
+      {SCULPT_FORM_RIBBON, "RIBBON", 0, "Ribbon", ""},
+      {SCULPT_FORM_STYLIZED_FOLD, "STYLIZED_FOLD", 0, "Stylized Fold", ""},
+      {SCULPT_FORM_MUSCLE, "MUSCLE", 0, "Muscle", ""},
+      {SCULPT_FORM_FAT_PAD, "FAT_PAD", 0, "Fat Pad", ""},
+      {SCULPT_FORM_SKIN_TENSION, "SKIN_TENSION", 0, "Skin Tension", ""},
+      {SCULPT_FORM_WRINKLE, "WRINKLE", 0, "Wrinkle", ""},
+      {SCULPT_FORM_PORES, "PORES", 0, "Pores", ""},
+      {SCULPT_FORM_SCULPT_CREASE, "SCULPT_CREASE", 0, "Sculpt Crease", ""},
+      {SCULPT_FORM_PLANAR_POLISH, "PLANAR_POLISH", 0, "Planar Polish", ""},
+      {SCULPT_FORM_TISSUE, "TISSUE", 0, "Tissue", ""},
+      {SCULPT_FORM_FLESH_GRAB, "FLESH_GRAB", 0, "Flesh Grab", ""},
+      {SCULPT_FORM_COMPRESS, "COMPRESS", 0, "Compress", ""},
+      {SCULPT_FORM_GATHER, "GATHER", 0, "Gather", ""},
+      {SCULPT_FORM_FOLD, "FOLD", 0, "Fold", ""},
+      {SCULPT_FORM_STRETCH, "STRETCH", 0, "Stretch", ""},
+      {SCULPT_FORM_SETTLE, "SETTLE", 0, "Settle", ""},
+      {SCULPT_FORM_CONTACT, "CONTACT", 0, "Contact", ""},
+      {SCULPT_FORM_DIRECTIONAL, "DIRECTIONAL", 0, "Directional Smooth", ""},
+      {SCULPT_FORM_RELAX, "RELAX", 0, "Surface Relax", ""},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "profile", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, profile_items);
+  RNA_def_property_ui_text(prop, "Form Profile", "");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+
+  static const EnumPropertyItem material_items[] = {
+      {SCULPT_MATERIAL_CUSTOM, "CUSTOM", 0, "Custom", ""},
+      {SCULPT_MATERIAL_WET_CLAY, "WET_CLAY", 0, "Wet Clay", ""},
+      {SCULPT_MATERIAL_FIRM_CLAY, "FIRM_CLAY", 0, "Firm Clay", ""},
+      {SCULPT_MATERIAL_WAX, "WAX", 0, "Wax", ""},
+      {SCULPT_MATERIAL_SKIN, "SKIN", 0, "Skin", ""},
+      {SCULPT_MATERIAL_FAT, "FAT", 0, "Fat", ""},
+      {SCULPT_MATERIAL_MUSCLE, "MUSCLE", 0, "Muscle", ""},
+      {SCULPT_MATERIAL_RUBBER, "RUBBER", 0, "Rubber", ""},
+      {SCULPT_MATERIAL_FABRIC, "FABRIC", 0, "Fabric", ""},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "material", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, material_items);
+  RNA_def_property_ui_text(prop, "Material", "");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+
+  prop = RNA_def_property(srna, "seed", PROP_INT, PROP_UNSIGNED);
+  RNA_def_property_range(prop, 0, 100000);
+  RNA_def_property_ui_text(prop, "Seed", "Repeatable surface detail pattern");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+
+  prop = RNA_def_property(srna, "width", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.050f, 1.000f);
+  RNA_def_property_ui_text(prop, "Width", "Width across the stroke");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+
+  prop = RNA_def_property(srna, "depth", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.000f, 1.000f);
+  RNA_def_property_ui_text(prop, "Depth", "Maximum relief as a fraction of the brush radius");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+
+  prop = RNA_def_property(srna, "shoulder", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.000f, 1.000f);
+  RNA_def_property_ui_text(prop, "Shoulder", "Raised material on either side of the cut");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+
+  prop = RNA_def_property(srna, "pressure_smoothing", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.000f, 1.000f);
+  RNA_def_property_ui_text(prop, "Pressure Smoothing", "Retain previous pressure over a fraction of the tip radius");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+
+  prop = RNA_def_property(srna, "heading_smoothing", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.000f, 1.000f);
+  RNA_def_property_ui_text(prop, "Heading Smoothing", "Stabilize the tip direction over travelled distance");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+
+  prop = RNA_def_property(srna, "entry_taper", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.000f, 3.000f);
+  RNA_def_property_ui_text(prop, "Entry Taper", "Distance to reach full strength in brush radii");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+
+  prop = RNA_def_property(srna, "tilt", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.000f, 1.000f);
+  RNA_def_property_ui_text(prop, "Tilt Orientation", "Orient the tip using pen tilt");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+
+  prop = RNA_def_property(srna, "edge", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.000f, 1.000f);
+  RNA_def_property_ui_text(prop, "Edge Protection", "Reject smoothing across changes in surface orientation");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+
+  prop = RNA_def_property(srna, "volume", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.000f, 1.000f);
+  RNA_def_property_ui_text(prop, "Volume Retention", "Compensate signed normal displacement within the tip");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+
+  prop = RNA_def_property(srna, "stiffness", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.000f, 1.000f);
+  RNA_def_property_ui_text(prop, "Stiffness", "Resistance to local stretching");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+
+  prop = RNA_def_property(srna, "bending", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.000f, 1.000f);
+  RNA_def_property_ui_text(prop, "Bending", "Resistance to changes in surface curvature");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+
+  prop = RNA_def_property(srna, "grain", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.010f, 0.500f);
+  RNA_def_property_ui_text(prop, "Grain Scale", "Pore spacing relative to the initial brush radius");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+}
+
 static void rna_def_brush_texture_paint_settings(BlenderRNA *brna)
 {
   StructRNA *srna = RNA_def_struct(brna, "BrushTexturePaintSettings", nullptr);
@@ -2355,151 +2477,151 @@ static void rna_def_brush_texture_paint_settings(BlenderRNA *brna)
   prop = RNA_def_property(srna, "use_deposition", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "use_deposition", 1);
   RNA_def_property_ui_text(prop, "Advanced Deposition", "Control individual dab flow and the opacity of the full stroke");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "flow", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Flow", "Amount of paint deposited by one dab");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "opacity", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Stroke Opacity", "Maximum opacity contributed by one continuous stroke");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "use_flow_pressure", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "use_flow_pressure", 1);
   RNA_def_property_ui_text(prop, "Pressure for Flow", "Scale flow with the brush pressure curve");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "use_opacity_pressure", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "use_opacity_pressure", 1);
   RNA_def_property_ui_text(prop, "Pressure for Opacity", "Limit stroke opacity by pen pressure");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "use_build_up", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "use_build_up", 1);
   RNA_def_property_ui_text(prop, "Build Up", "Increase coverage when dabs overlap within a stroke");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "use_spacing_compensation", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "use_spacing_compensation", 1);
   RNA_def_property_ui_text(prop, "Spacing Compensation", "Adjust flow to compensate for the distance between dabs");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "size_jitter", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Size Jitter", "Randomly reduce the diameter of individual dabs");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "flow_jitter", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Flow Jitter", "Randomly reduce flow per dab");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "minimum_size", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Minimum Size", "Minimum fraction of pressure-adjusted diameter after jitter");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "minimum_flow", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Minimum Flow", "Minimum fraction of pressure-adjusted flow after jitter");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "use_size_jitter_pressure", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "use_size_jitter_pressure", 1);
   RNA_def_property_ui_text(prop, "Pressure for Size Jitter", "Reduce size randomness as pressure increases");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "use_flow_jitter_pressure", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "use_flow_jitter_pressure", 1);
   RNA_def_property_ui_text(prop, "Pressure for Flow Jitter", "Reduce flow randomness as pressure increases");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "direction_smoothing", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Direction Smoothing",
                            "Stabilize raked tips over a fraction of the brush diameter");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "tip_flattening", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Flatten Tip",
                            "Compress the local Y axis of a view-aligned mask");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "tip_jitter", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Tip Jitter",
                            "Vary the aspect ratio of each stamp");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "tilt_influence", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Pen Tilt",
                            "Orient and flatten the tip in the direction of pen tilt");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "use_tip_pressure", PROP_BOOLEAN, PROP_NONE);
   RNA_def_property_boolean_sdna(prop, nullptr, "use_tip_pressure", 1);
   RNA_def_property_ui_text(prop, "Pressure for Shape",
                            "Use pressure to broaden a flattened tip");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "scatter_along", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Scatter Along",
                            "Scatter in the direction of travel as a fraction of diameter");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "scatter_across", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Scatter Across",
                            "Scatter perpendicular to the stroke as a fraction of diameter");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "extra_stamps", PROP_INT, PROP_NONE);
   RNA_def_property_range(prop, 0, 15);
   RNA_def_property_ui_text(prop, "Extra Stamps",
                            "Additional dabs at each stroke sample");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "grain_strength", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Grain Strength",
                            "Amount of texture grain across the stamp");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "grain_scale", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Grain Scale",
                            "Grain cell size relative to the tip");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "start_taper", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Start Taper",
                            "Distance to reach full size in multiples of five diameters");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "end_taper", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "End Taper",
                            "Distance to taper at the end of replayed strokes");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "speed_size", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Speed Size",
                            "Reduce diameter at higher pen speeds");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
   prop = RNA_def_property(srna, "speed_flow", PROP_FLOAT, PROP_FACTOR);
   RNA_def_property_range(prop, 0.0f, 1.0f);
   RNA_def_property_ui_text(prop, "Speed Flow",
                            "Reduce flow at higher pen speeds");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
   static const EnumPropertyItem grain_modes[] = {
       {0, "TIP", 0, "Brush Tip", "Move the grain with the brush"},
       {1, "CANVAS", 0, "Canvas", "Anchor grain to image pixels"},
@@ -2509,7 +2631,7 @@ static void rna_def_brush_texture_paint_settings(BlenderRNA *brna)
   prop = RNA_def_property(srna, "grain_mapping", PROP_ENUM, PROP_NONE);
   RNA_def_property_enum_items(prop, grain_modes);
   RNA_def_property_ui_text(prop, "Grain Mapping", "Space in which to sample grain");
-  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 
 }
 
@@ -4192,6 +4314,12 @@ static void rna_def_brush(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Use Sculpt", "Use this brush in sculpt curves mode");
   RNA_def_property_update(prop, 0, "rna_Brush_update");
 
+  prop = RNA_def_property(srna, "sculpt_settings", PROP_POINTER, PROP_NONE);
+  RNA_def_property_struct_type(prop, "BrushSculptSettings");
+  RNA_def_property_pointer_sdna(prop, nullptr, "sculpt_settings");
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+  RNA_def_property_ui_text(prop, "Sculpt Settings", "Surface profiles and material response");
+
   prop = RNA_def_property(srna, "texture_paint_settings", PROP_POINTER, PROP_NONE);
   RNA_def_property_struct_type(prop, "BrushTexturePaintSettings");
   RNA_def_property_pointer_sdna(prop, nullptr, "texture_paint_settings");
@@ -4408,6 +4536,7 @@ static void rna_def_operator_stroke_element(BlenderRNA *brna)
 
 void RNA_def_brush(BlenderRNA *brna)
 {
+  rna_def_brush_sculpt_settings(brna);
   rna_def_brush_texture_paint_settings(brna);
   rna_def_brush(brna);
   rna_def_brush_capabilities(brna);

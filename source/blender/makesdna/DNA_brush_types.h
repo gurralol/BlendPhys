@@ -166,6 +166,28 @@ struct BrushCurvesSculptSettings {
   struct CurveMapping *curve_parameter_falloff = nullptr;
 };
 
+/** Native sculpt behavior. Zero selects the legacy brush for older assets. */
+struct BrushSculptSettings {
+  DNA_DEFINE_CXX_METHODS(BrushSculptSettings)
+
+  int version = 1;
+  int profile = 0;
+  int material = 0;
+  int seed = 0;
+  float width = 0.500f;
+  float depth = 0.180f;
+  float shoulder = 0.280f;
+  float pressure_smoothing = 0.000f;
+  float heading_smoothing = 0.350f;
+  float entry_taper = 0.000f;
+  float tilt = 0.000f;
+  float edge = 0.000f;
+  float volume = 0.000f;
+  float stiffness = 0.600f;
+  float bending = 0.300f;
+  float grain = 0.090f;
+};
+
 /** Opt-in deposition for texture draw brushes. Independent of sculpt paint flow. */
 struct BrushTexturePaintSettings {
   DNA_DEFINE_CXX_METHODS(BrushTexturePaintSettings)
@@ -222,6 +244,7 @@ struct Brush {
   struct MTex mtex;
   struct MTex mask_mtex;
   BrushTexturePaintSettings texture_paint_settings;
+  BrushSculptSettings sculpt_settings;
 
   PreviewImage *preview = nullptr;
   /** Color gradient. */

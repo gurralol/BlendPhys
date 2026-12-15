@@ -33,7 +33,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 ## 2. Native engine
 
-- [ ] 2.1 Versioned BrushSculptSettings DNA and RNA
+- [x] 2.1 Versioned BrushSculptSettings DNA and RNA
 - [ ] 2.2 Extend stroke cache
 - [ ] 2.3 Area sampling
 - [ ] 2.4 Stable surface frames
