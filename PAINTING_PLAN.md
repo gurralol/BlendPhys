@@ -22,7 +22,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 
 ## 1. Brush library
 
-- [ ] 1.1 Author original masks
+- [x] 1.1 Author original masks
 - [ ] 1.2 Create six foundational brushes
 - [ ] 1.3 Complete sixteen presets
 - [ ] 1.4 Package Essentials catalog
