@@ -91,7 +91,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 ## 6. Feedback
 
-- [ ] 6.1 Tip outline
+- [x] 6.1 Tip outline
 - [ ] 6.2 Tilt and direction
 - [ ] 6.3 Plane
 - [ ] 6.4 Mirror tips
