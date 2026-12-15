@@ -77,3 +77,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **8.1** The two-level Multires fixture stored tangent grid displacements. Hiding and restoring a layer matched evaluated samples within 2e-5.
 
 - **9.4** Soft Tissue on the protected plane formed both an indentation and a raised rim.
+
+- **9.5** Flesh Grab produced lateral motion without moving protected points.
