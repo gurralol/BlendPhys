@@ -51,6 +51,25 @@ DEPOSITION = {
 }
 
 
+# Restrained variation preserves the distinct silhouette of each hand-authored tip.
+DYNAMICS = {
+    'Gouache': dict(size_jitter=.06, flow_jitter=.08, grain_strength=.17, grain_scale=.04),
+    'Flat Bristle': dict(direction_smoothing=.11),
+    'Dry Brush': dict(direction_smoothing=.07, flow_jitter=.16, grain_strength=.22,
+                      grain_scale=.025, grain_mapping='CANVAS'),
+    'Filbert': dict(direction_smoothing=.16, tilt_influence=.18, use_tip_pressure=True,
+                    tip_flattening=.12),
+    'Palette Knife': dict(size_jitter=.045, tip_jitter=.045),
+    'Soft Glaze': dict(use_flow_jitter_pressure=True, flow_jitter=.025),
+    'Chalk': dict(grain_mapping='CANVAS', grain_strength=.45, grain_scale=.05, size_jitter=.09),
+    'Oil Paint': dict(direction_smoothing=.13, flow_jitter=.11, use_flow_jitter_pressure=True),
+    'Watercolor': dict(flow_jitter=.16, grain_strength=.19, grain_scale=.21),
+    'Chisel': dict(tilt_influence=.32),
+    'Tapered Ink': dict(start_taper=.07, end_taper=.09, speed_size=.09),
+    'Edge Highlight': dict(direction_smoothing=.09, flow_jitter=.06),
+}
+
+
 def make_brush(name, tip):
     diameter, spacing, strength, size_pressure, alpha_pressure, rake, buildup, description = PRESETS[name]
     brush = bpy.data.brushes.new(name, mode='TEXTURE_PAINT')
@@ -67,6 +86,8 @@ def make_brush(name, tip):
         dep.use_deposition = True
         dep.flow, dep.opacity, dep.use_flow_pressure, dep.use_build_up = DEPOSITION[name]
         dep.use_spacing_compensation = dep.use_build_up
+        for key, value in DYNAMICS[name].items():
+            setattr(dep, key, value)
     brush.stroke_method = 'SPACE'
 
     image = bpy.data.images.new(name + " Tip", tip.shape[1], tip.shape[0], alpha=False)
@@ -112,6 +133,9 @@ def write(path):
     for brush in target.brushes:
         assert brush.use_paint_image and brush.asset_data.catalog_id == CATALOG
         assert brush.texture_paint_settings.use_deposition == (brush.name in DEPOSITION)
+        for key, value in DYNAMICS.get(brush.name, {}).items():
+            actual = getattr(brush.texture_paint_settings, key)
+            assert actual == value if isinstance(value, str) else np.isclose(actual, value)
         assert brush.preview.image_size[:] == (256, 256)
         if brush.mask_texture_slot.use_rake:
             assert np.isclose(brush.mask_texture_slot.angle, 1.5 * np.pi)

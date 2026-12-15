@@ -99,6 +99,11 @@ def main(folder):
     for model, width in [(bust, 5), (chest, 4.5), (satchel, 4.3)]:
         generate(folder, model, width)
         study(model)
+        bpy.ops.object.select_all(action="DESELECT")
+        for area in bpy.context.screen.areas:
+            if area.type == "VIEW_3D":
+                area.spaces.active.shading.color_type = "TEXTURE"
+                area.spaces.active.overlay.show_overlays = False
         scene = bpy.context.scene
         scene.render.filepath = str(folder / (model.__name__ + '.png'))
         scene.cycles.samples = 12

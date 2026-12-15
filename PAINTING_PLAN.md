@@ -50,7 +50,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 3.7 Surface grain
 - [x] 3.8 Resampling and taper
 - [x] 3.9 Expression UI
-- [ ] 3.10 Retune brushes
+- [x] 3.10 Retune brushes
 
 ## 4. Preview
 
@@ -192,3 +192,10 @@ All 11 selected CTests passed (52.66 seconds), including brush and image undo su
 asset loading, settings round trip, transparent painting, deposition, replay, sculpt,
 vertex, weight and Grease Pencil. Release excludes experimental alpha-only checks.
 WITH_GTESTS is off. A standalone C++ check covered all 65,536 initial mask values.
+
+3.10 — Release build c45816c0107a with the retuned library passed 12/12 selected
+CTests (36.47 seconds). All eight painted images reopened packed. Steps 3.3–3.7
+were built and tested together. Taper and speed operate on Blender's existing
+distance-spaced input. The end taper buffers at most 1024 dabs and finishes on
+release. Tablet tests use simulated pressure and tilt, not hardware. Preview
+thumbnails are illustrative swatches. Live preview is the next milestone.
