@@ -155,3 +155,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **5.2** Round Draw and Fine Incision changed relief with peak displacement 0.262 and 0.152.
 
 - **5.3** Changing Sculpt Crease shoulder from zero to one changed the displacement field.
+
+- **5.5** Form Inflate displaced relief by up to 0.110 units.

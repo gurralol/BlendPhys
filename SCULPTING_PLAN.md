@@ -82,7 +82,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 5.2 Draw and Draw Sharp
 - [x] 5.3 Crease shoulders
 - [ ] 5.4 Topology-aware Pinch
-- [ ] 5.5 Inflate
+- [x] 5.5 Inflate
 - [ ] 5.6 Flatten Scrape Fill
 - [ ] 5.7 Grab detail transport
 - [ ] 5.8 Elastic and surface move
