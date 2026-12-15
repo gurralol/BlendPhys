@@ -470,6 +470,43 @@ def test_stack_controls():
     print("Layer groups, solo, order and sparse payload bytes",size,flush=True)
 
 
+def test_thin():
+    mesh, basis, _, ctx = clay_compare.setup("Clay","flat",33)
+    obj = bpy.context.object
+    bpy.ops.sculpt.sculptmode_toggle()
+    rear = obj.copy()
+    rear.data = mesh.copy()
+    bpy.context.collection.objects.link(rear)
+    rear.location = obj.matrix_world.to_3x3() @ Vector((0,0,-.04))
+    rear.select_set(True)
+    bpy.context.view_layer.update()
+    bpy.ops.object.join()
+    mesh = obj.data
+    before = positions(mesh)
+    back = before[:,2] < -.02
+    group = obj.vertex_groups.new(name="Stiffness")
+    group.add(np.flatnonzero(back).tolist(), .75, 'REPLACE')
+    bpy.ops.sculpt.sculptmode_toggle()
+
+    def mask(source,**kwargs):
+        assert bpy.ops.sculpt.surface_mask(source=source, **kwargs) == {'FINISHED'}
+        result = np.empty(len(mesh.vertices), np.float32)
+        mesh.attributes[".sculpt_mask"].data.foreach_get("value", result)
+        return result
+
+    np.testing.assert_allclose(mask('DENSITY',distance=.25),.5,atol=2e-6)
+    np.testing.assert_allclose(mask('ATTRIBUTE',name="Stiffness"),.75*back,atol=1e-6)
+    thin = mask('THIN',distance=.1)
+    assert np.median(thin[back]) == 0
+    np.testing.assert_allclose(np.median(thin[~back]),.6,atol=.001)
+    assert not mask('THIN',distance=.02).any()
+    line(activate("Pinch Edge"),ctx,scale=.3)
+    after = positions(mesh)
+    np.testing.assert_array_equal(after[back],before[back])
+    assert np.any(after[~back] != before[~back])
+    print("Thin surface rays, edge density, vertex weights and isolated pinch passed",flush=True)
+
+
 if __name__ == '__main__':
     test_dynamics()
     test_forms()
@@ -480,3 +517,4 @@ if __name__ == '__main__':
     test_closed()
     test_repeat()
     test_stack_controls()
+    test_thin()

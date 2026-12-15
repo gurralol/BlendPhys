@@ -183,7 +183,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 - [x] 12.1 Curvature cavity convexity
 - [x] 12.2 Direction
-- [ ] 12.3 Thickness
+- [x] 12.3 Thickness
 - [x] 12.4 Object distance
 - [x] 12.5 Material face set connectivity
 - [x] 12.6 Paint channels
