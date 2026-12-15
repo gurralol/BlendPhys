@@ -474,6 +474,8 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
             for action, icon in (('REMOVE', 'REMOVE'), ('COPY', 'DUPLICATE'), ('UP', 'TRIA_UP'), ('DOWN', 'TRIA_DOWN')):
                 col.operator("material.paint_layer_edit", text="", icon=icon).action = action
             layout.operator("material.paint_stack_select", icon='BRUSH_DATA')
+            if len(context.object.material_slots) > 1:
+                layout.operator("material.paint_all_slots")
             layout.prop(stack, "inspection")
             layout.label(text="Paint alpha to reveal the material")
             layout.operator_menu_enum("material.paint_stack_preset", "preset", text="Material Presets")

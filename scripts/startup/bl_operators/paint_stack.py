@@ -948,6 +948,29 @@ class MATERIAL_OT_paint_layer_edit(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class MATERIAL_OT_paint_all_slots(bpy.types.Operator):
+    bl_idname = "material.paint_all_slots"
+    bl_label = "Select Canvases in All Slots"
+    bl_description = "Use each stacked material's active layer for projected painting"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.object and context.object.type == 'MESH'
+
+    def execute(self, context):
+        count = 0
+        for slot in context.object.material_slots:
+            mat = slot.material
+            if mat and mat.is_editable and mat.paint_stack.version == 1 and mat.paint_stack.active:
+                count += int(select_canvas(mat))
+        if not count:
+            return {'CANCELLED'}
+        context.tool_settings.image_paint.mode = 'MATERIAL'
+        self.report({'INFO'}, "Selected paint canvases in %d material slots" % count)
+        return {'FINISHED'}
+
+
 class MATERIAL_OT_paint_stack_setup(bpy.types.Operator):
     bl_idname = "material.paint_stack_setup"
     bl_label = "Set Up Material Painting"
@@ -1037,6 +1060,7 @@ classes = (
     MATERIAL_OT_paint_stack_merge,
     MATERIAL_OT_paint_stack_pack,
     MATERIAL_OT_paint_stack_setup,
+    MATERIAL_OT_paint_all_slots,
     MATERIAL_OT_paint_stack_select,
     MATERIAL_OT_paint_layer_add,
     MATERIAL_OT_paint_layer_mask,
