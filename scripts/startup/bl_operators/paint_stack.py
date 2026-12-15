@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Material paint data. Images belong to the blend file and remain directly paintable."""
 
+from uuid import uuid4
+
 import bpy
 from bpy.props import (
     BoolProperty, CollectionProperty, FloatProperty, FloatVectorProperty, IntProperty,
@@ -32,9 +34,93 @@ class MaterialPaintStack(PropertyGroup):
         return self.layers[self.active_index] if self.active_index < len(self.layers) else None
 
 
+def principled(material):
+    tree = material.node_tree
+    if tree:
+        output = tree.get_output_node('ALL')
+        if output and output.inputs["Surface"].is_linked:
+            shader = output.inputs["Surface"].links[0].from_node
+            if shader.type == 'BSDF_PRINCIPLED':
+                return shader
+    return None
+
+
+def select_canvas(material):
+    tree = material.node_tree
+    layer = material.paint_stack.active
+    node = next((node for node in tree.nodes if node.get("paint_uid") == layer.uid and
+                 node.type == 'TEX_IMAGE' and node.image == layer.coverage), None)
+    if not node:
+        return False
+    tree.nodes.active = node
+    node.select = True
+    for i, image in enumerate(material.texture_paint_images or ()):
+        if image == layer.coverage:
+            material.paint_active_slot = i
+            break
+    return True
+
+
+class MATERIAL_OT_paint_stack_setup(bpy.types.Operator):
+    bl_idname = "material.paint_stack_setup"
+    bl_label = "Set Up Material Painting"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        mat = getattr(context.object, "active_material", None)
+        return bool(mat and mat.is_editable and not mat.paint_stack.version and
+                    not mat.paint_stack.layers and principled(mat))
+
+    def execute(self, context):
+        mat = context.object.active_material
+        stack = mat.paint_stack
+        tree = mat.node_tree
+        shader = principled(mat)
+        image = bpy.data.images.new(mat.name + " Coverage", stack.resolution, stack.resolution,
+                                    alpha=False)
+        image.colorspace_settings.name = 'Non-Color'
+        image.generated_color = (0, 0, 0, 1)
+        image.pixels[0] = 0
+        image.update()
+        image.pack()
+        layer = stack.layers.add()
+        layer.name = "Paint"
+        layer.uid = uuid4().hex
+        layer.coverage = image
+        node = tree.nodes.new("ShaderNodeTexImage")
+        node["paint_uid"] = layer.uid
+        node.label = "Paint Coverage"
+        node.image = image
+        node.location = shader.location.x - 1000, shader.location.y - 400
+        stack.version = 1
+        context.view_layer.update()
+        select_canvas(mat)
+        return {'FINISHED'}
+
+
+class MATERIAL_OT_paint_stack_select(bpy.types.Operator):
+    bl_idname = "material.paint_stack_select"
+    bl_label = "Select Paint Canvas"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        mat = getattr(context.object, "active_material", None)
+        return bool(mat and mat.is_editable and mat.paint_stack.version == 1 and mat.paint_stack.active)
+
+    def execute(self, context):
+        if not select_canvas(context.object.active_material):
+            self.report({'WARNING'}, "The paint image node is missing")
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
 classes = (
     MaterialPaintLayer,
     MaterialPaintStack,
+    MATERIAL_OT_paint_stack_setup,
+    MATERIAL_OT_paint_stack_select,
 )
 
 

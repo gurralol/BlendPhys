@@ -73,7 +73,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 ## 6. Material painting
 
 - [x] 6.1 Material-owned paint stack
-- [ ] 6.2 Principled setup operators
+- [x] 6.2 Principled setup operators
 - [ ] 6.3 Shared coverage across channels
 - [ ] 6.4 Channel locks
 - [ ] 6.5 Signed height and derived normals

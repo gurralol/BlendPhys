@@ -437,7 +437,33 @@ class MATERIAL_PT_animation(MaterialButtonsPanel, Panel, PropertiesAnimationMixi
             self.draw_action_and_slot_selector(context, col, node_tree)
 
 
+class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
+    bl_label = "Material Painting"
+    bl_options = {'DEFAULT_CLOSED'}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.object
+        return obj and obj.type == 'MESH' and context.material and context.material == obj.active_material
+
+    def draw(self, context):
+        layout = self.layout
+        stack = context.material.paint_stack
+        layout.enabled = context.material.is_editable
+        if not stack.version:
+            if not bpy.ops.material.paint_stack_setup.poll():
+                layout.label(text="Connect a Principled BSDF to Surface", icon='INFO')
+                return
+            layout.prop(stack, "resolution")
+            layout.operator("material.paint_stack_setup")
+        elif stack.version == 1 and stack.active:
+            layout.operator("material.paint_stack_select", icon='BRUSH_DATA')
+        else:
+            layout.label(text="Unsupported or empty paint stack", icon='ERROR')
+
+
 classes = (
+    MATERIAL_PT_paint_stack,
     MATERIAL_MT_context_menu,
     MATERIAL_UL_matslots,
     MATERIAL_PT_preview,
