@@ -277,7 +277,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 18.3 Dense performance
 - [ ] 18.4 Library review
 - [ ] 18.5 Side-by-side check
-- [ ] 18.6 Prototype absence
+- [x] 18.6 Prototype absence
 - [x] 18.7 User guide
 - [ ] 18.8 Validation log
 - [x] 18.9 Reproducible Release
