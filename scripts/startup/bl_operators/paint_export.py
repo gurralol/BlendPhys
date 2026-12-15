@@ -86,11 +86,23 @@ def export_maps(material, parent):
     stack = material.paint_stack
     prefix = bpy.path.clean_name(material.name) + "_paint_"
     directory = Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+    for number in range(1001, 1001 + stack.tile_count):
+        export_tile(stack, directory, number)
+    return directory
+
+
+def export_tile(stack, directory, number):
+    from .paint_stack import CHANNELS, composite
+
     def write(channel, values, alpha):
-        if stack.export_format == 'PNG':
-            save_png(directory / (channel + ".png"), channel, values, alpha)
+        if stack.tile_count > 1:
+            channel_name = channel + "." + str(number)
         else:
-            save_exr(directory / (channel + ".exr"), values, alpha)
+            channel_name = channel
+        if stack.export_format == 'PNG':
+            save_png(directory / (channel_name + ".png"), channel, values, alpha)
+        else:
+            save_exr(directory / (channel_name + ".exr"), values, alpha)
 
     if stack.export_preset == 'ORM':
         import numpy as np
@@ -99,20 +111,19 @@ def export_maps(material, parent):
         if stack.maps.get('AO'):
             ao = map_values(stack, 'AO')
             orm[:, :, 0] = 1 - ao[:, :, 3]*(1-ao[:, :, 0])
-        orm[:, :, 1:2] = composite(stack, 'roughness', base=.5)[0]
-        orm[:, :, 2:] = composite(stack, 'metallic', base=0)[0]
+        orm[:, :, 1:2] = composite(stack, 'roughness', base=.5, tile=number)[0]
+        orm[:, :, 2:] = composite(stack, 'metallic', base=0, tile=number)[0]
         write("orm", orm, np.ones_like(orm[:, :, :1]))
     for channel in CHANNELS:
         if stack.export_preset == 'UNLIT' and channel != 'color':
             continue
         if stack.export_preset == 'ORM' and channel in {'roughness', 'metallic'}:
             continue
-        values, alpha = composite(stack, channel)
+        values, alpha = composite(stack, channel, tile=number)
         write(channel, values, alpha)
         if channel == "height":
             normal = tangent_normal(values, stack.normal_convention, stack.normal_strength)
             write("normal", normal, alpha*0 + 1)
-    return directory
 
 
 class MATERIAL_OT_paint_export(bpy.types.Operator):

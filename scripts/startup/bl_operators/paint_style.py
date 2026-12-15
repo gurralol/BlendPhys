@@ -217,7 +217,7 @@ class MATERIAL_OT_paint_style(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         from .paint_stack import MATERIAL_OT_paint_layer_edit
-        return MATERIAL_OT_paint_layer_edit.poll(context)
+        return MATERIAL_OT_paint_layer_edit.poll(context) and context.object.active_material.paint_stack.tile_count == 1
 
     def execute(self, context):
         from .paint_stack import append_layer, principled, select_canvas

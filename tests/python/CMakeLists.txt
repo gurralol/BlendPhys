@@ -2052,6 +2052,11 @@ if(TEST_SRC_DIR_EXISTS)
   )
 
   add_blender_test(
+    bl_paint_stack_udim
+    --python ${CMAKE_CURRENT_LIST_DIR}/sculpt_paint/stylized/udim_test.py
+  )
+
+  add_blender_test(
     bl_paint_stack_material
     --python ${CMAKE_CURRENT_LIST_DIR}/sculpt_paint/stylized/stack_test.py
   )

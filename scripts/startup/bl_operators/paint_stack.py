@@ -16,7 +16,51 @@ from .paint_export import MATERIAL_OT_paint_export
 CHANNELS = {"color": "Base Color", "roughness": "Roughness", "metallic": "Metallic", "height": "Height"}
 
 
-def coverage_alpha(image, resolution):
+def tile_buffer(image, number):
+    if image.source != 'TILED':
+        if number != 1001:
+            raise ValueError("Missing tile %d" % number)
+        return image
+    for tile in image.tiles:
+        if tile.number == number:
+            return tile
+    raise ValueError("Missing tile %d" % number)
+
+
+def tile_numbers(stack):
+    return range(1001, 1001 + stack.tile_count)
+
+
+def new_canvas(stack, name, white=False, floating=False, color=False):
+    size = stack.resolution
+    tiled = stack.tile_count > 1
+    image = bpy.data.images.new(name, size, size, alpha=True, float_buffer=floating, tiled=tiled)
+    background = (float(white),)*4
+    if not color:
+        image.colorspace_settings.name = 'Non-Color'
+    image.generated_color = background
+    if tiled:
+        image.filepath_raw = "//" + bpy.path.clean_name(image.name) + ".<UDIM>." + ("exr" if floating else "png")
+        with bpy.context.temp_override(edit_image=image):
+            bpy.ops.image.tile_add(number=1002, count=stack.tile_count-1, width=size, height=size,
+                                   fill=True, alpha=True, float=floating, color=background)
+    image.pixels[0] = float(white)
+    image.update()
+    return image
+
+
+def copy_pixels(stack, source, target):
+    import numpy as np
+    data = np.empty(stack.resolution**2 * 4, dtype=np.float32)
+    for number in tile_numbers(stack):
+        tile_buffer(source, number).pixels.foreach_get(data)
+        tile_buffer(target, number).pixels.foreach_set(data)
+    target.update()
+
+
+def coverage_alpha(image, resolution, tile=1001):
+    if image:
+        image = tile_buffer(image, tile)
     import numpy as np
     if not image or image.size[:] != (resolution, resolution) or image.channels != 4:
         raise ValueError("Missing or incompatible coverage image")
@@ -54,7 +98,7 @@ class CompositeCache:
         self.tiles = {}
         self.dirty = set()
 
-    def update(self, stack, channel, base=None, layers=None, stride=1):
+    def update(self, stack, channel, base=None, layers=None, stride=1, tile=1001):
         import numpy as np
         from hashlib import blake2b
         if channel not in CHANNELS:
@@ -75,12 +119,12 @@ class CompositeCache:
         for layer in layers:
             if channel == "color" and layer.pigment:
                 data = np.empty(full*full*4, dtype=np.float32)
-                layer.pigment.pixels.foreach_get(data)
+                tile_buffer(layer.pigment, tile).pixels.foreach_get(data)
                 sources[layer.uid, "pigment"] = data.reshape(full, full, 4)[::stride, ::stride, :3].copy()
             if not layer.fill:
-                sources[layer.uid, "paint"] = coverage_alpha(layer.coverage, full)[::stride, ::stride].copy()
+                sources[layer.uid, "paint"] = coverage_alpha(layer.coverage, full, tile)[::stride, ::stride].copy()
             if layer.mask and layer.use_mask:
-                sources[layer.uid, "mask"] = coverage_alpha(layer.mask, full)[::stride, ::stride].copy()
+                sources[layer.uid, "mask"] = coverage_alpha(layer.mask, full, tile)[::stride, ::stride].copy()
         background = None if base is None else np.broadcast_to(np.asarray(base, np.float32), self.values.shape)
         self.dirty.clear()
         for y in range(0, n, 128):
@@ -121,9 +165,9 @@ class CompositeCache:
         return self.values, self.alpha
 
 
-def composite(stack, channel, base=None, layers=None, stride=1):
+def composite(stack, channel, base=None, layers=None, stride=1, tile=1001):
     """Premultiplied linear paint over an optional sampled base. Preserve signed scalars."""
-    return CompositeCache().update(stack, channel, base, layers, stride)
+    return CompositeCache().update(stack, channel, base, layers, stride, tile)
 
 
 def sync_layer(layer, _context):
@@ -248,16 +292,9 @@ def add_mask(layer, source=None):
     owned = {n.get("paint_role"): n for n in tree.nodes if n.get("paint_uid") == layer.uid}
     coverage = owned["coverage"]
     x, y = coverage.location
-    image = bpy.data.images.new(mat.name + " Layer Mask", size, size, alpha=True)
-    image.colorspace_settings.name = 'Non-Color'
-    image.generated_color = (1, 1, 1, 1)
+    image = new_canvas(mat.paint_stack, mat.name + " Layer Mask", white=True)
     if source:
-        values = np.empty(len(source.pixels), dtype=np.float32)
-        source.pixels.foreach_get(values)
-        image.pixels.foreach_set(values)
-    else:
-        image.pixels[0] = 1
-    image.update()
+        copy_pixels(mat.paint_stack, source, image)
     image.pack()
     layer.mask = image
     node = layer_node(tree, layer, "ShaderNodeTexImage", "mask", (x-320, y-430))
@@ -511,18 +548,17 @@ class MATERIAL_OT_paint_stack_merge(bpy.types.Operator):
         images = {}
         try:
             for channel, label in CHANNELS.items():
-                values, alpha = composite(stack, channel, layers=selected)
                 size = stack.resolution
-                image = bpy.data.images.new(mat.name + (" Merge " if self.pair else " Flat ") + label,
-                                            size, size, alpha=True, float_buffer=True)
+                name = mat.name + (" Merge " if self.pair else " Flat ") + label
+                image = new_canvas(stack, name, floating=True, color=channel == "color")
                 images[channel] = image
-                if channel != 'color':
-                    image.colorspace_settings.name = 'Non-Color'
                 image.alpha_mode = 'PREMUL'
                 rgba = np.empty((size, size, 4), dtype=np.float32)
-                rgba[:, :, :3] = values
-                rgba[:, :, 3:] = alpha
-                image.pixels.foreach_set(rgba.ravel())
+                for tile in tile_numbers(stack):
+                    values, alpha = composite(stack, channel, layers=selected, tile=tile)
+                    rgba[:, :, :3] = values
+                    rgba[:, :, 3:] = alpha
+                    tile_buffer(image, tile).pixels.foreach_set(rgba.ravel())
                 image.update()
                 image.pack()
                 del values, alpha, rgba
@@ -578,7 +614,8 @@ class MATERIAL_OT_paint_map_bake(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return MATERIAL_OT_paint_layer_edit.poll(context) and context.object.type == 'MESH'
+        return (MATERIAL_OT_paint_layer_edit.poll(context) and context.object.type == 'MESH' and
+                context.object.active_material.paint_stack.tile_count == 1)
 
     def execute(self, context):
         from .paint_maps import fingerprint, lighting, packed_map, rasterize, validate_maps
@@ -692,6 +729,8 @@ class MATERIAL_OT_paint_map_mask(bpy.types.Operator):
 
 
 class MaterialPaintStack(PropertyGroup):
+    tile_count: IntProperty(name="UDIM Tiles", min=1, max=100, default=1,
+                            description="Consecutive tiles beginning with 1001. One uses a single image")
     export_format: EnumProperty(name="File Format", items=[
         ('EXR', "Linear EXR", "32-bit float with premultiplied alpha"),
         ('PNG', "16-bit PNG", "Straight sRGB color, linear data and height centered at half")])
@@ -769,12 +808,7 @@ def append_layer(mat, shader):
     for node in tree.nodes:
         if node.get("paint_uid"):
             node.location.x -= 1050
-    image = bpy.data.images.new(mat.name + " Coverage", stack.resolution, stack.resolution,
-                                alpha=True)
-    image.colorspace_settings.name = 'Non-Color'
-    image.generated_color = (0, 0, 0, 0)
-    image.pixels[0] = 0
-    image.update()
+    image = new_canvas(stack, mat.name + " Coverage")
     image.pack()
     layer = stack.layers.add()
     layer.name = "Paint " + str(len(stack.layers))
@@ -882,16 +916,13 @@ class MATERIAL_OT_paint_layer_edit(bpy.types.Operator):
             if not source.coverage:
                 return {'CANCELLED'}
             import numpy as np
-            data = np.empty(len(source.coverage.pixels), dtype=np.float32)
-            source.coverage.pixels.foreach_get(data)
             append_layer(mat, principled(mat))
             layer = stack.active
             source = stack.layers[index]
             layer.name = source.name + " Copy"
             for key in (*CHANNELS, "group", "clip", "opacity", "visible", "fill", "exposure", "saturation", "roughness_offset", *("lock_" + key for key in CHANNELS)):
                 setattr(layer, key, getattr(source, key))
-            layer.coverage.pixels.foreach_set(data)
-            layer.coverage.update()
+            copy_pixels(stack, source.coverage, layer.coverage)
             layer.coverage.pack()
             if source.pigment:
                 from .paint_style import store_color

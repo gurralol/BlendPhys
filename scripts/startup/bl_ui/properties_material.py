@@ -463,6 +463,7 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                 layout.label(text="Connect a Principled BSDF to Surface", icon='INFO')
                 return
             layout.prop(stack, "resolution")
+            layout.prop(stack, "tile_count")
             layout.operator("material.paint_stack_setup")
         elif stack.version == 1 and stack.active:
             row = layout.row()

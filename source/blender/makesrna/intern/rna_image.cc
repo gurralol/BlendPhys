@@ -610,13 +610,24 @@ static int rna_Image_frame_duration_get(PointerRNA *ptr)
   return duration;
 }
 
+static ImBuf *rna_image_acquire_pixels(const PointerRNA *ptr, Image *image, void **lock)
+{
+  if (ptr->type == RNA_UDIMTile) {
+    ImageUser user;
+    BKE_imageuser_default(&user);
+    user.tile = static_cast<const ImageTile *>(ptr->data)->tile_number;
+    return BKE_image_acquire_ibuf(image, &user, lock);
+  }
+  return BKE_image_acquire_ibuf(image, nullptr, lock);
+}
+
 static int rna_Image_pixels_get_length(const PointerRNA *ptr, int length[RNA_MAX_ARRAY_DIMENSION])
 {
   Image *ima = id_cast<Image *>(ptr->owner_id);
   ImBuf *ibuf;
   void *lock;
 
-  ibuf = BKE_image_acquire_ibuf(ima, nullptr, &lock);
+  ibuf = rna_image_acquire_pixels(ptr, ima, &lock);
 
   if (ibuf) {
     length[0] = IMB_get_pixel_count(ibuf) * size_t(ibuf->channels);
@@ -636,7 +647,7 @@ static void rna_Image_pixels_get(PointerRNA *ptr, float *values)
   ImBuf *ibuf;
   void *lock;
 
-  ibuf = BKE_image_acquire_ibuf(ima, nullptr, &lock);
+  ibuf = rna_image_acquire_pixels(ptr, ima, &lock);
 
   if (ibuf) {
     const size_t size = IMB_get_pixel_count(ibuf) * size_t(ibuf->channels);
@@ -661,7 +672,7 @@ static void rna_Image_pixels_set(PointerRNA *ptr, const float *values)
   ImBuf *ibuf;
   void *lock;
 
-  ibuf = BKE_image_acquire_ibuf(ima, nullptr, &lock);
+  ibuf = rna_image_acquire_pixels(ptr, ima, &lock);
 
   if (ibuf) {
     const size_t size = IMB_get_pixel_count(ibuf) * size_t(ibuf->channels);
@@ -984,6 +995,13 @@ static void rna_def_udim_tile(BlenderRNA *brna)
   srna = RNA_def_struct(brna, "UDIMTile", nullptr);
   RNA_def_struct_sdna(srna, "ImageTile");
   RNA_def_struct_ui_text(srna, "UDIM Tile", "Properties of the UDIM tile");
+
+  prop = RNA_def_property(srna, "pixels", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_flag(prop, PROP_DYNAMIC);
+  RNA_def_property_multi_array(prop, 1, nullptr);
+  RNA_def_property_ui_text(prop, "Pixels", "Image buffer pixels in floating-point values");
+  RNA_def_property_dynamic_array_funcs(prop, "rna_Image_pixels_get_length");
+  RNA_def_property_float_funcs(prop, "rna_Image_pixels_get", "rna_Image_pixels_set", nullptr);
 
   prop = RNA_def_property(srna, "label", PROP_STRING, PROP_NONE);
   RNA_def_property_string_sdna(prop, nullptr, "label");
