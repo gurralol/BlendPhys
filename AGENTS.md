@@ -6,6 +6,7 @@ For the unified character physics work, follow `PHYSICS_PLAN.md`: one commit per
 For moving the physics world's settings (substeps, cache, frame range, colliders) from the bodies to the scene, follow `WORLD_SETTINGS_PLAN.md` the same way.
 For the DLSS denoiser backport and Cycles DLSS viewport playblasts, follow `DLSS_PLAN.md` the same way.
 For native stylized texture painting, follow `PAINTING_PLAN.md` the same way. Start in `source/blender/editors/sculpt_paint/` and `tests/python/sculpt_paint/`.
+For native sculpting follow `SCULPTING_PLAN.md` on codex/native-sculpting. Use the separate build_blendphys_sculpt tree exclusively.
 
 | Feature | Implementation | Tests or related code |
 | --- | --- | --- |
