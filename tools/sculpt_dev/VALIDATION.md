@@ -135,3 +135,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **3.7** Simulated tilt changed orientation and reduced footprint area with tilt aspect enabled.
 
 - **3.9** test_dynamics checked stationary taps and repeated holds.
+
+- **3.10** Skipping the middle of a path left the central strip untouched.
