@@ -149,3 +149,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **4.9** Edge, directional, relax and volume presets each passed the Shift replay.
 
 - **4.10** Two independent Volume Smooth replays matched within 1e-6.
+
+- **5.1** Soft Clay, Clay Buildup, Crisp Strips and Thumb Smear each displaced the relief fixture.

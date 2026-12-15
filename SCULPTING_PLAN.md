@@ -78,7 +78,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 ## 5. Core
 
-- [ ] 5.1 Clay family
+- [x] 5.1 Clay family
 - [ ] 5.2 Draw and Draw Sharp
 - [ ] 5.3 Crease shoulders
 - [ ] 5.4 Topology-aware Pinch
