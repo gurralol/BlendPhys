@@ -1969,6 +1969,11 @@ if(TEST_SRC_DIR_EXISTS)
   )
 
   add_blender_test(
+    bl_sculpt_advanced
+    --python ${CMAKE_CURRENT_LIST_DIR}/sculpt_paint/sculpt_advanced.py
+  )
+
+  add_blender_test(
     bl_sculpt_mask
     --python ${CMAKE_CURRENT_LIST_DIR}/sculpt_paint/mask_test.py
     --

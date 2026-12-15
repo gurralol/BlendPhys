@@ -29,6 +29,7 @@
 #include "BKE_customdata.hh"
 #include "BKE_idprop.hh"
 #include "BKE_mesh.hh"
+#include "BKE_modifier.hh"
 #include "BKE_multires.hh"
 #include "BKE_object.hh"
 #include "BKE_object_types.hh"
@@ -36,6 +37,8 @@
 #include "BKE_paint_bvh.hh"
 #include "BKE_paint_types.hh"
 #include "BKE_report.hh"
+#include "DNA_modifier_types.h"
+#include "ED_sculpt_layers.hh"
 
 #include "DEG_depsgraph.hh"
 #include "DEG_depsgraph_build.hh"
@@ -124,9 +127,9 @@ struct Surface {
 
   explicit Surface(Mesh &mesh) : mesh(mesh) {}
 
-  bool read(Object &ob, Scene &scene)
+  bool read(Object &ob, Scene &scene, bool force_grids = false)
   {
-    if (BKE_sculpt_multires_active(&scene, &ob)) {
+    if (force_grids || BKE_sculpt_multires_active(&scene, &ob)) {
       multires_flush_sculpt_updates(&ob);
       grids = static_cast<MDisps *>(
           CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
@@ -468,6 +471,183 @@ static void capture(IDProperty &stack,
   encode(item, delta);
 }
 
+/* Sample the stored highest-level sculpt mask at a displacement grid point.
+ * Paint grids may be at a different level from the MDisps array. */
+static float sample_grid(Span<float> values, const int size, const int i, const int out_size)
+{
+  const float scale = float(size - 1) / (out_size - 1);
+  const float x = (i % out_size) * scale, y = (i / out_size) * scale;
+  const int a = std::min(int(x), size - 2), b = std::min(int(y), size - 2);
+  const int j = a + b * size;
+  return math::interpolate(math::interpolate(values[j], values[j + 1], x - a),
+                           math::interpolate(values[j + size], values[j + size + 1], x - a),
+                           y - b);
+}
+
+static bool grid_mask(const Surface &surface, MutableSpan<float> values)
+{
+  const Mesh &mesh = surface.mesh;
+  const auto *mask = static_cast<const GridPaintMask *>(
+      CustomData_get_layer(&mesh.corner_data, CD_GRID_PAINT_MASK));
+  if (!mask) {
+    return false;
+  }
+  const int out_size = int(std::sqrt(surface.area));
+  for (const int g : IndexRange(mesh.corners_num)) {
+    if (!mask[g].data || mask[g].level == 0 || mask[g].level > 15) {
+      return false;
+    }
+    const int size = (1 << (mask[g].level - 1)) + 1;
+    for (const int i : IndexRange(surface.area)) {
+      values[g * surface.area + i] = sample_grid(
+          Span<float>(mask[g].data, size * size), size, i, out_size);
+    }
+  }
+  return true;
+}
+
+/* Subdivide each channel with Blender's Multires reshape, so the resulting
+ * offsets live in the new tangent frames. Do all fallible work on local copies
+ * before changing the source. */
+static bool refine_channel(Object &ob,
+                           MultiresModifierData &modifier,
+                           MultiresSubdivideModeType mode,
+                           const Span<float3> input,
+                           const int area,
+                           MutableSpan<float3> output)
+{
+  Mesh *mesh = BKE_mesh_copy_for_eval(*id_cast<Mesh *>(ob.data));
+  Object *copy = id_cast<Object *>(BKE_id_copy_ex(nullptr, &ob.id, nullptr, LIB_ID_COPY_LOCALIZE));
+  copy->data = &mesh->id;
+  copy->mode = OB_MODE_OBJECT;
+  auto *mmd = reinterpret_cast<MultiresModifierData *>(
+      BKE_modifiers_findby_name(copy, modifier.modifier.name));
+  auto *grids = static_cast<MDisps *>(
+      CustomData_get_layer_for_write(&mesh->corner_data, CD_MDISPS, mesh->corners_num));
+  bool ok = grids && mmd;
+  if (ok) {
+    for (const int g : IndexRange(mesh->corners_num)) {
+      for (const int i : IndexRange(area)) {
+        std::copy_n(&input[g * area + i].x, 3, grids[g].disps[i]);
+      }
+    }
+    multiresModifier_subdivide(copy, mmd, mode);
+    const auto *refined = static_cast<const MDisps *>(
+        CustomData_get_layer(&mesh->corner_data, CD_MDISPS));
+    const int new_area = output.size() / mesh->corners_num;
+    ok = refined && mmd->totlvl == modifier.totlvl + 1;
+    for (int g = 0; ok && g < mesh->corners_num; g++) {
+      ok = refined[g].totdisp == new_area && refined[g].disps;
+      for (int i = 0; ok && i < new_area; i++) {
+        const float3 value(refined[g].disps[i]);
+        ok = std::isfinite(math::length_squared(value));
+        output[g * new_area + i] = value;
+      }
+    }
+  }
+  BKE_id_free(nullptr, copy);
+  BKE_id_free(nullptr, mesh);
+  return ok;
+}
+
+static bool refine(Scene &scene,
+                   Object &ob,
+                   MultiresModifierData &modifier,
+                   MultiresSubdivideModeType mode,
+                   ReportList *reports)
+{
+  Mesh &mesh = *id_cast<Mesh *>(ob.data);
+  IDProperty *stack = stack_of(mesh);
+  if (!stack) {
+    multiresModifier_subdivide(&ob, &modifier, mode);
+    return true;
+  }
+  const int area = integer(*stack, "grid_area");
+  const int width = int(std::sqrt(std::max(area, 0)));
+  const int next_width = 2 * width - 1;
+  const int64_t total = int64_t(next_width) * next_width * mesh.corners_num;
+  if (width < 2 || width * width != area || total <= 0 || total > INT_MAX / 3 || mesh.id.us != 1 ||
+      integer(*stack, "version") != 1)
+  {
+    BKE_report(
+        reports, RPT_ERROR, "Requires a single-user Multires stack at its original resolution");
+    return false;
+  }
+  Surface surface(mesh);
+  if (!surface.read(ob, scene, true) || surface.area != area) {
+    BKE_report(
+        reports, RPT_ERROR, "Restore the layered Multires grid resolution before subdividing");
+    return false;
+  }
+  const Span<int> order = indices(*stack, "order");
+  const auto stored = IDP_group_lookup_float_array(*stack, "basis", 3 * surface.current.size());
+  if (!stored || !order.contains(integer(*stack, "active"))) {
+    return false;
+  }
+  for (const int id : order) {
+    if (!layer(*stack, id) || integer(*layer(*stack, id), "replace")) {
+      BKE_report(reports, RPT_ERROR, "Convert Replace layers to additive before subdividing");
+      return false;
+    }
+  }
+  const Span<float3> basis = stored->cast<float3>();
+  Array<float3> scratch(basis.size());
+  capture(*stack, order, basis, surface.current, scratch);
+  std::unique_ptr<IDProperty, bke::idprop::IDPropertyDeleter> next(IDP_CopyProperty(stack));
+  Array<float3> rest(total), result(total);
+  if (!refine_channel(ob, modifier, mode, basis, area, rest)) {
+    return false;
+  }
+  store(*next, "basis", rest.as_span().cast<float>());
+  store(*next, "grid_area", next_width * next_width);
+  for (const int id : order) {
+    IDProperty &item = *layer(*next, id);
+    decode(item, scratch);
+    for (const int i : basis.index_range()) {
+      scratch[i] += basis[i];
+    }
+    if (!refine_channel(ob, modifier, mode, scratch, area, result)) {
+      return false;
+    }
+    for (const int i : result.index_range()) {
+      result[i] -= rest[i];
+    }
+    encode(item, result);
+    const auto mask = IDP_group_lookup_float_array(item, "mask", basis.size());
+    if (mask) {
+      Array<float> coverage(total);
+      const int new_area = next_width * next_width;
+      for (const int g : IndexRange(mesh.corners_num)) {
+        for (const int i : IndexRange(new_area)) {
+          coverage[g * new_area + i] = sample_grid(
+              mask->slice(g * area, area), width, i, next_width);
+        }
+      }
+      store(item, "mask", coverage.as_span());
+    }
+  }
+  const int level = modifier.totlvl;
+  multiresModifier_subdivide(&ob, &modifier, mode);
+  if (modifier.totlvl != level + 1) {
+    return false;
+  }
+  /* Recompose using the new masks, which can differ slightly from
+   * subdivision of an already masked surface. */
+  composite(*next, rest, order, result);
+  Surface refined(mesh);
+  if (!refined.read(ob, scene, true) || refined.current.size() != total) {
+    return false;
+  }
+  for (const int g : IndexRange(mesh.corners_num)) {
+    for (const int i : IndexRange(refined.area)) {
+      std::copy_n(&result[g * refined.area + i].x, 3, refined.grids[g].disps[i]);
+    }
+  }
+  IDP_ReplaceInGroup(mesh.id.properties, next.release());
+  DEG_id_tag_update(&mesh.id, ID_RECALC_GEOMETRY);
+  return true;
+}
+
 /* Copy the mesh first. Animation, rig and modifier ownership stay with the
  * source. Temporary point attributes use Blender's barycentric remesh transfer. */
 static wmOperatorStatus copy_result(bContext *C,
@@ -628,7 +808,7 @@ static wmOperatorStatus execute(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
   const int count = surface.current.size();
-  if (surface.grids && ELEM(action, Mask, Erase, Voxel, Keys, BakedCopy, Mirror, Height)) {
+  if (surface.grids && ELEM(action, Voxel, Keys, BakedCopy, Mirror, Height)) {
     BKE_report(op->reports, RPT_ERROR, "This operation needs a regular mesh mask");
     return OPERATOR_CANCELLED;
   }
@@ -818,10 +998,20 @@ static wmOperatorStatus execute(bContext *C, wmOperator *op)
     std::swap(order[pos], order[pos + (action == Up ? 1 : -1)]);
   }
   else if (action == Mask || action == Erase) {
-    const VArraySpan mask = *mesh.attributes().lookup_or_default<float>(
-        ".sculpt_mask", bke::AttrDomain::Point, 0.0f);
+    Array<float> mask(count, 0.0f);
+    if (surface.grids) {
+      if (!grid_mask(surface, mask)) {
+        BKE_report(op->reports, RPT_ERROR, "Paint a Multires mask first");
+        return OPERATOR_CANCELLED;
+      }
+    }
+    else {
+      mesh.attributes()
+          .lookup_or_default<float>(".sculpt_mask", bke::AttrDomain::Point, 0.0f)
+          .varray.materialize(mask);
+    }
     if (action == Mask) {
-      store(*item, "mask", Span<float>(mask));
+      store(*item, "mask", mask.as_span());
     }
     else {
       decode(*item, result);
@@ -884,6 +1074,15 @@ static wmOperatorStatus invoke(bContext *C, wmOperator *op, const wmEvent *event
 }
 
 }  // namespace layers
+
+bool subdivide_sculpt_layers(Scene &scene,
+                             Object &ob,
+                             MultiresModifierData &modifier,
+                             MultiresSubdivideModeType mode,
+                             ReportList *reports)
+{
+  return layers::refine(scene, ob, modifier, mode, reports);
+}
 
 bool has_sculpt_stack(const Mesh &mesh)
 {

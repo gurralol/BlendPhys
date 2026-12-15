@@ -37,6 +37,8 @@
 #include "WM_api.hh"
 #include "WM_types.hh"
 
+#include "ED_sculpt_layers.hh"
+
 namespace blender::ed::object {
 
 /* ------------------------------------------------------------------- */
@@ -130,7 +132,11 @@ static wmOperatorStatus multires_subdivide_exec(bContext *C, wmOperator *op)
 
   const MultiresSubdivideModeType subdivide_mode = MultiresSubdivideModeType(
       RNA_enum_get(op->ptr, "mode"));
-  multiresModifier_subdivide(object, mmd, subdivide_mode);
+  if (!sculpt_paint::subdivide_sculpt_layers(
+          *CTX_data_scene(C), *object, *mmd, subdivide_mode, op->reports))
+  {
+    return OPERATOR_CANCELLED;
+  }
 
   Mesh *mesh = id_cast<Mesh *>(object->data);
   if (mesh->attributes().contains(".sculpt_mask") &&

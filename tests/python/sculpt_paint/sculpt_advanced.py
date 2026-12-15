@@ -207,8 +207,79 @@ def test_maps():
     print("Sculpt paint maps, UDIM, slots, padding and export passed",flush=True)
 
 
+def test_grid_refine():
+    from native_sculpt import generate_monkey, BackendType, AttributeType, get_attribute_data
+    import tempfile
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.ed.undo_push()
+    generate_monkey(BackendType.MULTIRES)
+    toggle = bpy.ops.sculpt.sculptmode_toggle
+    edit = bpy.ops.sculpt.layer_edit
+
+    def snapshot():
+        return get_attribute_data(BackendType.MULTIRES, AttributeType.POSITION)
+
+    def stack():
+        return bpy.context.object.data["_bp_sculpt_layers"]
+
+    toggle()
+    ctx = bpy.context.copy()
+    set_view3d_context_override(ctx)
+    edit(action='ADD')
+    line(activate("Soft Clay"), ctx, scale=.6)
+    def subdivided_reference():
+        toggle()
+        original = bpy.context.object
+        bpy.ops.object.select_all(action='DESELECT')
+        original.select_set(True)
+        bpy.ops.object.duplicate()
+        duplicate = bpy.context.object
+        del duplicate.data["_bp_sculpt_layers"]
+        bpy.ops.object.multires_subdivide(modifier="Multires")
+        duplicate.modifiers["Multires"].levels = 1
+        bpy.ops.object.modifier_apply(modifier="Multires")
+        coords = positions(duplicate.data).ravel()
+        bpy.context.view_layer.objects.active = original
+        toggle()
+        return coords
+    first = snapshot()
+    new_first = subdivided_reference()
+    edit(action='ADD')
+    line(activate("Soft Tissue"), ctx, scale=.55)
+    both = snapshot()
+    new_both = subdivided_reference()
+    assert np.max(abs(first-both)) > 1e-5
+    bpy.ops.paint.mask_flood_fill(mode='VALUE', value=.5)
+    edit(action='MASK')
+    masked = snapshot()
+    new_masked = subdivided_reference()
+    np.testing.assert_allclose(masked, (first+both)*.5, atol=3e-5)
+    toggle()
+    assert bpy.ops.object.multires_subdivide(modifier="Multires") == {'FINISHED'}
+    assert stack()["grid_area"] == 25
+    toggle()
+    refined = snapshot()
+    np.testing.assert_allclose(refined, new_masked, atol=2e-4)
+    edit(action='VISIBILITY')
+    np.testing.assert_allclose(snapshot(), new_first, atol=2e-4)
+    edit(action='VISIBILITY')
+    with tempfile.TemporaryDirectory() as folder:
+        filename = str(Path(folder)/"grids.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=filename)
+        bpy.ops.wm.open_mainfile(filepath=filename)
+        bpy.ops.ed.undo_push()
+        np.testing.assert_allclose(snapshot(), refined, atol=2e-5)
+        edit(action='UNMASK')
+        np.testing.assert_allclose(snapshot(), new_both, atol=5e-4)
+        bpy.ops.paint.mask_flood_fill(mode='VALUE', value=1.)
+        edit(action='ERASE')
+        np.testing.assert_allclose(snapshot(), new_first, atol=2e-4)
+    print("Multires refinement, independent layers, masks and reopen passed", flush=True)
+
+
 if __name__ == '__main__':
     test_dynamics()
     test_forms()
     test_surface()
     test_maps()
+    test_grid_refine()

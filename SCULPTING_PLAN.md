@@ -128,7 +128,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 8.2 Lower level detail preservation
 - [ ] 8.3 Tangent frame transport
 - [ ] 8.4 Level switching
-- [ ] 8.5 Add subdivisions
+- [x] 8.5 Add subdivisions
 - [ ] 8.6 Layer smoothing and erasing
 - [ ] 8.7 Large-form detail
 - [ ] 8.8 Detail transfer

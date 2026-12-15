@@ -978,13 +978,13 @@ class VIEW3D_PT_sculpt_layers(Panel, View3DPaintPanel):
         button(row, 'DOWN', icon='TRIA_DOWN')
         button(row, 'MERGE', "Merge Down")
         button(row, 'BAKE', "Bake")
+        row = layout.row(align=True)
+        if "mask" in stack.get("layer_%d" % active, {}):
+            button(row, 'UNMASK', "Clear Layer Mask")
+        else:
+            button(row, 'MASK', "Use Mask")
+        button(row, 'ERASE', "Erase Masked")
         if not stack.get("grid_area"):
-            row = layout.row(align=True)
-            if "mask" in stack.get("layer_%d" % active, {}):
-                button(row, 'UNMASK', "Clear Layer Mask")
-            else:
-                button(row, 'MASK', "Use Mask")
-            button(row, 'ERASE', "Erase Masked")
             button(row, 'MIRROR', "Flip X")
             layout.label(text="Create Separate Object")
             row = layout.row(align=True)
