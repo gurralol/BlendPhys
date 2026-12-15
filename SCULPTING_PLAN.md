@@ -25,7 +25,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 1.3 Audit paint settings and assets
 - [x] 1.4 Replay mouse and pen
 - [x] 1.5 Surface fixtures
-- [ ] 1.6 Anatomical fixtures
+- [x] 1.6 Anatomical fixtures
 - [x] 1.7 100K through 10M vertex sweeps
 - [x] 1.8 Capture displacement, volume, roughness and silhouette
 - [x] 1.9 Measure latency, redraw, memory and undo
