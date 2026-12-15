@@ -268,7 +268,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 17.7 Fine detail
 - [ ] 17.8 Editable paint
 - [ ] 17.9 Clay and texture renders
-- [ ] 17.10 Reopen both files
+- [x] 17.10 Reopen both files
 
 ## 18. Release
 
