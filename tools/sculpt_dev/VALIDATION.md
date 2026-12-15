@@ -239,3 +239,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **14.1** Symmetrize, destructive Multires operators, voxel replacement and Dyntopo can invalidate correspondence. Source guards plus the winding-change test prevent applying offsets to changed topology. Bake preserves current geometry.
 
 - **14.7** Voxel copy retained the Sample attribute and sculpt stack. Temporary channel attributes are checked for collisions before projection.
+
+- **14.10** test_topology checked the point-domain Sculpt Transfer Error metric. The largest distance was 0.0476 voxels on the sphere and the rejection threshold is two voxels.
