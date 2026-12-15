@@ -415,6 +415,16 @@ def style():
     assert len(np.unique(np.round(bands, 4))) == 5
 
 
+
+    from bl_operators.paint_style import orientation
+    stripe = np.zeros((32, 32, 3), np.float32)
+    stripe[:, 16:] = 1
+    opaque = np.ones((32, 32, 1), np.float32)
+    angles = orientation(stripe, opaque, .4)
+    assert abs(np.cos(angles[15, 16])) < 1e-5
+    assert np.isclose(angles[3, 3], .4)
+
+
 if __name__ == '__main__':
     ownership()
     setup()

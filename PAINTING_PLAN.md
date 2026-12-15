@@ -108,7 +108,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 
 - [x] 9.1 Editable filter layer
 - [x] 9.2 Color simplification
-- [ ] 9.3 Orientation fields
+- [x] 9.3 Orientation fields
 - [ ] 9.4 Stroke synthesis
 - [ ] 9.5 Detail protection
 - [ ] 9.6 Palette control

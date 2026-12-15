@@ -32,6 +32,28 @@ def simplify(rgb, alpha, levels):
     return color*(bands/np.maximum(light, 1e-6))[:, :, None]
 
 
+def box_blur(values, radius=2):
+    import numpy as np
+    for axis in (0, 1):
+        widths = [(0, 0)]*values.ndim
+        widths[axis] = (radius+1, radius)
+        summed = np.cumsum(np.pad(values, widths, mode="edge"), axis=axis, dtype=np.float64)
+        length = radius*2+1
+        values = ((summed[length:]-summed[:-length]) if axis == 0 else
+                  (summed[:, length:]-summed[:, :-length]))
+        values = (values/length).astype(np.float32)
+    return values
+
+
+def orientation(rgb, alpha, fallback):
+    """Undirected tangent of the local structure tensor, with an angle for flat regions."""
+    import numpy as np
+    y, x = np.gradient(luminance(rgb)*alpha[:, :, 0])
+    xx, yy, xy = box_blur(x*x), box_blur(y*y), box_blur(x*y)
+    angle = .5*np.arctan2(2*xy, xx-yy) + np.pi/2
+    return np.where(np.hypot(xx-yy, 2*xy) > 1e-6, angle, fallback).astype(np.float32)
+
+
 def apply_filter(rgb, alpha, settings):
     import numpy as np
     # Contrast around linear middle gray.
@@ -39,6 +61,7 @@ def apply_filter(rgb, alpha, settings):
     if settings.simplify:
         smooth = simplify(result, alpha, settings.levels)
         result += settings.simplify*(smooth-result)
+
     return result  # Style output
 
 
