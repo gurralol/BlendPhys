@@ -43,3 +43,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **2.6** Halving the Ribbon replay spacing changed its integrated relief by less than ten percent.
 
 - **3.12** Inverted Chisel Cut produced positive relief on the flat fixture.
+
+- **3.13** Synthetic stroke events carry pressure, time and tilt. The pressure ramp changed output, with physical tilt validation still open.
