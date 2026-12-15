@@ -223,3 +223,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **2.12** Clay dispatches per-node computations with thread-local storage for each PBVH backend. Native and advanced suites passed under UBSan.
 
 - **3.8** Ribbon replay at 0.06 and 0.12 radius spacing passed the 10% integrated variation bound.
+
+- **4.3** Closed icosphere volume drift fell from 0.0499% to 0.000019% with correction over three passes.
