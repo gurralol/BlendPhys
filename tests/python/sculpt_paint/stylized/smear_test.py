@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Check that each smear dab reads a stable source independent of worker order."""
+from pathlib import Path
+import sys
+
+import bpy
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+from assets_test import activate
+from strokes import setup, paint, pixels, samples
+
+
+def smear(projected, floating, workers, textured=True):
+    ctx, image, transform = setup(512, floating, projected, 144)
+    scene = bpy.context.scene
+    scene.render.threads_mode = 'FIXED'
+    scene.render.threads = workers
+    y, x = np.indices((512, 512))
+    rgba = np.stack(((x // 19) % 2, (y // 21) % 2, (x + y) % 64 / 64, np.ones_like(x)), axis=2)
+    image.pixels.foreach_set(rgba.astype(np.float32).ravel())
+    image.update()
+    before = pixels(image)
+    brush = activate(ctx, 'Textured Smudge')
+    if not textured:
+        brush.mask_texture = None
+    paint(ctx, samples(transform, 'curve', 144, count=24))
+    result = pixels(image)
+    assert np.count_nonzero(before != result) > 100
+    np.testing.assert_array_equal(result[3::4], before[3::4])
+    return result
+
+
+if __name__ == '__main__':
+    for floating in (False, True):
+        for projected in (False, True):
+            expected = smear(projected, floating, 1)
+            for _ in range(2):
+                np.testing.assert_array_equal(expected, smear(projected, floating, 4))
+            print("PASS smear", projected, floating, flush=True)

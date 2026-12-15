@@ -20,6 +20,8 @@
 #  include "BLI_winstuff.hh"
 #endif
 
+#include "BLI_array.hh"
+#include "BLI_vector.hh"
 #include "BLI_linklist.hh"
 #include "BLI_listbase.hh"
 #include "BLI_math_base_safe.hh"
@@ -5078,6 +5080,7 @@ static bool project_bucket_iter_next(ProjPaintState *ps,
 
 /* Each thread gets one of these, also used as an argument to pass to project_paint_op */
 struct ProjectHandle {
+  MutableSpan<Vector<ProjPixel *>> smear_buckets;
   /* args */
   ProjPaintState *ps;
   float prevmval[2];
@@ -5144,8 +5147,7 @@ static void do_projectpaint_clone_f(ProjPaintState *ps, ProjPixel *projPixel, fl
 static void do_projectpaint_smear(ProjPaintState *ps,
                                   ProjPixel *projPixel,
                                   float mask,
-                                  MemArena *smearArena,
-                                  LinkNode **smearPixels,
+                                  Vector<ProjPixel *> &pending,
                                   const float co[2])
 {
   const uint8_t *data = ps->projImages[projPixel->image_index].byte_data_mut +
@@ -5158,14 +5160,13 @@ static void do_projectpaint_smear(ProjPaintState *ps,
 
   blend_color_interpolate_byte(
       (reinterpret_cast<ProjPixelClone *>(projPixel))->clonepx.ch, data, rgba_ub, mask);
-  BLI_linklist_prepend_arena(smearPixels, static_cast<void *>(projPixel), smearArena);
+  pending.append(projPixel);
 }
 
 static void do_projectpaint_smear_f(ProjPaintState *ps,
                                     ProjPixel *projPixel,
                                     float mask,
-                                    MemArena *smearArena,
-                                    LinkNode **smearPixels_f,
+                                    Vector<ProjPixel *> &pending,
                                     const float co[2])
 {
   const float *data = ps->projImages[projPixel->image_index].float_data_mut +
@@ -5178,7 +5179,7 @@ static void do_projectpaint_smear_f(ProjPaintState *ps,
 
   blend_color_interpolate_float(
       (reinterpret_cast<ProjPixelClone *>(projPixel))->clonepx.f, data, rgba, mask);
-  BLI_linklist_prepend_arena(smearPixels_f, static_cast<void *>(projPixel), smearArena);
+  pending.append(projPixel);
 }
 
 static void do_projectpaint_soften_f(ProjPaintState *ps,
@@ -5484,11 +5485,6 @@ static void do_projectpaint_thread(TaskPool *__restrict /*pool*/, void *ph_v)
                               false :
                               (brush->flag & BRUSH_LOCK_ALPHA) != 0;
 
-  LinkNode *smearPixels = nullptr;
-  LinkNode *smearPixels_f = nullptr;
-  /* mem arena for this brush projection only */
-  MemArena *smearArena = nullptr;
-
   LinkNode *softenPixels = nullptr;
   LinkNode *softenPixels_f = nullptr;
   /* mem arena for this brush projection only */
@@ -5497,8 +5493,6 @@ static void do_projectpaint_thread(TaskPool *__restrict /*pool*/, void *ph_v)
   if (brush_type == IMAGE_PAINT_BRUSH_TYPE_SMEAR) {
     pos_ofs[0] = pos[0] - lastpos[0];
     pos_ofs[1] = pos[1] - lastpos[1];
-
-    smearArena = BLI_memarena_new(MEM_SIZE_OPTIMAL(1 << 16), "paint smear arena");
   }
   else if (brush_type == IMAGE_PAINT_BRUSH_TYPE_SOFTEN) {
     softenArena = BLI_memarena_new(MEM_SIZE_OPTIMAL(1 << 16), "paint soften arena");
@@ -5813,16 +5807,21 @@ static void do_projectpaint_thread(TaskPool *__restrict /*pool*/, void *ph_v)
                     do_projectpaint_clone(ps, projPixel, mask);
                   }
                   break;
-                case IMAGE_PAINT_BRUSH_TYPE_SMEAR:
+                case IMAGE_PAINT_BRUSH_TYPE_SMEAR: {
+                  const int x = bucket_index % ps->buckets_x - ps->bucketMin[0];
+                  const int y = bucket_index / ps->buckets_x - ps->bucketMin[1];
+                  const int width = ps->bucketMax[0] - ps->bucketMin[0];
+                  auto &pending = static_cast<ProjectHandle *>(ph_v)->smear_buckets[x + y * width];
                   sub_v2_v2v2(co, projPixel->projCoSS, pos_ofs);
 
                   if (is_floatbuf) {
-                    do_projectpaint_smear_f(ps, projPixel, mask, smearArena, &smearPixels_f, co);
+                    do_projectpaint_smear_f(ps, projPixel, mask, pending, co);
                   }
                   else {
-                    do_projectpaint_smear(ps, projPixel, mask, smearArena, &smearPixels, co);
+                    do_projectpaint_smear(ps, projPixel, mask, pending, co);
                   }
                   break;
+                }
                 case IMAGE_PAINT_BRUSH_TYPE_SOFTEN:
                   if (is_floatbuf) {
                     do_projectpaint_soften_f(ps, projPixel, mask, softenArena, &softenPixels_f);
@@ -5850,7 +5849,7 @@ static void do_projectpaint_thread(TaskPool *__restrict /*pool*/, void *ph_v)
                   break;
               }
 
-              if (lock_alpha) {
+              if (lock_alpha && brush_type != IMAGE_PAINT_BRUSH_TYPE_SMEAR) {
                 copy_original_alpha_channel(ps, projPixel, is_floatbuf);
               }
             }
@@ -5862,31 +5861,7 @@ static void do_projectpaint_thread(TaskPool *__restrict /*pool*/, void *ph_v)
     }
   }
 
-  if (brush_type == IMAGE_PAINT_BRUSH_TYPE_SMEAR) {
-
-    for (node = smearPixels; node; node = node->next) { /* this won't run for a float image */
-      projPixel = static_cast<ProjPixel *>(node->link);
-      uint8_t *data = ps->projImages[projPixel->image_index].byte_data_mut +
-                      projPixel->pixel_offset;
-      copy_v4_v4_uchar(data, reinterpret_cast<ProjPixelClone *>(projPixel)->clonepx.ch);
-      if (lock_alpha) {
-        copy_original_alpha_channel(ps, projPixel, false);
-      }
-    }
-
-    for (node = smearPixels_f; node; node = node->next) {
-      projPixel = static_cast<ProjPixel *>(node->link);
-      float *data = ps->projImages[projPixel->image_index].float_data_mut +
-                    projPixel->pixel_offset;
-      copy_v4_v4(data, (reinterpret_cast<ProjPixelClone *>(projPixel))->clonepx.f);
-      if (lock_alpha) {
-        copy_original_alpha_channel(ps, projPixel, true);
-      }
-    }
-
-    BLI_memarena_free(smearArena);
-  }
-  else if (brush_type == IMAGE_PAINT_BRUSH_TYPE_SOFTEN) {
+  if (brush_type == IMAGE_PAINT_BRUSH_TYPE_SOFTEN) {
 
     for (node = softenPixels; node; node = node->next) { /* this won't run for a float image */
       projPixel = static_cast<ProjPixel *>(node->link);
@@ -5909,6 +5884,30 @@ static void do_projectpaint_thread(TaskPool *__restrict /*pool*/, void *ph_v)
     }
 
     BLI_memarena_free(softenArena);
+  }
+}
+
+/* Each worker owns whole buckets. Wait until all source reads finish before writing
+ * any pixels, including locked alpha. Resolve overlaps in a stable bucket order. */
+static void resolve_smear(ProjPaintState *ps, Span<Vector<ProjPixel *>> buckets)
+{
+  const Brush *brush = ps->brush;
+  const bool lock_alpha = !ELEM(brush->blend, IMB_BLEND_ERASE_ALPHA, IMB_BLEND_ADD_ALPHA) &&
+                          (brush->flag & BRUSH_LOCK_ALPHA);
+  for (const Vector<ProjPixel *> &bucket : buckets) {
+    for (ProjPixel *pixel : bucket) {
+      ProjPaintImage &image = ps->projImages[pixel->image_index];
+      const auto &color = reinterpret_cast<ProjPixelClone *>(pixel)->clonepx;
+      if (image.float_data_mut) {
+        copy_v4_v4(image.float_data_mut + pixel->pixel_offset, color.f);
+      }
+      else {
+        copy_v4_v4_uchar(image.byte_data_mut + pixel->pixel_offset, color.ch);
+      }
+      if (lock_alpha) {
+        copy_original_alpha_channel(ps, pixel, image.float_data_mut != nullptr);
+      }
+    }
   }
 }
 
@@ -5966,12 +5965,18 @@ static bool project_paint_op(void *state, const float lastpos[2], const float po
     BLI_assert(ps->projImages[i].float_data_mut || ps->projImages[i].byte_data_mut);
   }
 
+  const bool smear = ps->brush_type == IMAGE_PAINT_BRUSH_TYPE_SMEAR;
+  const int width = ps->bucketMax[0] - ps->bucketMin[0];
+  const int height = ps->bucketMax[1] - ps->bucketMin[1];
+  Array<Vector<ProjPixel *>> buckets(smear ? width * height : 0);
+
   /* get the threads running */
   for (a = 0; a < ps->thread_tot; a++) {
 
     /* set defaults in handles */
     // memset(&handles[a], 0, sizeof(BakeShade));
 
+    handles[a].smear_buckets = buckets.as_mutable_span();
     handles[a].ps = ps;
     copy_v2_v2(handles[a].mval, pos);
     copy_v2_v2(handles[a].prevmval, lastpos);
@@ -6010,6 +6015,10 @@ static bool project_paint_op(void *state, const float lastpos[2], const float po
   }
 
   BKE_image_pool_free(image_pool);
+
+  if (smear) {
+    resolve_smear(ps, buckets);
+  }
 
   /* move threaded bounds back into ps->projectPartialRedraws */
   for (i = 0; i < ps->image_tot; i++) {

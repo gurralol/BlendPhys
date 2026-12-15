@@ -2052,6 +2052,12 @@ if(TEST_SRC_DIR_EXISTS)
   )
 
   add_blender_test(
+    bl_stylized_paint_smear
+    --threads 0
+    --python ${CMAKE_CURRENT_LIST_DIR}/sculpt_paint/stylized/smear_test.py
+  )
+
+  add_blender_test(
     bl_stylized_paint_strokes
     --python ${CMAKE_CURRENT_LIST_DIR}/sculpt_paint/stylized/strokes.py
   )
