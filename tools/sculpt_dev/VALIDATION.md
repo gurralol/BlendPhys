@@ -47,3 +47,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **3.13** Synthetic stroke events carry pressure, time and tilt. The pressure ramp changed output, with physical tilt validation still open.
 
 - **4.2** Edge Aware softened the relief fixture with smaller normal shifts than Volume Smooth at their shipped settings.
+
+- **4.6** Directional Smooth modified both positive and negative relief on the test ridges.

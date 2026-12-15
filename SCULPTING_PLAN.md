@@ -70,7 +70,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 4.3 Volume correction
 - [ ] 4.4 Multiscale filtering
 - [ ] 4.5 Relax
-- [ ] 4.6 Directional smooth
+- [x] 4.6 Directional smooth
 - [ ] 4.7 Plane polish
 - [ ] 4.8 Boundary controls
 - [ ] 4.9 Shift presets
