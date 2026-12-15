@@ -165,8 +165,36 @@ def layers():
         assert stack.active.coverage.packed_file
 
 
+def compositing():
+    from bl_operators.paint_stack import composite
+    stack = bpy.context.object.active_material.paint_stack
+    lower, upper = stack.layers
+    for layer in stack.layers:
+        data = pixels(layer.coverage)
+        data[3::4] = 1
+        layer.coverage.pixels.foreach_set(data)
+        layer.opacity = .5
+    lower.color = (1, 0, 0)
+    upper.color = (0, 0, 1)
+    lower.height = -.5
+    upper.height = .25
+    color, alpha = composite(stack, 'color')
+    np.testing.assert_array_equal(color[0, 0], (.25, 0, .5))
+    assert np.all(alpha == .75)
+    assert np.all(composite(stack, 'height')[0] == 0)
+    upper.lock_height = True
+    assert np.all(composite(stack, 'height')[0] == -.25)
+    upper.lock_height = False
+    upper.visible = False
+    color, alpha = composite(stack, 'color', (0, 1, 0))
+    np.testing.assert_array_equal(color[0, 0], (.5, .5, 0))
+    assert np.all(alpha == 1)
+    upper.visible = True
+
+
 if __name__ == '__main__':
     ownership()
     setup()
     stroke()
     layers()
+    compositing()

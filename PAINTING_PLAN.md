@@ -84,7 +84,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 ## 7. Layers
 
 - [x] 7.1 Persistent ordered layers
-- [ ] 7.2 Linear compositing
+- [x] 7.2 Linear compositing
 - [ ] 7.3 Layer management UI
 - [ ] 7.4 Masks
 - [ ] 7.5 Fills

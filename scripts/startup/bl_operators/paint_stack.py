@@ -14,6 +14,43 @@ from bpy.types import PropertyGroup
 CHANNELS = {"color": "Base Color", "roughness": "Roughness", "metallic": "Metallic", "height": "Height"}
 
 
+def coverage_alpha(image, resolution):
+    import numpy as np
+    if not image or image.size[:] != (resolution, resolution) or image.channels != 4:
+        raise ValueError("Missing or incompatible coverage image")
+    values = np.empty(resolution * resolution * 4, dtype=np.float32)
+    image.pixels.foreach_get(values)
+    return values.reshape(resolution, resolution, 4)[:, :, 3].copy()
+
+
+def composite(stack, channel, base=None):
+    """Return premultiplied scene-linear paint and alpha over an optional opaque base.
+
+    Linked shader inputs can vary over the surface. The caller supplies sampled base
+    values when needed. Scalar maps retain signed values without display conversion.
+    """
+    import numpy as np
+    if channel not in CHANNELS:
+        raise ValueError("Unknown paint channel")
+    n = stack.resolution
+    values = np.zeros((n, n, 3 if channel == "color" else 1), dtype=np.float32)
+    alpha = np.zeros((n, n, 1), dtype=np.float32)
+    if base is not None:
+        values[:] = base
+        alpha.fill(1)
+    for layer in stack.layers:
+        if not layer.visible or layer.opacity == 0 or getattr(layer, "lock_" + channel):
+            continue
+        weight = coverage_alpha(layer.coverage, n)[:, :, None]
+        weight *= layer.opacity
+        np.clip(weight, 0, 1, out=weight)
+        value = np.asarray(getattr(layer, channel), dtype=np.float32)
+        values *= 1 - weight
+        values += value * weight
+        alpha += (1 - alpha) * weight
+    return values, alpha
+
+
 def sync_layer(layer, _context):
     tree = layer.id_data.node_tree
     if not tree or not layer.uid:
