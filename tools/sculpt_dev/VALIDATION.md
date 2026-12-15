@@ -185,3 +185,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **11.7** Fine Grain produced shallow measurable displacement on relief.
 
 - **12.2** Reversing the facing vector switched the entire planar mask from one to zero.
+
+- **12.4** A selected offset surface produced median proximity between 0.45 and 0.55.
