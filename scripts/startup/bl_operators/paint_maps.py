@@ -173,3 +173,21 @@ def mask_values(stack):
     t = np.clip((source-stack.map_threshold) / max(stack.map_width, 1e-5) + .5, 0, 1)
     mask = t*t*(3-2*t)
     return data[:, :, 3] * (1-mask if stack.map_inverse else mask)
+
+
+def lighting(stack):
+    """Directional diffuse and wrapped fill modulated by baked self-visibility."""
+    import numpy as np
+    normals = map_values(stack, 'NORMAL')
+    ao = map_values(stack, 'AO')
+    direction = np.array(stack.light_direction)
+    magnitude = np.linalg.norm(direction)
+    if magnitude < 1e-6:
+        raise ValueError("Choose a nonzero light direction")
+    facing = (2*normals[:, :, :3]-1) @ (direction / magnitude)
+    diffuse = np.clip((facing + stack.light_wrap)/(1 + stack.light_wrap), 0, 1)
+    shade = (stack.light_fill + (1-stack.light_fill)*diffuse)*ao[:, :, 0]
+    result = np.zeros_like(normals)
+    result[:, :, :3] = shade[:, :, None]
+    result[:, :, 3] = normals[:, :, 3]
+    return result

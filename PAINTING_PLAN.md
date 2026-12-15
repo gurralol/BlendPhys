@@ -102,7 +102,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 8.4 Invalidation
 - [x] 8.5 Generated masks
 - [x] 8.6 Brush restrictions
-- [ ] 8.7 Lighting generators
+- [x] 8.7 Lighting generators
 
 ## 9. Stylization
 

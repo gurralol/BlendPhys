@@ -174,3 +174,19 @@ as premultiplied linear values with independent channel alpha. The original
 shader is excluded. Source layers remain editable. **Pack Paint Images** refreshes
 the packed copies before saving and restores deleted image nodes if their
 source images and processing nodes still exist. Save the blend file afterwards.
+
+## Mesh maps
+
+In **Mesh Maps**, select the active UV map and bake the selected material on
+one evaluated object. Use tile 1001 with non-overlapping islands. **Check Mesh Maps**
+compares the current geometry, shading normals, UVs and material assignments against
+the bake. Generators also check before use. Rebake Lighting after changing its controls.
+
+Curvature measures signed bending along neighboring edges. Cavity isolates concave
+bends. Ambient Occlusion estimates vertex visibility with 24 rays against the same
+mesh. These approximations depend on mesh density. Position and normals use object
+space. Bake Object Normal and Ambient Occlusion before Lighting.
+
+Choose a threshold and transition, then **New Masked Fill** to create an independent
+layer. **Restrict Projected Painting** applies a snapshot as the scene stencil.
+Use the same stencil UV map as the bake and restore the previous stencil after painting.

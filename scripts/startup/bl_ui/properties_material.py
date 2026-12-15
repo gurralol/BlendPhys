@@ -510,6 +510,11 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
             header.label(text="Mesh Maps")
             if panel:
                 panel.prop(stack, "map_type")
+                if stack.map_type == 'LIGHT':
+                    panel.label(text="Bake Object Normal and Ambient Occlusion first")
+                    panel.prop(stack, "light_direction")
+                    panel.prop(stack, "light_fill")
+                    panel.prop(stack, "light_wrap")
                 panel.operator("material.paint_map_bake")
                 entry = stack.maps.get(stack.map_type)
                 if entry and entry.image:

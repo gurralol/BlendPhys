@@ -362,6 +362,14 @@ def maps():
     mesh.update()
     bpy.ops.material.paint_map_check()
     assert not any(item.stale for item in stack.maps)
+    stack.map_type = 'LIGHT'
+    stack.light_direction = (0, 0, 1)
+    assert bpy.ops.material.paint_map_bake() == {'FINISHED'}
+    first = pixels(stack.maps["LIGHT"].image)[::4]
+    stack.light_direction = (0, 0, -1)
+    assert bpy.ops.material.paint_map_bake() == {'FINISHED'}
+    second = pixels(stack.maps["LIGHT"].image)[::4]
+    assert np.max(first - second) > .7 and np.max(second - first) > .7
     stack.map_type = 'POSITION'
     assert bpy.ops.material.paint_map_mask() == {'FINISHED'}
     assert stack.active.fill and stack.active.edit_mask

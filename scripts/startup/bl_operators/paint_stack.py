@@ -476,7 +476,8 @@ class MATERIAL_OT_paint_stack_merge(bpy.types.Operator):
         return {'FINISHED'}
 
 
-MAPS = [('POSITION', "Position", "Object coordinates normalized to the bounding box"),
+MAPS = [('LIGHT', "Lighting", "Directional light and ambient occlusion"),
+        ('POSITION', "Position", "Object coordinates normalized to the bounding box"),
         ('NORMAL', "Object Normal", "Object-space shading normal encoded as RGB"),
         ('AO', "Ambient Occlusion", "Vertex visibility against this object, white is open"),
         ('CURVATURE', "Curvature", "Convex surfaces above gray, concave surfaces below"),
@@ -517,14 +518,17 @@ class MATERIAL_OT_paint_map_bake(bpy.types.Operator):
         return MATERIAL_OT_paint_layer_edit.poll(context) and context.object.type == 'MESH'
 
     def execute(self, context):
-        from .paint_maps import fingerprint, packed_map, rasterize
+        from .paint_maps import fingerprint, lighting, packed_map, rasterize, validate_maps
         mat = context.object.active_material
         stack = mat.paint_stack
+        if stack.map_type == 'LIGHT':
+            validate_maps(context)
         obj = context.object.evaluated_get(context.evaluated_depsgraph_get())
         slots = {i for i, slot in enumerate(obj.material_slots) if slot.material and slot.material.original == mat}
         mesh = obj.to_mesh()
         try:
-            rgba = rasterize(mesh, slots, stack.resolution, stack.map_type)
+            rgba = (lighting(stack) if stack.map_type == 'LIGHT' else
+                    rasterize(mesh, slots, stack.resolution, stack.map_type))
             signature = fingerprint(mesh, slots, stack.resolution)
         except ValueError as error:
             self.report({'WARNING'}, str(error))
@@ -625,6 +629,9 @@ class MATERIAL_OT_paint_map_mask(bpy.types.Operator):
 
 
 class MaterialPaintStack(PropertyGroup):
+    light_direction: FloatVectorProperty(name="Light Direction", subtype='DIRECTION', size=3, default=(.36, -.48, .8))
+    light_fill: FloatProperty(name="Ambient Fill", min=0, max=1, default=.23)
+    light_wrap: FloatProperty(name="Wrap", min=0, max=1, default=.25)
     map_axis: EnumProperty(name="Axis", items=[(c, c, "") for c in "XYZ"], default='Z')
     map_threshold: FloatProperty(name="Threshold", min=0, max=1, default=.5)
     map_width: FloatProperty(name="Transition", min=0, max=1, default=.2)
