@@ -540,7 +540,47 @@ class MATERIAL_OT_paint_map_bake(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class MATERIAL_OT_paint_map_mask(bpy.types.Operator):
+    bl_idname = "material.paint_map_mask"
+    bl_label = "New Masked Fill"
+    bl_description = "Add a fill layer with an editable mask derived from the current mesh map"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return MATERIAL_OT_paint_map_bake.poll(context)
+
+    def execute(self, context):
+        from .paint_maps import mask_values, validate_maps
+        import numpy as np
+        mat = context.object.active_material
+        stack = mat.paint_stack
+        validate_maps(context)
+        try:
+            values = mask_values(stack)
+        except ValueError as error:
+            self.report({'WARNING'}, str(error))
+            return {'CANCELLED'}
+        append_layer(mat, principled(mat))
+        layer = stack.active
+        layer.name = stack.map_type.title() + " Fill"
+        layer.fill = True
+        add_mask(layer)
+        rgba = np.ones((*values.shape, 4), dtype=np.float32)
+        rgba[:, :, 3] = values
+        layer.mask.pixels.foreach_set(rgba.ravel())
+        layer.mask.update()
+        layer.mask.pack()
+        context.view_layer.update()
+        layer.edit_mask = True
+        return {'FINISHED'}
+
+
 class MaterialPaintStack(PropertyGroup):
+    map_axis: EnumProperty(name="Axis", items=[(c, c, "") for c in "XYZ"], default='Z')
+    map_threshold: FloatProperty(name="Threshold", min=0, max=1, default=.5)
+    map_width: FloatProperty(name="Transition", min=0, max=1, default=.2)
+    map_inverse: BoolProperty(name="Invert Selection")
     maps: CollectionProperty(type=MaterialPaintMap)
     map_type: EnumProperty(name="Mesh Map", items=MAPS, default='COVERAGE')
     results: CollectionProperty(type=MaterialPaintResult)
@@ -813,6 +853,7 @@ classes = (
     MaterialPaintLayer,
     MaterialPaintMap,
     MATERIAL_OT_paint_map_bake,
+    MATERIAL_OT_paint_map_mask,
     MATERIAL_OT_paint_map_check,
     MaterialPaintResult,
     MaterialPaintStack,

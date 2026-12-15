@@ -362,6 +362,15 @@ def maps():
     mesh.update()
     bpy.ops.material.paint_map_check()
     assert not any(item.stale for item in stack.maps)
+    stack.map_type = 'POSITION'
+    assert bpy.ops.material.paint_map_mask() == {'FINISHED'}
+    assert stack.active.fill and stack.active.edit_mask
+    data = pixels(stack.active.mask)[3::4]
+    assert data.max() == 1 and np.any((data > 0) & (data < 1))
+    assert not data[coverage == 0].any()
+    stack.map_inverse = True
+    assert bpy.ops.material.paint_map_mask() == {'FINISHED'}
+    np.testing.assert_allclose(data + pixels(stack.active.mask)[3::4], coverage, atol=1/255)
 
 
 if __name__ == '__main__':

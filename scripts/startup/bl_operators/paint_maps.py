@@ -153,3 +153,23 @@ def validate_maps(context):
         obj.to_mesh_clear()
     for entry in stack.maps:
         entry.stale = not entry.image or entry.signature != current
+
+
+def map_values(stack, kind):
+    import numpy as np
+    entry = stack.maps.get(kind)
+    if not entry or entry.stale or not entry.image:
+        raise ValueError("Bake a current " + kind.title() + " map first")
+    values = np.empty(len(entry.image.pixels), dtype=np.float32)
+    entry.image.pixels.foreach_get(values)
+    return values.reshape(stack.resolution, stack.resolution, 4)
+
+
+def mask_values(stack):
+    import numpy as np
+    data = map_values(stack, stack.map_type)
+    index = 'XYZ'.index(stack.map_axis) if stack.map_type in {'POSITION', 'NORMAL'} else 0
+    source = data[:, :, index]
+    t = np.clip((source-stack.map_threshold) / max(stack.map_width, 1e-5) + .5, 0, 1)
+    mask = t*t*(3-2*t)
+    return data[:, :, 3] * (1-mask if stack.map_inverse else mask)

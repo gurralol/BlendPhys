@@ -513,6 +513,12 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                 if entry and entry.image:
                     panel.label(text=entry.image.name, icon='IMAGE_DATA')
                     panel.operator("material.paint_map_check")
+                    if stack.map_type in {'POSITION', 'NORMAL'}:
+                        panel.prop(stack, "map_axis", expand=True)
+                    panel.prop(stack, "map_threshold")
+                    panel.prop(stack, "map_width")
+                    panel.prop(stack, "map_inverse")
+                    panel.operator("material.paint_map_mask")
                     if entry.stale:
                         panel.label(text="Rebake after mesh changes", icon='ERROR')
             layout.operator("material.paint_stack_pack", icon='PACKAGE')
