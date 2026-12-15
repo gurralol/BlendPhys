@@ -337,3 +337,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **17.7** Skin Pores, Wrinkle and Lid Fold made measurable small-scale changes on Sienna. Palm Crease and Micro Polish were checked on the hand.
 
 - **18.3** Soft Clay and Ribbon medians were 2.79 and 6.07 ms at one million and 9.28 and 9.97 ms at five million. Soft Tissue was 18.22 ms at one million and 60.32 ms at five million. The 30 FPS physics target applies at one million.
+
+- **18.5** Factory comparisons loaded both separate executables. Clay, Draw and Inflate had identical measured peak and volume, with respective daily versus Dev medians of 67.46 vs 66.70, 57.74 vs 57.85 and 55.48 vs 55.81 ms.
