@@ -7,7 +7,10 @@
 
 #include "MEM_guardedalloc.h"
 
+#include "BLI_hash_mm2a.hh"
 #include "BLI_math_vector.hh"
+#include "BLI_set.hh"
+#include "DNA_texture_types.h"
 #include "BLI_vector.hh"
 
 #include "DNA_brush_types.h"
@@ -41,7 +44,11 @@ struct Point {
   float pressure;
 };
 
+static Set<ARegion *> open_previews;
+
 struct Canvas {
+  wmTimer *timer = nullptr;
+  std::optional<uint32_t> signature;
   ImBuf *image = IMB_allocImBuf(width, height, ImBufFlags::FloatData);
   ARegion *region = nullptr;
   ARegionType *type = nullptr;
@@ -53,6 +60,7 @@ struct Canvas {
     if (handle) {
       ED_region_draw_cb_exit(type, handle);
     }
+    open_previews.remove(region);
     IMB_freeImBuf(image);
   }
 
@@ -66,8 +74,38 @@ struct Canvas {
     }
   }
 
-  void render(const Paint &source, Brush &brush)
+  void update(const Paint &source, Brush &brush)
   {
+    uint32_t key = 0;
+    auto add = [&](const auto &value) {
+      key = BLI_hash_mm2(reinterpret_cast<const uchar *>(&value), sizeof(value), key);
+    };
+    add(brush.id.session_uid);
+    add(brush.texture_paint_settings);
+    add(brush.mask_mtex);
+    if (brush.mask_mtex.tex) {
+      add(brush.mask_mtex.tex->ima);
+    }
+    add(brush.flag);
+    add(brush.spacing);
+    add(brush.stroke_method);
+    add(brush.curve_distance_falloff_preset);
+    for (const CurveMapping *curve :
+         {brush.curve_distance_falloff, brush.curve_size, brush.curve_strength})
+    {
+      if (curve) {
+        add(curve->changed_timestamp);
+      }
+    }
+    add(BKE_brush_radius_get(&source, &brush));
+    add(BKE_brush_alpha_get(&source, &brush));
+    const float3 color = BKE_brush_color_get(&source, &brush);
+    add(color);
+    if (signature == key) {
+      return;
+    }
+    signature = key;
+    ED_region_tag_redraw(region);
     /* Never borrow the active canvas, its stroke state or its undo tiles. */
     Paint scratch{};
     bke::PaintRuntime runtime;
@@ -145,7 +183,9 @@ static Brush *preview_brush(bContext *C)
   }
   Paint *paint = BKE_paint_get_active_from_context(C);
   Brush *brush = paint ? BKE_paint_brush(paint) : nullptr;
-  return brush && brush->image_brush_type == IMAGE_PAINT_BRUSH_TYPE_DRAW && !brush->mtex.tex ?
+  return brush && brush->image_brush_type == IMAGE_PAINT_BRUSH_TYPE_DRAW &&
+                 !brush->mtex.tex && !(brush->flag & BRUSH_USE_GRADIENT) &&
+                 !(brush->mask_mtex.tex && brush->mask_mtex.tex->nodetree) ?
              brush :
              nullptr;
 }
@@ -161,6 +201,7 @@ static void draw_preview(const bContext *C, ARegion *region, void *arg)
 static void close_preview(bContext *C, wmOperator *op)
 {
   auto *canvas = static_cast<Canvas *>(op->customdata);
+  WM_event_timer_remove(CTX_wm_manager(C), CTX_wm_window(C), canvas->timer);
   MEM_delete(canvas);
   op->customdata = nullptr;
   if (ARegion *region = CTX_wm_region(C)) {
@@ -170,9 +211,15 @@ static void close_preview(bContext *C, wmOperator *op)
 
 static wmOperatorStatus modal(bContext *C, wmOperator *op, const wmEvent *event)
 {
-  if (event->type == EVT_ESCKEY || !preview_brush(C)) {
+  auto *canvas = static_cast<Canvas *>(op->customdata);
+  Brush *brush = preview_brush(C);
+  if (event->type == EVT_ESCKEY || !brush || CTX_wm_region(C) != canvas->region) {
     close_preview(C, op);
     return OPERATOR_FINISHED;
+  }
+  if (event->type == TIMER && event->customdata == canvas->timer) {
+    canvas->update(*BKE_paint_get_active_from_context(C), *brush);
+    return OPERATOR_RUNNING_MODAL;
   }
   return OPERATOR_PASS_THROUGH;
 }
@@ -184,11 +231,15 @@ static wmOperatorStatus invoke(bContext *C, wmOperator *op, const wmEvent * /*ev
   if (!region || !brush || region->regiontype != RGN_TYPE_WINDOW) {
     return OPERATOR_CANCELLED;
   }
+  if (!open_previews.add(region)) {
+    return OPERATOR_CANCELLED;
+  }
   Canvas *canvas = MEM_new<Canvas>(__func__);
   canvas->region = region;
   canvas->type = region->runtime->type;
   canvas->standard_stroke();
-  canvas->render(*BKE_paint_get_active_from_context(C), *brush);
+  canvas->timer = WM_event_timer_add(CTX_wm_manager(C), CTX_wm_window(C), TIMER, 1.0 / 30);
+  canvas->update(*BKE_paint_get_active_from_context(C), *brush);
   op->customdata = canvas;
   canvas->handle = ED_region_draw_cb_activate(
       canvas->type, draw_preview, canvas, REGION_DRAW_POST_PIXEL);

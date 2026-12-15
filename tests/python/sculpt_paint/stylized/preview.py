@@ -3,6 +3,7 @@
 from pathlib import Path
 import sys
 import traceback
+import tempfile
 
 import bpy
 import numpy as np
@@ -32,6 +33,24 @@ def test():
     with bpy.context.temp_override(**ctx):
         assert bpy.ops.paint.texture_brush_preview('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
     yield .4
+    def capture():
+        with tempfile.TemporaryDirectory() as folder:
+            filename = str(Path(folder) / "preview.png")
+            bpy.ops.screen.screenshot(filepath=filename)
+            screen = bpy.data.images.load(filename)
+            try:
+                x, y = region.x + 16, region.y + 16
+                return pixels(screen).reshape(screen.size[1], -1, 4)[y:y+144, x:x+320].copy()
+            finally:
+                bpy.data.images.remove(screen)
+
+    stroke = capture()
+    brush.texture_paint_settings.flow = 0.0
+    yield .4
+    blank = capture()
+    assert np.abs(blank-stroke).max() > .05, "preview failed to update"
+    with bpy.context.temp_override(**ctx):
+        assert bpy.ops.paint.texture_brush_preview('INVOKE_DEFAULT') == {'CANCELLED'}
     event('ESC')
     yield .4
     assert np.array_equal(before, pixels(image))
