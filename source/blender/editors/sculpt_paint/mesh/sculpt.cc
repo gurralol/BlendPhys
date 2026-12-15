@@ -3771,6 +3771,8 @@ void cache_calc_brushdata_symm(StrokeCache &cache,
 
   mul_m4_v3(cache.symm_rot_mat.ptr(), cache.location_symm);
   mul_m4_v3(cache.symm_rot_mat.ptr(), cache.grab_delta_symm);
+  mul_m4_v3(cache.symm_rot_mat.ptr(), cache.initial_normal_symm);
+  mul_m4_v3(cache.symm_rot_mat.ptr(), cache.initial_location_symm);
 
   mul_m4_v3(cache.symm_rot_mat.ptr(), cache.tip_motion_normal_symm);
 
@@ -5596,6 +5598,14 @@ bool SculptPaintStroke::test_start(wmOperator *op, const float2 mouse)
 
     cursor_geometry_info_update(*this->depsgraph, *paint, sculpt_, this->vc, base_, mouse, false);
 
+    if (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_GRAB &&
+        (brush.flag2 & BRUSH_GRAB_SILHOUETTE))
+    {
+      /* A replay or a first click need not have a previous hover sample. */
+      SculptSession &ss = *this->object->runtime->sculpt_session;
+      ss.cache->initial_normal = ss.cursor_sampled_normal.value_or(ss.cursor_normal);
+      ss.cache->initial_location = ss.cursor_location;
+    }
     if (!source_ && brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY &&
         brush.sculpt_settings.profile != SCULPT_FORM_STANDARD &&
         bke::object::pbvh_get(*this->object)->type() == bke::pbvh::Type::Mesh &&

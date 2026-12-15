@@ -161,7 +161,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 10.3 Chisel bevel and edge
 - [x] 10.4 Hair clump groove ribbon
 - [x] 10.5 Stylized fold
-- [ ] 10.6 Silhouette Grab
+- [x] 10.6 Silhouette Grab
 - [x] 10.7 Original tips
 - [ ] 10.8 Portrait tuning
 
