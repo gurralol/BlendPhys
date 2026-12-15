@@ -250,7 +250,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 16.4 Thread scratch
 - [x] 16.5 Dirty redraw
 - [ ] 16.6 Layer and undo memory
-- [ ] 16.7 Constraint costs
+- [x] 16.7 Constraint costs
 - [ ] 16.8 GPU decision
 - [x] 16.9 Deterministic CPU
 - [ ] 16.10 Stress tests

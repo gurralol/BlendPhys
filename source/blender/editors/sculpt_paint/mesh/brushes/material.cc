@@ -23,6 +23,7 @@
 #include "BKE_paint_bvh.hh"
 #include "BKE_subdiv_ccg.hh"
 
+#include "BLI_disjoint_set.hh"
 #include "BLI_map.hh"
 #include "BLI_math_matrix.hh"
 #include "BLI_math_vector.hh"
@@ -212,15 +213,121 @@ struct Patch {
     }
   }
 
+  /* Use connected surface clusters on dense patches. A cell can contain
+   * multiple components. Only union neighbors along real triangle edges,
+   * and keep pinned particles separate from free ones. */
+  bool reduce_solve(const BrushSculptSettings &settings,
+                    const StrokeCache &cache,
+                    const float3 &normal,
+                    const float3 &gravity)
+  {
+    const int count = positions.size();
+    if (count < 2500 || settings.self_contact > 0 || settings.profile == SCULPT_FORM_CONTACT) {
+      return false;
+    }
+    DisjointSet<int> sets(count);
+    Array<int3> cell(count);
+    for (const int i : positions.index_range()) {
+      cell[i] = int3(math::floor((positions[i] - center) * (15.0f / radius)));
+    }
+    for (const auto &face : triangles) {
+      for (int j = 0; j < 3; j++) {
+        const int a = face[j], b = face[(j + 1) % 3];
+        if (cell[a] == cell[b] && (weights[a] > 0) == (weights[b] > 0)) {
+          sets.join(a, b);
+        }
+      }
+    }
+    Patch low;
+    low.radius = radius;
+    low.center = center;
+    Array<int> ids(count, -1), samples(count, 0);
+    Array<bool> root_seen(count, false);
+    for (const auto &face : triangles) {
+      std::array<int, 3> tri;
+      for (int j = 0; j < 3; j++) {
+        const int i = face[j];
+        const int root = sets.find_root(i);
+        if (ids[root] == -1) {
+          ids[root] = low.positions.size();
+          low.positions.append(float3(0));
+          low.weights.append(0);
+        }
+        const int id = ids[root];
+        if (!root_seen[i]) {
+          low.positions[id] += positions[i] - center;
+          low.weights[id] += weights[i];
+          samples[id]++;
+          root_seen[i] = true;
+        }
+        tri[j] = ids[i] = id;
+      }
+      if (tri[0] != tri[1] && tri[1] != tri[2] && tri[0] != tri[2]) {
+        low.triangles.append(tri);
+      }
+    }
+    if (low.triangles.is_empty() || low.positions.size() > count / 2) {
+      return false;
+    }
+    for (const int i : low.positions.index_range()) {
+      low.positions[i] = center + low.positions[i] / float(samples[i]);
+      low.weights[i] /= samples[i];
+    }
+    for (const auto &face : low.triangles) {
+      const auto [a, b, c] = face;
+      if (math::length_squared(math::cross((low.positions[b] - low.positions[a]) / radius,
+                                           (low.positions[c] - low.positions[a]) / radius)) <
+          1e-18f)
+      {
+        return false;
+      }
+    }
+    low.solve(settings, cache, normal, gravity, false);
+    for (const int i : positions.index_range()) {
+      if (ids[i] >= 0 && weights[i] > 0) {
+        translations[i] = low.translations[ids[i]];
+      }
+    }
+    /* Prolong through one-ring neighbors without blurring the actual surface. */
+    Array<float3> sum(count);
+    for (int step = 0; step < 3; step++) {
+      sum.fill(float3(0));
+      samples.fill(0);
+      for (const auto &face : triangles) {
+        const auto [a, b, c] = face;
+        const float3 avg = translations[a] + translations[b] + translations[c];
+        for (const int i : face) {
+          sum[i] += avg;
+          samples[i] += 3;
+        }
+      }
+      for (const int i : positions.index_range()) {
+        if (weights[i] > 0 && samples[i]) {
+          translations[i] = sum[i] / float(samples[i]);
+        }
+      }
+    }
+    for (const int i : positions.index_range()) {
+      if (ids[i] >= 0 && weights[i] > 0) {
+        translations[i] *= std::min(1.0f, weights[i] / std::max(1e-6f, low.weights[ids[i]]));
+      }
+    }
+    return true;
+  }
+
   void solve(const BrushSculptSettings &settings,
              const StrokeCache &cache,
              const float3 &normal,
-             const float3 &gravity)
+             const float3 &gravity,
+             bool allow_reduce = true)
   {
     const int count = positions.size();
     translations.resize(count);
     translations.fill(float3(0));
     if (triangles.is_empty()) {
+      return;
+    }
+    if (allow_reduce && reduce_solve(settings, cache, normal, gravity)) {
       return;
     }
     xpbd::Particles particles;
