@@ -125,7 +125,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 ## 8. Multires
 
 - [x] 8.1 Grid layers
-- [ ] 8.2 Lower level detail preservation
+- [x] 8.2 Lower level detail preservation
 - [x] 8.3 Tangent frame transport
 - [ ] 8.4 Level switching
 - [x] 8.5 Add subdivisions
