@@ -59,3 +59,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **7.5** Successive native strokes on separate active layers survived visibility changes and reopening.
 
 - **7.6** Duplicating and replacing preserved the shape, then negative additive influence canceled the original relief.
+
+- **7.7** A point mask restricted relief to the right half of the grid. Clearing coverage restored both halves.
