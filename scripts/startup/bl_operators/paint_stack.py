@@ -40,40 +40,82 @@ def effective_opacity(layer):
     return layer.opacity * (group.opacity if group else 1)
 
 
-def composite(stack, channel, base=None):
-    """Return premultiplied scene-linear paint and alpha over an optional opaque base.
+class CompositeCache:
+    """Caller-owned CPU cache for previews. Retain arrays only, never RNA or image references.
 
-    Linked shader inputs can vary over the surface. The caller supplies sampled base
-    values when needed. Scalar maps retain signed values without display conversion.
+    Blender handles live GPU image updates. Python image reads are whole-image transfers.
+    Compare alpha in tiles so one brush edit only recomposites the affected tiles.
     """
-    import numpy as np
-    if channel not in CHANNELS:
-        raise ValueError("Unknown paint channel")
-    n = stack.resolution
-    values = np.zeros((n, n, 3 if channel == "color" else 1), dtype=np.float32)
-    alpha = np.zeros((n, n, 1), dtype=np.float32)
-    if base is not None:
-        values[:] = base
-        alpha.fill(1)
-    previous = None
-    for layer in stack.layers:
-        weight = (np.ones((n, n, 1), dtype=np.float32) if layer.fill else
-                  coverage_alpha(layer.coverage, n)[:, :, None])
-        if layer.mask and layer.use_mask:
-            mask = coverage_alpha(layer.mask, n)[:, :, None]
-            weight *= 1 - mask if layer.invert_mask else mask
-        weight *= effective_opacity(layer)
-        if layer.clip and previous is not None:
-            weight *= previous
-        previous = weight
-        if getattr(layer, "lock_" + channel):
-            continue
-        np.clip(weight, 0, 1, out=weight)
-        value = np.asarray(adjusted_value(layer, channel), dtype=np.float32)
-        values *= 1 - weight
-        values += value * weight
-        alpha += (1 - alpha) * weight
-    return values, alpha
+
+    def __init__(self):
+        self.signature = None
+        self.tiles = {}
+        self.dirty = set()
+
+    def update(self, stack, channel, base=None, layers=None):
+        import numpy as np
+        from hashlib import blake2b
+        if channel not in CHANNELS:
+            raise ValueError("Unknown paint channel")
+        n = stack.resolution
+        layers = list(stack.layers if layers is None else layers)
+        signature = (n, channel, tuple(
+            (layer.uid, layer.fill, layer.clip, effective_opacity(layer), layer.invert_mask,
+             bool(layer.mask and layer.use_mask), getattr(layer, "lock_" + channel),
+             tuple(np.atleast_1d(adjusted_value(layer, channel)))) for layer in layers))
+        if signature != self.signature:
+            self.tiles.clear()
+            self.values = np.empty((n, n, 3 if channel == "color" else 1), dtype=np.float32)
+            self.alpha = np.empty((n, n, 1), dtype=np.float32)
+            self.signature = signature
+        sources = {}
+        for layer in layers:
+            if not layer.fill:
+                sources[layer.uid, "paint"] = coverage_alpha(layer.coverage, n)
+            if layer.mask and layer.use_mask:
+                sources[layer.uid, "mask"] = coverage_alpha(layer.mask, n)
+        background = None if base is None else np.broadcast_to(np.asarray(base, np.float32), self.values.shape)
+        self.dirty.clear()
+        for y in range(0, n, 128):
+            for x in range(0, n, 128):
+                region = np.s_[y:y+128, x:x+128]
+                digest = blake2b(digest_size=16)
+                for data in sources.values():
+                    digest.update(data[region].tobytes())
+                if background is not None:
+                    digest.update(background[region].tobytes())
+                key = digest.digest()
+                if self.tiles.get((x, y)) == key:
+                    continue
+                values = self.values[region]
+                alpha = self.alpha[region]
+                values[:] = 0 if background is None else background[region]
+                alpha.fill(float(background is not None))
+                previous = None
+                for layer in layers:
+                    weight = np.ones_like(alpha) if layer.fill else sources[layer.uid, "paint"][region][:, :, None].copy()
+                    if layer.mask and layer.use_mask:
+                        mask = sources[layer.uid, "mask"][region][:, :, None]
+                        weight *= 1 - mask if layer.invert_mask else mask
+                    weight *= effective_opacity(layer)
+                    if layer.clip and previous is not None:
+                        weight *= previous
+                    np.clip(weight, 0, 1, out=weight)
+                    previous = weight
+                    if getattr(layer, "lock_" + channel):
+                        continue
+                    value = np.asarray(adjusted_value(layer, channel), dtype=np.float32)
+                    values *= 1 - weight
+                    values += value * weight
+                    alpha += (1 - alpha) * weight
+                self.dirty.add((x, y))
+                self.tiles[x, y] = key
+        return self.values, self.alpha
+
+
+def composite(stack, channel, base=None, layers=None):
+    """Premultiplied linear paint over an optional sampled base. Preserve signed scalars."""
+    return CompositeCache().update(stack, channel, base, layers)
 
 
 def sync_layer(layer, _context):

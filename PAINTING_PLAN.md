@@ -90,7 +90,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 7.5 Fills
 - [x] 7.6 Adjustments
 - [x] 7.7 Groups and clipping
-- [ ] 7.8 Dirty region caches
+- [x] 7.8 Dirty region caches
 - [ ] 7.9 Merge and flatten
 - [ ] 7.10 Packing and recovery
 

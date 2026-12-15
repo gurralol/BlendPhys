@@ -264,6 +264,26 @@ def grouping():
     upper.clip = False
 
 
+def cache():
+    from bl_operators.paint_stack import CompositeCache, composite
+    stack = bpy.context.object.active_material.paint_stack
+    cache = CompositeCache()
+    cache.update(stack, 'color')
+    assert len(cache.dirty) == 4
+    cache.update(stack, 'color')
+    assert not cache.dirty
+    image = stack.active.coverage
+    image.pixels[3] = 0
+    image.update()
+    result = cache.update(stack, 'color')
+    assert cache.dirty == {(0, 0)}
+    for actual, expected in zip(result, composite(stack, 'color')):
+        np.testing.assert_array_equal(actual, expected)
+    stack.active.saturation = .5
+    cache.update(stack, 'color')
+    assert len(cache.dirty) == 4
+
+
 if __name__ == '__main__':
     ownership()
     setup()
@@ -273,3 +293,4 @@ if __name__ == '__main__':
     edit()
     masks()
     grouping()
+    cache()
