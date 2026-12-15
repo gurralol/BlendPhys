@@ -472,12 +472,28 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
             col = row.column(align=True)
             col.operator("material.paint_layer_add", text="", icon='ADD')
             for action, icon in (('REMOVE', 'REMOVE'), ('COPY', 'DUPLICATE'), ('UP', 'TRIA_UP'), ('DOWN', 'TRIA_DOWN')):
-                col.operator("material.paint_layer_edit", text="", icon=icon).action = action
+                button = col.row(align=True)
+                if action == 'REMOVE':
+                    button.enabled = len(stack.layers) > 1
+                elif action == 'UP':
+                    button.enabled = stack.active_index + 1 < len(stack.layers)
+                elif action == 'DOWN':
+                    button.enabled = stack.active_index > 0
+                button.operator("material.paint_layer_edit", text="", icon=icon).action = action
             layout.operator("material.paint_stack_select", icon='BRUSH_DATA')
             if len(context.object.material_slots) > 1:
                 layout.operator("material.paint_all_slots")
             layout.prop(stack, "inspection")
-            layout.label(text="Paint alpha to reveal the material")
+            if stack.inspection != 'MATERIAL':
+                layout.label(text="Return to Material to edit the stack", icon='INFO')
+            if stack.active.edit_mask:
+                layout.label(text="Painting mask alpha", icon='IMAGE_DATA')
+            elif stack.active.edit_color and stack.active.pigment:
+                layout.label(text="Painting image color", icon='IMAGE_DATA')
+            elif stack.active.fill:
+                layout.label(text="Fill overrides painted coverage", icon='INFO')
+            else:
+                layout.label(text="Paint alpha to reveal the material")
             layout.operator_menu_enum("material.paint_stack_preset", "preset", text="Material Presets")
             layer = stack.active
             for prop in ("color", "roughness", "metallic", "height"):
@@ -487,28 +503,32 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                 value.enabled = not locked and not (prop == "color" and layer.pigment)
                 value.prop(layer, prop)
                 row.prop(layer, "lock_" + prop, text="", icon='LOCKED' if locked else 'UNLOCKED')
-            layout.operator("material.paint_style", text="New Style Layer").create = True
+            if stack.tile_count == 1:
+                layout.operator("material.paint_style", text="New Style Layer").create = True
+            else:
+                layout.label(text="Styles and mesh maps require one tile", icon='INFO')
             if layer.is_filter:
                 layout.operator_menu_enum("material.paint_style_preset", "preset", text="Style Presets")
-                layout.prop(layer.style, "contrast")
-                layout.prop(layer.style, "simplify")
-                layout.prop(layer.style, "levels")
-                layout.prop(layer.style, "direction")
-                layout.prop(layer.style, "strokes")
-                layout.prop(layer.style, "use_gpu")
-                layout.prop(layer.style, "size")
-                layout.prop(layer.style, "seed")
-                layout.prop(layer.style, "protect")
-                layout.prop(layer.style, "palette")
-                layout.prop(layer.style, "shadow")
-                layout.prop(layer.style, "middle")
-                layout.prop(layer.style, "light")
-                layout.prop(layer.style, "edge")
-                layout.prop(layer.style, "cavity")
-                layout.prop(layer.style, "lighting")
-                layout.prop(layer.style, "shade_tint")
-                layout.prop(layer.style, "finish")
-                layout.prop(layer.style, "weave")
+                sections = (
+                    ("Tones", ("contrast", "simplify", "levels", "protect")),
+                    ("Brushwork", ("strokes", "direction", "size", "seed", "use_gpu")),
+                    ("Palette", ("palette", "shadow", "middle", "light")),
+                    ("Lighting", ("edge", "cavity", "lighting", "shade_tint")),
+                    ("Surface", ("finish", "weave")),
+                )
+                for title, props in sections:
+                    header, panel = layout.panel("paint_style_" + title, default_closed=True)
+                    header.label(text=title)
+                    if panel:
+                        for prop in props:
+                            panel.prop(layer.style, prop)
+                        if title == "Lighting":
+                            panel.label(text="Bake Curvature for edges and cavities")
+                            panel.label(text="Bake Lighting for tinted shadows")
+                if layer.preview and any(node.get("paint_uid") == layer.uid and
+                                         node.get("paint_role") == "pigment" and node.image == layer.preview
+                                         for node in context.material.node_tree.nodes):
+                    layout.label(text="Preview only. Refine before export", icon='INFO')
                 row = layout.row()
                 row.operator("material.paint_style", text="Preview 25%").preview = True
                 row.operator("material.paint_refine", text="Refine Full Size")
@@ -527,7 +547,7 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
             header, panel = layout.panel("paint_layer_adjustments", default_closed=True)
             header.label(text="Layer Adjustments")
             if panel:
-                for prop in ("exposure", "saturation", "roughness_offset"):
+                for prop in (("roughness_offset",) if layer.pigment else ("exposure", "saturation", "roughness_offset")):
                     panel.prop(layer, prop)
             if layer.mask:
                 layout.prop(layer, "use_mask")
@@ -562,13 +582,16 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                     if entry.stale:
                         panel.label(text="Rebake after mesh changes", icon='ERROR')
             layout.operator("material.paint_stack_pack", icon='PACKAGE')
-            layout.prop(stack, "export_preset")
-            layout.prop(stack, "export_format")
-            if stack.export_preset != 'UNLIT':
-                layout.prop(stack, "normal_convention")
-                layout.prop(stack, "normal_strength")
-            layout.operator("material.paint_export", icon='EXPORT')
-            layout.operator("material.paint_write_asset")
+            header, panel = layout.panel("paint_stack_export", default_closed=True)
+            header.label(text="Export")
+            if panel:
+                panel.prop(stack, "export_preset")
+                panel.prop(stack, "export_format")
+                if stack.export_preset != 'UNLIT':
+                    panel.prop(stack, "normal_convention")
+                    panel.prop(stack, "normal_strength")
+                panel.operator("material.paint_export", icon='EXPORT')
+                panel.operator("material.paint_write_asset")
             header, panel = layout.panel("paint_stack_maintenance", default_closed=True)
             header.label(text="Maintenance")
             if panel:

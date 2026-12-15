@@ -137,7 +137,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 11.3 GPU acceleration with fallback
 - [x] 11.4 Cache budgets
 - [x] 11.5 Tablet and mouse testing
-- [ ] 11.6 UI polish
+- [x] 11.6 UI polish
 - [ ] 11.7 Finish three demos
 - [ ] 11.8 Documentation
 - [ ] 11.9 Final regression suite
