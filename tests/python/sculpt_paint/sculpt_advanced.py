@@ -728,6 +728,28 @@ def test_large_form():
     print("Coarse shaping and independent fine detail passed",flush=True)
 
 
+def test_clipping():
+    def move(enabled):
+        mesh,basis,_,ctx=clay_compare.setup("Clay","flat",65)
+        obj=bpy.context.object
+        bpy.ops.sculpt.sculptmode_toggle()
+        mod=obj.modifiers.new("Symmetry","MIRROR")
+        mod.use_clip=enabled
+        mod.merge_threshold=.001
+        bpy.context.view_layer.update()
+        bpy.ops.sculpt.sculptmode_toggle()
+        before=positions(mesh)
+        line(activate("Form Grab"),ctx,scale=1.35)
+        after=positions(mesh)
+        seam=abs(before[:,0])<1e-6
+        assert np.any(after[~seam]!=before[~seam])
+        return np.max(abs(after[seam,0]))
+    free=move(False)
+    locked=move(True)
+    print("Mirror seam",free,locked,flush=True)
+    assert free>.01 and locked<1e-6
+
+
 if __name__ == '__main__':
     test_dynamics()
     test_forms()
@@ -746,3 +768,4 @@ if __name__ == '__main__':
     test_self_contact()
     test_rest()
     test_large_form()
+    test_clipping()
