@@ -108,8 +108,13 @@ def satchel():
 
 
 def generate(folder, build, width):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
+    if bpy.app.background:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+    else:
+        for ob in list(bpy.context.scene.objects):
+            bpy.data.objects.remove(ob, do_unlink=True)
     scene = bpy.context.scene
+    scene.render.film_transparent = False
     scene.render.engine = 'CYCLES'
     scene.cycles.samples = 8
     scene.render.resolution_x = 960

@@ -71,7 +71,7 @@ def setup(size, floating, projected, diameter=32, brush="Paint Hard"):
         assert result == {'FINISHED'}
         assert bpy.context.tool_settings.image_paint.brush.name == brush, projected
         settings = bpy.context.tool_settings.image_paint.unified_paint_settings
-        settings.size = diameter//2
+        settings.size = diameter
         settings.color = (.08, .15, .31)
     return ctx, image, transform
 

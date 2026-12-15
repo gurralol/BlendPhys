@@ -27,7 +27,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 1.3 Complete sixteen presets
 - [x] 1.4 Package Essentials catalog
 - [x] 1.5 Render stroke thumbnails
-- [ ] 1.6 Paint evaluation models and document limitations
+- [x] 1.6 Paint evaluation models and document limitations
 
 ## 2. Deposition
 
@@ -160,7 +160,7 @@ The existing brush suite covers standard projection and conditionally exercises 
 
 0.5 — Run tests/python/sculpt_paint/stylized/benchmark.py with factory startup, -t 4,
 -noaudio, first in background, then in a disposable 960×720 foreground process.
-Release 2c93a80ac37e. Medians of three after one warm-up, milliseconds.
+Release cefcf452d8a4 for strokes and 2c93a80ac37e for display. Medians of three after one warm-up, milliseconds.
 Projected 65-event curve on Suzanne, byte image, 16/128/512 px brush diameters.
 RSS is process high-water MiB. Display costs measured separately in Image Editor
 using window draw/swap and full upload synchronized by one pixel readback.
@@ -168,10 +168,18 @@ These are whole operators, not frame-rate measurements.
 
 | Size | Stroke | Undo | Peak RSS | Redraw | Upload |
 | --- | --- | --- | --- | --- | --- |
-| 1K | 16.24/10.75/32.78 | 7.27/7.32/7.48 | 337 | 3.19 | 0.71 |
-| 2K | 19.51/15.50/103.44 | 7.33/6.40/6.91 | 427 | 1.83 | 1.91 |
-| 4K | 27.67/35.99/372.34 | 7.19/6.56/8.37 | 744 | 16.67 | 39.32 |
+| 1K | 13.80/10.63/71.05 | 6.38/8.45/8.00 | 335 | 3.19 | 0.71 |
+| 2K | 17.09/18.86/209.46 | 6.17/6.63/6.45 | 423 | 1.83 | 1.91 |
+| 4K | 24.27/36.58/900.08 | 6.51/6.51/10.62 | 748 | 16.67 | 39.32 |
 
 0.6 — Reference capture exposed a one-pixel hardcoded replay radius. The table above
 uses corrected event radii. Run reference.py with -- <new directory> for rendered
 flat and studio fixtures and six unwrapped projected draw brush samples.
+
+1.6 — All sixteen installed brushes activated and changed image data. All four CTests
+passed in 11.29 seconds. Run studies.py in a separate factory-startup Blender window
+with -p 0 0 960 720 and -- <new folder>. It exits after saving packed painted copies.
+The foreground view is needed to refresh matrices. The studies show isolated marks,
+not finished artwork. Glaze can saturate under dense samples, dry strands repeat,
+and ink taper requires explicit radius modulation. The shared toolbar size is a
+diameter while replay events take radii. CPU timings and references use both.

@@ -13,7 +13,7 @@ from preview import thumbnail
 
 CATALOG = "3f9f09da-ae00-4886-97ca-b3c4b26ca929"
 
-# Radius, spacing, strength, pressure size, pressure strength, rake, buildup, description.
+# Diameter, spacing, strength, pressure size, pressure strength, rake, buildup, description.
 PRESETS = {
     'Gouache': (48, 12, .94, False, True, False, False, "Block in opaque color with a broken edge"),
     'Flat Bristle': (55, 9, .88, True, True, True, False, "Turn a broad bristle tip along the stroke"),
@@ -35,10 +35,10 @@ PRESETS = {
 
 
 def make_brush(name, tip):
-    radius, spacing, strength, size_pressure, alpha_pressure, rake, buildup, description = PRESETS[name]
+    diameter, spacing, strength, size_pressure, alpha_pressure, rake, buildup, description = PRESETS[name]
     brush = bpy.data.brushes.new(name, mode='TEXTURE_PAINT')
     brush.image_brush_type = 'SMEAR' if name == 'Textured Smudge' else 'DRAW'
-    brush.size = radius
+    brush.size = diameter
     brush.spacing = spacing
     brush.strength = strength
     brush.use_pressure_size = size_pressure
