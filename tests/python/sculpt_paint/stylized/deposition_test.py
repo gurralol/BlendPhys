@@ -125,3 +125,28 @@ if __name__ == '__main__':
     check_transparent()
     check_spacing()
     check_jitter()
+
+
+def color_stroke(seed, per_stroke, data=False):
+    ctx, image, transform = setup(512, True, False, 96)
+    if data:
+        image.colorspace_settings.name = 'Non-Color'
+    settings = bpy.context.tool_settings.image_paint
+    brush = settings.brush
+    brush.texture_paint_settings.use_deposition = True
+    owner = settings.unified_paint_settings if brush.use_unified_color else brush
+    owner.use_color_jitter = True
+    owner.hue_jitter = .5
+    owner.use_stroke_random_hue = per_stroke
+    with bpy.context.temp_override(**ctx):
+        events = samples(transform, 'line', 96, 7)
+        assert bpy.ops.paint.image_paint(stroke=events, stroke_seed=seed) == {'FINISHED'}
+    return pixels(image)
+
+
+if __name__ == '__main__':
+    dab = color_stroke(29, False)
+    np.testing.assert_array_equal(dab, color_stroke(29, False))
+    assert np.count_nonzero(dab != color_stroke(29, True)) > 100
+    assert np.count_nonzero(dab != color_stroke(31, False)) > 100
+    np.testing.assert_array_equal(color_stroke(29, False, True), color_stroke(31, False, True))

@@ -41,6 +41,8 @@
 #include "IMB_imbuf.hh"
 #include "IMB_imbuf_types.hh"
 
+#include "RNA_access.hh"
+
 #include "WM_api.hh"
 #include "WM_types.hh"
 
@@ -90,6 +92,7 @@ struct BrushPainter {
   /* Store initial starting points for perlin noise on the beginning of each stroke when using
    * color jitter. */
   std::optional<float3> initial_hsv_jitter;
+  PaintColorVariation variation;
 
   bool firsttouch; /* first paint op */
 
@@ -417,6 +420,9 @@ static ImBuf *brush_painter_imbuf_new(
     paint_brush_color_get(
         paint, brush, painter->initial_hsv_jitter, cache->invert, distance, pressure, brush_rgb);
 
+    if (cache->is_data && !cache->invert && paint_deposition_enabled(*brush)) {
+      copy_v3_v3(brush_rgb, BKE_brush_color_get(paint, brush));
+    }
     if (cache->is_srgb) {
       IMB_colormanagement_scene_linear_to_srgb_v3(brush_rgb, brush_rgb);
     }
@@ -1562,6 +1568,7 @@ void paint_2d_stroke(void *ps,
   ImagePaintState *s = static_cast<ImagePaintState *>(ps);
   BrushPainter *painter = s->painter;
 
+  painter->variation.advance(s->paint, s->brush, painter->initial_hsv_jitter);
   s->blend = s->brush->blend;
   if (eraser) {
     s->blend = IMB_BLEND_ERASE_ALPHA;
@@ -1743,6 +1750,7 @@ void *paint_2d_new_stroke(bContext *C, wmOperator *op, const BrushStrokeMode mod
 
   /* create painter */
   s->painter = brush_painter_2d_new(scene, paint, s->brush, mode == BrushStrokeMode::Invert);
+  s->painter->variation.seed = RNA_int_get(op->ptr, "stroke_seed");
 
   return s;
 }

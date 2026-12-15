@@ -74,6 +74,7 @@
 #include "mesh_paint.hh"
 
 #include "../paint_intern.hh"
+#include "paint_deposition.hh"
 
 namespace blender {
 
@@ -359,7 +360,7 @@ void paint_brush_color_get(const Paint *paint,
     copy_v3_v3(r_color, BKE_brush_secondary_color_get(paint, br));
   }
   else {
-    const std::optional<BrushColorJitterSettings> color_jitter_settings =
+    std::optional<BrushColorJitterSettings> color_jitter_settings =
         BKE_brush_color_jitter_get_settings(paint, br);
     if (br->flag & BRUSH_USE_GRADIENT) {
       float color_gr[4];
@@ -379,7 +380,13 @@ void paint_brush_color_get(const Paint *paint,
       }
       copy_v3_v3(r_color, color_gr);
     }
-    else if (color_jitter_settings) {
+    else if (color_jitter_settings && initial_hsv_jitter) {
+      if (paint_deposition_enabled(*br)) {
+        /* PaintColorVariation already chose stroke or dab frequency for each component. */
+        color_jitter_settings->flag |= BRUSH_COLOR_JITTER_USE_HUE_AT_STROKE |
+                                       BRUSH_COLOR_JITTER_USE_SAT_AT_STROKE |
+                                       BRUSH_COLOR_JITTER_USE_VAL_AT_STROKE;
+      }
       /* Perform color jitter with sRGB transfer function. This is inconsistent with other
        * paint modes which do it in linear space. But arguably it's better to do it in the
        * more perceptually uniform color space. */

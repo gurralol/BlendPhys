@@ -253,6 +253,7 @@ struct ProjStrokeHandle {
   /* Store initial starting points for perlin noise on the beginning of each stroke when using
    * color jitter. */
   std::optional<float3> initial_hsv_jitter;
+  PaintColorVariation variation;
 
   int ps_views_tot;
   int symmetry_flags;
@@ -5358,7 +5359,13 @@ static void do_projectpaint_draw_f(ProjPaintState *ps,
   float *data = ps->projImages[projPixel->image_index].float_data_mut + projPixel->pixel_offset;
   float rgba[4];
 
-  copy_v3_v3(rgba, ps->paint_color_linear);
+  const ProjPaintImage &image = ps->projImages[projPixel->image_index];
+  if (image.is_data && ps->deposition.enabled) {
+    copy_v3_v3(rgba, image.paint_color_byte);
+  }
+  else {
+    copy_v3_v3(rgba, ps->paint_color_linear);
+  }
 
   if (ps->is_texbrush) {
     mul_v3_v3(rgba, texrgb);
@@ -6070,6 +6077,9 @@ static void paint_proj_stroke_ps(const bContext * /*C*/,
 
       if (ibuf->colorspace_is_data()) {
         img->is_data = true;
+        if (ps->deposition.enabled && ps->mode != BrushStrokeMode::Invert) {
+          copy_v3_v3(img->paint_color_byte, BKE_brush_color_get(paint, brush));
+        }
       }
       else if (ibuf->byte_data() && ibuf->byte_buffer.colorspace) {
         img->byte_colorspace = ibuf->byte_buffer.colorspace;
@@ -6112,6 +6122,9 @@ void paint_proj_stroke(const bContext *C,
 {
   int i;
   ProjStrokeHandle *ps_handle = static_cast<ProjStrokeHandle *>(ps_handle_p);
+
+  ps_handle->variation.advance(
+      ps_handle->paint, ps_handle->brush, ps_handle->initial_hsv_jitter);
 
   /* clone gets special treatment here to avoid going through image initialization */
   if (ps_handle->is_clone_cursor_pick) {
@@ -6267,7 +6280,8 @@ void *paint_proj_new_stroke(bContext *C,
                             Object *ob,
                             const float mouse[2],
                             const BrushStrokeMode mode,
-                            const BrushSwitchMode brush_switch_mode)
+                            const BrushSwitchMode brush_switch_mode,
+                            const int stroke_seed)
 {
   ProjStrokeHandle *ps_handle;
   Scene *scene = CTX_data_scene(C);
@@ -6275,6 +6289,7 @@ void *paint_proj_new_stroke(bContext *C,
   char symmetry_flag_views[BOUNDED_ARRAY_TYPE_SIZE<decltype(ps_handle->ps_views)>()] = {0};
 
   ps_handle = MEM_new<ProjStrokeHandle>("ProjStrokeHandle");
+  ps_handle->variation.seed = stroke_seed;
   ps_handle->scene = scene;
   ps_handle->paint = BKE_paint_get_active_from_context(C);
   ps_handle->brush = BKE_paint_brush(&settings->imapaint.paint);

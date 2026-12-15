@@ -4,7 +4,9 @@
 
 #include <cmath>
 
+#include "BKE_brush.hh"
 #include "BKE_colortools.hh"
+#include "BLI_hash_c.hh"
 #include "DNA_brush_types.h"
 #include "IMB_paint_deposition.hh"
 
@@ -18,6 +20,30 @@ inline bool paint_deposition_enabled(const Brush &brush)
          brush.image_brush_type == IMAGE_PAINT_BRUSH_TYPE_DRAW && !brush.mtex.tex &&
          !(brush.flag & BRUSH_USE_GRADIENT);
 }
+
+/** Share each seeded sample across all projection views and UDIM tiles. */
+struct PaintColorVariation {
+  int seed = 0;
+  int sample = 0;
+
+  void advance(const Paint *paint, const Brush *brush, std::optional<float3> &values)
+  {
+    if (!values || !paint_deposition_enabled(*brush)) {
+      return;
+    }
+    const auto settings = BKE_brush_color_jitter_get_settings(paint, brush);
+    if (!settings) {
+      return;
+    }
+    auto value = [&](const int flag, const int channel) {
+      return BLI_hash_int_3d_to_float(seed, settings->flag & flag ? 0 : sample, channel);
+    };
+    values = float3(value(BRUSH_COLOR_JITTER_USE_HUE_AT_STROKE, 11),
+                    value(BRUSH_COLOR_JITTER_USE_SAT_AT_STROKE, 12),
+                    value(BRUSH_COLOR_JITTER_USE_VAL_AT_STROKE, 13));
+    sample++;
+  }
+};
 
 inline imbuf::PaintDeposition paint_deposition_get(const Brush &brush,
                                                      const float pressure,
