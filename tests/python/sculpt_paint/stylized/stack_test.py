@@ -455,6 +455,15 @@ def style():
     assert bpy.ops.material.paint_style() == {'FINISHED'}
 
 
+
+    from bl_operators.paint_style import lit_color
+    lit = lit_color(np.ones((1, 3, 3)), sample, (.25, .5, 1), 1)
+    np.testing.assert_array_equal(lit[0, 0], (.25, .5, 1))
+    np.testing.assert_array_equal(lit[0, 2], (1, 1, 1))
+    layer.style.lighting = .7
+    assert bpy.ops.material.paint_style() == {'FINISHED'}
+
+
 if __name__ == '__main__':
     ownership()
     setup()

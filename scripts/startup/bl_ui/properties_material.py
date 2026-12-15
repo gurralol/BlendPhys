@@ -500,6 +500,8 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                 layout.prop(layer.style, "light")
                 layout.prop(layer.style, "edge")
                 layout.prop(layer.style, "cavity")
+                layout.prop(layer.style, "lighting")
+                layout.prop(layer.style, "shade_tint")
                 layout.operator("material.paint_style")
             layout.prop(layer, "fill")
             layout.prop(layer, "clip")

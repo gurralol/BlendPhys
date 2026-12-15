@@ -113,7 +113,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 9.5 Detail protection
 - [x] 9.6 Palette control
 - [x] 9.7 Edges and cavities
-- [ ] 9.8 Baked lighting
+- [x] 9.8 Baked lighting
 - [ ] 9.9 Surface finish
 - [ ] 9.10 Quarter resolution preview and cancellable refinement
 - [ ] 9.11 Convert to paint

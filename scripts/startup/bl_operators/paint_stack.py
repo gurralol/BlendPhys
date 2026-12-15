@@ -291,6 +291,8 @@ class MATERIAL_OT_paint_layer_mask(bpy.types.Operator):
 
 
 class PaintStyle(PropertyGroup):
+    lighting: FloatProperty(name="Baked Light", min=0, max=1)
+    shade_tint: FloatVectorProperty(name="Shadow Tint", size=3, subtype='COLOR', min=0, max=1, default=(.3, .37, .6))
     edge: FloatProperty(name="Edge Light", min=0, max=1)
     cavity: FloatProperty(name="Cavity Shadow", min=0, max=1)
     palette: FloatProperty(name="Palette Influence", min=0, max=1)

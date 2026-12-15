@@ -113,6 +113,12 @@ def relief(rgb, curvature, edge, cavity):
     return rgb*(1-dark) + np.maximum(1-rgb, 0)*bright
 
 
+def lit_color(rgb, light, tint, amount):
+    import numpy as np
+    shadow = (1-light[:, :, :1])*light[:, :, 3:]*amount
+    return rgb*(1 - shadow*(1-np.asarray(tint, dtype=np.float32)))
+
+
 def apply_filter(rgb, alpha, settings):
     import numpy as np
     # Contrast around linear middle gray.
@@ -134,6 +140,10 @@ def apply_filter(rgb, alpha, settings):
         from .paint_maps import map_values
         bend = map_values(settings.id_data.paint_stack, 'CURVATURE')
         result = relief(result, bend, settings.edge, settings.cavity)
+    if settings.lighting:
+        from .paint_maps import map_values
+        light = map_values(settings.id_data.paint_stack, 'LIGHT')
+        result = lit_color(result, light, settings.shade_tint, settings.lighting)
     return result  # Style output
 
 
@@ -202,7 +212,7 @@ class MATERIAL_OT_paint_style(bpy.types.Operator):
             layer.coverage.pack()
         layer = stack.active
         from .paint_maps import validate_maps
-        if layer.style.edge or layer.style.cavity:
+        if layer.style.edge or layer.style.cavity or layer.style.lighting:
             validate_maps(context)
         try:
             result = apply_filter(color, alpha, layer.style)
