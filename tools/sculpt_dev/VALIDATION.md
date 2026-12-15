@@ -213,3 +213,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **1.2** clay_surface.cc integrates front-facing face areas for plane height and normal with separate radii. Its angular ramp suppresses back surfaces. clay.cc applies the transformed brush on Mesh, Grids and BMesh nodes.
 
 - **1.3** BrushSculptSettings is stored on the brush. The factory library generator copies Essentials and assigns profiles. test_library activates every added asset and checks that original Clay uses STANDARD.
+
+- **2.3** Triangle and quad area accumulation in clay_surface.cc was exercised by native mesh, grid and BMesh strokes.
