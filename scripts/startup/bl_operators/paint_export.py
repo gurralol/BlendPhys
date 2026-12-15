@@ -46,7 +46,21 @@ def export_maps(material, parent):
     stack = material.paint_stack
     prefix = bpy.path.clean_name(material.name) + "_paint_"
     directory = Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+    if stack.export_preset == 'ORM':
+        import numpy as np
+        from .paint_maps import map_values
+        orm = np.ones((stack.resolution, stack.resolution, 3), dtype=np.float32)
+        if stack.maps.get('AO'):
+            ao = map_values(stack, 'AO')
+            orm[:, :, 0] = 1 - ao[:, :, 3]*(1-ao[:, :, 0])
+        orm[:, :, 1:2] = composite(stack, 'roughness', base=.5)[0]
+        orm[:, :, 2:] = composite(stack, 'metallic', base=0)[0]
+        save_exr(directory / "orm.exr", orm, np.ones_like(orm[:, :, :1]))
     for channel in CHANNELS:
+        if stack.export_preset == 'UNLIT' and channel != 'color':
+            continue
+        if stack.export_preset == 'ORM' and channel in {'roughness', 'metallic'}:
+            continue
         values, alpha = composite(stack, channel)
         save_exr(directory / (channel + ".exr"), values, alpha)
         if channel == "height":
@@ -75,7 +89,11 @@ class MATERIAL_OT_paint_export(bpy.types.Operator):
         if not self.directory:
             return {'CANCELLED'}
         try:
-            path = export_maps(context.object.active_material, bpy.path.abspath(self.directory))
+            mat = context.object.active_material
+            if mat.paint_stack.export_preset == 'ORM' and mat.paint_stack.maps.get('AO'):
+                from .paint_maps import validate_maps
+                validate_maps(context)
+            path = export_maps(mat, bpy.path.abspath(self.directory))
         except (ValueError, RuntimeError, OSError, MemoryError) as error:
             self.report({'ERROR'}, str(error))
             return {'CANCELLED'}

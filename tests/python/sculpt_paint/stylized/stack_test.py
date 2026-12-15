@@ -518,6 +518,16 @@ def export():
             bpy.data.images.remove(image)
 
 
+    from bl_operators.paint_export import export_maps
+    with tempfile.TemporaryDirectory() as folder:
+        stack.export_preset = 'ORM'
+        path = export_maps(stack.id_data, folder)
+        assert {file.stem for file in path.iterdir()} == {'color', 'normal', 'orm', 'height'}
+        stack.export_preset = 'UNLIT'
+        path = export_maps(stack.id_data, folder)
+        assert {file.stem for file in path.iterdir()} == {'color'}
+
+
 if __name__ == '__main__':
     ownership()
     setup()

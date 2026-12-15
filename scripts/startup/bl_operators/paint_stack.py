@@ -692,6 +692,10 @@ class MATERIAL_OT_paint_map_mask(bpy.types.Operator):
 
 
 class MaterialPaintStack(PropertyGroup):
+    export_preset: EnumProperty(name="Export Preset", items=[
+        ('SEPARATE', "Separate Maps", "Paint contribution with independent channel alpha"),
+        ('ORM', "Base Color + ORM", "Opaque occlusion, roughness, metallic packed into RGB"),
+        ('UNLIT', "Unlit Color", "Only the painted base color")])
     normal_convention: EnumProperty(name="Normal Format", items=[
         ('OPENGL', "OpenGL (+Y)", "Positive green axis"), ('DIRECTX', "DirectX (-Y)", "Negative green axis")])
     normal_strength: FloatProperty(name="Normal Strength", min=0, max=128, default=4)
