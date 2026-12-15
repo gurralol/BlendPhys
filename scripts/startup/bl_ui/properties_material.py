@@ -459,8 +459,16 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
         elif stack.version == 1 and stack.active:
             layout.operator("material.paint_stack_select", icon='BRUSH_DATA')
             layout.label(text="Paint alpha to reveal the material")
-            for prop in ("color", "roughness", "metallic", "opacity", "visible"):
-                layout.prop(stack.active, prop)
+            layer = stack.active
+            for prop in ("color", "roughness", "metallic"):
+                row = layout.row(align=True)
+                locked = getattr(layer, "lock_" + prop)
+                value = row.row(align=True)
+                value.enabled = not locked
+                value.prop(layer, prop)
+                row.prop(layer, "lock_" + prop, text="", icon='LOCKED' if locked else 'UNLOCKED')
+            layout.prop(layer, "opacity")
+            layout.prop(layer, "visible")
         else:
             layout.label(text="Unsupported or empty paint stack", icon='ERROR')
 

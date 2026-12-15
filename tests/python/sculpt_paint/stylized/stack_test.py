@@ -59,6 +59,12 @@ def setup():
     factor = mixes[0].inputs[0].links[0].from_node
     assert all(mix.inputs[0].links[0].from_node == factor for mix in mixes)
     assert factor.inputs[0].links[0].from_socket == tree.nodes.active.outputs["Alpha"]
+    for i, key in enumerate(("color", "roughness", "metallic")):
+        setattr(layer, "lock_" + key, True)
+        assert not mixes[i].inputs[0].is_linked and mixes[i].inputs[0].default_value == 0
+        assert all(mix.inputs[0].is_linked for mix in mixes if mix != mixes[i])
+        setattr(layer, "lock_" + key, False)
+        assert mixes[i].inputs[0].links[0].from_node == factor
     layer.roughness = .25
     assert mixes[1].inputs[3].default_value == .25
     layer.opacity = .5

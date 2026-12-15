@@ -18,13 +18,20 @@ def sync_layer(layer, _context):
     tree = layer.id_data.node_tree
     if not tree or not layer.uid:
         return
-    for node in tree.nodes:
-        if node.get("paint_uid") != layer.uid:
-            continue
+    owned = [node for node in tree.nodes if node.get("paint_uid") == layer.uid]
+    coverage = next((node for node in owned if node.get("paint_role") == "coverage"), None)
+    for node in owned:
         role = node.get("paint_role")
         if role == "coverage":
             node.inputs[1].default_value = layer.opacity if layer.visible else 0
         elif role in CHANNELS:
+            factor = node.inputs[0]
+            if getattr(layer, "lock_" + role):
+                if factor.is_linked and factor.links[0].from_node == coverage:
+                    tree.links.remove(factor.links[0])
+                factor.default_value = 0
+            elif not factor.is_linked and coverage:
+                tree.links.new(coverage.outputs[0], factor)
             value = getattr(layer, role)
             node.inputs[7 if role == "color" else 3].default_value = (*value, 1) if role == "color" else value
 
@@ -64,6 +71,9 @@ class MaterialPaintLayer(PropertyGroup):
                                default=(.32, .12, .04), update=sync_layer)
     roughness: FloatProperty(name="Roughness", min=0, max=1, default=.6, update=sync_layer)
     metallic: FloatProperty(name="Metallic", min=0, max=1, update=sync_layer)
+    lock_color: BoolProperty(name="Lock Base Color", update=sync_layer)
+    lock_roughness: BoolProperty(name="Lock Roughness", update=sync_layer)
+    lock_metallic: BoolProperty(name="Lock Metallic", update=sync_layer)
     height: FloatProperty(name="Height", min=-1, max=1)
     opacity: FloatProperty(name="Opacity", min=0, max=1, default=1, update=sync_layer)
     visible: BoolProperty(name="Visible", default=True, update=sync_layer)
