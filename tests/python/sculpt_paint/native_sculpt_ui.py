@@ -26,6 +26,19 @@ def test():
         assert bpy.context.tool_settings.sculpt.brush.name == "Soft Clay"
         activate("Hair Clump").sculpt_settings.guide = 1.
         bpy.ops.sculpt.layer_edit(action='ADD', name="Strand")
+        material = bpy.data.materials.new("Combined")
+        obj.data.materials.append(material)
+        material.paint_stack.resolution = 128
+        assert bpy.ops.material.paint_stack_setup() == {'FINISHED'}
+        material.paint_stack.active.sculpt_flow = .85
+
+        def coverage():
+            image = bpy.data.materials["Combined"].paint_stack.active.coverage
+            pixels = np.empty(128*128*4,np.float32)
+            image.pixels.foreach_get(pixels)
+            return pixels[3::4].copy()
+
+        blank = coverage()
         bpy.ops.ed.undo_push(message="Before stroke")
         bpy.ops.view3d.view_selected()
     yield .6
@@ -52,6 +65,7 @@ def test():
     send('LEFTMOUSE', 'RELEASE', 30)
     yield .2
     np.testing.assert_array_equal(original, positions(obj.data))
+    np.testing.assert_array_equal(blank,coverage())
     print("Stroke cancellation passed", flush=True)
     send('MOUSEMOVE', 'NOTHING', -45)
     yield .2
@@ -62,6 +76,8 @@ def test():
         yield .025
     send('LEFTMOUSE', 'RELEASE', 45)
     yield .4
+    painted = coverage()
+    assert np.any(painted != blank), "Missing sculpt coverage"
     saved = positions(obj.data)
     assert np.any(original != saved)
     with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
@@ -72,16 +88,20 @@ def test():
         assert bpy.ops.ed.undo() == {'FINISHED'}
     yield .3
     np.testing.assert_array_equal(saved, positions(obj.data))
+    np.testing.assert_array_equal(painted,coverage())
     print("Replay undo passed",flush=True)
     name = obj.name
     with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
         assert bpy.ops.ed.undo() == {'FINISHED'}
     yield .4
+    np.testing.assert_array_equal(blank,coverage())
     obj = bpy.data.objects[name]
     np.testing.assert_array_equal(original, positions(obj.data))
     with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
         assert bpy.ops.ed.redo() == {'FINISHED'}
     yield .4
+    np.testing.assert_array_equal(painted,coverage())
+    print("PASS coordinated coverage and geometry undo/redo",flush=True)
     np.testing.assert_array_equal(saved, positions(bpy.data.objects[name].data))
     with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
         bpy.ops.sculpt.layer_edit('EXEC_DEFAULT', True, action='VISIBILITY')

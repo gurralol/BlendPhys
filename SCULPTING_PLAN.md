@@ -208,7 +208,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 13.10 Staleness
 - [x] 13.11 Refresh
 - [x] 13.12 Combined strokes
-- [ ] 13.13 Coordinated undo
+- [x] 13.13 Coordinated undo
 - [x] 13.14 Pack and export
 
 ## 14. Topology
