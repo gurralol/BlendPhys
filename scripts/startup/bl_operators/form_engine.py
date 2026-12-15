@@ -141,6 +141,21 @@ class Surface:
             delta = -height[:, None] * normal
         elif mode == 'Pinch':
             delta = -.25 * lateral
+        elif mode in {'Muscle', 'Fat Pad', 'Skin Tension', 'Wrinkle', 'Pores'}:
+            if mode == 'Skin Tension':
+                delta = lateral * .12 - height[:, None] * normals * .7
+            elif mode == 'Muscle':
+                delta = radius * (.15 * np.exp(-6 * side**2))[:, None] * normals
+            elif mode == 'Fat Pad':
+                delta = .13 * radius * normals + .08 * lateral
+            elif mode == 'Wrinkle':
+                line = side + .045 * np.sin(7 * (offset @ unit(direction)) / radius)
+                profile = .025 * np.exp(-120 * (abs(line) - .15)**2) - .055 * np.exp(-250 * line**2)
+                delta = radius * profile[:, None] * normal
+            else:
+                # A stable per-vertex hash avoids flickering when strokes overlap.
+                noise = np.mod(np.sin((ids + 1.) * 12.9898) * 43758.5453, 1.)
+                delta = -radius * .02 * np.maximum(0., noise * 10 - 9)[:, None] * normals
         elif mode in {'Chisel', 'Ribbon', 'Hair Clump', 'Hair Groove', 'Edge Define', 'Stylized Fold'}:
             if mode == 'Chisel':
                 profile = -.19 * np.maximum(0., 1 - 2 * abs(side))

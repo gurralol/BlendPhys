@@ -23,6 +23,7 @@ class FormSettings(PropertyGroup):
         'Grab', 'Inflate', 'Flatten', 'Pinch', 'Crease',
         'Tissue', 'Compress', 'Gather', 'Fold', 'Stretch', 'Flesh Grab',
         'Chisel', 'Ribbon', 'Hair Clump', 'Hair Groove', 'Edge Define', 'Stylized Fold',
+        'Muscle', 'Fat Pad', 'Skin Tension', 'Wrinkle', 'Pores',
     ]))
     radius: FloatProperty(name="Local Radius", default=.25, min=.00001, soft_max=2)
     strength: FloatProperty(name="Strength", default=.5, min=.01, max=1)

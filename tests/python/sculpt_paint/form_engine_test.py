@@ -10,6 +10,18 @@ import form_engine as engine
 
 
 class TestForm(unittest.TestCase):
+    def test_detail(self):
+        for mode in ('Muscle', 'Fat Pad', 'Skin Tension', 'Wrinkle', 'Pores'):
+            s = self.surface()
+            before = s.xyz.copy()
+            self.dab(s, mode)
+            self.assertTrue(np.any(s.xyz != before), mode)
+            if mode == 'Pores':
+                self.assertTrue(np.all(s.xyz[:, 2] <= before[:, 2]))
+                duplicate = self.surface()
+                self.dab(duplicate, mode)
+                np.testing.assert_array_equal(s.xyz, duplicate.xyz)
+
     def test_styles(self):
         for mode in ('Chisel', 'Ribbon', 'Hair Clump', 'Hair Groove', 'Edge Define', 'Stylized Fold'):
             s = self.surface()

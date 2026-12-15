@@ -10,7 +10,7 @@ Track each step with regression coverage. Keep the existing Essentials brush def
 - [x] 5. Fixed-topology sculpt layers
 - [x] 6. Local material deformation with permanent results
 - [x] 7. Stylized brush collection
-- [ ] 8. Anatomy and detail tools
+- [x] 8. Anatomy and detail tools
 - [ ] 9. Connected masks and named masks
 - [ ] 10. Paint and sculpt interchange
 - [ ] 11. Remesh and transfer
