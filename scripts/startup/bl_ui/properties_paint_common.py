@@ -1503,6 +1503,8 @@ def brush_settings_advanced(layout, context, settings, brush, popover=False):
                 container.label(text="Use solid color with a texture mask for deposition", icon='INFO')
         if uses_paint_deposition(brush):
             container.prop(deposition, "use_build_up")
+            if brush.mask_texture and brush.mask_texture_slot.use_rake:
+                container.prop(deposition, "direction_smoothing")
             for key in ("size", "flow"):
                 row = container.row(align=True)
                 row.prop(deposition, key + "_jitter", slider=True)

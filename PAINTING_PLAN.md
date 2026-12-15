@@ -43,7 +43,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 
 - [x] 3.1 Replayable stamp seeds
 - [x] 3.2 Size and flow jitter
-- [ ] 3.3 Smooth directional rotation
+- [x] 3.3 Smooth directional rotation
 - [ ] 3.4 Aspect and tilt
 - [ ] 3.5 Directional scatter
 - [ ] 3.6 HSV variation

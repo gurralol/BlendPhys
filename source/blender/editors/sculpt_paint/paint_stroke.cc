@@ -416,7 +416,28 @@ bool PaintStroke::update(bContext *C,
   else {
     /* curve strokes do their own rake calculation */
     if (brush.stroke_method != BRUSH_STROKE_CURVE) {
-      if (!BKE_paint_calculate_rake_rotation(
+      const float smoothing = brush.texture_paint_settings.direction_smoothing;
+      if (texture_seed_ >= 0 && paint_deposition_enabled(brush) && smoothing > 0.0f &&
+          brush.mask_mtex.tex && (brush.mask_mtex.brush_angle_mode & MTEX_ANGLE_RAKE))
+      {
+        const float2 delta = float2(mouse_init) - paint_runtime.last_rake;
+        const float length = math::length(delta);
+        if (length >= 0.5f) {
+          const float target = std::atan2(delta.y, delta.x) + float(M_PI_2);
+          const float range = std::max(1.0f, 2.0f * paint_runtime.pixel_radius * smoothing);
+          const float mix = rake_started_ ? -std::expm1(-length / range) : 1.0f;
+          const float offset = std::remainder(target - paint_runtime.last_rake_angle, float(2 * M_PI));
+          paint_runtime.last_rake_angle += offset * mix;
+          paint_runtime.last_rake = float2(mouse_init);
+          rake_started_ = true;
+        }
+        else if (!rake_started_) {
+          /* A click has no direction. Start along local X, independent of the last stroke. */
+          paint_runtime.last_rake_angle = float(M_PI_2);
+        }
+        BKE_paint_update_brush_rake_rotation(*paint, brush, paint_runtime.last_rake_angle);
+      }
+      else if (!BKE_paint_calculate_rake_rotation(
               *paint, brush, mouse_init, mode, true, !rake_started_))
       {
         /* Not enough motion to define an angle. */

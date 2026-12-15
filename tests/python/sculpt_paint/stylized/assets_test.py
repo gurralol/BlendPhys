@@ -31,6 +31,21 @@ def scatter(seed):
     return pixels(image)
 
 
+def masked(path='turn', tilt=0.0, **options):
+    ctx, image, transform = setup(512, False, True, 128)
+    brush = activate(ctx, 'Flat Bristle')
+    for key, value in options.items():
+        setattr(brush.texture_paint_settings, key, value)
+    before = pixels(image)
+    events = samples(transform, path, 128)
+    for event in events:
+        event['x_tilt'] = tilt
+    with bpy.context.temp_override(**ctx):
+        result = bpy.ops.paint.image_paint(stroke=events, stroke_seed=34)
+        assert result == {'FINISHED'}
+    return pixels(image) - before
+
+
 def main():
     source_file = Path(__file__).resolve().parents[4] / 'assets' / LIBRARY
     with bpy.data.libraries.load(str(source_file), assets_only=True) as (source, target):
@@ -54,3 +69,7 @@ if __name__ == '__main__':
     reference = scatter(107)
     np.testing.assert_array_equal(reference, scatter(107))
     assert np.count_nonzero(reference != scatter(108)) > 100
+    smooth = masked(direction_smoothing=.75)
+    assert np.count_nonzero(smooth) > 100
+    assert np.count_nonzero(smooth != masked(direction_smoothing=0)) > 100
+    np.testing.assert_array_equal(smooth, masked(direction_smoothing=.75))
