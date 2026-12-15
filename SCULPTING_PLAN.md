@@ -163,7 +163,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 10.5 Stylized fold
 - [x] 10.6 Silhouette Grab
 - [x] 10.7 Original tips
-- [ ] 10.8 Portrait tuning
+- [x] 10.8 Portrait tuning
 
 ## 11. Anatomy
 
