@@ -248,7 +248,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 16.2 Local gathering
 - [ ] 16.3 Connectivity cache
 - [x] 16.4 Thread scratch
-- [ ] 16.5 Dirty redraw
+- [x] 16.5 Dirty redraw
 - [ ] 16.6 Layer and undo memory
 - [ ] 16.7 Constraint costs
 - [ ] 16.8 GPU decision

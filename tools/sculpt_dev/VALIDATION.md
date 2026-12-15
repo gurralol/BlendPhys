@@ -279,3 +279,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **16.2** Material strokes gather vertices and faces only from nodes intersecting the brush on mesh, Multires and BMesh. Disconnected-sheet and masked strokes passed.
 
 - **16.4** Clay uses per-thread scratch vectors and node-local arrays on the three tested backends.
+
+- **16.5** Local material deformation updates changed PBVH bounds and tags affected nodes. The foreground cancellation and undo suite passed.
