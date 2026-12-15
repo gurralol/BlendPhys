@@ -327,6 +327,43 @@ def test_contact():
     print("Selected contact target passed", flush=True)
 
 
+def test_isolation():
+    for name in ('Ribbon', 'Soft Tissue'):
+        mesh, basis, _, ctx = clay_compare.setup("Clay", "flat", 65)
+        obj = bpy.context.object
+        bpy.ops.sculpt.sculptmode_toggle()
+        rear = obj.copy()
+        rear.data = mesh.copy()
+        bpy.context.collection.objects.link(rear)
+        rear.location = obj.matrix_world.to_3x3() @ Vector((0, 0, -.06))
+        rear.select_set(True)
+        bpy.context.view_layer.update()
+        bpy.ops.object.join()
+        bpy.ops.sculpt.sculptmode_toggle()
+        mesh = obj.data
+        before = positions(mesh)
+        back = before[:, 2] < -.04
+        assert np.count_nonzero(back) == 65*65
+        ctx = bpy.context.copy()
+        set_view3d_context_override(ctx)
+        brush = activate(name)
+        line(brush, ctx, scale=.22)
+        after = positions(mesh)
+        assert np.any(after[~back] != before[~back])
+        np.testing.assert_array_equal(after[back], before[back])
+    print("Disconnected sheets protected", flush=True)
+
+
+def test_symmetry():
+    mesh, basis, _, ctx = clay_compare.setup("Clay", "flat", 129)
+    bpy.context.object.use_mesh_mirror_y = True
+    line(activate("Ribbon"), ctx, scale=.24, y=.55)
+    relief = positions(mesh).reshape(129, 129, 3)[:, :, 2]
+    assert relief.max() > .001
+    np.testing.assert_allclose(relief, relief[::-1], atol=2e-5)
+    print("Mirrored ribbon passed", flush=True)
+
+
 if __name__ == '__main__':
     test_library()
     test_forms()
@@ -338,3 +375,5 @@ if __name__ == '__main__':
     test_dyntopo()
     test_protection()
     test_contact()
+    test_isolation()
+    test_symmetry()

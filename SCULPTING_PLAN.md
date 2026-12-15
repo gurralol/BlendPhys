@@ -40,7 +40,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 2.5 Backend neighborhoods
 - [ ] 2.6 Distance deposition
 - [ ] 2.7 Tip footprints and alpha
-- [ ] 2.8 Connected influence and angle
+- [x] 2.8 Connected influence and angle
 - [ ] 2.9 Masks, clipping and face sets
 - [ ] 2.10 Independent symmetry frames
 - [ ] 2.11 Curvature statistics
