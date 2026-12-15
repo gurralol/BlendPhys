@@ -85,3 +85,17 @@ bpy.ops.sculpt.character_mask(action='Clear')
 assert bpy.ops.sculpt.character_paint(action='Paint to Mask') == {'FINISHED'}
 np.testing.assert_allclose(form.protection(obj.data), .75, atol=.005)
 print("Paint and sculpt transfer passed")
+mask = (form.read(obj.data.vertices, 'co')[:, 0] > 0).astype(np.float32)
+form.write_mask(obj.data, mask)
+old_count = len(obj.data.vertices)
+assert bpy.ops.sculpt.character_refine() == {'FINISHED'}
+refined = ctx.object
+assert refined != obj and len(obj.data.vertices) == old_count
+assert old_count < len(refined.data.vertices) < 3 * old_count
+assert refined.data.uv_layers.active
+assert refined.data.shape_keys != obj.data.shape_keys
+assert len(refined.data.shape_keys.key_blocks) == len(obj.data.shape_keys.key_blocks)
+assert len(refined.active_shape_key.data) == len(refined.data.vertices)
+np.testing.assert_allclose(form.read(refined.active_shape_key.data, 'co')[:, 2], -.01, atol=.0001)
+assert np.all(form.protection(refined.data)[old_count:] < .5)
+print("Local refinement passed")

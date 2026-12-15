@@ -17,6 +17,7 @@ def choices(names):
 
 
 class FormSettings(PropertyGroup):
+
     depth: FloatProperty(name="Height Scale", default=.02, soft_min=-.2, soft_max=.2)
     mask_name: bpy.props.StringProperty(name="Mask", default="Features", maxlen=40)
 
@@ -454,6 +455,51 @@ class SCULPT_OT_character_paint(Operator):
         return {'FINISHED'}
 
 
+class SCULPT_OT_character_refine(Operator):
+    """Refine unprotected edges on a separate copy, interpolating masks, UVs and relative layers"""
+    bl_idname = "sculpt.character_refine"
+    bl_label = "Refine Unmasked Copy"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.object
+        return bool(supported(obj) and obj.mode == 'OBJECT' and
+                    (not obj.data.shape_keys or obj.data.shape_keys.use_relative))
+
+    def execute(self, context):
+        import bmesh
+        original = context.object
+        mask = point_values(original.data, '.sculpt_mask')
+        if not mask.any():
+            self.report({'WARNING'}, "Mask the area that should keep its current density")
+            return {'CANCELLED'}
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(original.data)
+            edges = [e for e in bm.edges if all(mask[v.index] < .5 for v in e.verts)]
+            if not edges:
+                self.report({'WARNING'}, "No unprotected edges")
+                return {'CANCELLED'}
+            bmesh.ops.subdivide_edges(bm, edges=edges, cuts=1, use_grid_fill=True,
+                                      use_only_quads=False, smooth=0.)
+            bm.normal_update()
+            mesh = original.data.copy()
+            bm.to_mesh(mesh)
+            mesh.update()
+        finally:
+            bm.free()
+        copy = original.copy()
+        copy.data = mesh
+        copy.name = original.name + " Refined"
+        context.collection.objects.link(copy)
+        copy.location.x += max(.01, original.dimensions.x * 1.1)
+        original.select_set(False)
+        copy.select_set(True)
+        context.view_layer.objects.active = copy
+        return {'FINISHED'}
+
+
 class VIEW3D_PT_character_form(Panel):
     bl_label = "Character Sculpt"
     bl_space_type = 'VIEW_3D'
@@ -508,6 +554,7 @@ class VIEW3D_PT_character_form(Panel):
             body.prop(cfg, 'depth')
             for op in ('Height to Layer', 'Paint to Mask', 'Mask to Paint'):
                 body.operator('sculpt.character_paint', text=op).action = op
+        layout.operator("sculpt.character_refine", icon='MOD_SUBSURF')
         header, body = layout.panel("character_form_dynamics", default_closed=True)
         header.label(text="Stroke")
         if body:
@@ -515,7 +562,7 @@ class VIEW3D_PT_character_form(Panel):
                 body.prop(cfg, field)
 
 
-classes = (FormSettings, SCULPT_OT_character_paint, SCULPT_OT_character_mask, SCULPT_OT_character_layer, SCULPT_OT_character_form, VIEW3D_PT_character_form)
+classes = (FormSettings, SCULPT_OT_character_refine, SCULPT_OT_character_paint, SCULPT_OT_character_mask, SCULPT_OT_character_layer, SCULPT_OT_character_form, VIEW3D_PT_character_form)
 
 
 def register():
