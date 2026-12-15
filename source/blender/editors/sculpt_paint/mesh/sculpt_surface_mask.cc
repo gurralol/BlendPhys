@@ -6,8 +6,13 @@
  * \ingroup edsculpt
  */
 
+#include "BKE_lib_id.hh"
+#include "BKE_object.hh"
+#include "BLI_math_matrix.hh"
 #include "BLI_math_vector.hh"
 #include "BLI_task.hh"
+#include "DEG_depsgraph_query.hh"
+#include <queue>
 
 #include "BKE_attribute.hh"
 #include "BKE_bvhutils.hh"
@@ -33,7 +38,26 @@
 namespace blender::ed::sculpt_paint {
 namespace surface_mask {
 
-enum Source { Store, Restore, Delete, Cavity, Ridge, Up, Thin, Material, FaceSet, Attribute };
+enum Source {
+  Store,
+  Restore,
+  Delete,
+  Cavity,
+  Ridge,
+  Up,
+  Thin,
+  Material,
+  FaceSet,
+  Attribute,
+  Facing,
+  Proximity,
+  Dilate,
+  Erode,
+  Feather,
+  Geodesic,
+  Connected,
+  Density
+};
 enum Combine { Replace, Union, Subtract, Intersect };
 
 /* Saved masks and generated masks must undo in sequence with PBVH
@@ -151,7 +175,139 @@ static wmOperatorStatus execute(bContext *C, wmOperator *op)
     else {
       const Span<float3> positions = mesh.vert_positions();
       const Span<float3> normals = mesh.vert_normals();
-      if (source == Thin) {
+      if (source == Facing) {
+        float3 direction;
+        RNA_float_get_array(op->ptr, "direction", direction);
+        if (math::is_zero(direction)) {
+          BKE_report(op->reports, RPT_ERROR, "Direction cannot be zero");
+          return OPERATOR_CANCELLED;
+        }
+        direction = math::normalize(direction);
+        for (const int i : field.index_range()) {
+          field[i] = math::dot(direction, normals[i]);
+        }
+      }
+      else if (source == Proximity) {
+        bool found = false;
+        Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
+        CTX_DATA_BEGIN (C, Object *, target, selected_objects) {
+          if (target == &ob || target->type != OB_MESH) {
+            continue;
+          }
+          Object *eval = DEG_get_evaluated(depsgraph, target);
+          const Mesh *other = BKE_object_get_evaluated_mesh(eval);
+          if (!other || !other->faces_num) {
+            continue;
+          }
+          Mesh *local = BKE_mesh_copy_for_eval(*other);
+          const float4x4 transform = ob.world_to_object() * eval->object_to_world();
+          for (float3 &p : local->vert_positions_for_write()) {
+            p = math::transform_point(transform, p);
+          }
+          local->tag_positions_changed();
+          {
+            bke::BVHTreeFromMesh tree = local->bvh_corner_tris();
+            if (tree.tree) {
+              found = true;
+              threading::parallel_for(field.index_range(), 512, [&](const IndexRange range) {
+                for (const int i : range) {
+                  BVHTreeNearest hit{};
+                  hit.index = -1;
+                  hit.dist_sq = distance * distance;
+                  if (BLI_bvhtree_find_nearest(
+                          tree.tree, positions[i], &hit, tree.nearest_callback, &tree) != -1)
+                  {
+                    field[i] = std::max(field[i], 1.0f - std::sqrt(hit.dist_sq) / distance);
+                  }
+                }
+              });
+            }
+          }
+          BKE_id_free(nullptr, local);
+        }
+        CTX_DATA_END;
+        if (!found) {
+          BKE_report(op->reports, RPT_ERROR, "Select another mesh before entering Sculpt Mode");
+          return OPERATOR_CANCELLED;
+        }
+      }
+      else if (ELEM(source, Dilate, Erode, Feather, Geodesic, Connected, Density)) {
+        const VArraySpan<bool> hidden = *attrs.lookup_or_default<bool>(
+            ".hide_vert", bke::AttrDomain::Point, false);
+        const Span<int2> edges = mesh.edges();
+        Array<int> offsets(mesh.verts_num + 1, 0);
+        for (const int2 e : edges) {
+          if (!hidden[e.x] && !hidden[e.y]) {
+            offsets[e.x]++;
+            offsets[e.y]++;
+          }
+        }
+        const OffsetIndices<int> ranges = offset_indices::accumulate_counts_to_offsets(offsets);
+        Array<int> adjacent(offsets.last());
+        Array<int> cursor(offsets);
+        for (const int2 e : edges) {
+          if (!hidden[e.x] && !hidden[e.y]) {
+            adjacent[cursor[e.x]++] = e.y;
+            adjacent[cursor[e.y]++] = e.x;
+          }
+        }
+        if (ELEM(source, Geodesic, Connected)) {
+          using Candidate = std::pair<float, int>;
+          std::priority_queue<Candidate, std::vector<Candidate>, std::greater<Candidate>> queue;
+          Array<float> path(mesh.verts_num, FLT_MAX);
+          for (const int i : field.index_range()) {
+            if (!hidden[i] && mask[i] >= .5f) {
+              path[i] = 0;
+              queue.emplace(0, i);
+            }
+          }
+          while (!queue.empty()) {
+            const auto [cost, i] = queue.top();
+            queue.pop();
+            if (cost > path[i]) {
+              continue;
+            }
+            field[i] = source == Connected ? 1.0f : 1.0f - cost / distance;
+            for (const int j : adjacent.as_span().slice(ranges[i])) {
+              const float next = cost + math::distance(positions[i], positions[j]);
+              if (next < path[j] && (source == Connected || next < distance)) {
+                path[j] = next;
+                queue.emplace(next, j);
+              }
+            }
+          }
+        }
+        else {
+          field.as_mutable_span().copy_from(mask);
+          Array<float> next(mesh.verts_num);
+          const int passes = source == Density ? 1 : RNA_int_get(op->ptr, "iterations");
+          for (int pass = 0; pass < passes; pass++) {
+            for (const int i : field.index_range()) {
+              float value = source == Density ? 0.0f : field[i];
+              for (const int j : adjacent.as_span().slice(ranges[i])) {
+                if (source == Density) {
+                  value += math::distance(positions[i], positions[j]);
+                }
+                else if (source == Feather) {
+                  value += field[j];
+                }
+                else {
+                  value = source == Dilate ? std::max(value, field[j]) : std::min(value, field[j]);
+                }
+              }
+              if (source == Feather) {
+                value /= 1 + ranges[i].size();
+              }
+              if (source == Density && !ranges[i].is_empty()) {
+                value /= distance * ranges[i].size();
+              }
+              next[i] = value;
+            }
+            std::swap(field, next);
+          }
+        }
+      }
+      else if (source == Thin) {
         bke::BVHTreeFromMesh bvh = mesh.bvh_corner_tris();
         if (!bvh.tree) {
           return OPERATOR_CANCELLED;
@@ -237,7 +393,13 @@ static void draw(bContext *, wmOperator *op)
   if (source == FaceSet) {
     prop("face_set");
   }
-  if (source == Thin) {
+  if (source == Facing) {
+    prop("direction");
+  }
+  if (ELEM(source, Dilate, Erode, Feather)) {
+    prop("iterations");
+  }
+  if (ELEM(source, Thin, Proximity, Geodesic, Density)) {
     prop("distance");
   }
   if (!ELEM(source, Store, Delete)) {
@@ -265,6 +427,14 @@ void SCULPT_OT_surface_mask(wmOperatorType *ot)
       {Cavity, "CAVITY", 0, "Cavities", "Mask concave relief"},
       {Ridge, "RIDGE", 0, "Ridges", "Mask convex relief"},
       {Up, "UP", 0, "Upward Facing", "Mask by alignment with local Z"},
+      {Facing, "FACING", 0, "Direction", "Align with a local direction"},
+      {Proximity, "PROXIMITY", 0, "Object Distance", "Fade from the nearest selected surface"},
+      {Dilate, "GROW", 0, "Grow", "Spread maximum coverage along visible edges"},
+      {Erode, "SHRINK", 0, "Shrink", "Erode coverage along visible edges"},
+      {Feather, "FEATHER", 0, "Feather", "Diffuse mask values over visible edges"},
+      {Geodesic, "GEODESIC", 0, "Surface Distance", "Fade along edges from half-masked seeds"},
+      {Connected, "CONNECTED", 0, "Connected", "Fill islands containing half-masked points"},
+      {Density, "DENSITY", 0, "Coarse Areas", "Average incident edge length relative to distance"},
       {Thin, "THIN", 0, "Thin Areas", "Trace inward along the surface normal"},
       {Material, "MATERIAL", 0, "Active Material", "Mask faces using the active material slot"},
       {FaceSet, "FACE_SET", 0, "Face Set", "Match face set number"},
@@ -290,7 +460,11 @@ void SCULPT_OT_surface_mask(wmOperatorType *ot)
   RNA_def_enum(ot->srna, "combine", modes, Replace, "Combine", "");
   RNA_def_string(ot->srna, "name", "Detail", 48, "Name", "");
   RNA_def_float(ot->srna, "strength", 1, 0, 100, "Strength", "", 0, 5);
-  RNA_def_float(ot->srna, "distance", .1f, 1e-6f, FLT_MAX, "Thickness", "Local space", .001f, 1);
+  RNA_def_float(ot->srna, "distance", .1f, 1e-6f, FLT_MAX, "Distance", "Local space", .001f, 1);
+  static const float up[3] = {0, 0, 1};
+  RNA_def_float_vector(
+      ot->srna, "direction", 3, up, -1, 1, "Direction", "Local normal direction", -1, 1);
+  RNA_def_int(ot->srna, "iterations", 1, 1, 64, "Passes", "Number of neighborhood passes", 1, 12);
   RNA_def_int(ot->srna, "face_set", 1, 1, INT_MAX, "Face Set", "", 1, 100);
 }
 

@@ -4057,7 +4057,10 @@ class VIEW3D_MT_surface_mask(Menu):
     def draw(self, context):
         layout = self.layout
         for source, label in (('CAVITY', "Cavities"), ('RIDGE', "Ridges"), ('UP', "Upward Facing"),
-                              ('THIN', "Thin Areas"), ('MATERIAL', "Active Material"),
+                              ('FACING', "Direction"), ('PROXIMITY', "Object Distance"),
+                              ('GEODESIC', "Surface Distance"), ('CONNECTED', "Connected"),
+                              ('GROW', "Grow"), ('SHRINK', "Shrink"), ('FEATHER', "Feather"),
+                              ('DENSITY', "Coarse Areas"), ('THIN', "Thin Areas"), ('MATERIAL', "Active Material"),
                               ('FACE_SET', "Face Set"), ('ATTRIBUTE', "Attribute or Vertex Group")):
             layout.operator("sculpt.surface_mask", text=label).source = source
         layout.separator()
