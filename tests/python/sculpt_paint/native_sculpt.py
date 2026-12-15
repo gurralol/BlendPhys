@@ -30,7 +30,7 @@ def positions(mesh):
     return result
 
 
-def line(brush, ctx, scale=.38, spacing=.1, pen=False, y=0., invert=False):
+def line(brush, ctx, scale=.38, spacing=.1, pen=False, y=0., invert=False, start=-.8):
     with bpy.context.temp_override(**ctx):
         view = bpy.context.region_data
         matrix = bpy.context.object.matrix_world
@@ -41,7 +41,7 @@ def line(brush, ctx, scale=.38, spacing=.1, pen=False, y=0., invert=False):
         brush.use_unified_size = False
         brush.size = round(2 * (project((scale, 0, 0)) - project((0, 0, 0))).length)
         count = round(1.6 / (scale * spacing)) + 1
-        points = [(x, y, 0.) for x in np.linspace(-.8, .8, count)]
+        points = [(x, y, 0.) for x in np.linspace(start, .8, count)]
         stroke = [dict(name="dab", mouse_event=project(p), mouse=project(p), location=p,
                        is_start=i == 0, pressure=.12+.88*i/(count-1) if pen else 1.,
                        size=brush.size, time=i/120, x_tilt=.35 if pen else 0., y_tilt=.05)
