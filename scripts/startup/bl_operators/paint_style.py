@@ -54,7 +54,19 @@ def orientation(rgb, alpha, fallback):
     return np.where(np.hypot(xx-yy, 2*xy) > 1e-6, angle, fallback).astype(np.float32)
 
 
+def finish(steps):
+    while True:
+        try:
+            next(steps)
+        except StopIteration as done:
+            return done.value
+
+
 def brushwork(rgb, alpha, angles, size, seed):
+    return finish(stamp_rows(rgb, alpha, angles, size, seed))
+
+
+def stamp_rows(rgb, alpha, angles, size, seed):
     """Stamp oriented broken ellipses on a jittered lattice in bounded row blocks."""
     import numpy as np
     rng = np.random.default_rng(seed)
@@ -70,6 +82,7 @@ def brushwork(rgb, alpha, angles, size, seed):
     pigment = rgb[cy, cx]*tint[:, :, None]
     output = rgb.copy()
     for start in range(0, h, 64):
+        yield
         end = min(start+64, h)
         y, x = np.mgrid[start:end, :w].astype(np.int32)
         best = np.zeros_like(y, dtype=np.float32)
@@ -128,18 +141,21 @@ def surface(rgb, seed, amount, weave):
     return rgb*scale[:, :, None]
 
 
-def apply_filter(rgb, alpha, settings):
+def filter_steps(rgb, alpha, settings, stride=1):
     import numpy as np
     # Contrast around linear middle gray.
     result = np.maximum(0, .18 + (rgb - .18)*settings.contrast)
+    yield
     if settings.simplify:
         smooth = simplify(result, alpha, settings.levels)
         result += settings.simplify*(smooth-result)
 
+    yield
     if settings.strokes:
         angles = orientation(rgb, alpha, settings.direction)
-        marks = brushwork(result, alpha, angles, settings.size, settings.seed)
+        marks = yield from stamp_rows(result, alpha, angles, max(2, settings.size//stride), settings.seed)
         result += settings.strokes*(marks-result)
+    yield
     if settings.protect:
         result += settings.protect*detail_mask(rgb, alpha)*(rgb-result)
     if settings.palette:
@@ -147,27 +163,27 @@ def apply_filter(rgb, alpha, settings):
         result += settings.palette*(mapped-result)
     if settings.edge or settings.cavity:
         from .paint_maps import map_values
-        bend = map_values(settings.id_data.paint_stack, 'CURVATURE')
+        bend = map_values(settings.id_data.paint_stack, 'CURVATURE')[::stride, ::stride]
         result = relief(result, bend, settings.edge, settings.cavity)
     if settings.lighting:
         from .paint_maps import map_values
-        light = map_values(settings.id_data.paint_stack, 'LIGHT')
+        light = map_values(settings.id_data.paint_stack, 'LIGHT')[::stride, ::stride]
         result = lit_color(result, light, settings.shade_tint, settings.lighting)
     if settings.finish or settings.weave:
         result = surface(result, settings.seed, settings.finish, settings.weave)
-    return result  # Style output
+    return result
 
 
-def source_pixels(stack, index):
+def source_pixels(stack, index, stride=1):
     import numpy as np
     from .paint_stack import composite
-    color, alpha = composite(stack, 'color', layers=list(stack.layers)[:index])
+    color, alpha = composite(stack, 'color', layers=list(stack.layers)[:index], stride=stride)
     if not alpha.any():
         raise ValueError("Paint or fill a layer below the filter first")
     return np.divide(color, alpha, out=np.zeros_like(color), where=alpha > 0), alpha
 
 
-def store_color(layer, rgb):
+def store_color(layer, rgb, preview=False):
     import numpy as np
     from .paint_stack import layer_node
     size = rgb.shape[0]
@@ -178,7 +194,11 @@ def store_color(layer, rgb):
         node = layer_node(tree, layer, "ShaderNodeTexImage", "pigment", (mix.location.x-620, mix.location.y+400))
         node.image = layer.pigment
         tree.links.new(node.outputs["Color"], mix.inputs[7])
-    image = layer.pigment
+    if preview and (not layer.preview or layer.preview.size[0] != size):
+        layer.preview = bpy.data.images.new("Style Preview", size, size, float_buffer=True, alpha=False)
+    image = layer.preview if preview else layer.pigment
+    node = next(n for n in tree.nodes if n.get("paint_uid") == layer.uid and n.get("paint_role") == "pigment")
+    node.image = image
     rgba = np.ones((size, size, 4), dtype=np.float32)
     rgba[:, :, :3] = rgb
     image.pixels.foreach_set(rgba.ravel())
@@ -192,6 +212,7 @@ class MATERIAL_OT_paint_style(bpy.types.Operator):
     bl_options = {'UNDO'}
 
     create: bpy.props.BoolProperty()
+    preview: bpy.props.BoolProperty()
 
     @classmethod
     def poll(cls, context):
@@ -206,7 +227,8 @@ class MATERIAL_OT_paint_style(bpy.types.Operator):
         if not self.create and not stack.active.is_filter:
             return {'CANCELLED'}
         try:
-            color, alpha = source_pixels(stack, len(stack.layers) if self.create else stack.active_index)
+            stride = 4 if self.preview and not self.create else 1
+            color, alpha = source_pixels(stack, len(stack.layers) if self.create else stack.active_index, stride)
         except ValueError as error:
             self.report({'WARNING'}, str(error))
             return {'CANCELLED'}
@@ -226,11 +248,64 @@ class MATERIAL_OT_paint_style(bpy.types.Operator):
         if layer.style.edge or layer.style.cavity or layer.style.lighting:
             validate_maps(context)
         try:
-            result = apply_filter(color, alpha, layer.style)
+            result = finish(filter_steps(color, alpha, layer.style, stride))
         except ValueError as error:
             self.report({'WARNING'}, str(error))
             return {'CANCELLED'}
-        store_color(layer, result)
+        store_color(layer, result, stride > 1)
         context.view_layer.update()
         select_canvas(mat)
         return {'FINISHED'}
+
+
+class MATERIAL_OT_paint_refine(bpy.types.Operator):
+    bl_idname = "material.paint_refine"
+    bl_label = "Refine Style"
+    bl_description = "Rebuild full resolution in stages. Press Esc to cancel"
+    bl_options = {'UNDO', 'BLOCKING'}
+
+    @classmethod
+    def poll(cls, context):
+        return MATERIAL_OT_paint_style.poll(context) and context.object.active_material.paint_stack.active.is_filter
+
+    def invoke(self, context, _event):
+        from .paint_maps import validate_maps
+        self.mat = context.object.active_material
+        stack = self.mat.paint_stack
+        self.uid = stack.active.uid
+        if stack.active.style.edge or stack.active.style.cavity or stack.active.style.lighting:
+            validate_maps(context)
+        try:
+            rgb, alpha = source_pixels(stack, stack.active_index)
+        except ValueError as error:
+            self.report({'WARNING'}, str(error))
+            return {'CANCELLED'}
+        self.steps = filter_steps(rgb, alpha, stack.active.style)
+        self.timer = context.window_manager.event_timer_add(.01, window=context.window)
+        context.window_manager.modal_handler_add(self)
+        return {'RUNNING_MODAL'}
+
+    def cancel(self, context):
+        context.window_manager.event_timer_remove(self.timer)
+        self.steps.close()
+
+    def modal(self, context, event):
+        if event.type in {'ESC', 'RIGHTMOUSE'}:
+            self.cancel(context)
+            return {'CANCELLED'}
+        if event.type == 'TIMER':
+            try:
+                layer = self.mat.paint_stack.active
+                if not layer or layer.uid != self.uid:
+                    self.cancel(context)
+                    return {'CANCELLED'}
+                next(self.steps)
+            except StopIteration as done:
+                self.cancel(context)
+                store_color(layer, done.value)
+                return {'FINISHED'}
+            except (ValueError, RuntimeError, ReferenceError, MemoryError) as error:
+                self.cancel(context)
+                self.report({'WARNING'}, str(error))
+                return {'CANCELLED'}
+        return {'RUNNING_MODAL'}

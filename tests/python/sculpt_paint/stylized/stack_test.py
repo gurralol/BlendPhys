@@ -471,6 +471,17 @@ def style():
     np.testing.assert_array_equal(finish, surface(stripe, 73, .5, .5))
 
 
+    from bl_operators.paint_style import filter_steps
+    previous = pixels(layer.pigment)
+    assert bpy.ops.material.paint_style(preview=True) == {'FINISHED'}
+    assert layer.preview.size[:] == (64, 64)
+    steps = filter_steps(stripe, opaque, layer.style)
+    next(steps)
+    steps.close()
+    np.testing.assert_array_equal(pixels(layer.pigment), previous)
+    assert bpy.ops.material.paint_style() == {'FINISHED'}
+
+
 if __name__ == '__main__':
     ownership()
     setup()

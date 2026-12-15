@@ -9,7 +9,7 @@ from bpy.props import (
     PointerProperty, StringProperty,
 )
 from bpy.types import PropertyGroup
-from .paint_style import MATERIAL_OT_paint_style
+from .paint_style import MATERIAL_OT_paint_style, MATERIAL_OT_paint_refine
 
 
 CHANNELS = {"color": "Base Color", "roughness": "Roughness", "metallic": "Metallic", "height": "Height"}
@@ -53,12 +53,13 @@ class CompositeCache:
         self.tiles = {}
         self.dirty = set()
 
-    def update(self, stack, channel, base=None, layers=None):
+    def update(self, stack, channel, base=None, layers=None, stride=1):
         import numpy as np
         from hashlib import blake2b
         if channel not in CHANNELS:
             raise ValueError("Unknown paint channel")
-        n = stack.resolution
+        full = stack.resolution
+        n = (full+stride-1)//stride
         layers = list(stack.layers if layers is None else layers)
         signature = (n, channel, tuple(
             (layer.uid, layer.fill, layer.clip, effective_opacity(layer), layer.invert_mask,
@@ -72,13 +73,13 @@ class CompositeCache:
         sources = {}
         for layer in layers:
             if channel == "color" and layer.pigment:
-                data = np.empty(n*n*4, dtype=np.float32)
+                data = np.empty(full*full*4, dtype=np.float32)
                 layer.pigment.pixels.foreach_get(data)
-                sources[layer.uid, "pigment"] = data.reshape(n, n, 4)[:, :, :3]
+                sources[layer.uid, "pigment"] = data.reshape(full, full, 4)[::stride, ::stride, :3].copy()
             if not layer.fill:
-                sources[layer.uid, "paint"] = coverage_alpha(layer.coverage, n)
+                sources[layer.uid, "paint"] = coverage_alpha(layer.coverage, full)[::stride, ::stride].copy()
             if layer.mask and layer.use_mask:
-                sources[layer.uid, "mask"] = coverage_alpha(layer.mask, n)
+                sources[layer.uid, "mask"] = coverage_alpha(layer.mask, full)[::stride, ::stride].copy()
         background = None if base is None else np.broadcast_to(np.asarray(base, np.float32), self.values.shape)
         self.dirty.clear()
         for y in range(0, n, 128):
@@ -119,9 +120,9 @@ class CompositeCache:
         return self.values, self.alpha
 
 
-def composite(stack, channel, base=None, layers=None):
+def composite(stack, channel, base=None, layers=None, stride=1):
     """Premultiplied linear paint over an optional sampled base. Preserve signed scalars."""
-    return CompositeCache().update(stack, channel, base, layers)
+    return CompositeCache().update(stack, channel, base, layers, stride)
 
 
 def sync_layer(layer, _context):
@@ -313,6 +314,7 @@ class PaintStyle(PropertyGroup):
 
 class MaterialPaintLayer(PropertyGroup):
     style: PointerProperty(type=PaintStyle)
+    preview: PointerProperty(type=bpy.types.Image)
     pigment: PointerProperty(type=bpy.types.Image)
     is_filter: BoolProperty()
     group: StringProperty(name="Group", description="Enter a shared group name or clear to ungroup", update=assign_group)
@@ -944,6 +946,7 @@ class MATERIAL_OT_paint_stack_preset(bpy.types.Operator):
 classes = (
     PaintStyle,
     MATERIAL_OT_paint_style,
+    MATERIAL_OT_paint_refine,
     MaterialPaintGroup,
     MaterialPaintLayer,
     PaintStencilState,

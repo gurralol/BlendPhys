@@ -504,7 +504,9 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                 layout.prop(layer.style, "shade_tint")
                 layout.prop(layer.style, "finish")
                 layout.prop(layer.style, "weave")
-                layout.operator("material.paint_style")
+                row = layout.row()
+                row.operator("material.paint_style", text="Preview 25%").preview = True
+                row.operator("material.paint_refine", text="Refine Full Size")
             layout.prop(layer, "fill")
             layout.prop(layer, "clip")
             layout.prop(layer, "group")
