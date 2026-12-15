@@ -209,3 +209,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **15.3** Three procedural tip patterns were exercised with native brush strokes.
 
 - **1.1** SculptPaintStroke::test_start begins the native undo step. update_step dispatches symmetry and PBVH work before flush_update_step. done restores canceled tetrahedral edits, closes completed undo and refreshes the viewport. The foreground tests exercise Escape, undo and redo.
+
+- **1.2** clay_surface.cc integrates front-facing face areas for plane height and normal with separate radii. Its angular ramp suppresses back surfaces. clay.cc applies the transformed brush on Mesh, Grids and BMesh nodes.
