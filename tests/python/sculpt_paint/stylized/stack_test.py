@@ -464,6 +464,13 @@ def style():
     assert bpy.ops.material.paint_style() == {'FINISHED'}
 
 
+
+    from bl_operators.paint_style import surface
+    finish = surface(stripe, 73, .5, .5)
+    assert np.ptp(finish[:, 18:]) > 0
+    np.testing.assert_array_equal(finish, surface(stripe, 73, .5, .5))
+
+
 if __name__ == '__main__':
     ownership()
     setup()

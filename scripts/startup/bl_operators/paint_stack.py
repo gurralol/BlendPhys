@@ -291,6 +291,8 @@ class MATERIAL_OT_paint_layer_mask(bpy.types.Operator):
 
 
 class PaintStyle(PropertyGroup):
+    finish: FloatProperty(name="Surface Grain", min=0, max=1)
+    weave: FloatProperty(name="Canvas Weave", min=0, max=1)
     lighting: FloatProperty(name="Baked Light", min=0, max=1)
     shade_tint: FloatVectorProperty(name="Shadow Tint", size=3, subtype='COLOR', min=0, max=1, default=(.3, .37, .6))
     edge: FloatProperty(name="Edge Light", min=0, max=1)
