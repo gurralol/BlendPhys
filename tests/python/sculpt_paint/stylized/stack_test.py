@@ -279,6 +279,12 @@ def cache():
     assert cache.dirty == {(0, 0)}
     for actual, expected in zip(result, composite(stack, 'color')):
         np.testing.assert_array_equal(actual, expected)
+    stack.cache_mib = 0
+    fresh = cache.update(stack, 'color')
+    assert cache.values is None and not cache.tiles
+    np.testing.assert_array_equal(fresh[0], composite(stack, 'color')[0])
+    stack.cache_mib = 128
+    cache.update(stack, 'color')
     stack.active.saturation = .5
     cache.update(stack, 'color')
     assert len(cache.dirty) == 4

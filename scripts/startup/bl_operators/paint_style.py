@@ -185,10 +185,17 @@ def filter_steps(rgb, alpha, settings, stride=1):
     return result
 
 
+# One shared cache, bounded by the current stack. It contains no Blender pointers.
+_source_cache = None
+
+
 def source_pixels(stack, index, stride=1):
     import numpy as np
-    from .paint_stack import composite
-    color, alpha = composite(stack, 'color', layers=list(stack.layers)[:index], stride=stride)
+    global _source_cache
+    from .paint_stack import CompositeCache
+    if _source_cache is None:
+        _source_cache = CompositeCache()
+    color, alpha = _source_cache.update(stack, 'color', layers=list(stack.layers)[:index], stride=stride)
     if not alpha.any():
         raise ValueError("Paint or fill a layer below the filter first")
     return np.divide(color, alpha, out=np.zeros_like(color), where=alpha > 0), alpha

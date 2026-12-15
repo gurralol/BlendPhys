@@ -572,6 +572,7 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
             header, panel = layout.panel("paint_stack_maintenance", default_closed=True)
             header.label(text="Maintenance")
             if panel:
+                panel.prop(stack, "cache_mib")
                 panel.operator("material.paint_audit")
                 panel.operator("material.paint_refresh")
             header, panel = layout.panel("paint_stack_results", default_closed=True)

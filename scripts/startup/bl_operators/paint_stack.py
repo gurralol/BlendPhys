@@ -100,6 +100,12 @@ class CompositeCache:
         self.tiles = {}
         self.dirty = set()
 
+    def clear(self):
+        self.signature = None
+        self.tiles.clear()
+        self.dirty.clear()
+        self.values = self.alpha = None
+
     def update(self, stack, channel, base=None, layers=None, stride=1, tile=1001):
         import numpy as np
         from hashlib import blake2b
@@ -108,6 +114,11 @@ class CompositeCache:
         full = stack.resolution
         n = (full+stride-1)//stride
         layers = list(stack.layers if layers is None else layers)
+        # Color plus alpha, or one scalar plus alpha. Reserve space for tile bookkeeping.
+        estimate = n*n*(16 if channel == "color" else 8) + ((n+127)//128)**2*512
+        retain = self.track_changes and estimate <= stack.cache_mib*1024*1024
+        if not retain:
+            self.clear()
         signature = (n, channel, tuple(
             (layer.uid, layer.fill, layer.clip, effective_opacity(layer), layer.invert_mask,
              bool(layer.mask and layer.use_mask), getattr(layer, "lock_" + channel),
@@ -133,7 +144,7 @@ class CompositeCache:
             for x in range(0, n, 128):
                 region = np.s_[y:y+128, x:x+128]
                 key = None
-                if self.track_changes:
+                if retain:
                     digest = blake2b(digest_size=16)
                     for data in sources.values():
                         digest.update(data[region].tobytes())
@@ -166,7 +177,10 @@ class CompositeCache:
                     alpha += (1 - alpha) * weight
                 self.dirty.add((x, y))
                 self.tiles[x, y] = key
-        return self.values, self.alpha
+        result = self.values, self.alpha
+        if not retain:
+            self.clear()
+        return result
 
 
 def composite(stack, channel, base=None, layers=None, stride=1, tile=1001):
@@ -734,6 +748,8 @@ class MATERIAL_OT_paint_map_mask(bpy.types.Operator):
 
 
 class MaterialPaintStack(PropertyGroup):
+    cache_mib: IntProperty(name="Preview Cache (MiB)", default=128, min=0, max=2048,
+                           description="Maximum retained source composite. Zero disables reuse")
     tile_count: IntProperty(name="UDIM Tiles", min=1, max=100, default=1,
                             description="Consecutive tiles beginning with 1001. One uses a single image")
     export_format: EnumProperty(name="File Format", items=[
