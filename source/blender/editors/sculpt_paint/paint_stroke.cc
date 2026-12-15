@@ -451,6 +451,25 @@ bool PaintStroke::update(bContext *C,
     }
   }
 
+  if (texture_seed_ >= 0) {
+    paint_runtime.texture_tip_aspect = 1.0f;
+    if (paint_deposition_enabled(brush) && brush.mask_mtex.tex &&
+        brush.mask_mtex.brush_map_mode == MTEX_MAP_MODE_VIEW)
+    {
+      const auto &settings = brush.texture_paint_settings;
+      const float tilt = std::min(1.0f, math::length(tilt_)) * settings.tilt_influence;
+      const float pressure_scale = settings.use_tip_pressure ? 1.0f - pressure : 1.0f;
+      const float compression = settings.tip_flattening * pressure_scale +
+                                settings.tip_jitter * random_channel(10) + tilt;
+      paint_runtime.texture_tip_aspect = std::max(0.05f, 1.0f - compression);
+      if (tilt > 0.0f) {
+        const float target = std::atan2(tilt_.y, tilt_.x);
+        const float delta = target - paint_runtime.brush_rotation_sec - brush.mask_mtex.rot;
+        paint_runtime.brush_rotation_sec += std::remainder(delta, float(2 * M_PI)) * tilt;
+      }
+    }
+  }
+
   if (texture_seed_ < 0 && (do_random || do_random_mask) && !rng_) {
     /* Lazy initialization. */
     rng_ = RandomNumberGenerator::from_random_seed();
@@ -1773,6 +1792,9 @@ wmOperatorStatus PaintStroke::exec(bContext *C, wmOperator *op)
     /* TODO: Note, this misses both `time` and `is_start`, but neither of those systems
      * (UV / Annotations) use this base class */
 
+    if (texture_seed_ >= 0) {
+      tilt_ = step.tilt;
+    }
     /* TODO: This process misses updating some values at the moment, see `add_step` */
     float3 dummy_location;
     bool dummy_is_set;

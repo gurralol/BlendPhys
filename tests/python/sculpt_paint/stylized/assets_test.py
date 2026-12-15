@@ -73,3 +73,8 @@ if __name__ == '__main__':
     assert np.count_nonzero(smooth) > 100
     assert np.count_nonzero(smooth != masked(direction_smoothing=0)) > 100
     np.testing.assert_array_equal(smooth, masked(direction_smoothing=.75))
+    original = masked(tip_flattening=0, tilt_influence=0)
+    assert np.count_nonzero(masked(tip_flattening=.7)) < np.count_nonzero(original)
+    np.testing.assert_array_equal(original, masked(tip_flattening=.7, use_tip_pressure=True))
+    np.testing.assert_array_equal(original, masked(tilt_influence=1))
+    assert np.count_nonzero(original != masked(tilt=.65, tilt_influence=1)) > 100

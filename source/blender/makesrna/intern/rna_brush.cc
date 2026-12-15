@@ -2422,6 +2422,30 @@ static void rna_def_brush_texture_paint_settings(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Direction Smoothing",
                            "Stabilize raked tips over a fraction of the brush diameter");
   RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "tip_flattening", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Flatten Tip",
+                           "Compress the local Y axis of a view-aligned mask");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "tip_jitter", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Tip Jitter",
+                           "Vary the aspect ratio of each stamp");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "tilt_influence", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Pen Tilt",
+                           "Orient and flatten the tip in the direction of pen tilt");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "use_tip_pressure", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "use_tip_pressure", 1);
+  RNA_def_property_ui_text(prop, "Pressure for Shape",
+                           "Use pressure to broaden a flattened tip");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
 }
 
 static void rna_def_brush(BlenderRNA *brna)

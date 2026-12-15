@@ -780,6 +780,10 @@ static void brush_painter_2d_refresh_cache(ImagePaintState *s,
     /* invalidate case for all mapping modes */
     if (brush->mask_mtex.brush_map_mode == MTEX_MAP_MODE_VIEW) {
       mask_rotation += paint_runtime->brush_rotation_sec;
+      const auto &settings = brush->texture_paint_settings;
+      renew_maxmask = paint_deposition_enabled(*brush) &&
+                      (settings.use_tip_pressure || settings.tip_jitter > 0.0f ||
+                       settings.tilt_influence > 0.0f);
     }
     else if (brush->mask_mtex.brush_map_mode == MTEX_MAP_MODE_RANDOM) {
       renew_maxmask = true;

@@ -1197,6 +1197,15 @@ float BKE_brush_sample_masktex(
       y = flen * sinf(angle);
     }
 
+    if (mtex->brush_map_mode == MTEX_MAP_MODE_VIEW && br->texture_paint_settings.use_deposition &&
+        paint_runtime->texture_tip_aspect < 1.0f)
+    {
+      y /= std::max(0.05f, paint_runtime->texture_tip_aspect);
+      if (std::abs(y) > 1.0f) {
+        return 0.0f;
+      }
+    }
+
     co[0] = x;
     co[1] = y;
     co[2] = 0.0f;
