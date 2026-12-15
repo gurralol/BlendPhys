@@ -22,10 +22,12 @@
 #include "BKE_mesh_remesh_voxel.hh"
 #include "BLI_hash_mm3.hh"
 #include "BLI_task.hh"
+#include "BLI_string.hh"
 #include "DNA_key_types.h"
 #include "DNA_meshdata_types.h"
 #include "DNA_object_types.h"
 #include "DNA_scene_types.h"
+#include "modifiers/intern/MOD_remesh_uniform.hh"
 
 #include "BKE_attribute.hh"
 #include "BKE_context.hh"
@@ -74,6 +76,7 @@ enum Action {
   Solo,
   Merge,
   Erase,
+  Uniform,
   Voxel,
   Keys,
   BakedCopy,
@@ -751,7 +754,7 @@ static wmOperatorStatus copy_result(bContext *C,
   Main *bmain = CTX_data_main(C);
   Mesh &mesh = *id_cast<Mesh *>(source.data);
   Mesh *result = nullptr;
-  if (action == Voxel) {
+  if (ELEM(action, Voxel, Uniform)) {
     if (mesh.remesh_voxel_size <= 0.0f || mesh.faces_num == 0) {
       BKE_report(op->reports, RPT_ERROR, "Set a positive voxel size and use a closed surface");
       return OPERATOR_CANCELLED;
@@ -759,8 +762,23 @@ static wmOperatorStatus copy_result(bContext *C,
     Mesh *rest = BKE_mesh_copy_for_eval(mesh);
     rest->vert_positions_for_write().copy_from(basis);
     rest->tag_positions_changed();
-    Mesh *remeshed = BKE_mesh_remesh_voxel(
-        rest, mesh.remesh_voxel_size, mesh.remesh_voxel_adaptivity, 0.0f, op->reports);
+    Mesh *remeshed = nullptr;
+    if (action == Uniform) {
+      ModifierData report{};
+      report.type = eModifierType_Remesh;
+      STRNCPY(report.name, "Uniform Sculpt Copy");
+      const float size = mesh.remesh_voxel_size;
+      remeshed = remesh_uniform_triangles(
+          *rest, size, size * .25f, float(M_PI_4), &source, report, "Size", {false, true});
+      if (report.error) {
+        BKE_report(op->reports, remeshed ? RPT_WARNING : RPT_ERROR, report.error);
+        MEM_delete(report.error);
+      }
+    }
+    else {
+      remeshed = BKE_mesh_remesh_voxel(
+          rest, mesh.remesh_voxel_size, mesh.remesh_voxel_adaptivity, 0.0f, op->reports);
+    }
     if (!remeshed || !remeshed->verts_num) {
       BKE_id_free(nullptr, rest);
       if (remeshed) {
@@ -803,7 +821,7 @@ static wmOperatorStatus copy_result(bContext *C,
       }
     });
     if (error.as_span().contains(-1.0f)) {
-      return reject("Layer projection exceeds two voxels. Reduce voxel size or adaptivity");
+      return reject("Layer projection exceeds two target lengths. Reduce size or adaptivity");
     }
 
     Array<float3> delta(basis.size());
@@ -866,9 +884,10 @@ static wmOperatorStatus copy_result(bContext *C,
     result = id_cast<Mesh *>(BKE_id_copy(bmain, &mesh.id));
     IDP_FreeFromGroup(result->id.properties, stack_of(*result));
   }
-  const char *name = action == Voxel ? "Remeshed Layers" :
-                     action == Keys  ? "Sculpt Keys" :
-                                       "Baked Sculpt";
+  const char *name = action == Uniform ? "Triangle Layers" :
+                     action == Voxel   ? "Remeshed Layers" :
+                     action == Keys    ? "Sculpt Keys" :
+                                         "Baked Sculpt";
   Object *copy = BKE_object_add_only_object(bmain, OB_MESH, name);
   copy->data = &result->id;
   BKE_object_apply_mat4(copy, source.object_to_world().ptr(), false, false);
@@ -939,7 +958,7 @@ static wmOperatorStatus execute(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
   const int count = surface.current.size();
-  if (surface.grids && ELEM(action, Voxel, Keys, BakedCopy, Mirror, Height)) {
+  if (surface.grids && ELEM(action, Uniform, Voxel, Keys, BakedCopy, Mirror, Height)) {
     BKE_report(op->reports, RPT_ERROR, "This operation needs a regular mesh mask");
     return OPERATOR_CANCELLED;
   }
@@ -1027,7 +1046,7 @@ static wmOperatorStatus execute(bContext *C, wmOperator *op)
     capture(*stack, order, basis, surface.current, result);
   }
 
-  if (ELEM(action, Keys, Voxel, BakedCopy)) {
+  if (ELEM(action, Keys, Uniform, Voxel, BakedCopy)) {
     if (action == Keys) {
       for (const int index : order) {
         if (integer(*layer(*stack, index), "replace")) {
@@ -1341,6 +1360,11 @@ void SCULPT_OT_layer_edit(wmOperatorType *ot)
       {Down, "DOWN", 0, "Move Down", ""},
       {Solo, "SOLO", 0, "Solo", "Isolate this layer"},
       {Merge, "MERGE", 0, "Merge Down", "Combine two additive layers"},
+      {Uniform,
+       "UNIFORM",
+       0,
+       "Uniform Copy",
+       "Create a feature preserving triangle copy with transferred sculpt layers"},
       {Voxel, "VOXEL", 0, "Voxel Copy", "Remesh the basis and project layer offsets onto a copy"},
       {Keys, "KEYS", 0, "Shape Key Copy", "Convert independent additive layers on a new object"},
       {BakedCopy, "COPY", 0, "Baked Copy", "Make a separate mesh suitable for Dyntopo"},

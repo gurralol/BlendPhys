@@ -313,6 +313,14 @@ def test_grid_refine():
 def test_topology():
     from native_sculpt import test_copies
     test_copies()
+    assert bpy.ops.sculpt.layer_edit(action='UNIFORM') == {'FINISHED'}
+    triangle = bpy.data.objects["Triangle Layers"]
+    assert triangle.data != bpy.context.object.data
+    assert len(triangle.data.polygons) and all(len(f.vertices) == 3 for f in triangle.data.polygons)
+    assert 'Sample' in triangle.data.attributes
+    assert "Sculpt Transfer Error" in triangle.data.attributes
+    assert len(triangle.data["_bp_sculpt_layers"]["order"]) == 1
+    print("Uniform copy triangles",len(triangle.data.polygons),flush=True)
     result = bpy.data.objects["Remeshed Layers"].data
     values = np.empty(len(result.vertices), np.float32)
     result.attributes["Sculpt Transfer Error"].data.foreach_get("value", values)

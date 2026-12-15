@@ -999,6 +999,11 @@ class VIEW3D_PT_sculpt_layers(Panel, View3DPaintPanel):
             row = layout.row(align=True)
             row.prop(mesh, "remesh_voxel_size", text="Size")
             button(row, 'VOXEL', "Voxel Copy")
+            button(row, 'UNIFORM', "Uniform Copy")
+            if "Sculpt Transfer Error" in mesh.attributes:
+                metric = layout.operator("sculpt.surface_mask", text="Show Transfer Error")
+                metric.source = 'ATTRIBUTE'
+                metric.name = "Sculpt Transfer Error"
 
 
 class VIEW3D_PT_sculpt_dyntopo(Panel, View3DPaintPanel):
