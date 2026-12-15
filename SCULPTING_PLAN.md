@@ -262,7 +262,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 17.1 Original character sheets
 - [x] 17.2 Primary forms
 - [x] 17.3 Layered secondary forms
-- [ ] 17.4 Faces
+- [x] 17.4 Faces
 - [ ] 17.5 Hair clothing accessories
 - [ ] 17.6 Tissue work
 - [ ] 17.7 Fine detail

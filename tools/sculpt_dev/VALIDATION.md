@@ -327,3 +327,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **16.10** All three brush families completed 43-sample strokes on 9998244 points with finite results. Process peak reached 9580 MiB. Layer visibility exceeded 100 ms at this stress size.
 
 - **17.2** The gallery retains original forms in the sculpt stacks, plus brows, cheeks and a hand with a separately shaped thenar mass.
+
+- **17.4** Reopened the face studies with active paint stacks and reviewed front and three-quarter views after additional eyelid and cheek work.
