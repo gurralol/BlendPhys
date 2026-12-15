@@ -39,3 +39,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **1.5** Flat, masked, ridged, separated sheet and sphere fixtures exercised deposition, smoothing, protection and transfer.
 
 - **1.10** Mesh and Multires monkey fixtures changed under Crease and Tissue. Dyntopo retained a finite displaced surface after returning to Mesh.
+
+- **2.6** Halving the Ribbon replay spacing changed its integrated relief by less than ten percent.
