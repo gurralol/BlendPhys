@@ -4,7 +4,7 @@ Track each step with regression coverage. Keep the existing Essentials brush def
 
 - [x] 0. Repeatable comparison strokes and timing baseline
 - [x] 1. Dynamics, stabilization, taper and tablet controls
-- [ ] 2. Feature-aware smoothing and polish
+- [x] 2. Feature-aware smoothing and polish
 - [ ] 3. Refine form brushes
 - [ ] 4. Footprint preview and stroke adjustment
 - [ ] 5. Fixed-topology sculpt layers

@@ -35,3 +35,81 @@ def footprint(offset, normal, direction, radius, aspect):
     r = np.sqrt(np.maximum(0., np.sum(offset**2, axis=1) + (aspect**-2 - 1.) * sideways**2)) / radius
     t = np.clip(1 - r, 0, 1)
     return t * t * (3 - 2 * t), sideways / radius
+
+
+def scatter(index, values, n):
+    return np.column_stack([np.bincount(index, v, minlength=n) for v in values.T])
+
+
+def component(n, a, b, seed):
+    """Connected component in the brush footprint, via parallel union and path compression."""
+    parent = np.arange(n)
+    while True:
+        u, v = parent[a], parent[b]
+        if np.array_equal(u, v):
+            return parent == parent[seed]
+        np.minimum.at(parent, np.maximum(u, v), np.minimum(u, v))
+        while not np.array_equal(parent[parent], parent):
+            parent = parent[parent]
+
+
+class Surface:
+    def __init__(self, vertices, normals, edges, protection):
+        self.xyz = vertices.copy()
+        self.normals = normals
+        self.protection = protection
+        a, b = np.concatenate((edges, edges[:, ::-1])).T
+        order = np.argsort(a, kind='stable')
+        self.neighbors = b[order]
+        self.starts = np.r_[0, np.cumsum(np.bincount(a, minlength=len(vertices)))]
+        self.lookup = np.full(len(vertices), -1, dtype=np.int32)
+
+    def links(self, ids):
+        starts = self.starts[ids]
+        counts = self.starts[ids + 1] - starts
+        i = np.repeat(np.arange(len(ids)), counts)
+        j = self.neighbors[np.arange(len(i)) + (starts - np.cumsum(counts) + counts)[i]]
+        return i, j
+
+    def dab(self, ids, center, normal, direction, radius, aspect, strength, mode,
+            connected=True, material='Clay', seed=None):
+        if not len(ids):
+            return
+        xyz = self.xyz[ids]
+        normals = self.normals[ids]
+        offset = xyz - center
+        weights, side = footprint(offset, normal, direction, radius, aspect)
+        weights *= (1 - self.protection[ids]) * ((normals @ normal) > .05)
+        i, j = self.links(ids)
+        self.lookup[ids] = np.arange(len(ids))
+        local = self.lookup[j]
+        root = self.lookup[seed] if seed is not None else -1
+        self.lookup[ids] = -1
+        if connected:
+            valid = local >= 0
+            root = root if root >= 0 else np.argmin(length(offset))
+            weights *= component(len(ids), i[valid], local[valid], root)
+        if not weights.any():
+            return
+        height = offset @ normal
+        if mode in {'Smooth', 'Volume', 'Polish', 'Relax', 'Directional', 'Gentle'}:
+            diff = self.xyz[j] - xyz[i]
+            w = np.maximum(0., np.sum(normals[i] * self.normals[j], axis=1))**12
+            if mode == 'Directional':
+                w *= (unit(diff) @ unit(direction))**2
+            mean = scatter(i, diff * w[:, None], len(ids))
+            mean /= np.maximum(1e-8, np.bincount(i, w, minlength=len(ids)))[:, None]
+            h = np.sum(mean * normals, axis=1)
+            if mode == 'Relax':
+                delta = mean - h[:, None] * normals
+            else:
+                if mode == 'Volume':
+                    h -= np.average(h, weights=weights)
+                if mode == 'Gentle':
+                    h *= .25
+                if mode == 'Polish':
+                    h = np.clip(-height, -.08 * radius, .08 * radius)
+                    weights *= np.maximum(0., normals @ normal)**12
+                delta = h[:, None] * normals
+            self.xyz[ids] += delta * (weights * abs(strength))[:, None]
+            return
