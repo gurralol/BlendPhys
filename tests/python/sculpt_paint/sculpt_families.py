@@ -96,9 +96,35 @@ def test_families():
     print("PASS family defaults, switching and edited brush settings", flush=True)
 
 
+def test_temporary_tools():
+    from bl_ui import sculpt_families as shelf
+    mesh, _, _, ctx = clay_compare.setup("Clay", "relief", 65)
+    original = choose("Flesh Grab")
+    original.use_unified_size = False
+    original.size = 49
+    toggle = bpy.ops.sculpt.toggle_shelf_mask
+    assert toggle() == {'FINISHED'}
+    mask = bpy.context.tool_settings.sculpt.brush
+    assert shelf.active(bpy.context) == "Soft Mask"
+    line(mask, ctx)
+    tool = mask.mask_tool
+    size = mask.size
+    line(mask, ctx, smooth=True)
+    assert mask.mask_tool == tool and mask.size == size
+    assert shelf.active(bpy.context) == "Soft Mask"
+    assert toggle() == {'FINISHED'}
+    assert bpy.context.tool_settings.sculpt.brush == original and original.size == 49
+    assert shelf.active(bpy.context) == "Flesh Grab"
+    bpy.ops.sculpt.primary_shelf()
+    assert toggle() == {'FINISHED'} and bpy.context.tool_settings.sculpt.brush.name == "Mask"
+    assert toggle() == {'FINISHED'} and shelf.active(bpy.context) == "Flesh Grab"
+    print("PASS mask smoothing and toggle restoration", flush=True)
+
+
 def main():
     if '--' not in sys.argv or sys.argv[-1] == 'suite':
         test_families()
+        test_temporary_tools()
         compare(baseline(), baseline(choose))
         return
     action, path = sys.argv[sys.argv.index('--') + 1:]

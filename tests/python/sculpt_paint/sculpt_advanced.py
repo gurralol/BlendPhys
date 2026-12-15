@@ -92,7 +92,7 @@ def test_forms():
     np.testing.assert_allclose(one, replay('Volume Smooth', 'relief'), atol=1e-6)
     assert np.any(replay('Volume Smooth','relief',path='edge')[-1])
     assert not np.any(replay('Volume Smooth','relief',path='edge',boundary=1)[-1])
-    for shift in ('EDGE','DIRECTIONAL','RELAX','VOLUME'):
+    for shift in ('EDGE', 'DIRECTIONAL', 'RELAX', 'VOLUME', 'GENTLE', 'MICRO'):
         delta = replay('Ribbon','relief',mode='SMOOTH',shift_mode=shift)
         assert np.any(delta) and bpy.context.tool_settings.sculpt.brush.name == 'Ribbon', shift
     assert not np.allclose(replay("Stretch", anisotropy=1),replay("Stretch", anisotropy=0))

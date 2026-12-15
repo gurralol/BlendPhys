@@ -30,7 +30,7 @@ def positions(mesh):
     return result
 
 
-def line(brush, ctx, scale=.38, spacing=.1, pen=False, y=0., invert=False, start=-.8):
+def line(brush, ctx, scale=.38, spacing=.1, pen=False, y=0., invert=False, start=-.8, smooth=False):
     with bpy.context.temp_override(**ctx):
         view = bpy.context.region_data
         matrix = bpy.context.object.matrix_world
@@ -47,7 +47,8 @@ def line(brush, ctx, scale=.38, spacing=.1, pen=False, y=0., invert=False, start
                        size=brush.size, time=i/120, x_tilt=.35 if pen else 0., y_tilt=.05)
                   for i, p in enumerate(points)]
         assert bpy.ops.sculpt.brush_stroke('EXEC_DEFAULT', True, stroke=stroke, override_location=True,
-                                           mode='INVERT' if invert else 'NORMAL') == {'FINISHED'}
+                                           mode='INVERT' if invert else 'NORMAL',
+                                           brush_toggle='SMOOTH' if smooth else 'None') == {'FINISHED'}
 
 
 def stroke(name, surface='flat', **options):

@@ -2524,6 +2524,8 @@ static void rna_def_brush_sculpt_settings(BlenderRNA *brna)
     {2, "VOLUME", 0, "Volume Smooth", "Compensate for local volume loss"},
     {3, "DIRECTIONAL", 0, "Directional Smooth", "Filter along the stroke"},
     {4, "RELAX", 0, "Surface Relax", "Redistribute tangentially"},
+    {5, "GENTLE", 0, "Gentle Smooth", "Soften the surface with a light pass"},
+    {6, "MICRO", 0, "Micro Polish", "Reduce fine grain while protecting edges and borders"},
     {0, nullptr, 0, nullptr, nullptr},
   };
   prop = RNA_def_property(srna, "shift_mode", PROP_ENUM, PROP_NONE);

@@ -780,15 +780,28 @@ static const char *paint_brush_essentials_asset_file_name_from_asset_category(
   }
 }
 
+static const char *paint_brush_essentials_file(const char *name,
+                                               const bke::paint::AssetCategory asset_category)
+{
+  if (asset_category == bke::paint::AssetCategory::MeshSculpt &&
+      STR_ELEM(name,
+               "Soft Clay",
+               "Edge Aware",
+               "Volume Smooth",
+               "Directional Smooth",
+               "Surface Relax",
+               "Gentle Smooth",
+               "Micro Polish"))
+  {
+    return "blendphys_sculpt.blend";
+  }
+  return paint_brush_essentials_asset_file_name_from_asset_category(asset_category);
+}
+
 static AssetWeakReference *paint_brush_asset_reference_ptr_from_essentials(
     const char *name, const bke::paint::AssetCategory asset_category)
 {
-  const char *essentials_file_name = paint_brush_essentials_asset_file_name_from_asset_category(
-      asset_category);
-  if (asset_category == bke::paint::AssetCategory::MeshSculpt &&
-      STR_ELEM(name, "Soft Clay", "Edge Aware", "Volume Smooth", "Directional Smooth", "Surface Relax")) {
-    essentials_file_name = "blendphys_sculpt.blend";
-  }
+  const char *essentials_file_name = paint_brush_essentials_file(name, asset_category);
   if (!essentials_file_name) {
     return nullptr;
   }
@@ -804,12 +817,7 @@ static AssetWeakReference *paint_brush_asset_reference_ptr_from_essentials(
 static std::optional<AssetWeakReference> paint_brush_asset_reference_from_essentials(
     const char *name, const bke::paint::AssetCategory asset_category)
 {
-  const char *essentials_file_name = paint_brush_essentials_asset_file_name_from_asset_category(
-      asset_category);
-  if (asset_category == bke::paint::AssetCategory::MeshSculpt &&
-      STR_ELEM(name, "Soft Clay", "Edge Aware", "Volume Smooth", "Directional Smooth", "Surface Relax")) {
-    essentials_file_name = "blendphys_sculpt.blend";
-  }
+  const char *essentials_file_name = paint_brush_essentials_file(name, asset_category);
   if (!essentials_file_name) {
     return {};
   }

@@ -5526,12 +5526,7 @@ def km_sculpt(params):
              ("asset_library_type", 'ESSENTIALS'),
              ("relative_asset_identifier", "brushes/essentials_brushes-mesh_sculpt.blend/Brush/Snake Hook"),
          ]}),
-        ("brush.asset_activate", {"type": 'M', "value": 'PRESS'},
-         {"properties": [
-             ("asset_library_type", 'ESSENTIALS'),
-             ("relative_asset_identifier", "brushes/essentials_brushes-mesh_sculpt.blend/Brush/Mask"),
-             ("use_toggle", True)
-         ]}),
+        ("sculpt.toggle_shelf_mask", {"type": 'M', "value": 'PRESS'}, None),
         *_template_asset_shelf_popup("VIEW3D_AST_brush_sculpt", params.spacebar_action),
     ])
 

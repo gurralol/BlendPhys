@@ -61,6 +61,26 @@ class SCULPT_OT_primary_shelf(Operator):
         return {'FINISHED'}
 
 
+class SCULPT_OT_toggle_shelf_mask(Operator):
+    """Toggle the shelf's mask and return to the previous brush"""
+    bl_idname = "sculpt.toggle_shelf_mask"
+    bl_label = "Toggle Sculpt Mask"
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'SCULPT' and not stroke_running(context.window)
+
+    def execute(self, context):
+        path = (PREFIX + "Soft Mask" if context.workspace.get(ENABLED, False) else
+                "brushes/essentials_brushes-mesh_sculpt.blend/Brush/Mask")
+        return bpy.ops.brush.asset_activate(asset_library_type='ESSENTIALS',
+                                            relative_asset_identifier=path, use_toggle=True)
+
+
+def stroke_running(window):
+    return any(op.bl_idname == "SCULPT_OT_brush_stroke" for op in window.modal_operators)
+
+
 class SCULPT_OT_choose_variant(Operator):
     """Select a sculpt variant or return to the last variant used in a family"""
     bl_idname = "sculpt.choose_variant"
@@ -85,7 +105,7 @@ class SCULPT_OT_choose_variant(Operator):
         if self.family and self.family not in FAMILIES:
             return {'CANCELLED'}
         name = remembered(workspace, self.family) if self.family else self.variant
-        if any(op.bl_idname == "SCULPT_OT_brush_stroke" for op in context.window.modal_operators):
+        if stroke_running(context.window):
             # Never change the brush under the stroke cache. Drop the request on a context switch.
             window, area = context.window, context.area
             obj = context.object
@@ -96,7 +116,7 @@ class SCULPT_OT_choose_variant(Operator):
                     return None
                 if area and area not in window.screen.areas[:]:
                     return None
-                if any(op.bl_idname == "SCULPT_OT_brush_stroke" for op in window.modal_operators):
+                if stroke_running(window):
                     return 0.05
                 with ctx.temp_override(window=window, area=area):
                     if ctx.object == obj and ctx.mode == 'SCULPT':
@@ -176,12 +196,14 @@ class VIEW3D_MT_sculpt_primary_header(Menu):
         layout.operator("sculpt.primary_shelf", text="Full Library", icon='ASSET_MANAGER')
         layout.operator("sculpt.choose_variant", text="", icon='VIEWZOOM')
         layout.separator()
-        for key in ("Smooth", "Mask"):
-            layout.operator("sculpt.choose_variant", text=key).family = key
+        layout.operator("sculpt.choose_variant", text="Smooth", icon='MOD_SMOOTH').family = "Smooth"
+        layout.operator("sculpt.toggle_shelf_mask", text="Mask", icon='MOD_MASK',
+                        depress=active(context) == "Soft Mask")
 
 
 classes = (
     SCULPT_OT_primary_shelf,
+    SCULPT_OT_toggle_shelf_mask,
     SCULPT_OT_choose_variant,
     VIEW3D_MT_sculpt_variants,
     VIEW3D_MT_sculpt_primary,

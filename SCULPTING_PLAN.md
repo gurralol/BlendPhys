@@ -293,7 +293,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 20.2 Capture the current assets and stroke results as a regression baseline.
 - [x] 20.3 Implement the family selector and variant switching behind an opt-in shelf.
 - [x] 20.4 Connect the ten families to all 43 sculpt variants and verify stroke parity.
-- [ ] 20.5 Integrate the six smoothing variants and Soft Mask with temporary tools.
+- [x] 20.5 Integrate the six smoothing variants and Soft Mask with temporary tools.
 - [ ] 20.6 Verify saved files, custom brushes, shortcuts and Essentials compatibility.
 - [ ] 20.7 Validate the workflow and performance in the daily build, then enable the shelf for fresh profiles and update the guide.
 

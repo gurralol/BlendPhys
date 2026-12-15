@@ -3953,6 +3953,8 @@ static void smooth_brush_toggle_on(Main *bmain,
       case 2: target_asset = "Volume Smooth"; break;
       case 3: target_asset = "Directional Smooth"; break;
       case 4: target_asset = "Surface Relax"; break;
+      case 5: target_asset = "Gentle Smooth"; break;
+      case 6: target_asset = "Micro Polish"; break;
     }
   }
   if (!BKE_paint_brush_set_essentials(bmain, paint, target_asset)) {

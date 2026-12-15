@@ -169,6 +169,18 @@ def test():
     with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
         print("Active", bpy.context.workspace.tools.from_space_view3d_mode('SCULPT').idname,
               bpy.context.tool_settings.sculpt.brush.name, region.width, region.height, flush=True)
+    from bl_ui import sculpt_families as shelf
+    if not shelf.VIEW3D_MT_sculpt_primary.poll(bpy.context):
+        bpy.ops.sculpt.primary_shelf()
+    send('M')
+    yield .3
+    send('M', 'RELEASE')
+    assert shelf.active(bpy.context) == "Soft Mask"
+    send('M')
+    yield .3
+    send('M', 'RELEASE')
+    assert shelf.active(bpy.context) == "Hair Clump"
+    print("PASS M toggles Soft Mask and restores Hair Clump", flush=True)
     original = positions(obj.data)
     send('MOUSEMOVE', 'NOTHING', -45)
     yield .2
