@@ -181,7 +181,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 ## 12. Masks
 
-- [ ] 12.1 Curvature cavity convexity
+- [x] 12.1 Curvature cavity convexity
 - [ ] 12.2 Direction
 - [ ] 12.3 Thickness
 - [ ] 12.4 Object distance
