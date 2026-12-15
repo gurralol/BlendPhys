@@ -254,7 +254,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 16.8 GPU decision
 - [ ] 16.9 Deterministic CPU
 - [ ] 16.10 Stress tests
-- [ ] 16.11 Diagnostic build
+- [x] 16.11 Diagnostic build
 - [ ] 16.12 Compare baselines
 
 ## 17. Production
