@@ -189,13 +189,21 @@ def test():
     send('MOUSEMOVE', 'NOTHING', 30)
     yield .3
     assert np.any(original != positions(obj.data))
+    with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
+        assert shelf.stroke_running(window)
+        bpy.ops.sculpt.choose_variant(variant="Ribbon")
+    yield .15
+    assert shelf.active(bpy.context) == "Hair Clump"
     send('ESC')
     yield .2
     send('LEFTMOUSE', 'RELEASE', 30)
     yield .2
     np.testing.assert_array_equal(original, positions(obj.data))
     np.testing.assert_array_equal(blank,coverage())
-    print("Stroke cancellation passed", flush=True)
+    assert shelf.active(bpy.context) == "Ribbon"
+    with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
+        bpy.ops.sculpt.choose_variant(variant="Hair Clump")
+    print("PASS stroke cancellation and deferred variant change", flush=True)
     send('MOUSEMOVE', 'NOTHING', -45)
     yield .2
     send('LEFTMOUSE', 'PRESS', -45)

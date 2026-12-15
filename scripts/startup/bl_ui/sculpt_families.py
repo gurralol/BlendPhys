@@ -43,6 +43,13 @@ def remembered(workspace, family):
     return name if name in FAMILIES[family] else FAMILIES[family][0]
 
 
+def remember(workspace, name):
+    if name in BY_NAME:
+        if CHOICES not in workspace:
+            workspace[CHOICES] = {}
+        workspace[CHOICES][BY_NAME[name]] = name
+
+
 def redraw(context):
     for area in context.screen.areas:
         if area.type == 'VIEW_3D':
@@ -57,6 +64,8 @@ class SCULPT_OT_primary_shelf(Operator):
     def execute(self, context):
         workspace = context.workspace
         workspace[ENABLED] = not workspace.get(ENABLED, False)
+        if workspace[ENABLED]:
+            remember(workspace, active(context))
         redraw(context)
         return {'FINISHED'}
 
@@ -130,9 +139,7 @@ class SCULPT_OT_choose_variant(Operator):
                                               relative_asset_identifier=PREFIX + name)
         if result != {'FINISHED'} or active(context) != name:
             return {'CANCELLED'}
-        if CHOICES not in workspace:
-            workspace[CHOICES] = {}
-        workspace[CHOICES][BY_NAME[name]] = name
+        remember(workspace, name)
         redraw(context)
         return {'FINISHED'}
 
