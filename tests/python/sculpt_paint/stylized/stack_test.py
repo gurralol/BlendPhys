@@ -425,6 +425,13 @@ def style():
     assert np.isclose(angles[3, 3], .4)
 
 
+
+    from bl_operators.paint_style import brushwork
+    marks = brushwork(stripe, opaque, angles, 5, 3)
+    np.testing.assert_array_equal(marks, brushwork(stripe, opaque, angles, 5, 3))
+    assert np.count_nonzero(marks != brushwork(stripe, opaque, angles, 5, 4)) > 100
+
+
 if __name__ == '__main__':
     ownership()
     setup()

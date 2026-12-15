@@ -54,6 +54,42 @@ def orientation(rgb, alpha, fallback):
     return np.where(np.hypot(xx-yy, 2*xy) > 1e-6, angle, fallback).astype(np.float32)
 
 
+def brushwork(rgb, alpha, angles, size, seed):
+    """Stamp oriented broken ellipses on a jittered lattice in bounded row blocks."""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    h, w = angles.shape
+    rows, cols = (h+size-1)//size, (w+size-1)//size
+    gy, gx = np.mgrid[:rows, :cols]
+    def centers(grid, bound):
+        return np.clip(((grid+rng.uniform(.18, .82, grid.shape))*size).astype(int), 0, bound-1)
+    cy, cx = centers(gy, h), centers(gx, w)
+    theta = angles[cy, cx]+rng.normal(0, .13, gy.shape).astype(np.float32)
+    cos, sin = np.cos(theta), np.sin(theta)
+    tint = rng.uniform(.94, 1.06, gy.shape).astype(np.float32)
+    pigment = rgb[cy, cx]*tint[:, :, None]
+    output = rgb.copy()
+    for start in range(0, h, 64):
+        end = min(start+64, h)
+        y, x = np.mgrid[start:end, :w].astype(np.int32)
+        best = np.zeros_like(y, dtype=np.float32)
+        block = output[start:end]
+        for j in (-1, 0, 1):
+            for i in (-1, 0, 1):
+                cell = (np.clip(y//size+j, 0, rows-1), np.clip(x//size+i, 0, cols-1))
+                u = (x-cx[cell]).astype(np.float32)/size
+                v = (y-cy[cell]).astype(np.float32)/size
+                a = u*cos[cell] + v*sin[cell]
+                b = v*cos[cell] - u*sin[cell]
+                strength = 1 - .55*a*a - 3.5*b*b + .09*np.cos(44*b+tint[cell]*30)
+                keep = (strength > best) & (alpha[cy[cell], cx[cell], 0] > 0)
+                best[keep] = strength[keep]
+                block[keep] = pigment[cell][keep]
+        blend = np.clip(best*4, 0, 1)[:, :, None]*(alpha[start:end] > 0)
+        block[:] = rgb[start:end] + blend*(block-rgb[start:end])
+    return output
+
+
 def apply_filter(rgb, alpha, settings):
     import numpy as np
     # Contrast around linear middle gray.
@@ -62,6 +98,10 @@ def apply_filter(rgb, alpha, settings):
         smooth = simplify(result, alpha, settings.levels)
         result += settings.simplify*(smooth-result)
 
+    if settings.strokes:
+        angles = orientation(rgb, alpha, settings.direction)
+        marks = brushwork(result, alpha, angles, settings.size, settings.seed)
+        result += settings.strokes*(marks-result)
     return result  # Style output
 
 

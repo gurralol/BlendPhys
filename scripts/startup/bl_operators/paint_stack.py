@@ -291,6 +291,9 @@ class MATERIAL_OT_paint_layer_mask(bpy.types.Operator):
 
 
 class PaintStyle(PropertyGroup):
+    strokes: FloatProperty(name="Brushwork", min=0, max=1, default=.65)
+    size: IntProperty(name="Stroke Width", min=2, max=96, default=9)
+    seed: IntProperty(name="Seed", min=0, default=17)
     direction: FloatProperty(name="Flat Area Direction", subtype='ANGLE', default=.45)
     simplify: FloatProperty(name="Simplify", min=0, max=1, default=.35)
     levels: IntProperty(name="Tone Bands", min=2, max=64, default=12)
