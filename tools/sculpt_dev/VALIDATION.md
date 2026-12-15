@@ -125,3 +125,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **18.6** Neither installation exposed the retired prototype in its startup scripts.
 
 - **18.8** Logged the benchmark method, measured times, implementation limits and verification coverage.
+
+- **3.4** Fast Ribbon samples attenuated more than the same path at 30 ms per step in test_dynamics.

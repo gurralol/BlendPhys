@@ -52,7 +52,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 3.1 Independent pressure curves
 - [x] 3.2 Pressure and position stabilization
 - [x] 3.3 Distance and tilt resampling
-- [ ] 3.4 Velocity
+- [x] 3.4 Velocity
 - [ ] 3.5 Entry and exit taper
 - [ ] 3.6 Heading smoothing
 - [ ] 3.7 Tilt and aspect
