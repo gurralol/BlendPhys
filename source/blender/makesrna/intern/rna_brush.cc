@@ -2466,6 +2466,85 @@ static void rna_def_brush_sculpt_settings(BlenderRNA *brna)
   RNA_def_property_range(prop, 0.010f, 0.500f);
   RNA_def_property_ui_text(prop, "Grain Scale", "Pore spacing relative to the initial brush radius");
   RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  prop = RNA_def_property(srna, "position_smoothing", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.00f);
+  RNA_def_property_ui_text(prop, "Position Smoothing", "Stabilize the tip over this fraction of the brush radius");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  prop = RNA_def_property(srna, "exit_taper", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 2.00f);
+  RNA_def_property_ui_text(prop, "Exit Taper", "Buffer the end of the stroke and fade its relief over this many radii");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  prop = RNA_def_property(srna, "speed_attenuation", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.00f);
+  RNA_def_property_ui_text(prop, "Speed Response", "Reduce relief on fast strokes");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  prop = RNA_def_property(srna, "width_pressure", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.00f);
+  RNA_def_property_ui_text(prop, "Width Pressure", "Apply the size pressure curve to the tip width");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  prop = RNA_def_property(srna, "depth_pressure", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.00f);
+  RNA_def_property_ui_text(prop, "Depth Pressure", "Apply the strength pressure curve to the relief depth");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  prop = RNA_def_property(srna, "tilt_aspect", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.00f);
+  RNA_def_property_ui_text(prop, "Tilt Compression", "Narrow the working width as the pen leans");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  prop = RNA_def_property(srna, "branching", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.00f);
+  RNA_def_property_ui_text(prop, "Branching", "Add secondary creases along wrinkles");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  prop = RNA_def_property(srna, "boundary", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.00f);
+  RNA_def_property_ui_text(prop, "Boundary Protection", "Preserve open edges during smoothing");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  prop = RNA_def_property(srna, "detail", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.00f);
+  RNA_def_property_ui_text(prop, "Preserve Detail", "Retain high frequencies when smoothing larger forms");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  prop = RNA_def_property(srna, "self_contact", PROP_FLOAT, PROP_NONE);
+  RNA_def_property_range(prop, 0.0f, 0.15f);
+  RNA_def_property_ui_text(prop, "Self Contact", "Contact distance in brush radii for nonadjacent surface patches");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  prop = RNA_def_property(srna, "anisotropy", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.00f);
+  RNA_def_property_ui_text(prop, "Fiber Alignment", "Reduce material stretch transverse to the stroke");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  prop = RNA_def_property(srna, "tip_grain", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.00f);
+  RNA_def_property_ui_text(prop, "Tip Grain", "Modulate deposition with a procedural bristle alpha");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  prop = RNA_def_property(srna, "guide", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.00f);
+  RNA_def_property_ui_text(prop, "Stroke Guides", "Show the sampled plane, relative influence and target depth");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  static const EnumPropertyItem smooth_modes[] = {
+    {0, "DEFAULT", 0, "Standard", "Use the default smoothing brush"},
+    {1, "EDGE", 0, "Edge Aware", "Protect corners"},
+    {2, "VOLUME", 0, "Volume Smooth", "Compensate for local volume loss"},
+    {3, "DIRECTIONAL", 0, "Directional Smooth", "Filter along the stroke"},
+    {4, "RELAX", 0, "Surface Relax", "Redistribute tangentially"},
+    {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "shift_mode", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, smooth_modes);
+  RNA_def_property_ui_text(prop, "Shift Smooth", "Temporary smoothing preset for this brush");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  prop = RNA_def_property(srna, "smoothing_passes", PROP_INT, PROP_NONE);
+  RNA_def_property_range(prop, 0, 8);
+  RNA_def_property_ui_text(prop, "Extra Passes", "Increase the surface scale of the filter");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
+  static const EnumPropertyItem tips[] = {
+    {0, "PLAIN", 0, "Plain", "Smooth profile"},
+    {1, "BRISTLE", 0, "Bristles", "Parallel fine ridges"},
+    {2, "RAKE", 0, "Rake", "Three separated tines"},
+    {3, "BROKEN", 0, "Broken Edge", "Irregular cut edge"},
+    {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "tip_pattern", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, tips);
+  RNA_def_property_ui_text(prop, "Tip Alpha", "Procedural pattern in the stroke frame");
+  RNA_def_property_update(prop, 0, "rna_BrushSettings_update");
 }
 
 static void rna_def_brush_texture_paint_settings(BlenderRNA *brna)

@@ -186,6 +186,22 @@ struct BrushSculptSettings {
   float stiffness = 0.600f;
   float bending = 0.300f;
   float grain = 0.090f;
+  float position_smoothing = 0.0f;
+  float exit_taper = 0.0f;
+  float speed_attenuation = 0.0f;
+  float width_pressure = 0.0f;
+  float depth_pressure = 0.0f;
+  float tilt_aspect = 0.0f;
+  float branching = 0.0f;
+  float boundary = 0.0f;
+  float detail = 0.0f;
+  float self_contact = 0.0f;
+  float anisotropy = 0.0f;
+  float tip_grain = 0.0f;
+  float guide = 0.0f;
+  int shift_mode = 0;
+  int smoothing_passes = 0;
+  int tip_pattern = 0;
 };
 
 /** Opt-in deposition for texture draw brushes. Independent of sculpt paint flow. */

@@ -49,7 +49,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 ## 3. Dynamics
 
-- [ ] 3.1 Independent pressure curves
+- [x] 3.1 Independent pressure curves
 - [ ] 3.2 Pressure and position stabilization
 - [ ] 3.3 Distance and tilt resampling
 - [ ] 3.4 Velocity
