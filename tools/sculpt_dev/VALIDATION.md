@@ -107,3 +107,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **13.3** The packed floating-point relief image retained a 0.1-unit test displacement.
 
 - **13.6** The sculpt mask transferred into the active paint layer mask with expected alpha.
+
+- **13.7** Composite paint coverage produced full sculpt protection on the test grid.

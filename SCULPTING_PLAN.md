@@ -202,7 +202,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 13.4 Tangent normals
 - [ ] 13.5 Cavity and wear
 - [x] 13.6 Mask to paint
-- [ ] 13.7 Paint to mask
+- [x] 13.7 Paint to mask
 - [ ] 13.8 UDIM and slots
 - [ ] 13.9 Seams and padding
 - [ ] 13.10 Staleness
