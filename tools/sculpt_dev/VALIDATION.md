@@ -241,3 +241,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **14.7** Voxel copy retained the Sample attribute and sculpt stack. Temporary channel attributes are checked for collisions before projection.
 
 - **14.10** test_topology checked the point-domain Sculpt Transfer Error metric. The largest distance was 0.0476 voxels on the sphere and the rejection threshold is two voxels.
+
+- **14.13** test_isolation checks disconnected sheets and rejects motion on the disconnected surface.
