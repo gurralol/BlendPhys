@@ -259,3 +259,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **6.10** Changing object transform or active brush canceled replay and left coordinates unchanged. The guard also compares viewport matrices and dimensions.
 
 - **6.11** Guided and unguided Ribbon replay were bit-identical. Foreground Hair Clump canceled and undid cleanly with guides on.
+
+- **7.2** Sorted sparse channels use block capture and changed positions are compacted into consecutive runs for undo. A two-layer 4225 point fixture used 64684 bytes of array payload.
