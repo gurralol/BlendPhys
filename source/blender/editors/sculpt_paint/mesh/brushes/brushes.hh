@@ -42,6 +42,17 @@ struct CursorSampleResult {
   std::optional<float3> plane_normal;
 };
 
+void contact_distances(const StrokeCache &cache,
+                       const float3 &normal,
+                       Span<float3> positions,
+                       Span<float> factors,
+                       MutableSpan<float> distances);
+void do_material_brush(const Depsgraph &depsgraph,
+                       const Sculpt &sd,
+                       Object &object,
+                       const IndexMask &mask,
+                       const float3 &normal);
+
 namespace clay {
 CursorSampleResult sample_surface(const Depsgraph &depsgraph,
                                   Object &object,

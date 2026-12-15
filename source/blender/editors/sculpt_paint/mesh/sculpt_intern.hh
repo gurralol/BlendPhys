@@ -225,6 +225,7 @@ struct StrokeCache {
     float3 normal = float3(0);
     float3 center = float3(0);
     float travel = 0.0f;
+    float accumulated = 0.0f;
     float strength = 0.0f;
     float3 direction = float3(0);
     float3 direction_symm = float3(0);
@@ -453,6 +454,10 @@ struct StrokeCache {
 /** \name Sculpt Poll Functions
  * \{ */
 
+bool has_sculpt_stack(const Mesh &mesh);
+bool sculpt_layer_writable(const Object &object, ReportList *reports);
+void SCULPT_OT_layer_edit(wmOperatorType *ot);
+void SCULPT_OT_surface_mask(wmOperatorType *ot);
 bool sculpt_mode_poll(bContext *C);
 bool sculpt_mode_poll_view3d(bContext *C);
 /**

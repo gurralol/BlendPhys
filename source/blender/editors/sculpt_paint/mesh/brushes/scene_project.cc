@@ -335,6 +335,16 @@ static void calc_bmesh(const Depsgraph &depsgraph,
 
 }  // namespace scene_project_cc
 
+void contact_distances(const StrokeCache &cache,
+                       const float3 &normal,
+                       const Span<float3> positions,
+                       const Span<float> factors,
+                       const MutableSpan<float> distances)
+{
+  Array<float3> origins(positions.size());
+  scene_raycast(cache.project_targets, true, 0.0f, -normal, positions, factors, origins, distances);
+}
+
 void do_scene_project_brush(const Depsgraph &depsgraph,
                             const Sculpt &sd,
                             Object &object,

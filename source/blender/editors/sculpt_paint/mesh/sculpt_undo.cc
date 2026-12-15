@@ -22,6 +22,7 @@
  * versions that allow a custom name; try to avoid using them. These can break the redo panel since
  * it requires the undo push to have the same name as the calling operator.
  */
+#include "sculpt_layer_undo.hh"
 #include "sculpt_undo.hh"
 
 #include <mutex>
@@ -204,6 +205,7 @@ struct StepData {
    * first undo node is pushed.
    */
   Type type = Type::None;
+  std::unique_ptr<LayerChange> layer_change;
 
   /** Name of the object associated with this undo data (`object.id.name`). */
   std::string object_name;
@@ -1077,6 +1079,10 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
   BKE_view_layer_synced_ensure(*bmain, scene, view_layer);
   Object &object = *BKE_view_layer_active_object_get(view_layer);
   if (step_data.object_name != object.id.name) {
+    return;
+  }
+  if (step_data.layer_change) {
+    step_data.layer_change->swap_state(C, object);
     return;
   }
   SculptSession &ss = *object.runtime->sculpt_session;
@@ -2146,6 +2152,20 @@ void push_end_ex(Object &ob, const bool use_nested_undo)
   save_active_attribute(ob, &us->active_color_end);
 }
 
+void push_layer_change(const Scene &scene,
+                       Object &ob,
+                       const wmOperator *op,
+                       std::unique_ptr<LayerChange> change)
+{
+  if (!ED_undo_stack_get()) {
+    return;
+  }
+  /* A tree-independent step also works for the first layer before a dab. */
+  push_enter_sculpt_mode(scene, ob, op);
+  get_step_data()->layer_change = std::move(change);
+  push_end_ex(ob, false);
+}
+
 void push_end(Object &ob)
 {
   push_end_ex(ob, false);
@@ -2219,6 +2239,9 @@ static bool step_encode(bContext * /*C*/, Main *bmain, UndoStep *us_p)
    * to the current 'SculptUndoStep' added by encode_init. */
   SculptUndoStep *us = reinterpret_cast<SculptUndoStep *>(us_p);
   us->step.data_size = us->data.undo_size;
+  if (us->data.layer_change) {
+    us->step.data_size += us->data.layer_change->bytes;
+  }
 
   if (us->data.type == Type::DyntopoEnd) {
     us->step.use_memfile_step = true;
@@ -2226,7 +2249,7 @@ static bool step_encode(bContext * /*C*/, Main *bmain, UndoStep *us_p)
   us->step.is_applied = true;
 
   /* We do not flush data when entering sculpt mode - this is currently indicated by Type::None */
-  if (us->data.type != Type::None) {
+  if (us->data.type != Type::None || us->data.layer_change) {
     bmain->is_memfile_undo_flush_needed = true;
   }
 

@@ -3553,6 +3553,11 @@ static void do_brush_action(const Depsgraph &depsgraph,
           /* Invert mode, intensify details. */
           brushes::do_enhance_details_brush(depsgraph, sd, ob, node_mask);
         }
+        else if (brush.sculpt_settings.edge > 0.0f || brush.sculpt_settings.volume > 0.0f ||
+                 ELEM(brush.sculpt_settings.profile, SCULPT_FORM_DIRECTIONAL, SCULPT_FORM_RELAX))
+        {
+          brushes::do_material_brush(depsgraph, sd, ob, node_mask, ss.cache->sculpt_normal_symm);
+        }
         else {
           brushes::do_smooth_brush(
               depsgraph, sd, ob, node_mask, std::clamp(ss.cache->bstrength, 0.0f, 1.0f));
@@ -3595,6 +3600,12 @@ static void do_brush_action(const Depsgraph &depsgraph,
     case SCULPT_BRUSH_TYPE_CLAY:
     case SCULPT_BRUSH_TYPE_CLAY_STRIPS:
       BLI_assert(cursor_sample_result.plane_normal && cursor_sample_result.plane_center);
+      if (brush.sculpt_settings.profile >= SCULPT_FORM_TISSUE &&
+          brush.sculpt_settings.profile <= SCULPT_FORM_CONTACT)
+      {
+        brushes::do_material_brush(depsgraph, sd, ob, node_mask, *cursor_sample_result.plane_normal);
+        break;
+      }
       brushes::clay::apply(depsgraph,
                            sd,
                            ob,
@@ -4025,7 +4036,8 @@ static void init_scene_project_brush_targets(const Depsgraph &depsgraph,
                                              ViewLayer &view_layer,
                                              const View3D &v3d,
                                              const Object &active_object,
-                                             StrokeCache &cache)
+                                             StrokeCache &cache,
+                                             const bool selected_only)
 {
   cache.project_targets.clear();
 
@@ -4034,7 +4046,9 @@ static void init_scene_project_brush_targets(const Depsgraph &depsgraph,
     const bool is_hidden = !BKE_base_is_visible(&v3d, &base);
     Object *object = DEG_get_evaluated(&depsgraph, base.object);
 
-    if (is_active_object || object->type != OB_MESH || is_hidden) {
+    if (is_active_object || object->type != OB_MESH || is_hidden ||
+        (selected_only && !(base.flag & BASE_SELECTED)))
+    {
       continue;
     }
 
@@ -5595,8 +5609,15 @@ static void stroke_cache_update(ViewContext &vc,
     }
   }
 
-  if (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_SCENE_PROJECT) {
-    init_scene_project_brush_targets(depsgraph, *vc.view_layer, *vc.v3d, object, cache);
+  if (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_SCENE_PROJECT ||
+      brush.sculpt_settings.profile == SCULPT_FORM_CONTACT)
+  {
+    init_scene_project_brush_targets(depsgraph,
+                                     *vc.view_layer,
+                                     *vc.v3d,
+                                     object,
+                                     cache,
+                                     brush.sculpt_settings.profile == SCULPT_FORM_CONTACT);
   }
 
   /* Clay stabilized pressure. */
@@ -5820,7 +5841,8 @@ static wmOperatorStatus sculpt_brush_stroke_invoke(bContext *C,
     MEM_delete(stroke);
     return OPERATOR_CANCELLED;
   }
-  if (!brush_type_is_attribute_only(brush.sculpt_brush_type) && !shape_key_check(ob, op->reports))
+  if (!brush_type_is_attribute_only(brush.sculpt_brush_type) &&
+      (!shape_key_check(ob, op->reports) || !sculpt_layer_writable(ob, op->reports)))
   {
     stroke->cancel(C);
     MEM_delete(stroke);
@@ -5886,6 +5908,13 @@ static wmOperatorStatus sculpt_brush_stroke_invoke(bContext *C,
 
 static wmOperatorStatus sculpt_brush_stroke_exec(bContext *C, wmOperator *op)
 {
+  const Object &ob = *CTX_data_active_object(C);
+  const Brush *brush = BKE_paint_brush_for_read(&CTX_data_tool_settings(C)->sculpt->paint);
+  if (!brush || (!brush_type_is_attribute_only(brush->sculpt_brush_type) &&
+                 !sculpt_layer_writable(ob, op->reports)))
+  {
+    return OPERATOR_CANCELLED;
+  }
   brush_stroke_init(C, op);
 
   SculptPaintStroke *stroke = MEM_new<SculptPaintStroke>(__func__, C, op, nullptr);

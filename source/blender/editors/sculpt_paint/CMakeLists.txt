@@ -113,6 +113,9 @@ set(SRC
   mesh/sculpt_hide.cc
   mesh/sculpt_mask_extract.cc
   mesh/sculpt_mask_init.cc
+  mesh/sculpt_layer_undo.hh
+  mesh/sculpt_layers.cc
+  mesh/sculpt_surface_mask.cc
   mesh/sculpt_ops.cc
   mesh/sculpt_paint_color.cc
   mesh/sculpt_pose.cc
@@ -171,6 +174,7 @@ set(SRC
   mesh/brushes/grab.cc
   mesh/brushes/inflate.cc
   mesh/brushes/layer.cc
+  mesh/brushes/material.cc
   mesh/brushes/mask.cc
   mesh/brushes/multiplane_scrape.cc
   mesh/brushes/multires_displacement_eraser.cc

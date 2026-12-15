@@ -1,0 +1,477 @@
+/* SPDX-FileCopyrightText: 2026 Blender Authors
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+
+/** \file
+ * \ingroup edsculpt
+ *
+ * A sculpt dab uses a transient membrane in brush-radius units. It owns no
+ * scene solver, animation history or modifier. Collect first, solve once across
+ * PBVH boundaries, then publish through the ordinary deformation helpers.
+ */
+
+#include "editors/sculpt_paint/mesh/brushes/brushes.hh"
+
+#include "DNA_brush_types.h"
+#include "DNA_mesh_types.h"
+#include "DNA_object_types.h"
+#include "DNA_scene_types.h"
+
+#include "BKE_mesh.hh"
+#include "BKE_object_types.hh"
+#include "BKE_paint.hh"
+#include "BKE_paint_bvh.hh"
+#include "BKE_subdiv_ccg.hh"
+
+#include "BLI_map.hh"
+#include "BLI_math_matrix.hh"
+#include "BLI_math_vector.hh"
+#include "BLI_task.hh"
+
+#include "editors/sculpt_paint/mesh/mesh_brush_common.hh"
+#include "editors/sculpt_paint/mesh/sculpt_intern.hh"
+#include "simulation/SIM_xpbd_world.hh"
+
+#include "bmesh.hh"
+
+namespace blender::ed::sculpt_paint::brushes {
+
+namespace {
+
+struct Response {
+  float stiffness, bending, retention;
+};
+
+static Response material_response(const BrushSculptSettings &settings)
+{
+  switch (settings.material) {
+    case SCULPT_MATERIAL_WET_CLAY:
+      return {0.15f, 0.08f, 0.6f};
+    case SCULPT_MATERIAL_FIRM_CLAY:
+      return {0.68f, 0.55f, 0.65f};
+    case SCULPT_MATERIAL_WAX:
+      return {0.78f, 0.7f, 0.4f};
+    case SCULPT_MATERIAL_SKIN:
+      return {0.84f, 0.3f, 0.8f};
+    case SCULPT_MATERIAL_FAT:
+      return {0.32f, 0.18f, 0.98f};
+    case SCULPT_MATERIAL_MUSCLE:
+      return {0.82f, 0.65f, 0.9f};
+    case SCULPT_MATERIAL_RUBBER:
+      return {0.92f, 0.72f, 1.0f};
+    case SCULPT_MATERIAL_FABRIC:
+      return {0.99f, 0.035f, 0.0f};
+    default:
+      return {settings.stiffness, settings.bending, settings.volume};
+  }
+}
+
+struct Patch {
+  Vector<float3> positions;
+  Vector<float> weights;
+  Map<intptr_t, int> indices;
+  Vector<std::array<int, 3>> triangles;
+  Vector<float3> translations;
+  float3 center;
+  float radius;
+
+  void add(const intptr_t key, const float3 &p, const float factor)
+  {
+    if (math::distance_squared(p, center) > 1.44f * radius * radius) {
+      return;
+    }
+    const int index = indices.lookup_or_add(key, int(positions.size()));
+    const float weight = std::clamp(factor, 0.0f, 1.0f);
+    if (index == positions.size()) {
+      positions.append(p);
+      weights.append(weight);
+    }
+    else {
+      weights[index] = std::min(weights[index], weight);
+    }
+  }
+
+  void triangle(const intptr_t a, const intptr_t b, const intptr_t c)
+  {
+    const int i = indices.lookup_default(a, -1);
+    const int j = indices.lookup_default(b, -1);
+    const int k = indices.lookup_default(c, -1);
+    if (i < 0 || j < 0 || k < 0 || weights[i] + weights[j] + weights[k] <= 0.0f) {
+      return;
+    }
+    const float3 u = (positions[j] - positions[i]) / radius;
+    const float3 v = (positions[k] - positions[i]) / radius;
+    if (math::length_squared(math::cross(u, v)) > 1e-18f) {
+      triangles.append({i, j, k});
+    }
+  }
+
+  float3 get(const intptr_t key) const
+  {
+    const int i = indices.lookup_default(key, -1);
+    return i == -1 ? float3(0) : translations[i];
+  }
+
+  /* Discrete first variation of volume is proportional to the sum of incident
+   * area vectors. Reduce across the entire footprint before touching the mesh. */
+  void smooth(const BrushSculptSettings &settings, const StrokeCache &cache)
+  {
+    const int count = positions.size();
+    Array<float3> normals(count, float3(0));
+    Array<float> total(count, 0.0f);
+    translations.resize(count);
+    translations.fill(float3(0));
+    for (const auto &face : triangles) {
+      const auto [a, b, c] = face;
+      const float3 n = math::cross(positions[b] - positions[a], positions[c] - positions[a]);
+      for (const int v : face) {
+        normals[v] += n;
+      }
+    }
+    const float3 heading = math::normalize(cache.location_symm - cache.last_location_symm);
+    const auto sample = [&](const int i, const int j) {
+      if (weights[i] == 0.0f) {
+        return;
+      }
+      const float3 delta = positions[j] - positions[i];
+      const float3 n = math::normalize(normals[i]);
+      const float alignment = std::clamp(math::dot(n, math::normalize(normals[j])), 0.0f, 1.0f);
+      const float bend = 1.0f - alignment + math::square(math::dot(n, math::normalize(delta)));
+      float weight = std::exp(-settings.edge * 24.0f * bend);
+      if (settings.profile == SCULPT_FORM_DIRECTIONAL && !math::is_zero(heading)) {
+        weight *= math::square(math::dot(math::normalize(delta), heading));
+      }
+      translations[i] += delta * weight;
+      total[i] += weight;
+    };
+    for (const auto &face : triangles) {
+      for (const int k : IndexRange(3)) {
+        const int a = face[k], b = face[(k + 1) % 3];
+        sample(a, b);
+        sample(b, a);
+      }
+    }
+    double signed_sum = 0.0, area = 0.0;
+    for (const int i : positions.index_range()) {
+      if (total[i] <= 1e-6f || math::is_zero(normals[i])) {
+        translations[i] = float3(0);
+        continue;
+      }
+      const float3 n = math::normalize(normals[i]);
+      const float3 mean = translations[i] / total[i];
+      const float3 height = math::dot(mean, n) * n;
+      const float3 target = settings.profile == SCULPT_FORM_RELAX ? mean - height : height;
+      const float gain = std::min(1.0f, 2.0f * std::abs(cache.bstrength));
+      translations[i] = target * (weights[i] * gain);
+      signed_sum += math::dot(translations[i], normals[i]);
+      area += weights[i] * math::length(normals[i]);
+    }
+    if (area > 0.0 && settings.volume > 0.0f) {
+      const float bias = float(settings.volume * signed_sum / area);
+      for (const int i : positions.index_range()) {
+        translations[i] -= math::normalize(normals[i]) * (weights[i] * bias);
+      }
+    }
+  }
+
+  void solve(const BrushSculptSettings &settings,
+             const StrokeCache &cache,
+             const float3 &normal,
+             const float3 &gravity)
+  {
+    const int count = positions.size();
+    translations.resize(count);
+    translations.fill(float3(0));
+    if (triangles.is_empty()) {
+      return;
+    }
+    xpbd::Particles particles;
+    particles.rest.reinitialize(count);
+    particles.positions.reinitialize(count);
+    particles.previous.reinitialize(count);
+    particles.inverse_masses.reinitialize(count);
+    const Response material = material_response(settings);
+    const float sign = cache.bstrength < 0.0f ? -1.0f : 1.0f;
+    const float travel = std::min(cache.clay.travel, 0.3f);
+    const float response = sign * cache.clay.strength * (1.0f - 0.55f * material.stiffness);
+    const float3 motion = (cache.location_symm - cache.last_location_symm) / radius;
+    const float3 direction = math::is_zero(cache.clay.direction_symm) ? math::orthogonal(normal) :
+                                                                        cache.clay.direction_symm;
+    const float3 across = math::normalize(math::cross(normal, direction));
+    Vector<float> hits(count, 0.0f);
+    if (settings.profile == SCULPT_FORM_CONTACT) {
+      contact_distances(cache, normal, positions, weights, hits);
+    }
+    for (const int i : positions.index_range()) {
+      const float3 p = (positions[i] - center) / radius;
+      const float3 tangent = p - normal * math::dot(p, normal);
+      const float side = math::dot(across, p);
+      const float w = weights[i];
+      float3 push(0);
+      switch (settings.profile) {
+        case SCULPT_FORM_TISSUE:
+          push = -normal * (2.5f * w * w);
+          break;
+        case SCULPT_FORM_COMPRESS:
+          push = tangent * 1.6f - normal * 1.3f;
+          break;
+        case SCULPT_FORM_GATHER:
+          push = -tangent * 2.0f;
+          break;
+        case SCULPT_FORM_FOLD:
+          push = normal * std::exp(-22.0f * side * side) - across * (side * 3.0f);
+          break;
+        case SCULPT_FORM_STRETCH:
+          push = 2.0f * tangent;
+          break;
+        case SCULPT_FORM_SETTLE:
+          push = gravity;
+          break;
+        case SCULPT_FORM_CONTACT:
+          push = -normal * std::clamp(hits[i] / radius, -1.0f, 1.0f) * 4.0f;
+          break;
+        default:
+          break;
+      }
+      float3 delta = push * (travel * settings.depth * 3.0f);
+      if (settings.profile == SCULPT_FORM_FLESH_GRAB && !cache.first_time &&
+          math::length_squared(motion) < 1.0f)
+      {
+        delta = motion * (settings.depth * 5.0f);
+      }
+      if (settings.material == SCULPT_MATERIAL_MUSCLE) {
+        delta -= 0.6f * across * math::dot(delta, across);
+      }
+      particles.rest[i] = particles.previous[i] = double3(p);
+      particles.positions[i] = double3(p + delta * (response * w));
+      particles.inverse_masses[i] = w;
+    }
+    xpbd::TriangleStretchSet stretch;
+    xpbd::HingeBendingSet bending;
+    xpbd::build_membrane(particles,
+                         triangles,
+                         0.001 + 3.0 * math::square(1.0 - material.stiffness),
+                         0.001 + 5.0 * math::square(1.0 - material.bending),
+                         stretch,
+                         bending);
+    /* Area-weighted first variation of volume, redistributed over a soft rim. */
+    Array<double> areas(count, 0.0);
+    for (const auto &face : triangles) {
+      const auto [a, b, c] = face;
+      const double area = math::length(math::cross(particles.rest[b] - particles.rest[a],
+                                                   particles.rest[c] - particles.rest[a]));
+      areas[a] += area;
+      areas[b] += area;
+      areas[c] += area;
+    }
+    stretch.begin_substep();
+    bending.begin_substep();
+    for (const int pass : IndexRange(4)) {
+      UNUSED_VARS(pass);
+      stretch.solve(particles, 1.0);
+      bending.solve(particles, 1.0);
+      if (material.retention > 0 && settings.profile != SCULPT_FORM_CONTACT &&
+          settings.profile != SCULPT_FORM_SETTLE && settings.profile != SCULPT_FORM_FLESH_GRAB)
+      {
+        double signed_sum = 0.0;
+        double rim = 0.0;
+        for (const int i : positions.index_range()) {
+          const double w = weights[i];
+          signed_sum += areas[i] *
+                        math::dot(particles.positions[i] - particles.rest[i], double3(normal));
+          rim += areas[i] * w * math::square(1.0 - w);
+        }
+        const double correction = std::clamp(signed_sum / std::max(rim, 1e-12), -0.5, 0.5);
+        for (const int i : positions.index_range()) {
+          const double w = weights[i];
+          particles.positions[i] -= double3(normal) * (0.5 * material.retention * correction * w *
+                                                       math::square(1.0 - w));
+        }
+      }
+    }
+    for (const int i : positions.index_range()) {
+      const float3 delta(particles.positions[i] - particles.rest[i]);
+      const float length = math::length(delta);
+      if (weights[i] > 0.0f && std::isfinite(length)) {
+        translations[i] = delta * (radius * std::min(1.0f, 0.25f / std::max(length, 1e-8f)));
+      }
+    }
+  }
+};
+
+/* Duplicate samples of the same Multires point share one particle. */
+static int grid_key(const SubdivCCG &ccg, const CCGKey &key, const int index)
+{
+  const SubdivCCGCoord coord = SubdivCCGCoord::from_index(key, index);
+  if (coord.x > 0 && coord.y > 0 && coord.x < key.grid_size - 1 && coord.y < key.grid_size - 1) {
+    return index;
+  }
+  SubdivCCGNeighbors neighbors;
+  BKE_subdiv_ccg_neighbor_coords_get(ccg, coord, true, neighbors);
+  int result = index;
+  for (const SubdivCCGCoord &other : neighbors.duplicates()) {
+    result = std::min(result, other.to_index(key));
+  }
+  return result;
+}
+
+}  // namespace
+
+void do_material_brush(const Depsgraph &depsgraph,
+                       const Sculpt &sd,
+                       Object &object,
+                       const IndexMask &mask,
+                       const float3 &normal)
+{
+  SculptSession &ss = *object.runtime->sculpt_session;
+  bke::pbvh::Tree &tree = *bke::object::pbvh_get(object);
+  const Brush &brush = *BKE_paint_brush_for_read(&sd.paint);
+  const StrokeCache &cache = *ss.cache;
+  Patch patch;
+  patch.center = cache.location_symm;
+  patch.radius = cache.radius;
+  const auto solve = [&]() {
+    const float3 down = math::normalize(
+        math::transform_direction(object.world_to_object(), float3(0, 0, -1)));
+    if (brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_SMOOTH) {
+      patch.smooth(brush.sculpt_settings, cache);
+    }
+    else {
+      patch.solve(brush.sculpt_settings, cache, normal, down);
+    }
+  };
+  Vector<float> factors, distances;
+  Vector<float3> positions, translations;
+  switch (tree.type()) {
+    case bke::pbvh::Type::Mesh: {
+      const Mesh &mesh = *id_cast<Mesh *>(object.data);
+      const MeshAttributeData attrs(mesh);
+      const PositionDeformData data(depsgraph, object);
+      const Span<float3> normals = bke::pbvh::vert_normals_eval(depsgraph, object);
+      auto nodes = tree.nodes<bke::pbvh::MeshNode>();
+      mask.foreach_index([&](const int i) {
+        const Span<int> verts = nodes[i].verts();
+        factors.resize(verts.size());
+        distances.resize(verts.size());
+        calc_factors_common_mesh_indexed(
+            depsgraph, brush, object, attrs, data.eval, normals, nodes[i], factors, distances);
+        for (const int j : verts.index_range()) {
+          patch.add(verts[j], data.eval[verts[j]], factors[j]);
+        }
+      });
+      const OffsetIndices faces = mesh.faces();
+      const Span<int> corners = mesh.corner_verts();
+      mask.foreach_index([&](const int i) {
+        for (const int face : nodes[i].faces()) {
+          if (!attrs.hide_poly.is_empty() && attrs.hide_poly[face]) {
+            continue;
+          }
+          const Span<int> v = corners.slice(faces[face]);
+          for (int j = 2; j < v.size(); j++) {
+            patch.triangle(v[0], v[j - 1], v[j]);
+          }
+        }
+      });
+      solve();
+      mask.foreach_index([&](const int i) {
+        const Span<int> verts = nodes[i].verts();
+        translations.resize(verts.size());
+        for (const int j : verts.index_range()) {
+          translations[j] = patch.get(verts[j]);
+        }
+        clip_and_lock_translations(sd, ss, data.eval, verts, translations);
+        data.deform(translations, verts);
+        bke::pbvh::update_node_bounds_mesh(data.eval, nodes[i]);
+      });
+      break;
+    }
+    case bke::pbvh::Type::Grids: {
+      SubdivCCG &ccg = *ss.subdiv_ccg;
+      const CCGKey key = BKE_subdiv_ccg_key_top_level(ccg);
+      auto nodes = tree.nodes<bke::pbvh::GridsNode>();
+      Map<int, int> keys;
+      mask.foreach_index([&](const int i) {
+        const Span<int> grids = nodes[i].grids();
+        gather_grids_positions(ccg, grids, positions);
+        calc_factors_common_grids(
+            depsgraph, brush, object, positions, nodes[i], factors, distances);
+        int j = 0;
+        for (const int grid : grids) {
+          for (const int k : IndexRange(ccg.grid_area)) {
+            const int index = grid * ccg.grid_area + k;
+            const int id = grid_key(ccg, key, index);
+            keys.add(index, id);
+            patch.add(id, positions[j], factors[j]);
+            j++;
+          }
+        }
+      });
+      const int size = ccg.grid_size;
+      mask.foreach_index([&](const int i) {
+        for (const int grid : nodes[i].grids()) {
+          for (int y = 0; y + 1 < size; y++) {
+            for (int x = 0; x + 1 < size; x++) {
+              const int j = grid * ccg.grid_area + y * size + x;
+              patch.triangle(keys.lookup(j), keys.lookup(j + 1), keys.lookup(j + size + 1));
+              patch.triangle(keys.lookup(j), keys.lookup(j + size + 1), keys.lookup(j + size));
+            }
+          }
+        }
+      });
+      solve();
+      mask.foreach_index([&](const int i) {
+        const Span<int> grids = nodes[i].grids();
+        gather_grids_positions(ccg, grids, positions);
+        translations.clear();
+        for (const int grid : grids) {
+          for (const int k : IndexRange(ccg.grid_area)) {
+            translations.append(patch.get(keys.lookup(grid * ccg.grid_area + k)));
+          }
+        }
+        clip_and_lock_translations(sd, ss, positions, translations);
+        apply_translations(translations, grids, ccg);
+        bke::pbvh::update_node_bounds_grids(ccg.grid_area, ccg.positions, nodes[i]);
+      });
+      break;
+    }
+    case bke::pbvh::Type::BMesh: {
+      auto nodes = tree.nodes<bke::pbvh::BMeshNode>();
+      mask.foreach_index([&](const int i) {
+        const auto &verts = BKE_pbvh_bmesh_node_unique_verts(&nodes[i]);
+        gather_bmesh_positions(verts, positions);
+        calc_factors_common_bmesh(
+            depsgraph, brush, object, positions, nodes[i], factors, distances);
+        int j = 0;
+        for (const BMVert *vert : verts) {
+          patch.add(intptr_t(vert), positions[j], factors[j]);
+          j++;
+        }
+      });
+      mask.foreach_index([&](const int i) {
+        for (const BMFace *face : BKE_pbvh_bmesh_node_faces(&nodes[i])) {
+          if (!BM_elem_flag_test(face, BM_ELEM_HIDDEN)) {
+            const BMLoop *l = BM_FACE_FIRST_LOOP(face);
+            patch.triangle(intptr_t(l->v), intptr_t(l->next->v), intptr_t(l->prev->v));
+          }
+        }
+      });
+      solve();
+      mask.foreach_index([&](const int i) {
+        const auto &verts = BKE_pbvh_bmesh_node_unique_verts(&nodes[i]);
+        gather_bmesh_positions(verts, positions);
+        translations.clear();
+        for (const BMVert *vert : verts) {
+          translations.append(patch.get(intptr_t(vert)));
+        }
+        clip_and_lock_translations(sd, ss, positions, translations);
+        apply_translations(translations, verts);
+        bke::pbvh::update_node_bounds_bmesh(nodes[i]);
+      });
+      break;
+    }
+  }
+  tree.tag_positions_changed(mask);
+  tree.flush_bounds_to_parents();
+}
+
+}  // namespace blender::ed::sculpt_paint::brushes
