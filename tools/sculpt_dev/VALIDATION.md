@@ -221,3 +221,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **2.7** Three patterned footprints passed test_dynamics with simulated tilt and pressure.
 
 - **2.12** Clay dispatches per-node computations with thread-local storage for each PBVH backend. Native and advanced suites passed under UBSan.
+
+- **3.8** Ribbon replay at 0.06 and 0.12 radius spacing passed the 10% integrated variation bound.
