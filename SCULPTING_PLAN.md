@@ -20,7 +20,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 ## 1. Baseline
 
-- [ ] 1.1 Audit stroke dispatch, PBVH and undo
+- [x] 1.1 Audit stroke dispatch, PBVH and undo
 - [ ] 1.2 Audit Clay sampling
 - [ ] 1.3 Audit paint settings and assets
 - [x] 1.4 Replay mouse and pen
