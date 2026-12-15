@@ -27,7 +27,11 @@ Files that use BlendPhys features lose them when opened in regular Blender.
 
 ## Download and build
 
-- Windows builds are on the [Releases](https://github.com/gurralol/BlendPhys/releases) page.
+- [Windows portable releases](https://github.com/gurralol/BlendPhys/releases) use separate x64
+  and ARM64 ZIPs. Select x64 for Intel or AMD PCs and ARM64 for Windows on Arm.
+  Extract the whole ZIP to a writable folder and launch `BlendPhys.exe`. The `portable/`
+  folder keeps preferences separate from regular Blender. Prereleases are for testing.
+  See the [Windows build and validation plan](docs/plans/WINDOWS_RELEASE_PLAN.md).
 - To build from source, clone this repository and follow Blender's
   [build instructions](https://developer.blender.org/docs/handbook/building_blender/). The
   precompiled libraries still come from Blender's servers.

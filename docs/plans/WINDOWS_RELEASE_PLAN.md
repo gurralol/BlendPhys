@@ -18,7 +18,7 @@ work around build failures. Record each step and its verification in the same co
   checksums. Validate extracted archives without developer tools in the runtime path.
   Local 5.3.1 checks passed for brush loading, modifiers, DLSS build flag, CPU
   render, Automatic CPU fallback and replay. Native ZIP checks belong to step 5.
-- [ ] 4. Automate manual builds, independent testing, and gated GitHub prereleases.
+- [x] 4. Automate manual builds, independent testing, and gated GitHub prereleases.
   Update the download instructions. Never publish from a partial build.
 - [ ] 5. Build and verify both Windows packages. Publish v5.3.1-beta.1 from the
   tested main commit and verify the downloads.
@@ -26,3 +26,29 @@ work around build failures. Record each step and its verification in the same co
   RTX 40/50, AMD HIP/HIPRT, Intel oneAPI, integrated graphics and native ARM64.
   Check actual device use, simulation parity, contacts, replay, denoising and
   rendered playblasts. Rebuild as a new candidate if binaries change.
+
+## Building and testing
+
+Dispatch Portable Windows on main. Leave publish off for a rehearsal. Each job
+uses a fresh native Visual Studio environment, Python 3.11+, CMake and Ninja.
+The publish job accepts only unused 5.3.1-beta.N versions and checks that main
+still points to the tested commit. Both archives and checksums must pass.
+
+For a dedicated runner, use a shallow clone with runtime LFS files, initialize
+the matching lib/windows_x64 or lib/windows_arm64 submodule and its LFS files,
+then run these commands from a native MSVC 14.44 developer prompt. Use a new
+work directory for each build. Substitute arm64 for x64 on Windows on Arm.
+
+```bat
+python build_files/windows/portable/build.py x64 C:\bp
+python build_files/windows/portable/package.py pack x64 5.3.1-beta.1 C:\bp
+python build_files/windows/portable/package.py test x64 5.3.1-beta.1 C:\bp
+```
+
+For hardware validation, run the packaged executable with --background
+--factory-startup --python-exit-code 1 --python tests/python/modeling/modifiers/physics_device_cuda.py
+on NVIDIA devices. Run the full WITH_XPBD_CUDA_TESTS suite on a GPU build.
+Compare CPU and GPU rendering with upstream 5.3.1 on the same host. Verify
+actual device selection, OptiX denoising and the interactive checks in
+[the DLSS plan](DLSS_PLAN.md). Record Windows version, GPU, driver, archive
+hash and results for each system before promoting a candidate.

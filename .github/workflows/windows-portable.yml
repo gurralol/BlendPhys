@@ -1,0 +1,127 @@
+name: Portable Windows
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Candidate version (5.3.1-beta.N)
+        default: 5.3.1-beta.1
+        required: true
+        type: string
+      publish:
+        description: Publish a prerelease after both architectures pass
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency: portable-windows-${{ inputs.version }}
+
+env:
+  VERSION: ${{ inputs.version }}
+  PORTABLE: build_files/windows/portable
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: &windows
+          - arch: x64
+            runner: windows-2022
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 350
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch runtime assets and pinned native libraries
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:VERSION -cnotmatch '^5\.3\.1-beta\.[1-9][0-9]*$') { throw 'Invalid version' }
+          Get-PSDrive -PSProvider FileSystem
+          git lfs pull --exclude="tests/**"
+          git submodule update --init --checkout --depth 1 "lib/windows_$env:ARCH"
+          git -C "lib/windows_$env:ARCH" lfs pull
+          Get-PSDrive -PSProvider FileSystem
+      - name: Build with the native MSVC 14.44 toolset
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VS=%%i"
+          call "%VS%\Common7\Tools\VsDevCmd.bat" -arch=%ARCH% -host_arch=%ARCH% -vcvars_ver=14.44 || exit /b 1
+          python -u %PORTABLE%/build.py %ARCH% "%RUNNER_TEMP%\bp"
+      - name: Package portable install
+        run: python "$env:PORTABLE/package.py" pack $env:ARCH $env:VERSION "$env:RUNNER_TEMP\bp"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/bp/dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  verify:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include: *windows
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            build_files/windows/portable
+            tests/python/modeling/modifiers
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist
+      - run: python "$env:PORTABLE/package.py" test ${{ matrix.arch }} $env:VERSION .
+
+  publish:
+    needs: verify
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: windows-*
+          merge-multiple: true
+          path: dist
+      - name: Publish exactly the verified candidates
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^5\.3\.1-beta\.[1-9][0-9]*$ ]]
+          files=()
+          for arch in x64 arm64; do
+            file="BlendPhys-$VERSION-windows-$arch.zip"
+            test "$(sha256sum "$file")" = "$(cat "$file.sha256")"
+            files+=("$file" "$file.sha256")
+          done
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          if gh api "repos/$GH_REPO/git/ref/tags/v$VERSION" >/dev/null 2>&1; then exit 1; fi
+          gh release create "v$VERSION" "${files[@]}" --target "$GITHUB_SHA" --prerelease \
+            --title "BlendPhys $VERSION for Windows" --notes-file - <<END
+          Unofficial Blender 5.3.1 fork. **Prerelease for hardware testing.** Use copies of your files. Standard Blender can discard BlendPhys features.
+
+          Choose x64 for Intel/AMD PCs or ARM64 for Windows on Arm. Extract the entire ZIP into a writable folder and run BlendPhys.exe. Settings stay in the portable folder. No development SDKs are required.
+
+          Includes CPU physics, CUDA physics, Cycles CUDA, OptiX rendering and denoising, and DLSS Ray Reconstruction on compatible hardware and drivers. x64 also includes HIP/HIPRT and oneAPI. HIP uses ROCm 7.1.1 (7.1.52802). GPU execution, interactive playblasts and full hardware compatibility still need tester validation.
+
+          Both archives passed native automated startup, CPU simulation, replay and render checks. Please report issues with your architecture, GPU, driver and reproduction steps. [Source and build scripts](https://github.com/$GH_REPO/tree/$GITHUB_SHA).
+          END
