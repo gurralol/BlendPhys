@@ -1503,6 +1503,12 @@ def brush_settings_advanced(layout, context, settings, brush, popover=False):
                 container.label(text="Use solid color with a texture mask for deposition", icon='INFO')
         if uses_paint_deposition(brush):
             container.prop(deposition, "use_build_up")
+            for key in ("size", "flow"):
+                row = container.row(align=True)
+                row.prop(deposition, key + "_jitter", slider=True)
+                row.prop(deposition, "use_" + key + "_jitter_pressure", text="", icon='STYLUS_PRESSURE')
+                if getattr(deposition, key + "_jitter"):
+                    container.prop(deposition, "minimum_" + key, slider=True)
             if deposition.use_build_up and brush.stroke_method == 'SPACE':
                 container.prop(deposition, "use_spacing_compensation")
         elif capabilities.has_accumulate:

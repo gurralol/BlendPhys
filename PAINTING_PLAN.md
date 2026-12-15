@@ -42,7 +42,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 ## 3. Dynamics
 
 - [x] 3.1 Replayable stamp seeds
-- [ ] 3.2 Size and flow jitter
+- [x] 3.2 Size and flow jitter
 - [ ] 3.3 Smooth directional rotation
 - [ ] 3.4 Aspect and tilt
 - [ ] 3.5 Directional scatter

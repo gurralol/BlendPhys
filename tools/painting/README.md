@@ -66,3 +66,15 @@ opacity ceiling independently. Reducing pressure preserves paint already applied
 With spaced strokes and buildup enabled, **Spacing Compensation** adjusts flow for
 the distance between dabs relative to 10% of brush diameter. Turn this off for
 intentional stamp patterns.
+
+## Repeatable variation
+
+With Advanced Deposition enabled, **Size Jitter** and **Flow Jitter** randomly
+reduce each dab's diameter and paint load. A minimum of 0.8 keeps at least 80%
+of the pressure-adjusted value. The pressure buttons beside the jitter sliders
+reduce randomness as pen pressure increases. Try 0.25 size jitter and 0.15 flow
+jitter for slight variations in a line of dabs.
+
+For automated tests, pass an integer `stroke_seed` to `bpy.ops.paint.image_paint`.
+The same samples, settings and seed reproduce the same texture coordinates, scatter
+and random tip rotation. The default of -1 generates a new seed.

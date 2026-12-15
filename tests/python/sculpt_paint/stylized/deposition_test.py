@@ -95,8 +95,33 @@ def check_spacing():
     assert sparse > .1 and abs(dense - sparse) < .035, (sparse, dense)
 
 
+def check_jitter():
+    def run(**options):
+        ctx, image, transform = setup(512, True, False, 96)
+        brush = bpy.context.tool_settings.image_paint.brush
+        props = brush.texture_paint_settings
+        props.use_deposition = True
+        for key, value in options.items():
+            setattr(props, key, value)
+        before = pixels(image)
+        with bpy.context.temp_override(**ctx):
+            events = samples(transform, 'line', 96, 7)
+            assert bpy.ops.paint.image_paint(stroke=events, stroke_seed=34) == {'FINISHED'}
+        return before - pixels(image)
+
+    clean = run()
+    varied = run(size_jitter=.95)
+    assert 0 < np.count_nonzero(varied) < np.count_nonzero(clean)
+    np.testing.assert_array_equal(varied, run(size_jitter=.95))
+    assert 0 < run(flow_jitter=.95).sum() < clean.sum()
+    np.testing.assert_array_equal(clean, run(flow_jitter=1, minimum_flow=1, size_jitter=1, minimum_size=1))
+    np.testing.assert_array_equal(clean, run(flow_jitter=1, use_flow_jitter_pressure=True,
+                                             size_jitter=1, use_size_jitter_pressure=True))
+
+
 if __name__ == '__main__':
     check(True)
     check(False)
     check_transparent()
     check_spacing()
+    check_jitter()

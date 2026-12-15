@@ -148,6 +148,10 @@ struct PaintRuntime : NonCopyable, NonMovable {
    * In case of anchored brushes contains the anchored radius.
    */
   float pixel_radius = 0.0f;
+  /** Transient texture stamp factors. Never change the stored brush while replaying input. */
+  float texture_size_factor = 1.0f;
+  float texture_flow_factor = 1.0f;
+  float texture_tip_aspect = 1.0f;
   float initial_pixel_radius = 0.0f;
   float start_pixel_radius = 0.0f;
 

@@ -2386,6 +2386,36 @@ static void rna_def_brush_texture_paint_settings(BlenderRNA *brna)
   RNA_def_property_boolean_sdna(prop, nullptr, "use_spacing_compensation", 1);
   RNA_def_property_ui_text(prop, "Spacing Compensation", "Adjust flow to compensate for the distance between dabs");
   RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "size_jitter", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Size Jitter", "Randomly reduce the diameter of individual dabs");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "flow_jitter", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Flow Jitter", "Randomly reduce flow per dab");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "minimum_size", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Minimum Size", "Minimum fraction of pressure-adjusted diameter after jitter");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "minimum_flow", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Minimum Flow", "Minimum fraction of pressure-adjusted flow after jitter");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "use_size_jitter_pressure", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "use_size_jitter_pressure", 1);
+  RNA_def_property_ui_text(prop, "Pressure for Size Jitter", "Reduce size randomness as pressure increases");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "use_flow_jitter_pressure", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "use_flow_jitter_pressure", 1);
+  RNA_def_property_ui_text(prop, "Pressure for Flow Jitter", "Reduce flow randomness as pressure increases");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
 }
 
 static void rna_def_brush(BlenderRNA *brna)

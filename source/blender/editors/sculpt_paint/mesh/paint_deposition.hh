@@ -22,13 +22,14 @@ inline bool paint_deposition_enabled(const Brush &brush)
 inline imbuf::PaintDeposition paint_deposition_get(const Brush &brush,
                                                      const float pressure,
                                                      const float step_distance,
-                                                     const float radius)
+                                                     const float radius,
+                                                     const float flow_factor)
 {
   const BrushTexturePaintSettings &settings = brush.texture_paint_settings;
   if (!paint_deposition_enabled(brush)) {
     return {};
   }
-  float flow = settings.flow;
+  float flow = settings.flow * flow_factor;
   if (settings.use_flow_pressure) {
     flow *= std::clamp(BKE_curvemapping_evaluateF(brush.curve_strength, 0, pressure), 0.0f, 1.0f);
   }

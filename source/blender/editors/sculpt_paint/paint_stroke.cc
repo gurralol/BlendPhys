@@ -49,6 +49,7 @@
 
 #include "IMB_imbuf_types.hh"
 
+#include "mesh/paint_deposition.hh"
 #include "paint_intern.hh"
 
 #include "mesh/sculpt_cloth.hh"
@@ -292,6 +293,28 @@ bool PaintStroke::update(bContext *C,
   auto random_channel = [&](const uint channel) {
     return BLI_hash_int_3d_to_float(texture_seed_, tot_samples_, channel);
   };
+  if (texture_seed_ >= 0) {
+    paint_runtime.texture_size_factor = 1.0f;
+    paint_runtime.texture_flow_factor = 1.0f;
+    if (paint_deposition_enabled(brush)) {
+      const auto &settings = brush.texture_paint_settings;
+      auto factor = [&](float jitter, float minimum, bool pressure_control, uint channel) {
+        const float amount = pressure_control ? jitter * (1.0f - pressure) : jitter;
+        return std::max(minimum, 1.0f - amount * random_channel(channel));
+      };
+      if (settings.size_jitter > 0.0f) {
+        paint_runtime.texture_size_factor = factor(
+            settings.size_jitter, settings.minimum_size, settings.use_size_jitter_pressure, 8);
+        paint_runtime.pixel_radius = std::max(
+            0.5f, paint_runtime.pixel_radius * paint_runtime.texture_size_factor);
+      }
+      if (settings.flow_jitter > 0.0f) {
+        paint_runtime.texture_flow_factor = factor(
+            settings.flow_jitter, settings.minimum_flow, settings.use_flow_jitter_pressure, 9);
+      }
+    }
+  }
+
   if (paint_supports_dynamic_tex_coords(brush, mode)) {
 
     if (ELEM(brush.mtex.brush_map_mode,
@@ -1734,6 +1757,12 @@ wmOperatorStatus PaintStroke::exec(bContext *C, wmOperator *op)
     bool dummy_is_set;
     this->update(
         C, *this->brush, mode, mval, step.mouse, step.pressure, dummy_location, &dummy_is_set);
+    if (texture_seed_ >= 0 && paint_deposition_enabled(*this->brush) &&
+        this->brush->texture_paint_settings.size_jitter > 0.0f)
+    {
+      step.size = std::max(0.5f, step.size * this->paint->runtime->texture_size_factor);
+      this->paint->runtime->pixel_radius = step.size;
+    }
     tot_samples_++;
 
     if (override_location) {

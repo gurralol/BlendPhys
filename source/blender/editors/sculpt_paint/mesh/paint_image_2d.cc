@@ -1642,7 +1642,8 @@ void paint_2d_stroke(void *ps,
     brush_painter_2d_refresh_cache(s, painter, tile, new_coord, mval, pressure, distance, size);
 
     const float step_distance = len_v2v2(tile->last_paintpos, new_coord);
-    s->deposition = paint_deposition_get(*s->brush, pressure, step_distance, size);
+    s->deposition = paint_deposition_get(
+        *s->brush, pressure, step_distance, size, s->paint->runtime->texture_flow_factor);
     s->deposition.enabled &= s->brush_type == IMAGE_PAINT_BRUSH_TYPE_DRAW;
     if (paint_2d_op(s, tile, old_coord, new_coord)) {
       tile->need_redraw = true;

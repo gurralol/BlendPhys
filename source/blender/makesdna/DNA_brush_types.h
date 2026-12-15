@@ -178,7 +178,29 @@ struct BrushTexturePaintSettings {
   char use_build_up = 1;
   char use_spacing_compensation = 0;
   char version = 1;
-  char _pad[2] = {};
+  char use_size_jitter_pressure = 0;
+  char use_flow_jitter_pressure = 0;
+  float size_jitter = 0.0f;
+  float flow_jitter = 0.0f;
+  float minimum_size = 0.0f;
+  float minimum_flow = 0.0f;
+  float direction_smoothing = 0.0f;
+  float tip_flattening = 0.0f;
+  float tip_jitter = 0.0f;
+  float tilt_influence = 0.0f;
+  float scatter_along = 0.0f;
+  float scatter_across = 0.0f;
+  int extra_stamps = 0;
+  float grain_strength = 0.0f;
+  float grain_scale = 0.0f;
+  float start_taper = 0.0f;
+  float end_taper = 0.0f;
+  float speed_size = 0.0f;
+  float speed_flow = 0.0f;
+  char use_tip_pressure = 0;
+  char grain_mapping = 0;
+  char color_per_stroke = 0;
+  char _pad = 0;
 };
 
 /** Max number of propagation steps for automasking settings. */
