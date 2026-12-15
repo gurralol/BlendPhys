@@ -319,3 +319,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **15.11** Named assets explain specific uses for palm creases, tendon, eyelid, hair and silhouette work. The native operators include descriptions for paint flow, replay and copy controls.
 
 - **16.1** viewport.py measures simulated input injection through the next region POST_PIXEL callback on a fixed path and verifies geometry actually moved. It excludes device sampling and monitor scanout.
+
+- **16.6** Current background peak RSS was 1340 MiB at one million points and 4975 MiB at five million. Undo records account for changed runs, recording samples and coverage bytes. Foreground redo stayed below 16 ms through five million.
