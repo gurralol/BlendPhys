@@ -87,3 +87,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **9.8** Fold raised a crease while keeping the masked region fixed.
 
 - **9.9** Stretch changed the surface tangentially and preserved the mask.
+
+- **9.10** Settle moved the unmasked surface under the projected down direction.
