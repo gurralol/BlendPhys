@@ -207,3 +207,73 @@ changes the displayed texture. Packed composites and **Convert Full Size to
 Paint** use the last refined result. Duplicate before converting to keep an
 editable style. With Paint Color Image on, RGB strokes edit the color image
 directly. Turn it off to paint layer coverage.
+
+## Tiles, materials and export
+
+Set **UDIM Tiles** before setup. A count of one creates regular images. Larger
+counts allocate consecutive equal-resolution tiles beginning at 1001. Every
+coverage image and mask uses the same range. One 4K RGBA byte image takes
+64 MiB per tile before undo buffers. Four float RGBA outputs at 4K need 1 GiB
+per tile. Start with a low resolution and a small tile count. Mesh-map baking
+and style generation are available on single-image stacks.
+
+For projected strokes spanning materials, create a stack in each slot, select
+the desired layer and target in each material, then click **Select Canvases in
+All Slots**. This switches to Material mode. A projected stroke can affect
+ordinary paint slots on the same object too. Undo operates on the whole stroke.
+
+**Export** creates a fresh subdirectory and never overwrites source maps.
+
+| Preset | Files |
+| --- | --- |
+| Separate Maps | color, roughness, metallic, signed height and derived normal |
+| Base Color + ORM | color, normal, height and packed RGB occlusion, roughness, metallic |
+| Unlit Color | color only |
+
+Each tiled file includes its UDIM number. Exports represent paint above the
+original shader. Bake arbitrary upstream shader nodes separately when needed.
+ORM uses white for absent AO, 0.5 for unpainted roughness and zero for unpainted
+metallic. Normals come from UV-space derivatives of painted height, with +Y
+for OpenGL and -Y for DirectX. They exclude the underlying normal input.
+
+- EXR uses 32-bit linear floats with premultiplied channel coverage. Height
+  stays signed. Normal and ORM are encoded as opaque data.
+- PNG uses 16-bit straight RGBA. Base color assumes linear Rec.709 primaries
+  and applies the sRGB transfer curve. Data maps are linear. Decode height as
+  twice the stored value minus one. Values outside the encoded range are clipped.
+- **Save Material Asset** writes an editable copy into a new folder. Pack all
+  referenced images first, use local dependencies and exit inspection mode.
+  The asset can be appended from its blend file or placed in a Blender asset
+  library. Use this BlendPhys build for stack editing.
+
+## Maintenance and performance
+
+Use **Check Paint Sources** to find missing or mismatched nodes and uncommitted
+image changes. **Refresh Paint Nodes** updates labels, values, clip connections
+and the selected canvas. Preserve the generated node chains. Individual image
+nodes can be recovered while the material still owns their image references.
+
+**Preview Cache** limits retained source composite arrays. Set it to zero to
+disable reuse. Working arrays, image buffers, shader textures and undo history
+are additional. Source pixels are read as whole images even when recomputing
+only changed 128-pixel regions. GPU Brushwork is optional and applies to
+directional marks in foreground Blender. If it is unavailable the CPU computes
+the marks. Larger images can take time to prepare before Esc is handled.
+
+## Reproducing the demos and tests
+
+Run the following from the source checkout using your updated BlendPhys build.
+The example directories must be new. Use only in disposable processes.
+
+```sh
+tests=tests/python/sculpt_paint/stylized
+blender --factory-startup -p 0 0 960 720 -P "$tests/studies.py" -- /tmp/paint-studies
+blender -b --factory-startup --python-exit-code 1 -P "$tests/showcase.py" -- /tmp/paint-studies /tmp/paint-showcase
+ctest --test-dir ../build_blendphys -R '^bl_(texture_paint|stylized_paint|paint_stack)' --output-on-failure
+```
+
+For foreground checks, run preview.py, refine.py, panel.py and gpu_test.py
+individually with `--factory-startup --enable-event-simulate -p 0 0 960 720`.
+Check each log for its PASS marker and tracebacks. The GPU test needs a working
+compute device. The scripted input checks use synthetic pressure and tilt.
+Run stack_benchmark.py in background mode to profile the material path.
