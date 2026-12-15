@@ -28,12 +28,59 @@
 #include "WM_types.hh"
 
 #include "sculpt_intern.hh"
+#include "sculpt_layer_undo.hh"
 
 namespace blender::ed::sculpt_paint {
 namespace surface_mask {
 
 enum Source { Store, Restore, Delete, Cavity, Ridge, Up, Thin, Material, FaceSet, Attribute };
 enum Combine { Replace, Union, Subtract, Intersect };
+
+/* Saved masks and generated masks must undo in sequence with PBVH
+ * strokes, including creation and removal of the actual attribute. */
+struct MaskChange final : undo::LayerChange {
+  std::string name;
+  Array<float> saved;
+  int count;
+  bool existed;
+
+  MaskChange(const Mesh &mesh, const std::string &name) : name(name), count(mesh.verts_num)
+  {
+    const auto attr = mesh.attributes().lookup<float>(name, bke::AttrDomain::Point);
+    existed = bool(attr);
+    if (attr) {
+      saved.reinitialize(count);
+      attr.varray.materialize(saved);
+    }
+    bytes = sizeof(float) * count;
+  }
+
+  void swap_state(bContext *, Object &object) override
+  {
+    Mesh &mesh = *id_cast<Mesh *>(object.data);
+    if (count != mesh.verts_num) {
+      return;
+    }
+    MaskChange other(mesh, name);
+    auto attrs = mesh.attributes_for_write();
+    if (existed) {
+      auto dest = attrs.lookup_or_add_for_write_span<float>(name, bke::AttrDomain::Point);
+      if (!dest) {
+        return;
+      }
+      dest.span.copy_from(saved);
+      dest.finish();
+    }
+    else {
+      attrs.remove(name);
+    }
+    existed = other.existed;
+    saved = std::move(other.saved);
+    BKE_sculptsession_free_pbvh(object);
+    DEG_id_tag_update(&mesh.id, ID_RECALC_GEOMETRY);
+    WM_main_add_notifier(NC_GEOM | ND_DATA, &mesh.id);
+  }
+};
 
 static bool poll(bContext *C)
 {
@@ -59,6 +106,14 @@ static wmOperatorStatus execute(bContext *C, wmOperator *op)
   if (ELEM(source, Restore, Store, Delete, Attribute) && label.empty()) {
     return OPERATOR_CANCELLED;
   }
+  const std::string destination = ELEM(source, Store, Delete) ? name : ".sculpt_mask";
+  const auto meta = attrs.lookup_meta_data(destination);
+  if (meta && (meta->domain != bke::AttrDomain::Point || meta->data_type != bke::AttrType::Float))
+  {
+    BKE_report(op->reports, RPT_ERROR, "An incompatible attribute already uses this mask name");
+    return OPERATOR_CANCELLED;
+  }
+  auto change = std::make_unique<MaskChange>(mesh, destination);
   if (source == Delete) {
     if (!attrs.remove(name)) {
       return OPERATOR_CANCELLED;
@@ -162,6 +217,7 @@ static wmOperatorStatus execute(bContext *C, wmOperator *op)
   BKE_sculptsession_free_pbvh(ob);
   DEG_id_tag_update(&mesh.id, ID_RECALC_GEOMETRY);
   WM_main_add_notifier(NC_GEOM | ND_DATA, &mesh.id);
+  undo::push_layer_change(*CTX_data_scene(C), ob, op, std::move(change));
   return OPERATOR_FINISHED;
 }
 

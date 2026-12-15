@@ -189,7 +189,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 12.6 Paint channels
 - [ ] 12.7 Simulation materials
 - [ ] 12.8 Morphology
-- [ ] 12.9 Named masks
+- [x] 12.9 Named masks
 - [ ] 12.10 Mask composition
 - [ ] 12.11 Geodesic isolation
 - [ ] 12.12 Menu integration

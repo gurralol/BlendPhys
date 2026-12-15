@@ -88,7 +88,20 @@ def test():
     yield .4
     np.testing.assert_array_equal(original, positions(bpy.data.objects[name].data))
     assert bpy.data.objects[name].data["_bp_sculpt_layers"]["layer_1"].get("hidden")
-    print("PASS native stroke and visibility undo/redo", flush=True)
+    with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
+        bpy.ops.sculpt.surface_mask('EXEC_DEFAULT', True, source='UP')
+        bpy.ops.sculpt.surface_mask('EXEC_DEFAULT', True, source='STORE', name="Crown")
+    yield .3
+    assert "Sculpt Mask Crown" in bpy.data.objects[name].data.attributes
+    with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
+        assert bpy.ops.ed.undo() == {'FINISHED'}
+    yield .3
+    assert "Sculpt Mask Crown" not in bpy.data.objects[name].data.attributes
+    with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
+        assert bpy.ops.ed.redo() == {'FINISHED'}
+    yield .3
+    assert "Sculpt Mask Crown" in bpy.data.objects[name].data.attributes
+    print("PASS native stroke, visibility and mask undo/redo", flush=True)
 
 
 steps = test()
