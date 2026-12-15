@@ -54,7 +54,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 3.3 Distance and tilt resampling
 - [x] 3.4 Velocity
 - [x] 3.5 Entry and exit taper
-- [ ] 3.6 Heading smoothing
+- [x] 3.6 Heading smoothing
 - [ ] 3.7 Tilt and aspect
 - [ ] 3.8 Spacing compensation
 - [ ] 3.9 First dab and holds

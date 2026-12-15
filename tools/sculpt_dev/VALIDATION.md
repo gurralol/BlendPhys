@@ -129,3 +129,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **3.4** Fast Ribbon samples attenuated more than the same path at 30 ms per step in test_dynamics.
 
 - **3.5** Entry and exit taper reduced displacement at their respective ends of the same line.
+
+- **3.6** Alternating jitter produced different geometry with heading smoothing at 0.9.
