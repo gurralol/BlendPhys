@@ -540,6 +540,54 @@ class MATERIAL_OT_paint_map_bake(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class PaintStencilState(PropertyGroup):
+    previous: PointerProperty(type=bpy.types.Image)
+    generated: PointerProperty(type=bpy.types.Image)
+    enabled: BoolProperty()
+    inverted: BoolProperty()
+
+
+class MATERIAL_OT_paint_map_restrict(bpy.types.Operator):
+    bl_idname = "material.paint_map_restrict"
+    bl_label = "Restrict Projected Painting"
+    bl_description = "Apply the mesh selection as the scene's Texture Paint stencil"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.paint_stencil.generated or MATERIAL_OT_paint_map_bake.poll(context))
+
+    def execute(self, context):
+        from .paint_maps import mask_values, packed_map, validate_maps
+        import numpy as np
+        state = context.scene.paint_stencil
+        settings = context.tool_settings.image_paint
+        if state.generated:
+            if settings.stencil_image == state.generated:
+                settings.stencil_image = state.previous
+                settings.invert_stencil = state.inverted
+                settings.use_stencil_layer = state.enabled
+            state.generated = state.previous = None
+            return {'FINISHED'}
+        validate_maps(context)
+        stack = context.object.active_material.paint_stack
+        try:
+            values = mask_values(stack)
+        except ValueError as error:
+            self.report({'WARNING'}, str(error))
+            return {'CANCELLED'}
+        rgba = np.ones((*values.shape, 4), dtype=np.float32)
+        rgba[:, :, :3] = values[:, :, None]
+        state.previous = settings.stencil_image
+        state.enabled = settings.use_stencil_layer
+        state.inverted = settings.invert_stencil
+        state.generated = packed_map("Projected " + stack.map_type.title(), rgba)
+        settings.stencil_image = state.generated
+        settings.invert_stencil = True
+        settings.use_stencil_layer = True
+        return {'FINISHED'}
+
+
 class MATERIAL_OT_paint_map_mask(bpy.types.Operator):
     bl_idname = "material.paint_map_mask"
     bl_label = "New Masked Fill"
@@ -851,6 +899,8 @@ class MATERIAL_OT_paint_stack_preset(bpy.types.Operator):
 classes = (
     MaterialPaintGroup,
     MaterialPaintLayer,
+    PaintStencilState,
+    MATERIAL_OT_paint_map_restrict,
     MaterialPaintMap,
     MATERIAL_OT_paint_map_bake,
     MATERIAL_OT_paint_map_mask,
@@ -869,8 +919,10 @@ classes = (
 
 
 def register():
+    bpy.types.Scene.paint_stencil = PointerProperty(type=PaintStencilState)
     bpy.types.Material.paint_stack = PointerProperty(type=MaterialPaintStack)
 
 
 def unregister():
+    del bpy.types.Scene.paint_stencil
     del bpy.types.Material.paint_stack

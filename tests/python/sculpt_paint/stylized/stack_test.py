@@ -373,6 +373,20 @@ def maps():
     np.testing.assert_allclose(data + pixels(stack.active.mask)[3::4], coverage, atol=1/255)
 
 
+def stencil():
+    settings = bpy.context.tool_settings.image_paint
+    old = bpy.data.images.new("Old stencil", 32, 32)
+    settings.stencil_image = old
+    settings.use_stencil_layer = False
+    settings.invert_stencil = False
+    assert bpy.ops.material.paint_map_restrict() == {'FINISHED'}
+    assert settings.use_stencil_layer and settings.invert_stencil
+    image = settings.stencil_image
+    assert image != old and np.ptp(pixels(image)[::4]) == 1
+    assert bpy.ops.material.paint_map_restrict() == {'FINISHED'}
+    assert settings.stencil_image == old and not settings.use_stencil_layer and not settings.invert_stencil
+
+
 if __name__ == '__main__':
     ownership()
     setup()
@@ -386,3 +400,4 @@ if __name__ == '__main__':
     merge()
     recovery()
     maps()
+    stencil()

@@ -455,6 +455,8 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
     def draw(self, context):
         layout = self.layout
         stack = context.material.paint_stack
+        if context.scene.paint_stencil.generated:
+            layout.operator("material.paint_map_restrict", text="Restore Previous Stencil")
         layout.enabled = context.material.is_editable
         if not stack.version:
             if not bpy.ops.material.paint_stack_setup.poll():
@@ -519,6 +521,8 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                     panel.prop(stack, "map_width")
                     panel.prop(stack, "map_inverse")
                     panel.operator("material.paint_map_mask")
+                    if not context.scene.paint_stencil.generated:
+                        panel.operator("material.paint_map_restrict")
                     if entry.stale:
                         panel.label(text="Rebake after mesh changes", icon='ERROR')
             layout.operator("material.paint_stack_pack", icon='PACKAGE')
