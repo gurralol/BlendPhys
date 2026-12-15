@@ -117,3 +117,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **17.8** Sunstone reopened with three editable paint layers and Sienna with four.
 
 - **17.9** Both study copies rendered as textured portraits and separate clay inspection images.
+
+- **18.1** The integrated native sculpt test passed alongside the existing sculpt suite.
