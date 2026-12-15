@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -eu
+root="$(cd "$(dirname "$0")" && pwd)"
+export BLENDER_USER_RESOURCES="$root/profile"
+export BLENDER_USER_CONFIG="$root/profile/config"
+export BLENDER_USER_SCRIPTS="$root/profile/scripts"
+export BLENDER_USER_EXTENSIONS="$root/profile/extensions"
+export BLENDER_USER_DATAFILES="$root/profile/datafiles"
+export XDG_CACHE_HOME="$root/profile/cache"
+export TMPDIR="$root/profile/temp"
+mkdir -p "$BLENDER_USER_CONFIG" "$BLENDER_USER_SCRIPTS" "$BLENDER_USER_EXTENSIONS" \
+  "$BLENDER_USER_DATAFILES" "$XDG_CACHE_HOME" "$TMPDIR"
+exec "$root/bin/blender" "$@"

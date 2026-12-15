@@ -9,7 +9,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 ## 0. Isolation
 
 - [x] 0.1 Retire prototype from both installations
-- [ ] 0.2 Verify existing studies and painting data
+- [x] 0.2 Verify existing studies and painting data
 - [x] 0.3 Attach dedicated worktree and configure separate Ninja tree
 - [ ] 0.4 Build Release with CUDA, XPBD, OptiX, Cycles and DLSS
 - [x] 0.5 Reuse pinned SDKs and Linux libraries
