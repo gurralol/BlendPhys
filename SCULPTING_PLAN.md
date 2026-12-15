@@ -59,7 +59,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 3.8 Spacing compensation
 - [x] 3.9 First dab and holds
 - [x] 3.10 Ray discontinuities
-- [ ] 3.11 Shift smoothing presets
+- [x] 3.11 Shift smoothing presets
 - [x] 3.12 Ctrl inversion
 - [x] 3.13 Synthetic tablet tests
 

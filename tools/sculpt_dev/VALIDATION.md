@@ -137,3 +137,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **3.9** test_dynamics checked stationary taps and repeated holds.
 
 - **3.10** Skipping the middle of a path left the central strip untouched.
+
+- **3.11** All four Shift overrides modified relief and returned to Ribbon.
