@@ -56,6 +56,47 @@ def supported(obj):
             and not any(m.show_viewport for m in obj.modifiers))
 
 
+def editable_layer(obj):
+    keys = obj.data.shape_keys
+    if not keys:
+        return True
+    key = obj.active_shape_key
+    return (keys.use_relative and obj.active_shape_key_index > 0 and key and not key.mute
+            and not key.lock_shape and key.value == 1 and not key.vertex_group
+            and not obj.show_only_shape_key and key.relative_key == keys.reference_key
+            and not any(k.relative_key == key for k in keys.key_blocks))
+
+
+class SCULPT_OT_character_layer(Operator):
+    """Add an independent relative shape key to hold editable sculpt displacements"""
+    bl_idname = "sculpt.character_layer"
+    bl_label = "New Sculpt Layer"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.object
+        return bool(supported(obj) and (not obj.data.shape_keys or obj.data.shape_keys.use_relative))
+
+    def execute(self, context):
+        obj = context.object
+        sculpt = obj.mode == 'SCULPT'
+        if sculpt:
+            bpy.ops.object.mode_set(mode='OBJECT')
+        try:
+            if not obj.data.shape_keys:
+                obj.shape_key_add(name="Basis", from_mix=False)
+            key = obj.shape_key_add(name="Sculpt", from_mix=False)
+            key.slider_min = -1
+            key.value = 1
+            obj.active_shape_key_index = len(obj.data.shape_keys.key_blocks) - 1
+            obj.show_only_shape_key = False
+        finally:
+            if sculpt:
+                bpy.ops.object.mode_set(mode='SCULPT')
+        return {'FINISHED'}
+
+
 class SCULPT_OT_character_form(Operator):
     """Draw in the viewport. Wheel adjusts the last stroke, Enter accepts, Esc cancels the session"""
     bl_idname = "sculpt.character_form"
@@ -74,9 +115,11 @@ class SCULPT_OT_character_form(Operator):
             bpy.ops.object.mode_set(mode='OBJECT')
         context.view_layer.update()
         mesh = obj.data
-        self.target = mesh.vertices
+        self.target = obj.active_shape_key.data if mesh.shape_keys else mesh.vertices
         self.base = read(self.target, 'co')
-        self.surface = engine.Surface(self.base, read(mesh.vertices, 'normal'),
+        evaluated = obj.evaluated_get(context.evaluated_depsgraph_get()).data
+        self.original = read(evaluated.vertices, 'co')
+        self.surface = engine.Surface(self.original, read(evaluated.vertices, 'normal'),
                                       read(mesh.edges, 'vertices', 2, np.int32), protection(mesh))
         self.axes = [i for i, enabled in enumerate((obj.use_mesh_mirror_x, obj.use_mesh_mirror_y, obj.use_mesh_mirror_z)) if enabled]
         self.signs = [np.ones(3)]
@@ -88,13 +131,16 @@ class SCULPT_OT_character_form(Operator):
         self.processed = False
 
     def publish(self):
-        self.target.foreach_set('co', np.ascontiguousarray(self.surface.xyz, dtype=np.float32).ravel())
+        coords = self.base + (self.surface.xyz - self.original)
+        self.target.foreach_set('co', coords.ravel())
+        if self.obj.data.shape_keys:
+            self.obj.data.shape_keys.update_tag()
         self.obj.data.update()
         self.obj.update_tag(refresh={'DATA'})
 
     def finish(self, accept):
         if not accept:
-            self.surface.xyz[:] = self.base
+            self.surface.xyz[:] = self.original
             self.publish()
         if self.was_sculpt:
             bpy.ops.object.mode_set(mode='SCULPT')
@@ -193,8 +239,8 @@ class SCULPT_OT_character_form(Operator):
             batch.draw(shader)
 
     def invoke(self, context, event):
-        if context.object.data.shape_keys:
-            self.report({'WARNING'}, "Use a mesh without shape keys")
+        if not editable_layer(context.object):
+            self.report({'WARNING'}, "Add a layer or select an unlocked, unmasked relative layer at 1.0")
             return {'CANCELLED'}
         self.region = next(r for r in context.area.regions if r.type == 'WINDOW')
         self.begin(context)
@@ -271,6 +317,20 @@ class VIEW3D_PT_character_form(Panel):
             layout.label(text="modifiers and Dyntopo off")
         else:
             layout.label(text="Enter accepts, Esc cancels")
+        box = layout.box()
+        box.label(text="Sculpt Layers")
+        obj = context.object
+        box.operator("sculpt.character_layer", icon='ADD')
+        keys = obj.data.shape_keys
+        if keys and keys.use_relative:
+            box.template_list("MESH_UL_shape_keys", "character_form", keys, "key_blocks",
+                              obj, "active_shape_key_index", rows=3)
+            key = obj.active_shape_key
+            if key and obj.active_shape_key_index:
+                box.prop(key, 'value', text="Influence")
+                box.prop_search(key, 'vertex_group', obj, 'vertex_groups', text="Mask")
+            if not editable_layer(obj):
+                box.label(text="Add a layer to sculpt", icon='INFO')
         header, body = layout.panel("character_form_dynamics", default_closed=True)
         header.label(text="Stroke")
         if body:
@@ -278,7 +338,7 @@ class VIEW3D_PT_character_form(Panel):
                 body.prop(cfg, field)
 
 
-classes = (FormSettings, SCULPT_OT_character_form, VIEW3D_PT_character_form)
+classes = (FormSettings, SCULPT_OT_character_layer, SCULPT_OT_character_form, VIEW3D_PT_character_form)
 
 
 def register():

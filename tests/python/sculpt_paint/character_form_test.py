@@ -37,3 +37,26 @@ for sculpt in (False, True):
 bpy.ops.object.mode_set(mode='OBJECT')
 print('Character sculpt session passed')
 
+assert bpy.ops.sculpt.character_layer() == {'FINISHED'}
+first = obj.active_shape_key
+session.begin(ctx)
+session.stroke(point)
+session.end_stroke()
+session.finish(True)
+first_coords = form.read(first.data, 'co')
+assert first_coords[:, 2].max() > 0
+first.value = .5
+assert not form.editable_layer(obj)
+bpy.ops.object.mode_set(mode='SCULPT')
+assert bpy.ops.sculpt.character_layer() == {'FINISHED'}
+assert form.editable_layer(obj)
+session.begin(ctx)
+np.testing.assert_allclose(session.original[:, 2], .5 * first_coords[:, 2], atol=1e-6)
+session.stroke(point)
+session.end_stroke()
+session.finish(True)
+bpy.ops.object.mode_set(mode='OBJECT')
+np.testing.assert_array_equal(form.read(first.data, 'co'), first_coords)
+assert form.read(obj.active_shape_key.data, 'co')[:, 2].max() > 0
+assert not form.read(obj.data.vertices, 'co')[:, 2].any()
+print('Independent sculpt layers passed')

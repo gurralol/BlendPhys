@@ -7,7 +7,7 @@ Track each step with regression coverage. Keep the existing Essentials brush def
 - [x] 2. Feature-aware smoothing and polish
 - [x] 3. Refine form brushes
 - [x] 4. Footprint preview and stroke adjustment
-- [ ] 5. Fixed-topology sculpt layers
+- [x] 5. Fixed-topology sculpt layers
 - [ ] 6. Local material deformation with permanent results
 - [ ] 7. Stylized brush collection
 - [ ] 8. Anatomy and detail tools
