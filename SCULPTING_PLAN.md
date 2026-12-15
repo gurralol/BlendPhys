@@ -65,7 +65,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 ## 4. Refinement
 
-- [ ] 4.1 Weighted filters
+- [x] 4.1 Weighted filters
 - [x] 4.2 Edge retention
 - [ ] 4.3 Volume correction
 - [x] 4.4 Multiscale filtering
