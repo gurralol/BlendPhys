@@ -2032,6 +2032,11 @@ if(TEST_SRC_DIR_EXISTS)
   )
 
   add_blender_test(
+    bl_stylized_paint_strokes
+    --python ${CMAKE_CURRENT_LIST_DIR}/sculpt_paint/stylized/strokes.py
+  )
+
+  add_blender_test(
     bl_texture_paint_undo
     --python ${CMAKE_CURRENT_LIST_DIR}/sculpt_paint/texture_paint_undo_test.py
   )

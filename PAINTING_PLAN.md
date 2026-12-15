@@ -16,7 +16,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 0.1 Audit painting paths
 - [x] 0.2 Build geometry evaluation scene
 - [x] 0.3 Model character, chest and satchel
-- [ ] 0.4 Replay deterministic strokes
+- [x] 0.4 Replay deterministic strokes
 - [ ] 0.5 Measure latency, memory, undo, redraw and uploads
 - [ ] 0.6 Capture Essentials and model reference images
 
@@ -145,7 +145,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 ## Findings
 
 0.1 — Release build 2c93a80ac37e, both bl_texture_paint tests passed (11.56 s total).
-The existing brush suite enables the experimental preference. Exercise the standard path explicitly too.
+The existing brush suite covers standard projection and conditionally exercises experimental painting on alpha builds.
 
 - paint_stroke.cc supplies spaced samples, jitter, pressure and rotation. paint_image_ops_paint.cc
   dispatches by editor, experimental preference, brush support and switch mode. Keep creation,
