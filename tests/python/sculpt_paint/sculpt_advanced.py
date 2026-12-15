@@ -552,6 +552,38 @@ def test_combined():
     print("Combined paint slots and tiles passed", flush=True)
 
 
+def test_adaptive():
+    mesh, basis, _, ctx = clay_compare.setup("Clay","flat",17)
+    obj = bpy.context.object
+    obj.use_mesh_mirror_x=True
+    protect=mesh.attributes.new(".sculpt_mask",'FLOAT','POINT')
+    before=positions(mesh)
+    protect.data.foreach_set("value",(before[:,0] > .7).astype(np.float32))
+    mesh.remesh_voxel_size=.2
+    edit=bpy.ops.sculpt.layer_edit
+    edit(action="ADD")
+    line(activate("Ribbon"),ctx)
+    original=positions(mesh)
+    assert edit(action="ADAPTIVE")=={'FINISHED'}
+    dest=bpy.data.objects["Refined Layers"]
+    rest=np.array(dest.data["_bp_sculpt_layers"]["basis"]).reshape(-1,3)
+    known=set(map(tuple,before))
+    added=set(map(tuple,rest))-known
+    assert len(added) and known.issubset(set(map(tuple,rest)))
+    assert all(abs(x)<.7 and abs(y)<2 and (-x,y,z) in added for x,y,z in added)
+    np.testing.assert_array_equal(original,positions(mesh))
+    assert np.max(positions(dest.data)[:,2])>0
+    bpy.ops.sculpt.sculptmode_toggle()
+    bpy.ops.object.select_all(action='DESELECT')
+    bpy.context.view_layer.objects.active=dest
+    dest.select_set(True)
+    bpy.ops.sculpt.sculptmode_toggle()
+    assert bpy.ops.sculpt.surface_mask(source="ATTRIBUTE",name="Sculpt Transfer Error")=={'FINISHED'}
+    assert bpy.ops.sculpt.layer_edit(action="VISIBILITY")=={'FINISHED'}
+    np.testing.assert_allclose(positions(dest.data),rest,atol=1e-6)
+    print("Refinement with mirrored mask and boundary protection",len(added),flush=True)
+
+
 if __name__ == '__main__':
     test_dynamics()
     test_forms()
@@ -564,3 +596,4 @@ if __name__ == '__main__':
     test_stack_controls()
     test_thin()
     test_combined()
+    test_adaptive()

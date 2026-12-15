@@ -21,8 +21,8 @@
 #include "BKE_material.hh"
 #include "BKE_mesh_remesh_voxel.hh"
 #include "BLI_hash_mm3.hh"
-#include "BLI_task.hh"
 #include "BLI_string.hh"
+#include "BLI_task.hh"
 #include "DNA_key_types.h"
 #include "DNA_meshdata_types.h"
 #include "DNA_object_types.h"
@@ -52,6 +52,8 @@
 #include "WM_api.hh"
 #include "WM_types.hh"
 
+#include "bmesh.hh"
+#include "bmesh_tools.hh"
 #include "sculpt_intern.hh"
 #include "sculpt_layer_undo.hh"
 
@@ -76,6 +78,7 @@ enum Action {
   Solo,
   Merge,
   Erase,
+  Adaptive,
   Uniform,
   Voxel,
   Keys,
@@ -741,6 +744,93 @@ static bool refine(Scene &scene,
   return true;
 }
 
+/* One local refinement pass. Keep original vertices, boundaries, face set
+ * borders and masked endpoints. Mirror protection across matching vertices. */
+static Mesh *adaptive_copy(Mesh &mesh, Object &source, ReportList *reports)
+{
+  const auto attrs = mesh.attributes();
+  const auto hidden = *attrs.lookup_or_default<bool>(".hide_vert", bke::AttrDomain::Point, false);
+  const auto mask = *attrs.lookup_or_default<float>(".sculpt_mask", bke::AttrDomain::Point, 0.0f);
+  const auto groups = *attrs.lookup_or_default<int>(".sculpt_face_set", bke::AttrDomain::Face, 0);
+  const auto coords = mesh.vert_positions();
+  const auto normals = mesh.vert_normals();
+  Array<bool> protect(coords.size());
+  for (const int i : coords.index_range()) {
+    protect[i] = hidden[i] || mask[i] > 0;
+  }
+  const int symmetry = mesh_symmetry_xyz_get(source);
+  if (symmetry) {
+    KDTree<float3> *tree = kdtree_new<float3>(coords.size());
+    for (const int i : coords.index_range()) {
+      kdtree_insert(tree, i, coords[i]);
+    }
+    kdtree_balance(tree);
+    for (const int i : coords.index_range()) {
+      if (!protect[i]) {
+        continue;
+      }
+      for (int pass = 1; pass <= symmetry; pass++) {
+        if ((pass & symmetry) != pass) {
+          continue;
+        }
+        const float3 p = coords[i] *
+                         float3(pass & 1 ? -1 : 1, pass & 2 ? -1 : 1, pass & 4 ? -1 : 1);
+        const int j = kdtree_find_nearest<float3>(tree, p, nullptr);
+        if (j >= 0 &&
+            math::distance_squared(p, coords[j]) < 1e-6f * math::square(mesh.remesh_voxel_size))
+        {
+          protect[j] = true;
+        }
+      }
+    }
+    kdtree_free(tree);
+  }
+  BMeshCreateParams create{};
+  BMeshFromMeshParams params{};
+  params.calc_face_normal = true;
+  BMesh *bm = BKE_mesh_to_bmesh_ex(&mesh, &create, &params);
+  BM_mesh_elem_index_ensure(bm, BM_VERT | BM_FACE);
+  BMIter iter;
+  BMEdge *edge;
+  Vector<BMEdge *> edges;
+  BM_ITER_MESH (edge, &iter, bm, BM_EDGES_OF_MESH) {
+    if (!BM_edge_is_manifold(edge) || BM_elem_flag_test(edge, BM_ELEM_SEAM)) {
+      continue;
+    }
+    const int a = BM_elem_index_get(edge->v1), b = BM_elem_index_get(edge->v2);
+    const int f = BM_elem_index_get(edge->l->f), g = BM_elem_index_get(edge->l->radial_next->f);
+    if (protect[a] || protect[b] || groups[f] != groups[g]) {
+      continue;
+    }
+    const float bend = std::clamp(1.0f - math::dot(normals[a], normals[b]), 0.0f, 1.0f);
+    const float target = mesh.remesh_voxel_size / (1.0f + 2.0f * std::sqrt(bend));
+    if (math::distance_squared(coords[a], coords[b]) > target * target) {
+      edges.append(edge);
+    }
+  }
+  if (edges.is_empty()) {
+    BM_mesh_free(bm);
+    BKE_report(reports, RPT_WARNING, "No eligible edges. Decrease size or clear the sculpt mask");
+    return nullptr;
+  }
+  for (BMEdge *e : edges) {
+    BM_elem_flag_enable(e->l->f, BM_ELEM_TAG);
+    BM_elem_flag_enable(e->l->radial_next->f, BM_ELEM_TAG);
+    BM_edge_split(bm, e, e->v1, nullptr, .5f);
+  }
+  BM_mesh_triangulate(bm,
+                      MOD_TRIANGULATE_QUAD_BEAUTY,
+                      MOD_TRIANGULATE_NGON_BEAUTY,
+                      4,
+                      true,
+                      nullptr,
+                      nullptr,
+                      nullptr);
+  Mesh *result = BKE_mesh_from_bmesh_for_eval_nomain(bm, nullptr, &mesh);
+  BM_mesh_free(bm);
+  return result;
+}
+
 /* Copy the mesh first. Animation, rig and modifier ownership stay with the
  * source. Temporary point attributes use Blender's barycentric remesh transfer. */
 static wmOperatorStatus copy_result(bContext *C,
@@ -754,7 +844,7 @@ static wmOperatorStatus copy_result(bContext *C,
   Main *bmain = CTX_data_main(C);
   Mesh &mesh = *id_cast<Mesh *>(source.data);
   Mesh *result = nullptr;
-  if (ELEM(action, Voxel, Uniform)) {
+  if (ELEM(action, Voxel, Uniform, Adaptive)) {
     if (mesh.remesh_voxel_size <= 0.0f || mesh.faces_num == 0) {
       BKE_report(op->reports, RPT_ERROR, "Set a positive voxel size and use a closed surface");
       return OPERATOR_CANCELLED;
@@ -763,7 +853,10 @@ static wmOperatorStatus copy_result(bContext *C,
     rest->vert_positions_for_write().copy_from(basis);
     rest->tag_positions_changed();
     Mesh *remeshed = nullptr;
-    if (action == Uniform) {
+    if (action == Adaptive) {
+      remeshed = adaptive_copy(*rest, source, op->reports);
+    }
+    else if (action == Uniform) {
       ModifierData report{};
       report.type = eModifierType_Remesh;
       STRNCPY(report.name, "Uniform Sculpt Copy");
@@ -884,10 +977,11 @@ static wmOperatorStatus copy_result(bContext *C,
     result = id_cast<Mesh *>(BKE_id_copy(bmain, &mesh.id));
     IDP_FreeFromGroup(result->id.properties, stack_of(*result));
   }
-  const char *name = action == Uniform ? "Triangle Layers" :
-                     action == Voxel   ? "Remeshed Layers" :
-                     action == Keys    ? "Sculpt Keys" :
-                                         "Baked Sculpt";
+  const char *name = action == Adaptive ? "Refined Layers" :
+                     action == Uniform  ? "Triangle Layers" :
+                     action == Voxel    ? "Remeshed Layers" :
+                     action == Keys     ? "Sculpt Keys" :
+                                          "Baked Sculpt";
   Object *copy = BKE_object_add_only_object(bmain, OB_MESH, name);
   copy->data = &result->id;
   BKE_object_apply_mat4(copy, source.object_to_world().ptr(), false, false);
@@ -958,7 +1052,7 @@ static wmOperatorStatus execute(bContext *C, wmOperator *op)
     return OPERATOR_CANCELLED;
   }
   const int count = surface.current.size();
-  if (surface.grids && ELEM(action, Uniform, Voxel, Keys, BakedCopy, Mirror, Height)) {
+  if (surface.grids && ELEM(action, Adaptive, Uniform, Voxel, Keys, BakedCopy, Mirror, Height)) {
     BKE_report(op->reports, RPT_ERROR, "This operation needs a regular mesh mask");
     return OPERATOR_CANCELLED;
   }
@@ -1046,7 +1140,7 @@ static wmOperatorStatus execute(bContext *C, wmOperator *op)
     capture(*stack, order, basis, surface.current, result);
   }
 
-  if (ELEM(action, Keys, Uniform, Voxel, BakedCopy)) {
+  if (ELEM(action, Keys, Adaptive, Uniform, Voxel, BakedCopy)) {
     if (action == Keys) {
       for (const int index : order) {
         if (integer(*layer(*stack, index), "replace")) {
@@ -1360,6 +1454,11 @@ void SCULPT_OT_layer_edit(wmOperatorType *ot)
       {Down, "DOWN", 0, "Move Down", ""},
       {Solo, "SOLO", 0, "Solo", "Isolate this layer"},
       {Merge, "MERGE", 0, "Merge Down", "Combine two additive layers"},
+      {Adaptive,
+       "ADAPTIVE",
+       0,
+       "Refine Copy",
+       "Split long unmasked edges on a copy, with smaller targets on curved surfaces"},
       {Uniform,
        "UNIFORM",
        0,

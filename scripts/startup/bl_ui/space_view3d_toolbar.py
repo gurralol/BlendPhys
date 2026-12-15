@@ -1000,6 +1000,7 @@ class VIEW3D_PT_sculpt_layers(Panel, View3DPaintPanel):
             row.prop(mesh, "remesh_voxel_size", text="Size")
             button(row, 'VOXEL', "Voxel Copy")
             button(row, 'UNIFORM', "Uniform Copy")
+            layout.operator("sculpt.layer_edit", text="Refine Unmasked Copy").action = 'ADAPTIVE'
             if "Sculpt Transfer Error" in mesh.attributes:
                 metric = layout.operator("sculpt.surface_mask", text="Show Transfer Error")
                 metric.source = 'ATTRIBUTE'
