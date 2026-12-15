@@ -195,3 +195,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **13.1** test_maps generated four geometry maps on the paint stack.
 
 - **13.5** Cavity and wear were included in packed two-tile map generation.
+
+- **13.8** Height only displaced vertices in the intended tile and material slot.
