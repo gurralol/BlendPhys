@@ -266,7 +266,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 17.5 Hair clothing accessories
 - [ ] 17.6 Tissue work
 - [ ] 17.7 Fine detail
-- [ ] 17.8 Editable paint
+- [x] 17.8 Editable paint
 - [ ] 17.9 Clay and texture renders
 - [x] 17.10 Reopen both files
 
