@@ -186,7 +186,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 12.3 Thickness
 - [x] 12.4 Object distance
 - [x] 12.5 Material face set connectivity
-- [ ] 12.6 Paint channels
+- [x] 12.6 Paint channels
 - [ ] 12.7 Simulation materials
 - [x] 12.8 Morphology
 - [x] 12.9 Named masks
