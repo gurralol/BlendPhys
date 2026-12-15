@@ -60,11 +60,55 @@ def compare(reference, actual):
     print("PASS 50 sculpt assets and stroke results", flush=True)
 
 
-if __name__ == '__main__':
+def choose(name):
+    from bl_ui import sculpt_families as shelf
+    if not shelf.VIEW3D_MT_sculpt_primary.poll(bpy.context):
+        bpy.ops.sculpt.primary_shelf()
+    assert bpy.ops.sculpt.choose_variant(variant=name) == {'FINISHED'}
+    assert shelf.active(bpy.context) == name
+    return bpy.context.tool_settings.sculpt.brush
+
+
+def test_families():
+    from bl_ui import sculpt_families as shelf
+    assert len(shelf.PRIMARY) == 10
+    assert sum(map(len, shelf.PRIMARY.values())) == 43
+    assert sum(map(len, shelf.FAMILIES.values())) == len(shelf.BY_NAME) == 50
+    clay_compare.setup("Clay", "flat", 33)
+    ctx = bpy.context
+    for family, variants in shelf.FAMILIES.items():
+        assert bpy.ops.sculpt.choose_variant(family=family) == {'FINISHED'}
+        assert shelf.active(ctx) == variants[0]
+        for name in variants:
+            choose(name)
+        choose("Form Grab" if family == "Clay" else "Soft Clay")
+        assert bpy.ops.sculpt.choose_variant(family=family) == {'FINISHED'}
+        assert shelf.active(ctx) == variants[-1]
+        choose(variants[0])
+    original = choose("Ribbon")
+    original.strength = .37
+    original.use_unified_size = False
+    original.size = 82
+    choose("Surface Move")
+    restored = choose("Ribbon")
+    assert original == restored and abs(restored.strength - .37) < 1e-5 and restored.size == 82
+    assert not restored.use_unified_size
+    print("PASS family defaults, switching and edited brush settings", flush=True)
+
+
+def main():
+    if '--' not in sys.argv or sys.argv[-1] == 'suite':
+        test_families()
+        compare(baseline(), baseline(choose))
+        return
     action, path = sys.argv[sys.argv.index('--') + 1:]
     if action == 'capture':
         np.savez_compressed(path, **baseline())
     else:
-        assert action == 'compare'
+        assert action in {'compare', 'picker'}
         with np.load(path) as reference:
-            compare(reference, baseline())
+            compare(reference, baseline(choose if action == "picker" else activate))
+
+
+if __name__ == '__main__':
+    main()

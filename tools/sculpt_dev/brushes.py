@@ -165,6 +165,8 @@ def preview(preset):
 
 
 def write():
+    from bl_ui.sculpt_families import FAMILIES
+    assert sorted(row[0] for row in BRUSHES) == sorted(name for group in FAMILIES.values() for name in group)
     previews = {preset[0]: preview(preset) for preset in BRUSHES}
     bpy.ops.wm.read_factory_settings(use_empty=True)
     with bpy.data.libraries.load(str(ASSETS / 'brushes/essentials_brushes-mesh_sculpt.blend'),
