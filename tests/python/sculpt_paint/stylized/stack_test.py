@@ -115,8 +115,25 @@ def stroke():
     region = ctx['region']
     image = mat.paint_stack.active.coverage
     bpy.ops.ed.undo_push(message="Material")
+    before = pixels(image)
     paint(ctx, samples(lambda x, y: (region.width*x, region.height*y), 'line', 96))
-    assert np.count_nonzero(pixels(image)[3::4]) > 10
+    after = pixels(image)
+    assert np.count_nonzero(after[3::4]) > 10
+
+    def snapshot():
+        material = bpy.context.object.active_material
+        active = material.paint_stack.active
+        nodes = [node for node in material.node_tree.nodes if node.get("paint_uid") == active.uid]
+        coverage = next(node for node in nodes if node.get("paint_role") == "coverage")
+        assert coverage.inputs[0].links[0].from_node.image == active.coverage
+        mixes = [node for node in nodes if node.type == 'MIX']
+        assert len(mixes) == 4 and all(node.inputs[0].links[0].from_node == coverage for node in mixes)
+        return pixels(active.coverage)
+
+    assert bpy.ops.ed.undo() == {'FINISHED'}
+    np.testing.assert_array_equal(snapshot(), before)
+    assert bpy.ops.ed.redo() == {'FINISHED'}
+    np.testing.assert_array_equal(snapshot(), after)
 
 
 if __name__ == '__main__':
