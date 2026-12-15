@@ -16,7 +16,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 0.6 Isolate user resources and temp files
 - [x] 0.7 Brand launcher, icon and title
 - [ ] 0.8 Run both installations concurrently
-- [ ] 0.9 Automate build and regression runs
+- [x] 0.9 Automate build and regression runs
 
 ## 1. Baseline
 
