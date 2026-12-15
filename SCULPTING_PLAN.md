@@ -44,7 +44,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 2.9 Masks, clipping and face sets
 - [ ] 2.10 Independent symmetry frames
 - [ ] 2.11 Curvature statistics
-- [ ] 2.12 Parallel node processing
+- [x] 2.12 Parallel node processing
 - [x] 2.13 Geometry regression tests
 
 ## 3. Dynamics

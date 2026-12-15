@@ -219,3 +219,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **2.5** test_grids and test_dyntopo exercised separate grid and BMesh neighborhoods in addition to the mesh relief tests.
 
 - **2.7** Three patterned footprints passed test_dynamics with simulated tilt and pressure.
+
+- **2.12** Clay dispatches per-node computations with thread-local storage for each PBVH backend. Native and advanced suites passed under UBSan.
