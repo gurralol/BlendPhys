@@ -251,3 +251,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **6.2** The active guide projects the simulated tilt into the sampled plane and orients its axes by the current heading. Hair Clump ran with guides enabled in foreground.
 
 - **6.4** The guide draws every valid mirror pass from the primary frame. Mirrored Ribbon geometry agreed within 2e-5 and the foreground grid test ran with guides enabled.
+
+- **6.5** Guide ring opacity uses sampled tip distances, hardness and the brush curve. This is a planar falloff preview before masking and texture factors.
