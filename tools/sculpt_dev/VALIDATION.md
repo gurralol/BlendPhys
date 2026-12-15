@@ -63,3 +63,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **7.7** A point mask restricted relief to the right half of the grid. Clearing coverage restored both halves.
 
 - **7.9** Merge Down preserved the visible result. Baking removed the stack and retained the composite.
+
+- **7.10** Erase Masked removed the right half of the relief and left the left side intact.
