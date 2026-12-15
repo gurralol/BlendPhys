@@ -205,3 +205,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **13.11** Refreshing kept the existing image references.
 
 - **13.14** Four packed maps with two tiles each exported eight EXRs.
+
+- **15.3** Three procedural tip patterns were exercised with native brush strokes.
