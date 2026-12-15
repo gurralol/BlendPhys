@@ -60,6 +60,18 @@ BRUSHES = [
     ("Wrinkle", "Detail", "Clay", .5, 3, dict(profile='WRINKLE', width=.23, depth=.08, shoulder=.33)),
     ("Skin Pores", "Detail", "Clay", .5, 4, dict(profile='PORES', grain=.21, seed=18, depth=.045)),
     ("Fine Grain", "Detail", "Clay", .38, 4, dict(profile='PORES', grain=.13, seed=65, depth=.029)),
+    ("Lid Fold", "Anatomy", "Clay", .32, 3,
+     dict(profile='WRINKLE', width=.32, depth=.047, shoulder=.44, exit_taper=.8)),
+    ("Palm Crease", "Anatomy", "Clay", .46, 3,
+     dict(profile='WRINKLE', width=.30, depth=.095, branching=.42, shoulder=.22)),
+    ("Hand Tendon", "Anatomy", "Clay", .39, 3,
+     dict(profile='MUSCLE', width=.36, depth=.13, entry_taper=.9, exit_taper=1.1)),
+    ("Cheek Plane", "Anatomy", "Clay", .31, 4,
+     dict(profile='PLANAR_POLISH', depth=.052, position_smoothing=.3)),
+    ("Micro Polish", "Detail", "Smooth", .29, 4,
+     dict(smoothing_passes=2, edge=.79, volume=.93, boundary=1.)),
+    ("Hair Rake", "Stylized", "Clay", .49, 3,
+     dict(profile='HAIR_CLUMP', tip_pattern='RAKE', tip_grain=.61, width=.87, depth=.21)),
     ("Soft Mask", "Masks", "Mask", .51, 5, {}),
 ]
 
@@ -98,7 +110,8 @@ def preview(preset):
     n = 256
     shaped = source not in {'Clay', 'Clay Strips', 'Draw', 'Draw Sharp', 'Mask'} or name in {
         "Planar Polish", "Skin Tension", "Compress", "Flesh Grab", "Settle", "Stretch", "Gather"}
-    mesh, xyz, brush, override = clay_compare.setup(source, 'relief' if shaped else 'flat', n)
+    surface = 'sphere' if group == 'Deform' else ('relief' if shaped or name == "Cheek Plane" else 'flat')
+    mesh, xyz, brush, override = clay_compare.setup(source, surface, n)
     configure(brush, preset)
     ob = bpy.context.object
     if name == 'Contact':
@@ -118,6 +131,8 @@ def preview(preset):
         brush.size = round(2 * (project((.69, 0, 0)) - project((0, 0, 0))).length)
         count = 14 if group == 'Physics' else 42
         line = [(1.26*t, .46*np.sin(t * 2.45), 0.) for t in np.linspace(-1, 1, count)]
+        if group == 'Deform':
+            line = [(.15+.93*t,.21*t,0.) for t in np.linspace(0,1,count)]
         stroke = [dict(name="dab", mouse_event=project(p), mouse=project(p), location=p,
                        is_start=i == 0, pressure=.86, size=brush.size, time=i/120, x_tilt=0., y_tilt=0.)
                   for i, p in enumerate(line)]
@@ -125,12 +140,20 @@ def preview(preset):
     result = np.empty_like(xyz)
     mesh.vertices.foreach_get("co", result.ravel())
     assert np.isfinite(result).all(), name
+    if source != 'Mask':
+        assert np.any(result != xyz), name
     height = result[:, :, 2].copy()
     if source == 'Mask':
         mesh.attributes[".sculpt_mask"].data.foreach_get("value", height.ravel())
         height *= .12
     dy, dx = np.gradient(height * ((n - 1) / 4))
     shade = (.67 + .43*dx - .6*dy) / np.sqrt(1 + dx*dx + dy*dy)
+    if group == 'Deform':
+        # Shade the displaced surface using both tangents so lateral pull is visible.
+        normals = np.cross(np.gradient(result,axis=1),np.gradient(result,axis=0))
+        normals /= np.maximum(np.linalg.norm(normals,axis=2,keepdims=True),1e-8)
+        shade = normals @ np.array([-.62,.48,.7])
+        shade += .55*np.linalg.norm(result-xyz,axis=2)
     y, x = np.mgrid[-1:1:complex(n), -1:1:complex(n)]
     shade = np.clip(shade + .22 * height, .025, 1.) * np.clip(1 - .24*(x*x+y*y), .5, 1.)
     color = {'Physics': (.45, .8, .83), 'Stylized': (.93, .64, .37), 'Anatomy': (.92, .54, .38),
@@ -156,7 +179,20 @@ def write():
         configure(brush, preset)
         if not brush.asset_data:
             brush.asset_mark()
-        brush.asset_data.description = "BlendPhys " + category + " / " + name
+        purpose = {
+            "Lid Fold": "Taper a shallow crease along the eyelid",
+            "Palm Crease": "Cut branching creases into the palm",
+            "Hand Tendon": "Raise a tapered tendon along the back of the hand",
+            "Cheek Plane": "Flatten broad cheek transitions with a stabilized stroke",
+            "Micro Polish": "Soften grain while protecting edges and open borders",
+            "Hair Rake": "Build a lock of hair with parallel ridges",
+            "Silhouette Grab": "Pull the outline from a grazing angle",
+            "Soft Tissue": "Press into a soft surface and redistribute volume around the rim",
+            "Ribbon": "Lay down a flat band aligned to the stroke direction",
+            "Contact": "Conform to another selected surface within the brush",
+            "Skin Pores": "Stipple deterministic pores in object space",
+        }
+        brush.asset_data.description = purpose.get(name, f"{category} · {name} with topology masking")
         brush.asset_data.catalog_id = catalog(category)
         brush.asset_data.tags.new("BlendPhys Sculpt")
         thumb = brush.preview_ensure()

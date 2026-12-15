@@ -66,7 +66,7 @@ def test_library():
     path = Path(bpy.utils.system_resource('DATAFILES')) / 'assets/brushes/blendphys_sculpt.blend'
     with bpy.data.libraries.load(str(path), assets_only=True) as (source, target):
         names = list(source.brushes)
-    assert len(names) == 44, names
+    assert len(names) == 50, names
     _, _, legacy, _ = clay_compare.setup("Clay", "flat", 33)
     assert legacy.sculpt_settings.profile == 'STANDARD'
     for name in names:

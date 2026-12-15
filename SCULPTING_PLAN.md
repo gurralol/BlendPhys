@@ -176,7 +176,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 11.7 Grain
 - [ ] 11.8 Microdetail smooth
 - [x] 11.9 Detail preservation
-- [ ] 11.10 Regional presets
+- [x] 11.10 Regional presets
 - [ ] 11.11 Face and hand tests
 
 ## 12. Masks
