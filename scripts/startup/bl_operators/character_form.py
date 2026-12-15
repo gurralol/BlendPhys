@@ -37,6 +37,9 @@ class FormSettings(PropertyGroup):
     size_power: FloatProperty(name="Pressure Size Exponent", default=.3, min=0, max=3)
     force_power: FloatProperty(name="Pressure Force Exponent", default=1, min=0, max=3)
     taper: FloatProperty(name="Entry Taper", default=.35, min=0, max=3)
+    exit_taper: FloatProperty(name="Exit Taper", default=0, min=0, max=3,
+                              description="Replay with a tapered end on pen lift, in brush radii")
+    stabilize: FloatProperty(name="Path Smoothing", default=0, min=0, max=.9)
     aspect: FloatProperty(name="Tip Aspect", default=1, min=.1, max=1)
     tilt: BoolProperty(name="Orient with Tilt", default=True)
     connected: BoolProperty(name="Connected Only", default=True)
@@ -178,7 +181,7 @@ class SCULPT_OT_character_form(Operator):
         pressure = event.pressure if event.is_tablet else 1.
         return np.array([*pos, *normal, pressure, *tangent], dtype=float)
 
-    def stamp(self, sample, shift, invert):
+    def stamp(self, sample, shift, invert, end=None):
         cfg = self.settings
         center, normal = sample[:3], engine.unit(sample[3:6])
         movement = center - self.previous
@@ -187,6 +190,11 @@ class SCULPT_OT_character_form(Operator):
         self.pressure, radius, factor = engine.dynamics(
             sample[6], self.pressure, cfg.smoothing, self.distance, cfg.radius, cfg.taper,
             cfg.size_power, cfg.force_power)
+        if end is None:
+            self.history.append((sample, shift, invert, self.hit_vertices))
+        elif cfg.exit_taper and end > 0:
+            factor *= min(1., max(0., (end - self.distance) / (cfg.radius * cfg.exit_taper)))
+        radius *= self.width
         if engine.length(movement) > 1e-8:
             self.heading = engine.unit(movement)
         heading = sample[7:] if engine.length(sample[7:]) > .01 else self.heading
@@ -216,6 +224,8 @@ class SCULPT_OT_character_form(Operator):
                 evaluated = self.obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
                 self.surface.normals = read(evaluated.data.vertices, 'normal')
                 self.pending_normals = False
+            self.history = []
+            self.width = 1.
             self.before = self.surface.xyz.copy()
             self.previous = sample[:3]
             self.distance = self.carry = 0.
@@ -223,6 +233,9 @@ class SCULPT_OT_character_form(Operator):
             self.heading = np.eye(3)[np.argmin(np.abs(sample[3:6]))]
             self.stamp(sample, shift, invert)
         else:
+            if self.settings.stabilize:
+                sample = sample.copy()
+                sample[:3] += (self.last[:3] - sample[:3]) * self.settings.stabilize
             iterator = engine.samples(self.last, sample, self.settings.radius,
                                       self.settings.spacing, self.carry)
             while True:
@@ -238,11 +251,31 @@ class SCULPT_OT_character_form(Operator):
 
     def end_stroke(self):
         if self.last is not None:
-            self.result = self.surface.xyz.copy()
             self.last = None
             self.gain = 1.
+            if self.settings.exit_taper and self.distance > 0:
+                self.replay(1.)
+            else:
+                self.result = self.surface.xyz.copy()
             self.processed = True
             self.pending_normals = True
+
+    def replay(self, width):
+        self.width = min(3., max(.25, width))
+        end = self.distance
+        first = self.history[0][0]
+        self.surface.xyz[:] = self.before
+        self.previous = first[:3]
+        self.distance = 0.
+        self.pressure = None
+        self.heading = np.eye(3)[np.argmin(np.abs(first[3:6]))]
+        current_face = self.hit_vertices
+        for sample, shift, invert, vertices in self.history:
+            self.hit_vertices = vertices
+            self.stamp(sample, shift, invert, end)
+        self.hit_vertices = current_face
+        self.result = self.surface.xyz.copy()
+        self.adjust(self.gain)
 
     def adjust(self, gain):
         self.gain = min(2., max(0., gain))
@@ -274,7 +307,7 @@ class SCULPT_OT_character_form(Operator):
         self.begin(context)
         self.handle = bpy.types.SpaceView3D.draw_handler_add(self.draw_tip, (), 'WINDOW', 'POST_VIEW')
         context.window_manager.modal_handler_add(self)
-        context.workspace.status_text_set("Drag to sculpt    Shift Smooth    Ctrl Invert    Wheel Last Strength    Enter Accept    Esc Discard")
+        context.workspace.status_text_set("Drag to sculpt    Shift Smooth    Ctrl Invert    Wheel Strength    Shift Wheel Width    Enter Accept    Esc Discard")
         return {'RUNNING_MODAL'}
 
     def close(self, context, accept):
@@ -303,9 +336,13 @@ class SCULPT_OT_character_form(Operator):
             self.close(context, self.processed)
             return {'FINISHED'} if self.processed else {'CANCELLED'}
         if event.type in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE'} and self.last is None and self.processed:
-            self.adjust(self.gain + (.1 if event.type == 'WHEELUPMOUSE' else -.1))
+            change = .1 if event.type == 'WHEELUPMOUSE' else -.1
+            if event.shift:
+                self.replay(self.width + change)
+            else:
+                self.adjust(self.gain + change)
             context.workspace.status_text_set(
-                f"Last stroke {self.gain:.0%}    Wheel Adjust    Enter Accept    Esc Discard")
+                f"Last stroke {self.gain:.0%}    Width {self.width:.0%}    Enter Accept    Esc Discard")
             return {'RUNNING_MODAL'}
         if event.type == 'Z' and event.ctrl and event.value == 'PRESS' and self.processed and self.last is None:
             self.adjust(1. if event.shift else 0.)
@@ -677,7 +714,7 @@ class VIEW3D_PT_character_form(Panel):
         header, body = layout.panel("character_form_dynamics", default_closed=True)
         header.label(text="Stroke")
         if body:
-            for field in ('spacing', 'aspect', 'tilt', 'smoothing', 'size_power', 'force_power', 'taper', 'connected'):
+            for field in ('spacing', 'aspect', 'tilt', 'smoothing', 'size_power', 'force_power', 'taper', 'exit_taper', 'stabilize', 'connected'):
                 body.prop(cfg, field)
 
 

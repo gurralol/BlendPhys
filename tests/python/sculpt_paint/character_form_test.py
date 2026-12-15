@@ -118,3 +118,21 @@ np.testing.assert_allclose(form.protection(copy.data), .42, atol=.0001)
 delta = form.read(copy.active_shape_key.points, 'co') - form.read(copy.data.vertices, 'co')
 np.testing.assert_allclose(delta[:, 2], .2, atol=.0001)
 print("Voxel layer projection passed")
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=65, y_subdivisions=65, size=2)
+ctx.object.use_mesh_mirror_x = True
+cfg.exit_taper = .75
+cfg.stabilize = .1
+cfg.radius = .2
+session.begin(ctx)
+for y in np.linspace(-.5, .5, 15):
+    session.stroke(point + np.array([.5, y] + [0.] * 8))
+session.end_stroke()
+original = session.result.copy()
+assert original[:, 2].max() > 0
+np.testing.assert_allclose(original[:, 2].reshape(66, 66), original[:, 2].reshape(66, 66)[:, ::-1], atol=1e-5)
+session.replay(1.6)
+assert np.count_nonzero(session.result[:, 2]) > np.count_nonzero(original[:, 2])
+session.replay(1.)
+np.testing.assert_array_equal(session.result, original)
+session.finish(False)
+print("Mirrored width replay and exit taper passed")
