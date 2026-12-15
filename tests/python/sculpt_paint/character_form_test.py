@@ -99,3 +99,22 @@ assert len(refined.active_shape_key.data) == len(refined.data.vertices)
 np.testing.assert_allclose(form.read(refined.active_shape_key.data, 'co')[:, 2], -.01, atol=.0001)
 assert np.all(form.protection(refined.data)[old_count:] < .5)
 print("Local refinement passed")
+bpy.ops.mesh.primitive_cube_add()
+source = ctx.object
+bpy.ops.sculpt.character_layer()
+key = source.active_shape_key
+coords = form.read(key.points, 'co')
+coords[:, 2] += .2
+key.points.foreach_set('co', coords.ravel())
+key.value = .4
+form.write_mask(source.data, np.full(8, .42))
+cfg.voxel_size = .15
+assert bpy.ops.sculpt.character_remesh() == {'FINISHED'}
+copy = ctx.object
+assert copy != source and len(copy.data.vertices) > 8
+assert len(source.data.vertices) == 8
+assert abs(copy.active_shape_key.value - .4) < 1e-5
+np.testing.assert_allclose(form.protection(copy.data), .42, atol=.0001)
+delta = form.read(copy.active_shape_key.points, 'co') - form.read(copy.data.vertices, 'co')
+np.testing.assert_allclose(delta[:, 2], .2, atol=.0001)
+print("Voxel layer projection passed")

@@ -17,6 +17,7 @@ def choices(names):
 
 
 class FormSettings(PropertyGroup):
+    voxel_size: FloatProperty(name="Voxel Size", default=.05, min=.0001, soft_max=.3)
 
     depth: FloatProperty(name="Height Scale", default=.02, soft_min=-.2, soft_max=.2)
     mask_name: bpy.props.StringProperty(name="Mask", default="Features", maxlen=40)
@@ -524,6 +525,94 @@ class SCULPT_OT_character_refine(Operator):
         return {'FINISHED'}
 
 
+def projection(source, target):
+    """Match new basis positions to source triangles for all sculpt layers and masks."""
+    from mathutils.bvhtree import BVHTree
+    from mathutils.interpolate import poly_3d_calc
+    triangles = read(source.loop_triangles, 'vertices', 3, np.int32)
+    coords = read(source.vertices, 'co')
+    tree = BVHTree.FromPolygons(coords, triangles, all_triangles=True)
+    ids = np.empty((len(target.vertices), 3), dtype=np.int32)
+    weights = np.empty(ids.shape, dtype=np.float32)
+    distances = np.empty(len(ids))
+    for index, vertex in enumerate(target.vertices):
+        hit, _, face, distance = tree.find_nearest(vertex.co)
+        if face is None:
+            raise ValueError("No matching surface")
+        ids[index] = triangles[face]
+        weights[index] = poly_3d_calc([Vector(co) for co in coords[ids[index]]], hit)
+        distances[index] = distance
+    if not np.isfinite(weights).all():
+        raise ValueError("Invalid source triangle")
+    return ids, weights, distances
+
+
+class SCULPT_OT_character_remesh(Operator):
+    """Voxelize the basis of a closed mesh on a separate copy. Transfer sculpt keys and masks. UVs are lost"""
+    bl_idname = "sculpt.character_remesh"
+    bl_label = "Voxel Copy with Layers"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return SCULPT_OT_character_refine.poll(context)
+
+    def execute(self, context):
+        source = context.object
+        keys = source.data.shape_keys
+        if keys and (keys.animation_data or any(k.vertex_group or k.relative_key != keys.reference_key
+                                               for k in keys.key_blocks)):
+            self.report({'WARNING'}, "Use independent, unanimated layers without group masks")
+            return {'CANCELLED'}
+        copy = bpy.data.objects.new(source.name + " Voxel", source.data.copy())
+        context.collection.objects.link(copy)
+        copy.matrix_world = source.matrix_world
+        copy.location.x += source.dimensions.x * 1.1
+        context.view_layer.objects.active = copy
+        copy.select_set(True)
+        mesh = copy.data
+        success = False
+        try:
+            if keys:
+                copy.shape_key_clear()
+            mesh.remesh_voxel_size = context.scene.character_form.voxel_size
+            if bpy.ops.object.voxel_remesh() != {'FINISHED'} or not mesh.polygons:
+                raise ValueError("Voxel remesh needs a closed mesh and suitable voxel size")
+            ids, weights, distance = projection(source.data, mesh)
+            if keys:
+                basis = read(keys.reference_key.points, 'co')
+                target = read(mesh.vertices, 'co')
+                copy.shape_key_add(name=keys.reference_key.name, from_mix=False)
+                for layer in list(keys.key_blocks)[1:]:
+                    delta = read(layer.points, 'co') - basis
+                    coords = target + np.einsum("ij,ijk->ik", weights, delta[ids])
+                    key = copy.shape_key_add(name=layer.name, from_mix=False)
+                    key.points.foreach_set('co', coords.ravel())
+                    key.slider_min, key.slider_max = layer.slider_min, layer.slider_max
+                    key.value, key.mute, key.lock_shape = layer.value, layer.mute, layer.lock_shape
+                copy.active_shape_key_index = source.active_shape_key_index
+                mesh.shape_keys.update_tag()
+            for attr in source.data.attributes:
+                if attr.name == '.sculpt_mask' or attr.name.startswith("Sculpt Mask "):
+                    values = point_values(source.data, attr.name)
+                    write_mask(mesh, (values[ids] * weights).sum(axis=1), attr.name)
+            error = mesh.attributes.new("Projection Distance", 'FLOAT', 'POINT')
+            error.data.foreach_set("value", distance.astype(np.float32))
+            self.report({'INFO'}, f"Max projection distance {distance.max():.5g} local units")
+            source.select_set(False)
+            success = True
+        except (RuntimeError, ValueError) as error:
+            self.report({'WARNING'}, str(error))
+            return {'CANCELLED'}
+        finally:
+            if not success:
+                bpy.data.objects.remove(copy, do_unlink=True)
+                if not mesh.users:
+                    bpy.data.meshes.remove(mesh)
+                context.view_layer.objects.active = source
+        return {'FINISHED'}
+
+
 class VIEW3D_PT_character_form(Panel):
     bl_label = "Character Sculpt"
     bl_space_type = 'VIEW_3D'
@@ -579,6 +668,12 @@ class VIEW3D_PT_character_form(Panel):
             for op in ('Height to Layer', 'Paint to Mask', 'Mask to Paint'):
                 body.operator('sculpt.character_paint', text=op).action = op
         layout.operator("sculpt.character_refine", icon='MOD_SUBSURF')
+        header, body = layout.panel("character_remesh", default_closed=True)
+        header.label(text="Voxel Transfer")
+        if body:
+            body.label(text="Closed meshes · Copy loses UVs")
+            body.prop(cfg, 'voxel_size')
+            body.operator("sculpt.character_remesh")
         header, body = layout.panel("character_form_dynamics", default_closed=True)
         header.label(text="Stroke")
         if body:
@@ -587,6 +682,7 @@ class VIEW3D_PT_character_form(Panel):
 
 
 classes = (
+    SCULPT_OT_character_remesh,
     FormSettings, SCULPT_OT_character_refine, SCULPT_OT_character_paint, SCULPT_OT_character_mask,
     SCULPT_OT_character_layer, SCULPT_OT_character_form, VIEW3D_PT_character_form,
 )
