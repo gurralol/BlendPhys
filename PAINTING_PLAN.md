@@ -14,7 +14,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 ## 0. Baseline
 
 - [x] 0.1 Audit painting paths
-- [ ] 0.2 Build geometry evaluation scene
+- [x] 0.2 Build geometry evaluation scene
 - [ ] 0.3 Model character, chest and satchel
 - [ ] 0.4 Replay deterministic strokes
 - [ ] 0.5 Measure latency, memory, undo, redraw and uploads
