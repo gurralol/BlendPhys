@@ -215,3 +215,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **1.3** BrushSculptSettings is stored on the brush. The factory library generator copies Essentials and assigns profiles. test_library activates every added asset and checks that original Clay uses STANDARD.
 
 - **2.3** Triangle and quad area accumulation in clay_surface.cc was exercised by native mesh, grid and BMesh strokes.
+
+- **2.5** test_grids and test_dyntopo exercised separate grid and BMesh neighborhoods in addition to the mesh relief tests.
