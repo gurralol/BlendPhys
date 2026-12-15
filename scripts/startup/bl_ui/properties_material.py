@@ -567,6 +567,7 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                 layout.prop(stack, "normal_convention")
                 layout.prop(stack, "normal_strength")
             layout.operator("material.paint_export", icon='EXPORT')
+            layout.operator("material.paint_write_asset")
             header, panel = layout.panel("paint_stack_results", default_closed=True)
             header.label(text="Merge to Packed Images")
             if panel:
