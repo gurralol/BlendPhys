@@ -65,3 +65,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **7.9** Merge Down preserved the visible result. Baking removed the stack and retained the composite.
 
 - **7.10** Erase Masked removed the right half of the relief and left the left side intact.
+
+- **7.11** Two X reflections on a symmetric UV sphere restored the original stroke within 1e-6.
