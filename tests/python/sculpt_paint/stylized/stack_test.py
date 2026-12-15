@@ -60,7 +60,13 @@ def setup():
     assert mixes[0].inputs[6].links[0].from_node == tex
     factor = mixes[0].inputs[0].links[0].from_node
     assert all(mix.inputs[0].links[0].from_node == factor for mix in mixes)
-    assert factor.inputs[0].links[0].from_socket == tree.nodes.active.outputs["Alpha"]
+    fill = factor.inputs[0].links[0].from_node
+    assert fill.inputs[0].links[0].from_socket == tree.nodes.active.outputs["Alpha"]
+    from bl_operators.paint_stack import composite
+    layer.fill = True
+    assert fill.inputs[1].default_value == 1 and np.all(composite(mat.paint_stack, 'color')[1] == 1)
+    layer.fill = False
+    assert fill.inputs[1].default_value == 0 and not np.any(composite(mat.paint_stack, 'color')[1])
     for i, key in enumerate(("color", "roughness", "metallic")):
         setattr(layer, "lock_" + key, True)
         assert not mixes[i].inputs[0].is_linked and mixes[i].inputs[0].default_value == 0
@@ -131,7 +137,8 @@ def stroke():
         active = material.paint_stack.active
         nodes = [node for node in material.node_tree.nodes if node.get("paint_uid") == active.uid]
         coverage = next(node for node in nodes if node.get("paint_role") == "coverage")
-        assert coverage.inputs[0].links[0].from_node.image == active.coverage
+        fill = coverage.inputs[0].links[0].from_node
+        assert fill.inputs[0].links[0].from_node.image == active.coverage
         mixes = [node for node in nodes if node.type == 'MIX']
         assert len(mixes) == 4 and all(node.inputs[0].links[0].from_node == coverage for node in mixes)
         return pixels(active.coverage)

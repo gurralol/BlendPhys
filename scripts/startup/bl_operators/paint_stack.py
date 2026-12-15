@@ -41,7 +41,8 @@ def composite(stack, channel, base=None):
     for layer in stack.layers:
         if not layer.visible or layer.opacity == 0 or getattr(layer, "lock_" + channel):
             continue
-        weight = coverage_alpha(layer.coverage, n)[:, :, None]
+        weight = (np.ones((n, n, 1), dtype=np.float32) if layer.fill else
+                  coverage_alpha(layer.coverage, n)[:, :, None])
         if layer.mask and layer.use_mask:
             mask = coverage_alpha(layer.mask, n)[:, :, None]
             weight *= 1 - mask if layer.invert_mask else mask
@@ -64,6 +65,8 @@ def sync_layer(layer, _context):
         role = node.get("paint_role")
         if role == "coverage":
             node.inputs[1].default_value = layer.opacity if layer.visible else 0
+        elif role == "fill":
+            node.inputs[1].default_value = float(layer.fill)
         elif role == "invert":
             node.inputs[1].default_value = (-1 if layer.invert_mask else 1) if layer.use_mask else 0
             node.inputs[2].default_value = 1 if layer.invert_mask or not layer.use_mask else 0
@@ -92,7 +95,10 @@ def connect_channels(tree, shader, layer, canvas):
     x, y = shader.location
     coverage = layer_node(tree, layer, "ShaderNodeMath", "coverage", (x-680, y-400))
     coverage.operation = 'MULTIPLY'
-    tree.links.new(canvas.outputs["Alpha"], coverage.inputs[0])
+    fill = layer_node(tree, layer, "ShaderNodeMath", "fill", (x-680, y-180))
+    fill.operation = 'MAXIMUM'
+    tree.links.new(canvas.outputs["Alpha"], fill.inputs[0])
+    tree.links.new(fill.outputs[0], coverage.inputs[0])
     for i, (role, channel) in enumerate(CHANNELS.items()):
         mix = layer_node(tree, layer, "ShaderNodeMix", role, (x-360, y-260*i))
         mix.data_type = 'RGBA' if role == "color" else 'FLOAT'
@@ -178,6 +184,7 @@ class MATERIAL_OT_paint_layer_mask(bpy.types.Operator):
 
 
 class MaterialPaintLayer(PropertyGroup):
+    fill: BoolProperty(name="Fill Layer", description="Cover the whole surface while retaining painted alpha", update=sync_layer)
     mask: PointerProperty(type=bpy.types.Image)
     use_mask: BoolProperty(name="Enable Mask", default=True, update=sync_layer)
     edit_mask: BoolProperty(name="Paint Mask", update=select_layer_target)
@@ -430,7 +437,7 @@ class MATERIAL_OT_paint_layer_edit(bpy.types.Operator):
             layer = stack.active
             source = stack.layers[index]
             layer.name = source.name + " Copy"
-            for key in (*CHANNELS, "opacity", "visible", *("lock_" + key for key in CHANNELS)):
+            for key in (*CHANNELS, "opacity", "visible", "fill", *("lock_" + key for key in CHANNELS)):
                 setattr(layer, key, getattr(source, key))
             layer.coverage.pixels.foreach_set(data)
             layer.coverage.update()

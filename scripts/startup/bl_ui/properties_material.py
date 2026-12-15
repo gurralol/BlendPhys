@@ -482,6 +482,7 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                 value.enabled = not locked
                 value.prop(layer, prop)
                 row.prop(layer, "lock_" + prop, text="", icon='LOCKED' if locked else 'UNLOCKED')
+            layout.prop(layer, "fill")
             layout.prop(layer, "opacity")
             layout.prop(layer, "visible")
             if layer.mask:

@@ -87,7 +87,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 7.2 Linear compositing
 - [x] 7.3 Layer management UI
 - [x] 7.4 Masks
-- [ ] 7.5 Fills
+- [x] 7.5 Fills
 - [ ] 7.6 Adjustments
 - [ ] 7.7 Groups and clipping
 - [ ] 7.8 Dirty region caches
