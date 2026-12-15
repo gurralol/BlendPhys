@@ -17,6 +17,11 @@ def test():
     set_view3d_context_override(ctx)
     window = ctx['window']
     region = ctx['region']
+    keymap=bpy.context.window_manager.keyconfigs.default.keymaps["Sculpt"]
+    assert any(k.idname=="sculpt.replay_form" and k.type=="R" and k.alt and k.shift for k in keymap.keymap_items)
+    assert any(k.idname=="wm.call_panel" and k.type=="L" and k.ctrl and k.shift and
+               k.properties.name=="VIEW3D_PT_sculpt_layers" for k in keymap.keymap_items)
+    print("Sculpt shortcuts installed",bpy.context.preferences.view.ui_scale,flush=True)
     with bpy.context.temp_override(window=window, area=ctx["area"], region=region):
         bpy.ops.object.delete()
         bpy.ops.mesh.primitive_uv_sphere_add(segments=128, ring_count=64, radius=2)
