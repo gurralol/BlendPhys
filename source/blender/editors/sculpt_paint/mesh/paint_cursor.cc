@@ -275,7 +275,7 @@ static void form_tip_draw(const PaintCursorContext &pcontext, const StrokeCache 
   const float3 forward = math::cross(side, normal);
   const float width = settings.profile >= SCULPT_FORM_TISSUE ||
                       ELEM(settings.profile, SCULPT_FORM_PORES, SCULPT_FORM_PLANAR_POLISH,
-                           SCULPT_FORM_SKIN_TENSION) ? 1.0f : settings.width;
+                           SCULPT_FORM_SKIN_TENSION) ? 1.0f : settings.width * std::max(.03f, cache.clay.width);
   const int symmetry = mesh_symmetry_xyz_get(*pcontext.vc.obact);
   GPU_line_width(1.0f);
   for (int pass = 0; pass <= symmetry; pass++) {
@@ -299,6 +299,34 @@ static void form_tip_draw(const PaintCursorContext &pcontext, const StrokeCache 
     vertex(.72f, 0);
     vertex(1, 0);
     immEnd();
+    if (settings.guide > 0.0f) {
+      const float alpha = pcontext.outline_alpha * settings.guide * (pass ? .45f : 1.0f);
+      immUniformColor3fvAlpha(pcontext.outline_col, alpha);
+      immBegin(GPU_PRIM_LINES, 6);
+      vertex(0,-1);
+      vertex(0,1);
+      vertex(-1,0);
+      vertex(1,0);
+      const float3 center = cache.clay.center;
+      const bool cut = ELEM(settings.profile, SCULPT_FORM_CHISEL, SCULPT_FORM_SCULPT_CREASE,
+                            SCULPT_FORM_WRINKLE, SCULPT_FORM_HAIR_GROOVE, SCULPT_FORM_TISSUE);
+      const float depth = cache.radius * settings.depth * cache.clay.depth *
+                          ((cache.bstrength < 0) != cut ? -1.0f : 1.0f);
+      immVertex3fv(pcontext.pos, symmetry_flip(center, ePaintSymmetryFlags(pass)));
+      immVertex3fv(pcontext.pos, symmetry_flip(center + normal * depth, ePaintSymmetryFlags(pass)));
+      immEnd();
+      for (int ring = 1; ring < 4; ring++) {
+        const float fraction = .25f * ring;
+        immUniformColor3fvAlpha(pcontext.outline_col, alpha * (1.0f - fraction) *
+                                std::min(1.0f, 2.0f * cache.clay.strength));
+        immBegin(GPU_PRIM_LINE_STRIP, 33);
+        for (const int step : IndexRange(33)) {
+          const float angle = step * (float(M_PI) / 16.0f);
+          vertex(fraction * std::cos(angle), fraction * std::sin(angle));
+        }
+        immEnd();
+      }
+    }
   }
 }
 
