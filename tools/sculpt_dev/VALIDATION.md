@@ -49,3 +49,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **4.2** Edge Aware softened the relief fixture with smaller normal shifts than Volume Smooth at their shipped settings.
 
 - **4.6** Directional Smooth modified both positive and negative relief on the test ridges.
+
+- **4.7** Planar Polish reduced the ridged fixture in the replay.
