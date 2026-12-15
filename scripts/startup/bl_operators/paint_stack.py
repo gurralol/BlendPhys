@@ -183,6 +183,13 @@ def inspect_channel(stack, _context):
     select_canvas(stack.id_data)
 
 
+def activate_layer(stack, context):
+    if stack.active and stack.active.coverage:
+        select_canvas(stack.id_data)
+        if stack.inspection != 'MATERIAL':
+            inspect_channel(stack, context)
+
+
 class MaterialPaintStack(PropertyGroup):
     inspection: EnumProperty(
         name="Inspect", update=inspect_channel,
@@ -197,7 +204,7 @@ class MaterialPaintStack(PropertyGroup):
     version: IntProperty(default=0, options={'HIDDEN'})
     resolution: IntProperty(name="Resolution", default=2048, min=32, max=8192)
     layers: CollectionProperty(type=MaterialPaintLayer)
-    active_index: IntProperty(default=0, min=0)
+    active_index: IntProperty(default=0, min=0, update=activate_layer)
 
     @property
     def active(self):
@@ -272,6 +279,101 @@ class MATERIAL_OT_paint_layer_add(bpy.types.Operator):
     def execute(self, context):
         mat = context.object.active_material
         append_layer(mat, principled(mat))
+        context.view_layer.update()
+        select_canvas(mat)
+        return {'FINISHED'}
+
+
+def reorder_layers(mat, index, destination):
+    """Reconnect only the managed chain. Refuse an edited graph before changing it."""
+    tree = mat.node_tree
+    stack = mat.paint_stack
+    shader = principled(mat)
+    nodes = {(n.get("paint_uid"), n.get("paint_role")): n for n in tree.nodes if n.get("paint_uid")}
+    order = [layer.uid for layer in stack.layers]
+    removed = order[index]
+    connections = {}
+    for role, name in CHANNELS.items():
+        target = shader.inputs[name if role != "height" else "Normal"]
+        if role == "height":
+            if not target.is_linked or target.links[0].from_node.get("paint_role") != "bump":
+                return False
+            target = target.links[0].from_node.inputs["Height"]
+        for uid in reversed(order):
+            node = nodes.get((uid, role))
+            if not node or not target.is_linked or target.links[0].from_node != node:
+                return False
+            target = node.inputs[6 if role == "color" else 2]
+        connections[role] = (target.links[0].from_socket if target.is_linked else None,
+                             tuple(target.default_value) if role == "color" else target.default_value)
+
+    order.pop(index)
+    if destination is None:
+        stack.layers.remove(index)
+        for node in list(tree.nodes):
+            if node.get("paint_uid") == removed:
+                tree.nodes.remove(node)
+    else:
+        order.insert(destination, removed)
+        stack.layers.move(index, destination)
+
+    for role, name in CHANNELS.items():
+        source, default = connections[role]
+        for uid in order:
+            node = nodes[uid, role]
+            base = node.inputs[6 if role == "color" else 2]
+            if base.is_linked:
+                tree.links.remove(base.links[0])
+            if source:
+                tree.links.new(source, base)
+            else:
+                base.default_value = default
+            source = node.outputs[2 if role == "color" else 0]
+        target = shader.inputs[name] if role != "height" else shader.inputs["Normal"].links[0].from_node.inputs["Height"]
+        tree.links.new(source, target)
+    stack.active_index = destination if destination is not None else min(index, len(order)-1)
+    return True
+
+
+class MATERIAL_OT_paint_layer_edit(bpy.types.Operator):
+    bl_idname = "material.paint_layer_edit"
+    bl_label = "Edit Paint Layers"
+    bl_options = {'UNDO'}
+
+    action: EnumProperty(items=[('UP', "Move Up", ""), ('DOWN', "Move Down", ""),
+                                ('COPY', "Duplicate", ""), ('REMOVE', "Remove", "")])
+
+    @classmethod
+    def poll(cls, context):
+        return MATERIAL_OT_paint_layer_add.poll(context) and bool(context.object.active_material.paint_stack.active)
+
+    def execute(self, context):
+        mat = context.object.active_material
+        stack = mat.paint_stack
+        index = stack.active_index
+        if self.action == 'COPY':
+            source = stack.active
+            if not source.coverage:
+                return {'CANCELLED'}
+            import numpy as np
+            data = np.empty(len(source.coverage.pixels), dtype=np.float32)
+            source.coverage.pixels.foreach_get(data)
+            append_layer(mat, principled(mat))
+            layer = stack.active
+            source = stack.layers[index]
+            layer.name = source.name + " Copy"
+            for key in (*CHANNELS, "opacity", "visible", *("lock_" + key for key in CHANNELS)):
+                setattr(layer, key, getattr(source, key))
+            layer.coverage.pixels.foreach_set(data)
+            layer.coverage.update()
+            layer.coverage.pack()
+        else:
+            destination = {'UP': index+1, 'DOWN': index-1, 'REMOVE': None}[self.action]
+            if len(stack.layers) <= 1 or (destination is not None and not 0 <= destination < len(stack.layers)):
+                return {'CANCELLED'}
+            if not reorder_layers(mat, index, destination):
+                self.report({'WARNING'}, "The paint node chain has been edited")
+                return {'CANCELLED'}
         context.view_layer.update()
         select_canvas(mat)
         return {'FINISHED'}
@@ -352,6 +454,7 @@ classes = (
     MATERIAL_OT_paint_stack_setup,
     MATERIAL_OT_paint_stack_select,
     MATERIAL_OT_paint_layer_add,
+    MATERIAL_OT_paint_layer_edit,
     MATERIAL_OT_paint_stack_preset,
 )
 

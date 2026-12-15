@@ -437,6 +437,12 @@ class MATERIAL_PT_animation(MaterialButtonsPanel, Panel, PropertiesAnimationMixi
             self.draw_action_and_slot_selector(context, col, node_tree)
 
 
+class MATERIAL_UL_paint_layers(UIList):
+    def draw_item(self, _context, layout, _data, item, _icon, _active_data, _active_propname, _index):
+        layout.prop(item, "visible", text="", icon='HIDE_OFF' if item.visible else 'HIDE_ON', emboss=False)
+        layout.prop(item, "name", text="", emboss=False)
+
+
 class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
     bl_label = "Material Painting"
     bl_options = {'DEFAULT_CLOSED'}
@@ -457,6 +463,13 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
             layout.prop(stack, "resolution")
             layout.operator("material.paint_stack_setup")
         elif stack.version == 1 and stack.active:
+            row = layout.row()
+            row.template_list("MATERIAL_UL_paint_layers", "", stack, "layers", stack, "active_index",
+                              rows=4, sort_reverse=True)
+            col = row.column(align=True)
+            col.operator("material.paint_layer_add", text="", icon='ADD')
+            for action, icon in (('REMOVE', 'REMOVE'), ('COPY', 'DUPLICATE'), ('UP', 'TRIA_UP'), ('DOWN', 'TRIA_DOWN')):
+                col.operator("material.paint_layer_edit", text="", icon=icon).action = action
             layout.operator("material.paint_stack_select", icon='BRUSH_DATA')
             layout.prop(stack, "inspection")
             layout.label(text="Paint alpha to reveal the material")
@@ -476,6 +489,7 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
 
 
 classes = (
+    MATERIAL_UL_paint_layers,
     MATERIAL_PT_paint_stack,
     MATERIAL_MT_context_menu,
     MATERIAL_UL_matslots,

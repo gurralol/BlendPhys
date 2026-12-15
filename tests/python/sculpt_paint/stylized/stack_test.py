@@ -192,9 +192,29 @@ def compositing():
     upper.visible = True
 
 
+def edit():
+    from bl_operators.paint_stack import composite
+    mat = bpy.context.object.active_material
+    stack = mat.paint_stack
+    first = stack.layers[0].uid
+    stack.active_index = 0
+    assert mat.node_tree.nodes.active.image == stack.active.coverage
+    op = bpy.ops.material.paint_layer_edit
+    assert op(action='UP') == {'FINISHED'}
+    assert stack.layers[1].uid == first
+    np.testing.assert_array_equal(composite(stack, 'color')[0][0, 0], (.5, 0, .25))
+    assert op(action='DOWN') == {'FINISHED'}
+    assert op(action='COPY') == {'FINISHED'}
+    assert len(stack.layers) == 3 and stack.layers[0].coverage != stack.active.coverage
+    np.testing.assert_array_equal(pixels(stack.layers[0].coverage)[3::4], pixels(stack.active.coverage)[3::4])
+    assert op(action='REMOVE') == {'FINISHED'}
+    assert len(stack.layers) == 2 and stack.layers[0].uid == first
+
+
 if __name__ == '__main__':
     ownership()
     setup()
     stroke()
     layers()
     compositing()
+    edit()
