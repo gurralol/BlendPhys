@@ -81,6 +81,7 @@ struct TexSnapshot {
   int old_size = 0;
   float old_zoom = 0.0f;
   bool old_col = false;
+  bool tip_silhouette = false;
 
   TexSnapshot() = default;
   ~TexSnapshot();

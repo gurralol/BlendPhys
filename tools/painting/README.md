@@ -103,3 +103,7 @@ are best judged on the test meshes. Reopen after editing a mask image in place.
 Run the foreground check in a disposable process with
 `blender --factory-startup --enable-event-simulate -p 0 0 960 720 -P tests/python/sculpt_paint/stylized/preview.py`
 and check for `PASS preview isolation`.
+
+For advanced view-mapped masks, enable **Brush Tip → Show Tip Silhouette**
+to display the positive mask inside the usual radius ring. Adjust Silhouette
+Opacity separately from paint opacity. The cursor follows rake and tip compression.

@@ -239,6 +239,9 @@ def draw_texture_dynamics(layout, brush, mode):
         panel = section("tip", "Brush Tip")
         if panel:
             slot = brush.mask_texture_slot
+            panel.prop(brush, "use_secondary_overlay", text="Show Tip Silhouette")
+            if brush.use_secondary_overlay:
+                panel.prop(brush, "mask_overlay_alpha", text="Silhouette Opacity")
             panel.prop(slot, "angle")
             panel.prop(slot, "use_rake")
             if slot.use_rake:

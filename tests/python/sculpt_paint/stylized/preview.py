@@ -22,6 +22,9 @@ def test():
     set_view3d_context_override(ctx)
     image = bpy.data.images["Canvas"]
     brush = activate(ctx, 'Flat Bristle')
+    brush.use_secondary_overlay = True
+    brush.mask_overlay_alpha = 55
+    brush.texture_paint_settings.tip_flattening = .35
     before = pixels(image)
     ids = set(bpy.data.images.keys())
     window = ctx['window']
@@ -69,6 +72,11 @@ def test():
     assert np.abs(restored-blank).max() > .05
     event('ESC')
     yield .4
+    event('MOUSEMOVE', 'NOTHING', 410, 340)
+    yield .25
+    brush.use_secondary_overlay = False
+    event('MOUSEMOVE', 'NOTHING', 412, 344)
+    yield .25
     assert np.array_equal(before, pixels(image))
     assert ids == set(bpy.data.images.keys())
     assert brush == bpy.context.tool_settings.image_paint.brush

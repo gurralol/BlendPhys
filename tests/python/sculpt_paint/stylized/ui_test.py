@@ -33,6 +33,7 @@ if __name__ == '__main__':
     ctx, image, transform = setup(512, False, True)
     brush = activate(ctx, 'Flat Bristle')
     assert uses_paint_deposition(brush)
+    brush.use_secondary_overlay = True
     props = brush.texture_paint_settings
     props.size_jitter = props.flow_jitter = .4
     props.end_taper = .2
@@ -42,6 +43,6 @@ if __name__ == '__main__':
         draw_paint_deposition(layout, brush)
         draw_texture_dynamics(layout, brush, mode)
         assert {'opacity', 'flow', 'grain_mapping', 'extra_stamps', 'direction_smoothing',
-                'minimum_flow', 'tilt_influence', 'speed_size', 'end_taper'} <= layout.controls
+                'mask_overlay_alpha', 'use_secondary_overlay', 'minimum_flow', 'tilt_influence', 'speed_size', 'end_taper'} <= layout.controls
     brush.color_type = 'GRADIENT'
     assert not uses_paint_deposition(brush)

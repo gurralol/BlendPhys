@@ -60,6 +60,7 @@
 
 #include "UI_resources.hh"
 
+#include "mesh/paint_deposition.hh"
 #include "paint_intern.hh"
 
 namespace blender {
@@ -96,6 +97,7 @@ static void make_tex_snap(bke::paint::TexSnapshot *snap, ViewContext *vc, float 
 }
 
 struct LoadTexData {
+  bool silhouette;
   Brush *br;
   ViewContext *vc;
 
@@ -194,7 +196,7 @@ static void load_tex_task_cb_ex(void *__restrict userdata,
 
         /* Clamp to avoid precision overflow. */
         CLAMP(avg, 0.0f, 1.0f);
-        buffer[index] = 255 - uchar(255 * avg);
+        buffer[index] = data->silhouette ? uchar(255 * avg) : 255 - uchar(255 * avg);
       }
     }
     else {
@@ -227,7 +229,10 @@ static int load_tex(Paint *paint, Brush *br, ViewContext *vc, float zoom, bool c
                    overlay_flags & bke::paint::eOverlayControlFlags::InvalidTextureSecondary);
   target = (primary) ? paint->runtime->primary_snap.get() : paint->runtime->secondary_snap.get();
 
-  refresh = !target->overlay_texture || (invalid != bke::paint::eOverlayControlFlags{}) ||
+  const bool silhouette = !primary && mtex->brush_map_mode == MTEX_MAP_MODE_VIEW &&
+                          paint_deposition_enabled(*br);
+  refresh = target->tip_silhouette != silhouette || !target->overlay_texture ||
+            (invalid != bke::paint::eOverlayControlFlags{}) ||
             !same_tex_snap(target, mtex, vc, col, zoom);
 
   init = (target->overlay_texture != nullptr);
@@ -282,6 +287,8 @@ static int load_tex(Paint *paint, Brush *br, ViewContext *vc, float zoom, bool c
     }
 
     LoadTexData data{};
+    target->tip_silhouette = silhouette;
+    data.silhouette = silhouette;
     data.br = br;
     data.vc = vc;
     data.mtex = mtex;
@@ -501,10 +508,25 @@ static bool paint_draw_tex_overlay(Paint *paint,
       GPU_matrix_translate_2fv(center);
       GPU_matrix_rotate_2d(
           RAD2DEGF(primary ? paint_runtime->brush_rotation : paint_runtime->brush_rotation_sec));
+      const bool silhouette = !primary && paint_runtime->secondary_snap->tip_silhouette;
+      if (silhouette) {
+        /* Apply compression in the tip's local frame. Static rotation is baked into the
+         * overlay, while rake and tablet rotation are dynamic. */
+        const auto &settings = brush->texture_paint_settings;
+        const float aspect = paint_runtime->stroke_active ?
+                                 paint_runtime->texture_tip_aspect :
+                                 std::max(0.05f, 1.0f - settings.tip_flattening *
+                                                          (settings.use_tip_pressure ? 0 : 1));
+        GPU_matrix_rotate_2d(RAD2DEGF(mtex->rot));
+        GPU_matrix_scale_2f(1, aspect);
+        GPU_matrix_rotate_2d(-RAD2DEGF(mtex->rot));
+      }
       GPU_matrix_translate_2f(-center[0], -center[1]);
 
       /* Scale based on tablet pressure. */
-      if (primary && paint_runtime->stroke_active && BKE_brush_use_size_pressure(brush)) {
+      if ((primary || silhouette) && paint_runtime->stroke_active &&
+          BKE_brush_use_size_pressure(brush))
+      {
         const float scale = paint_runtime->size_pressure_value;
         GPU_matrix_translate_2fv(center);
         GPU_matrix_scale_2f(scale, scale);
