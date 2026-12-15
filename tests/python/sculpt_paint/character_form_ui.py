@@ -26,6 +26,7 @@ def test():
         bpy.context.scene.character_form.tool = 'Tissue'
         bpy.ops.object.mode_set(mode='SCULPT')
         bpy.ops.sculpt.character_layer()
+        bpy.ops.ed.undo_push(message="Character before sculpt")
         bpy.context.space_data.show_region_ui = True
     yield .6
 
@@ -50,6 +51,17 @@ def test():
         yield .4
         assert obj.mode == 'SCULPT'
         assert np.array_equal(original, read(obj.active_shape_key.data, 'co')) == (key == 'ESC')
+    saved = read(obj.active_shape_key.data, 'co')
+    name = obj.name
+    with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
+        assert bpy.ops.ed.undo() == {'FINISHED'}
+    yield .4
+    obj = bpy.data.objects[name]
+    np.testing.assert_array_equal(original, read(obj.active_shape_key.data, 'co'))
+    with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
+        assert bpy.ops.ed.redo() == {'FINISHED'}
+    yield .4
+    np.testing.assert_array_equal(saved, read(bpy.data.objects[name].active_shape_key.data, 'co'))
     print("PASS character form modal", flush=True)
 
 

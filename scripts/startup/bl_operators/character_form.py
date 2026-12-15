@@ -123,13 +123,14 @@ class SCULPT_OT_character_form(Operator):
             bpy.ops.object.mode_set(mode='OBJECT')
         context.view_layer.update()
         mesh = obj.data
-        self.target = obj.active_shape_key.data if mesh.shape_keys else mesh.vertices
+        self.target = obj.active_shape_key.points if mesh.shape_keys else mesh.vertices
         self.base = read(self.target, 'co')
         evaluated = obj.evaluated_get(context.evaluated_depsgraph_get()).data
         self.original = read(evaluated.vertices, 'co')
         self.surface = engine.Surface(self.original, read(evaluated.vertices, 'normal'),
                                       read(mesh.edges, 'vertices', 2, np.int32), protection(mesh))
-        self.axes = [i for i, enabled in enumerate((obj.use_mesh_mirror_x, obj.use_mesh_mirror_y, obj.use_mesh_mirror_z)) if enabled]
+        axes = (obj.use_mesh_mirror_x, obj.use_mesh_mirror_y, obj.use_mesh_mirror_z)
+        self.axes = [i for i, enabled in enumerate(axes) if enabled]
         self.signs = [np.ones(3)]
         for axis in self.axes:
             self.signs += [s * np.where(np.arange(3) == axis, -1, 1) for s in self.signs]
@@ -137,13 +138,17 @@ class SCULPT_OT_character_form(Operator):
         self.preview = None
         self.gain = 1.
         self.processed = False
+        self.hit_vertices = ()
+        self.pending_normals = False
 
     def publish(self):
-        coords = self.base + (self.surface.xyz - self.original)
-        self.target.foreach_set('co', coords.ravel())
+        coords = self.surface.xyz
         if self.obj.data.shape_keys:
+            coords = self.base + (coords - self.original)
+            self.target.foreach_set('co', coords.ravel())
             self.obj.data.shape_keys.update_tag()
-        self.obj.data.update()
+        else:
+            self.obj.data.attributes['position'].data.foreach_set('vector', coords.ravel())
         self.obj.update_tag(refresh={'DATA'})
 
     def finish(self, accept):
@@ -166,6 +171,7 @@ class SCULPT_OT_character_form(Operator):
         ok, pos, normal, face = self.obj.ray_cast(origin, ray.normalized())
         if not ok or face < 0:
             return None
+        self.hit_vertices = tuple(self.obj.data.polygons[face].vertices)
         tilt = event.tilt if event.is_tablet and self.settings.tilt else (0., 0.)
         tangent = inv.to_3x3() @ (view.view_rotation @ Vector((*tilt, 0.)))
         pressure = event.pressure if event.is_tablet else 1.
@@ -187,17 +193,28 @@ class SCULPT_OT_character_form(Operator):
         direction = movement if mode in {'Grab', 'Flesh Grab'} else heading
         for sign in self.signs:
             pos = center * sign
-            if np.any(sign < 0) and engine.length(pos - center) < 1e-8:
+            if np.any((sign < 0) & (np.abs(center) < 1e-8)):
                 continue
             delta = self.surface.xyz - pos.astype(np.float32)
             ids = np.flatnonzero(np.einsum('ij,ij->i', delta, delta) < radius**2)
+            seed = None
+            if self.hit_vertices and np.all(sign > 0):
+                seed = min(self.hit_vertices, key=lambda v: np.dot(delta[v], delta[v]))
             strength = cfg.strength * factor * (-1 if invert else 1)
             self.surface.dab(ids, pos, normal * sign, direction * sign, radius, cfg.aspect,
-                             strength, mode, cfg.connected, cfg.material)
+                             strength, mode, cfg.connected, cfg.material, seed)
         self.preview = center, normal, heading, radius
 
     def stroke(self, sample, shift=False, invert=False):
+        # Do not bridge long jumps across silhouettes or generate unbounded dabs with tiny radii.
+        last_dab = getattr(self, "previous", None)
+        if self.last is not None and engine.length(sample[:3] - self.last[:3]) > 5 * self.settings.radius:
+            self.end_stroke()
         if self.last is None:
+            if self.pending_normals:
+                evaluated = self.obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+                self.surface.normals = read(evaluated.data.vertices, 'normal')
+                self.pending_normals = False
             self.before = self.surface.xyz.copy()
             self.previous = sample[:3]
             self.distance = self.carry = 0.
@@ -215,7 +232,8 @@ class SCULPT_OT_character_form(Operator):
                     break
                 self.stamp(dab, shift, invert)
         self.last = sample
-        self.publish()
+        if self.previous is not last_dab:
+            self.publish()
 
     def end_stroke(self):
         if self.last is not None:
@@ -223,6 +241,7 @@ class SCULPT_OT_character_form(Operator):
             self.last = None
             self.gain = 1.
             self.processed = True
+            self.pending_normals = True
 
     def adjust(self, gain):
         self.gain = min(2., max(0., gain))
@@ -284,6 +303,11 @@ class SCULPT_OT_character_form(Operator):
             return {'FINISHED'} if self.processed else {'CANCELLED'}
         if event.type in {'WHEELUPMOUSE', 'WHEELDOWNMOUSE'} and self.last is None and self.processed:
             self.adjust(self.gain + (.1 if event.type == 'WHEELUPMOUSE' else -.1))
+            context.workspace.status_text_set(
+                f"Last stroke {self.gain:.0%}    Wheel Adjust    Enter Accept    Esc Discard")
+            return {'RUNNING_MODAL'}
+        if event.type == 'Z' and event.ctrl and event.value == 'PRESS' and self.processed and self.last is None:
+            self.adjust(1. if event.shift else 0.)
             return {'RUNNING_MODAL'}
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
             self.end_stroke()
@@ -562,7 +586,10 @@ class VIEW3D_PT_character_form(Panel):
                 body.prop(cfg, field)
 
 
-classes = (FormSettings, SCULPT_OT_character_refine, SCULPT_OT_character_paint, SCULPT_OT_character_mask, SCULPT_OT_character_layer, SCULPT_OT_character_form, VIEW3D_PT_character_form)
+classes = (
+    FormSettings, SCULPT_OT_character_refine, SCULPT_OT_character_paint, SCULPT_OT_character_mask,
+    SCULPT_OT_character_layer, SCULPT_OT_character_form, VIEW3D_PT_character_form,
+)
 
 
 def register():
@@ -571,4 +598,3 @@ def register():
 
 def unregister():
     del bpy.types.Scene.character_form
-
