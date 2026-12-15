@@ -141,3 +141,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **3.11** All four Shift overrides modified relief and returned to Ribbon.
 
 - **4.1** test_forms compared one and four weighted passes and full detail protection.
+
+- **4.5** Surface Relax changed relief and worked as a temporary Shift brush.
