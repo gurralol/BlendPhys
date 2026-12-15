@@ -14,8 +14,10 @@ work around build failures. Record each step and its verification in the same co
   Verified vendor manifests and inspected SDK contents. The public AMD ROCm 7.1.1
   Windows archive provides HIP 7.1.52802 instead of buildbot 7.1.51803. Pin its
   checksum and require every HIP and HIPRT architecture. Hardware parity pending.
-- [ ] 3. Package the complete portable installation, licenses, instructions and
+- [x] 3. Package the complete portable installation, licenses, instructions and
   checksums. Validate extracted archives without developer tools in the runtime path.
+  Local 5.3.1 checks passed for brush loading, modifiers, DLSS build flag, CPU
+  render, Automatic CPU fallback and replay. Native ZIP checks belong to step 5.
 - [ ] 4. Automate manual builds, independent testing, and gated GitHub prereleases.
   Update the download instructions. Never publish from a partial build.
 - [ ] 5. Build and verify both Windows packages. Publish v5.3.1-beta.1 from the
