@@ -1109,6 +1109,8 @@ def brush_settings(layout, context, brush, popover=False):
             layout.prop(brush, "blend", text="Blend Mode")
 
         # Per sculpt tool options.
+        if sculpt_brush_type not in {'MASK', 'PAINT', 'SMEAR', 'DRAW_FACE_SETS', 'TOPOLOGY'}:
+            layout.prop(brush.sculpt_settings, "shift_mode")
 
         if sculpt_brush_type in {'CLAY', 'CLAY_STRIPS'}:
             layout.prop(brush, "area_radius_factor", text="Position Radius")
@@ -1127,6 +1129,8 @@ def brush_settings(layout, context, brush, popover=False):
                 layout.prop(settings, "depth")
                 if physics:
                     layout.prop(settings, "material")
+                    layout.prop(settings, "anisotropy")
+                    layout.prop(settings, "self_contact")
                     if settings.material == 'CUSTOM':
                         layout.prop(settings, "stiffness")
                         layout.prop(settings, "bending")
@@ -1140,7 +1144,20 @@ def brush_settings(layout, context, brush, popover=False):
                     layout.prop(settings, "shoulder")
                 if settings.profile == 'SCULPT_CREASE':
                     layout.prop(brush, "crease_pinch_factor")
+                if settings.profile == 'WRINKLE':
+                    layout.prop(settings, "branching")
+                if not physics and settings.profile not in {'PLANAR_POLISH', 'SKIN_TENSION'}:
+                    layout.prop(settings, "tip_pattern")
+                    if settings.tip_pattern != 'PLAIN':
+                        layout.prop(settings, "tip_grain")
+                    layout.prop(settings, "width_pressure")
+                    layout.prop(settings, "tilt_aspect")
+                layout.prop(settings, "depth_pressure")
+                layout.prop(settings, "position_smoothing")
                 layout.prop(settings, "entry_taper")
+                layout.prop(settings, "exit_taper")
+                layout.prop(settings, "speed_attenuation")
+                layout.prop(settings, "guide")
                 layout.prop(settings, "pressure_smoothing")
                 layout.prop(settings, "heading_smoothing")
                 layout.prop(settings, "tilt")
@@ -1270,6 +1287,10 @@ def brush_settings(layout, context, brush, popover=False):
                     row.prop_enum(brush.sculpt_settings, "profile", mode, text=name)
                 col.prop(brush.sculpt_settings, "edge")
                 col.prop(brush.sculpt_settings, "volume")
+                col.prop(brush.sculpt_settings, "boundary")
+                col.prop(brush.sculpt_settings, "smoothing_passes")
+                if brush.sculpt_settings.smoothing_passes:
+                    col.prop(brush.sculpt_settings, "detail")
             if brush.smooth_deform_type == 'SURFACE':
                 col.prop(brush, "surface_smooth_shape_preservation")
                 col.prop(brush, "surface_smooth_current_vertex")
