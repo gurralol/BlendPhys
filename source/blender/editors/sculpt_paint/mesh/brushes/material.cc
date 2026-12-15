@@ -534,15 +534,28 @@ void do_material_brush(const Depsgraph &depsgraph,
       });
       const OffsetIndices faces = mesh.faces();
       const Span<int> corners = mesh.corner_verts();
+      /* Regular mesh connectivity and face visibility cannot change during
+       * this brush stroke. Keep the bounded cache on the stroke, never the ID. */
+      auto &connectivity = ss.cache->material_triangles;
       mask.foreach_index([&](const int i) {
-        for (const int face : nodes[i].faces()) {
-          if (!attrs.hide_poly.is_empty() && attrs.hide_poly[face]) {
-            continue;
+        if (connectivity.size() >= 256 && !connectivity.contains(i)) {
+          connectivity.clear();
+        }
+        const auto &triangles = connectivity.lookup_or_add_cb(i, [&]() {
+          Vector<int3> tris;
+          for (const int face : nodes[i].faces()) {
+            if (!attrs.hide_poly.is_empty() && attrs.hide_poly[face]) {
+              continue;
+            }
+            const Span<int> v = corners.slice(faces[face]);
+            for (int j = 2; j < v.size(); j++) {
+              tris.append(int3(v[0], v[j - 1], v[j]));
+            }
           }
-          const Span<int> v = corners.slice(faces[face]);
-          for (int j = 2; j < v.size(); j++) {
-            patch.triangle(v[0], v[j - 1], v[j]);
-          }
+          return tris;
+        });
+        for (const int3 tri : triangles) {
+          patch.triangle(tri.x, tri.y, tri.z);
         }
       });
       solve();
