@@ -309,3 +309,37 @@ class MATERIAL_OT_paint_refine(bpy.types.Operator):
                 self.report({'WARNING'}, str(error))
                 return {'CANCELLED'}
         return {'RUNNING_MODAL'}
+
+
+STYLES = {
+    'GOUACHE': ("Gouache", dict(levels=8, simplify=.74, strokes=.66, size=14, protect=.64, finish=.13)),
+    'OIL': ("Bristle Oil", dict(strokes=.92, size=19, protect=.32, simplify=.18, weave=.36)),
+    'CEL': ("Cel Shading", dict(levels=4, simplify=1, strokes=0, protect=.16, contrast=1.18)),
+    'PASTEL': ("Pastel", dict(contrast=.72, finish=.82, strokes=.54, size=6, palette=.24,
+                              shadow=(.045, .023, .11), middle=(.47, .24, .33), light=(1, .9, .68))),
+    'INK': ("Blue Ink", dict(levels=6, simplify=.82, strokes=.28, size=4, palette=.95,
+                             shadow=(.005, .012, .04), middle=(.08, .28, .46), light=(.83, .91, .95))),
+    'PARCHMENT': ("Parchment", dict(levels=9, simplify=.6, palette=.88, finish=.66, weave=.53,
+                                   shadow=(.04, .018, .008), middle=(.43, .23, .095), light=(1, .83, .55))),
+}
+
+
+class MATERIAL_OT_paint_style_preset(bpy.types.Operator):
+    bl_idname = "material.paint_style_preset"
+    bl_label = "Apply Style Preset"
+    bl_options = {'UNDO'}
+
+    preset: bpy.props.EnumProperty(items=[(key, value[0], "") for key, value in STYLES.items()])
+
+    @classmethod
+    def poll(cls, context):
+        return MATERIAL_OT_paint_refine.poll(context)
+
+    def execute(self, context):
+        style = context.object.active_material.paint_stack.active.style
+        for key in list(style.keys()):
+            if key in style.bl_rna.properties:
+                style.property_unset(key)
+        for key, value in STYLES[self.preset][1].items():
+            setattr(style, key, value)
+        return bpy.ops.material.paint_style(preview=True)

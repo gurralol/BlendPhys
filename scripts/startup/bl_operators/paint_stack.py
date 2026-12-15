@@ -9,7 +9,7 @@ from bpy.props import (
     PointerProperty, StringProperty,
 )
 from bpy.types import PropertyGroup
-from .paint_style import MATERIAL_OT_paint_style, MATERIAL_OT_paint_refine
+from .paint_style import MATERIAL_OT_paint_style, MATERIAL_OT_paint_refine, MATERIAL_OT_paint_style_preset
 
 
 CHANNELS = {"color": "Base Color", "roughness": "Roughness", "metallic": "Metallic", "height": "Height"}
@@ -980,6 +980,7 @@ classes = (
     MATERIAL_OT_paint_style,
     MATERIAL_OT_paint_refine,
     MATERIAL_OT_paint_style_convert,
+    MATERIAL_OT_paint_style_preset,
     MaterialPaintGroup,
     MaterialPaintLayer,
     PaintStencilState,

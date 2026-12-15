@@ -482,6 +482,11 @@ def style():
     assert bpy.ops.material.paint_style() == {'FINISHED'}
 
 
+    previews = set()
+    for key in ("GOUACHE", "OIL", "CEL", "PASTEL", "INK", "PARCHMENT"):
+        assert bpy.ops.material.paint_style_preset(preset=key) == {"FINISHED"}
+        previews.add(pixels(layer.preview).tobytes())
+    assert len(previews) == 6
     assert bpy.ops.material.paint_style_convert() == {'FINISHED'}
     assert not layer.is_filter and layer.edit_color
     assert bpy.context.object.active_material.node_tree.nodes.active.image == layer.pigment

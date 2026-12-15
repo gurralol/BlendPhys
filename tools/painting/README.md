@@ -190,3 +190,20 @@ space. Bake Object Normal and Ambient Occlusion before Lighting.
 Choose a threshold and transition, then **New Masked Fill** to create an independent
 layer. **Restrict Projected Painting** applies a snapshot as the scene stencil.
 Use the same stencil UV map as the bake and restore the previous stencil after painting.
+
+## Style layers
+
+**New Style Layer** samples the composited paint below it. A fill or painted
+area is required. The underlying Principled shader is not sampled. The style
+takes a copy of the input alpha as its editable coverage. Refreshing recomputes
+color from the lower layers while preserving this coverage.
+
+Choose Gouache, Bristle Oil, Cel Shading, Pastel, Blue Ink or Parchment for a
+quarter-size preview. The direction field follows local edges and uses Flat
+Area Direction elsewhere. Edge Light and Cavity Shadow require Curvature.
+Baked Light uses the Lighting map. Preview after changing settings, then use
+**Refine Full Size**. Esc cancels between stages or stroke blocks. Preview
+changes the displayed texture. Packed composites and **Convert Full Size to
+Paint** use the last refined result. Duplicate before converting to keep an
+editable style. With Paint Color Image on, RGB strokes edit the color image
+directly. Turn it off to paint layer coverage.
