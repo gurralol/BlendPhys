@@ -201,3 +201,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **13.9** Padding expanded two pixels without wrapping to the opposite border.
 
 - **13.10** Stale map export was rejected after geometry changed.
+
+- **13.11** Refreshing kept the existing image references.
