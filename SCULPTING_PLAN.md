@@ -239,7 +239,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 15.8 Context visibility
 - [x] 15.9 Layer list
 - [ ] 15.10 Shortcuts
-- [ ] 15.11 Tooltips
+- [x] 15.11 Tooltips
 - [ ] 15.12 HiDPI and pen
 
 ## 16. Performance
