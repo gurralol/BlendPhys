@@ -81,3 +81,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **9.5** Flesh Grab produced lateral motion without moving protected points.
 
 - **9.6** Compress produced finite signed displacement and respected the protected half.
+
+- **9.7** Gather moved points in-plane and preserved the mask.
