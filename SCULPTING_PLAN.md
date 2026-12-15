@@ -235,7 +235,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 15.4 Fresh profile default
 - [x] 15.5 Preserve legacy assets
 - [x] 15.6 Native settings
-- [ ] 15.7 Groups
+- [x] 15.7 Groups
 - [ ] 15.8 Context visibility
 - [x] 15.9 Layer list
 - [ ] 15.10 Shortcuts
