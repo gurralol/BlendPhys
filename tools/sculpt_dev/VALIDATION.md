@@ -95,3 +95,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **10.1** Ribbon produced matching Y-mirror passes on the grid within 2e-5.
 
 - **11.1** Muscle changed 3,430 points on the Sienna brow stroke.
+
+- **11.2** Fat Pad changed 2,100 points on the Sunstone cheek stroke.
