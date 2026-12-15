@@ -154,6 +154,8 @@ struct PaintStroke : NonCopyable, NonMovable {
   int tot_samples_ = 0;
   /** Negative for non-texture operators, which retain their own random streams. */
   int texture_seed_ = -1;
+  std::optional<float2> scatter_previous_;
+  float2 scatter_tangent_ = float2(1.0f, 0.0f);
 
   float3 last_world_space_position_ = float3(0.0f, 0.0f, 0.0f);
   float3 last_scene_spacing_delta_ = float3(0.0f, 0.0f, 0.0f);
@@ -292,6 +294,7 @@ struct PaintStroke : NonCopyable, NonMovable {
               float pressure,
               float r_location[3],
               bool *r_location_is_set);
+  void emit_step(wmOperator *op, const StrokeStep &step);
   void add_step(bContext *C, wmOperator *op, float2 mval, float pressure);
 
   void add_sample(int input_samples, float x, float y, float pressure);

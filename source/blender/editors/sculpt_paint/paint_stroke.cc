@@ -573,6 +573,44 @@ float2 paint_stroke_jitter_pos(Paint *paint,
   return mval;
 }
 
+void PaintStroke::emit_step(wmOperator *op, const StrokeStep &step)
+{
+  const auto &settings = brush->texture_paint_settings;
+  if (texture_seed_ < 0 || !paint_deposition_enabled(*brush) ||
+      brush_switch_mode_ != BrushSwitchMode::None ||
+      (settings.scatter_along == 0.0f && settings.scatter_across == 0.0f &&
+       settings.extra_stamps == 0))
+  {
+    this->update_step(op, step);
+    return;
+  }
+  if (scatter_previous_) {
+    const float2 delta = step.mouse_event - *scatter_previous_;
+    if (math::length_squared(delta) >= 0.25f) {
+      scatter_tangent_ = math::normalize(delta);
+    }
+  }
+  scatter_previous_ = step.mouse_event;
+  const float2 normal(-scatter_tangent_.y, scatter_tangent_.x);
+  const float diameter = 2.0f * step.size * zoom_2d_;
+  const float2 mask_center = paint->runtime->mask_tex_mouse;
+  for (int i = 0; i <= settings.extra_stamps; i++) {
+    auto random = [&](int axis) {
+      return 2.0f * BLI_hash_int_3d_to_float(texture_seed_, tot_samples_, 32 + 2 * i + axis) -
+             1.0f;
+    };
+    StrokeStep dab = step;
+    const float2 offset = diameter * (scatter_tangent_ * (random(0) * settings.scatter_along) +
+                                      normal * (random(1) * settings.scatter_across));
+    dab.mouse += offset;
+    if (brush->mask_mtex.brush_map_mode == MTEX_MAP_MODE_VIEW) {
+      paint->runtime->mask_tex_mouse = mask_center + offset;
+    }
+    this->update_step(op, dab);
+  }
+  paint->runtime->mask_tex_mouse = mask_center;
+}
+
 /* Put the location of the next stroke dot into the stroke RNA and apply it to the mesh */
 void PaintStroke::add_step(bContext *C, wmOperator *op, const float2 mval, float pressure)
 {
@@ -662,7 +700,7 @@ void PaintStroke::add_step(bContext *C, wmOperator *op, const float2 mval, float
     step.pressure = pressure;
     step.tilt = tilt_;
 
-    this->update_step(op, step);
+    this->emit_step(op, step);
   }
 
   tot_samples_++;
@@ -1806,17 +1844,17 @@ wmOperatorStatus PaintStroke::exec(bContext *C, wmOperator *op)
       step.size = std::max(0.5f, step.size * this->paint->runtime->texture_size_factor);
       this->paint->runtime->pixel_radius = step.size;
     }
-    tot_samples_++;
 
     if (override_location) {
       if (std::optional<float3> location = this->get_location(step.mouse, false)) {
         step.location = *location;
-        this->update_step(op, step);
+        this->emit_step(op, step);
       }
     }
     else {
-      this->update_step(op, step);
+      this->emit_step(op, step);
     }
+    tot_samples_++;
   }
   RNA_END;
 

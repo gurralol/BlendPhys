@@ -78,3 +78,8 @@ if __name__ == '__main__':
     np.testing.assert_array_equal(original, masked(tip_flattening=.7, use_tip_pressure=True))
     np.testing.assert_array_equal(original, masked(tilt_influence=1))
     assert np.count_nonzero(original != masked(tilt=.65, tilt_influence=1)) > 100
+    single = masked(scatter_across=.75, extra_stamps=0)
+    multi = masked(scatter_across=.75, extra_stamps=4)
+    assert np.count_nonzero(single) < np.count_nonzero(multi)
+    np.testing.assert_array_equal(multi, masked(scatter_across=.75, extra_stamps=4))
+    assert np.count_nonzero(single != masked(scatter_along=.75)) > 100

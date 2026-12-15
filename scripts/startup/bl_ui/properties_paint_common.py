@@ -1511,6 +1511,9 @@ def brush_settings_advanced(layout, context, settings, brush, popover=False):
                 container.prop(deposition, "tilt_influence")
             if brush.mask_texture and brush.mask_texture_slot.use_rake:
                 container.prop(deposition, "direction_smoothing")
+            container.prop(deposition, "scatter_along")
+            container.prop(deposition, "scatter_across")
+            container.prop(deposition, "extra_stamps")
             for key in ("size", "flow"):
                 row = container.row(align=True)
                 row.prop(deposition, key + "_jitter", slider=True)

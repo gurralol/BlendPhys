@@ -2446,6 +2446,24 @@ static void rna_def_brush_texture_paint_settings(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Pressure for Shape",
                            "Use pressure to broaden a flattened tip");
   RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "scatter_along", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Scatter Along",
+                           "Scatter in the direction of travel as a fraction of diameter");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "scatter_across", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Scatter Across",
+                           "Scatter perpendicular to the stroke as a fraction of diameter");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "extra_stamps", PROP_INT, PROP_NONE);
+  RNA_def_property_range(prop, 0, 15);
+  RNA_def_property_ui_text(prop, "Extra Stamps",
+                           "Additional dabs at each stroke sample");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
 }
 
 static void rna_def_brush(BlenderRNA *brna)
