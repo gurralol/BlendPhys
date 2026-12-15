@@ -105,6 +105,14 @@ def palette_map(rgb, shadow, middle, light):
     return low + np.minimum(level, 1)*(mid-low) + np.maximum(level-1, 0)*(high-mid)
 
 
+def relief(rgb, curvature, edge, cavity):
+    import numpy as np
+    signed = (2*curvature[:, :, :1]-1)*curvature[:, :, 3:]
+    dark = np.clip(-signed*3, 0, 1)*cavity
+    bright = np.clip(signed*3, 0, 1)*edge
+    return rgb*(1-dark) + np.maximum(1-rgb, 0)*bright
+
+
 def apply_filter(rgb, alpha, settings):
     import numpy as np
     # Contrast around linear middle gray.
@@ -122,6 +130,10 @@ def apply_filter(rgb, alpha, settings):
     if settings.palette:
         mapped = palette_map(result, settings.shadow, settings.middle, settings.light)
         result += settings.palette*(mapped-result)
+    if settings.edge or settings.cavity:
+        from .paint_maps import map_values
+        bend = map_values(settings.id_data.paint_stack, 'CURVATURE')
+        result = relief(result, bend, settings.edge, settings.cavity)
     return result  # Style output
 
 
@@ -189,7 +201,15 @@ class MATERIAL_OT_paint_style(bpy.types.Operator):
             layer.coverage.update()
             layer.coverage.pack()
         layer = stack.active
-        store_color(layer, apply_filter(color, alpha, layer.style))
+        from .paint_maps import validate_maps
+        if layer.style.edge or layer.style.cavity:
+            validate_maps(context)
+        try:
+            result = apply_filter(color, alpha, layer.style)
+        except ValueError as error:
+            self.report({'WARNING'}, str(error))
+            return {'CANCELLED'}
+        store_color(layer, result)
         context.view_layer.update()
         select_canvas(mat)
         return {'FINISHED'}

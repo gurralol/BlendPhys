@@ -445,6 +445,16 @@ def style():
     np.testing.assert_allclose(palette_map(values, *palette)[0], palette, atol=1e-6)
 
 
+
+    from bl_operators.paint_style import relief
+    sample = np.ones((1, 3, 4), dtype=np.float32)
+    sample[0, :, 0] = (0, .5, 1)
+    shaded = relief(np.full((1, 3, 3), .5), sample, .5, .5)
+    np.testing.assert_array_equal(shaded[0, :, 0], (.25, .5, .75))
+    layer.style.edge = .3
+    assert bpy.ops.material.paint_style() == {'FINISHED'}
+
+
 if __name__ == '__main__':
     ownership()
     setup()
