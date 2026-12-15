@@ -152,7 +152,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 9.13 Directional materials
 - [x] 9.14 Layers and grids
 - [x] 9.15 Convergence bounds
-- [ ] 9.16 CPU profile and GPU decision
+- [x] 9.16 CPU profile and GPU decision
 
 ## 10. Stylized
 

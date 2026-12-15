@@ -287,3 +287,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **5.4** Pinch Edge moved only the front sheet. The disconnected sheet 0.04 units behind it was unchanged.
 
 - **5.10** Brow, cheek and smile strokes were run at portrait scale and reviewed on the Sunstone and Sienna renders.
+
+- **9.16** Foreground Soft Tissue at one million points fell from 48.12 ms to 18.22 ms median with connected clusters. Retain the CPU solver to share native deformation, undo and mask semantics. Five million point physics remains expensive.
