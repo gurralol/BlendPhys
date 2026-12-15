@@ -97,7 +97,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 6.4 Mirror tips
 - [ ] 6.5 Influence overlay
 - [ ] 6.6 Displacement preview
-- [ ] 6.7 Native redo
+- [x] 6.7 Native redo
 - [ ] 6.8 Replay width and strength
 - [ ] 6.9 Local input retention
 - [ ] 6.10 Replay invalidation
