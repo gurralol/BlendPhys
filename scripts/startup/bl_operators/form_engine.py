@@ -113,3 +113,23 @@ class Surface:
                 delta = h[:, None] * normals
             self.xyz[ids] += delta * (weights * abs(strength))[:, None]
             return
+        lateral = offset - height[:, None] * normal
+        across = np.cross(normal, unit(direction))
+        if mode == 'Grab':
+            delta = direction
+        elif mode == 'Inflate':
+            delta = normals * (.09 * radius)
+        elif mode == 'Flatten':
+            delta = -height[:, None] * normal
+        elif mode == 'Pinch':
+            delta = -.25 * lateral
+        elif mode == 'Crease':
+            groove = np.exp(-50 * side**2)
+            ridge = .26 * np.exp(-32 * (np.abs(side) - .33)**2)
+            delta = radius * (.15 * (ridge - groove)[:, None] * normal - .22 * side[:, None] * across)
+        elif mode == 'Clay':
+            target = .18 * radius - np.sign(strength) * height
+            delta = np.clip(target, 0, .12 * radius)[:, None] * normal
+        else:
+            raise ValueError(mode)
+        self.xyz[ids] += delta * (strength * weights)[:, None]

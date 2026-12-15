@@ -10,6 +10,19 @@ import form_engine as engine
 
 
 class TestForm(unittest.TestCase):
+    def test_form(self):
+        for mode in ('Grab', 'Inflate', 'Flatten', 'Pinch', 'Crease', 'Clay'):
+            s = self.surface()
+            original = s.xyz.copy()
+            s.protection[41] = 1.
+            self.dab(s, mode)
+            self.assertTrue(np.isfinite(s.xyz).all() and np.any(s.xyz != original), mode)
+            np.testing.assert_array_equal(s.xyz[[0, 41]], original[[0, 41]])
+        s = self.surface()
+        self.dab(s, 'Crease')
+        self.assertLess(s.xyz[40, 2], .1)
+        self.assertGreater(s.xyz[41, 2], 0.)
+
     def surface(self):
         points = np.array([[x, y, .1 if x == y == 0 else 0.] for x in range(-4, 5)
                            for y in range(-4, 5)])
