@@ -109,7 +109,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 7.2 Block compaction
 - [x] 7.3 Evaluated geometry
 - [ ] 7.4 Rest space and inverse deformation
-- [ ] 7.5 Active layer writes
+- [x] 7.5 Active layer writes
 - [ ] 7.6 Add subtract replace
 - [ ] 7.7 Masks
 - [ ] 7.8 Groups solo lock order
