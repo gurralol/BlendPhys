@@ -101,3 +101,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **11.4** Wrinkle produced signed relief on the masked grid and changed 911 points on Sienna.
 
 - **12.1** Ridge and cavity masks selected separate regions on the relief fixture.
+
+- **12.10** Combining the saved ridge mask by maximum retained the ridges. Replacing with the saved mask recovered the original values exactly.
