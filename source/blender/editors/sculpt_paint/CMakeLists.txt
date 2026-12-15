@@ -87,6 +87,8 @@ set(SRC
   mesh/paint_image_3d.cc
   mesh/paint_image_ops_paint.cc
   mesh/paint_image_proj.cc
+  mesh/paint_preview.cc
+  mesh/paint_preview.hh
   mesh/paint_mask.cc
   mesh/paint_vertex.cc
   mesh/paint_vertex_color_ops.cc

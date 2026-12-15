@@ -50,6 +50,7 @@
 #include "curves/sculpt_intern.hh"
 #include "mesh/paint_hide.hh"
 #include "mesh/paint_mask.hh"
+#include "mesh/paint_preview.hh"
 #include "mesh/sculpt_intern.hh"
 
 namespace blender {
@@ -582,6 +583,7 @@ void ED_operatortypes_paint()
   /* image */
   WM_operatortype_append(PAINT_OT_texture_paint_toggle);
   WM_operatortype_append(PAINT_OT_image_paint);
+  WM_operatortype_append(PAINT_OT_texture_brush_preview);
   WM_operatortype_append(PAINT_OT_sample_color);
   WM_operatortype_append(PAINT_OT_grab_clone);
   WM_operatortype_append(PAINT_OT_project_image);
