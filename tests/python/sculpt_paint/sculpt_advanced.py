@@ -309,6 +309,66 @@ def test_topology():
     print("Topology mismatch rejected, visible mesh preserved", flush=True)
 
 
+def test_closed():
+    def measure(name, volume):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.ed.undo_push()
+        bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=6, radius=1.6)
+        obj = bpy.context.object
+        obj.use_mesh_mirror_x = False
+        mesh = obj.data
+        xyz = positions(mesh)
+        xyz *= (1 + .012 * np.cos(xyz[:,0]*47) * np.sin(xyz[:,1]*31))[:,None]
+        xyz[:,2] -= 1.48
+        mesh.vertices.foreach_set('co', xyz.ravel())
+        mask = mesh.attributes.new('.sculpt_mask', 'FLOAT', 'POINT')
+        protection = np.clip((-xyz[:,0]-.25)*5,0,1)
+        mask.data.foreach_set("value", protection)
+        mesh.update()
+        ctx = bpy.context.copy()
+        set_view3d_context_override(ctx)
+        obj.rotation_mode = 'QUATERNION'
+        obj.rotation_quaternion = ctx['area'].spaces.active.region_3d.view_rotation
+        bpy.context.view_layer.update()
+        bpy.ops.sculpt.sculptmode_toggle()
+        faces = np.array([face.vertices[:] for face in mesh.polygons])
+        edges = np.array([edge.vertices[:] for edge in mesh.edges])
+        active = (abs(xyz[:,1]) < .23) & (xyz[:,2] > -.15) & (xyz[:,0] > 0) & (xyz[:,0] < .65)
+        def metrics(vertices):
+            a,b,c = vertices[faces.T].astype(np.float64)
+            signed = (a*np.cross(b,c)).sum()/6
+            adjacent = np.zeros_like(vertices)
+            counts = np.zeros(len(vertices))
+            for i,j in (edges.T, edges.T[::-1]):
+                np.add.at(adjacent, i, vertices[j])
+                np.add.at(counts, i, 1)
+            laplace = vertices-adjacent/counts[:,None]
+            rough = np.linalg.norm(laplace[active],axis=1).mean()
+            outline = np.full(64,-np.inf)
+            np.maximum.at(outline, np.clip(((vertices[:,0]+1.7)*18).astype(int),0,63), vertices[:,2])
+            return signed, rough, outline
+        brush = activate(name)
+        brush.sculpt_settings.volume = volume
+        for _ in range(3):
+            line(brush, ctx, scale=.48, spacing=.16)
+        result = positions(mesh)
+        np.testing.assert_array_equal(result[protection==1],xyz[protection==1])
+        v0,r0,o0 = metrics(xyz)
+        v,r,o = metrics(result)
+        valid = np.isfinite(o0) & np.isfinite(o)
+        peak = np.linalg.norm(result-xyz, axis=1).max()
+        drift = abs(v/v0-1)
+        print(name,volume,"peak",peak,"volume drift",drift,"roughness ratio",r/r0,
+              "profile change",abs(o[valid]-o0[valid]).max(),flush=True)
+        assert np.isfinite(result).all() and 0 < peak < .5 and drift < .02
+        if name == 'Volume Smooth':
+            assert r < r0
+        return drift
+    uncorrected = measure('Volume Smooth',0)
+    assert measure('Volume Smooth',1) < uncorrected
+    measure('Soft Tissue',1)
+
+
 if __name__ == '__main__':
     test_dynamics()
     test_forms()
@@ -316,3 +376,4 @@ if __name__ == '__main__':
     test_maps()
     test_grid_refine()
     test_topology()
+    test_closed()
