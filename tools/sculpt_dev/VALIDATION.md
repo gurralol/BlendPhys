@@ -293,3 +293,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **10.8** Reviewed Sunstone front with shaped fringe, stylized folds, smile creases and cheek transitions. The finish remains editable on separate objects.
 
 - **11.6** The jittered three-dimensional pore field is anchored in object coordinates and sampled on the surface without UV seams. The temporal detail pass changed 187 points on Sienna.
+
+- **11.8** Micro Polish moved 486 points at the palm knuckle. Its two passes use edge, volume and boundary protection.
