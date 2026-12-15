@@ -18,7 +18,7 @@ def measure():
     for size in (1024, 2048, 4096):
         for diameter in (16, 128, 512):
             ctx, image, transform = setup(size, False, True, diameter)
-            events = samples(transform, 'curve')
+            events = samples(transform, 'curve', diameter)
             _ = image.pixels[0]
             times, undos = [], []
             for i in range(4):

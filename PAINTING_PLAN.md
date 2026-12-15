@@ -18,7 +18,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 0.3 Model character, chest and satchel
 - [x] 0.4 Replay deterministic strokes
 - [x] 0.5 Measure latency, memory, undo, redraw and uploads
-- [ ] 0.6 Capture Essentials and model reference images
+- [x] 0.6 Capture Essentials and model reference images
 
 ## 1. Brush library
 
@@ -168,6 +168,10 @@ These are whole operators, not frame-rate measurements.
 
 | Size | Stroke | Undo | Peak RSS | Redraw | Upload |
 | --- | --- | --- | --- | --- | --- |
-| 1K | 12.58/6.24/6.26 | 6.05/6.06/6.13 | 337 | 3.19 | 0.71 |
-| 2K | 18.56/10.03/14.77 | 7.07/6.61/6.25 | 419 | 1.83 | 1.91 |
-| 4K | 25.58/19.90/38.94 | 6.67/7.57/7.51 | 725 | 16.67 | 39.32 |
+| 1K | 16.24/10.75/32.78 | 7.27/7.32/7.48 | 337 | 3.19 | 0.71 |
+| 2K | 19.51/15.50/103.44 | 7.33/6.40/6.91 | 427 | 1.83 | 1.91 |
+| 4K | 27.67/35.99/372.34 | 7.19/6.56/8.37 | 744 | 16.67 | 39.32 |
+
+0.6 — Reference capture exposed a one-pixel hardcoded replay radius. The table above
+uses corrected event radii. Run reference.py with -- <new directory> for rendered
+flat and studio fixtures and six unwrapped projected draw brush samples.

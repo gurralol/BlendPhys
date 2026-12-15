@@ -25,14 +25,14 @@ def paths(t):
     }
 
 
-def samples(transform, path, count=65):
+def samples(transform, path, diameter=32, count=65):
     result = []
     for i in range(count):
         t = i/(count-1)
         point = transform(*paths(t)[path])
         result.append(dict(name=path, mouse=point, mouse_event=point, is_start=i == 0,
                            location=(0, 0, 0), pressure=t if path == 'ramp' else 1.0,
-                           size=1, time=t, x_tilt=0, y_tilt=0))
+                           size=diameter / 2, time=t, x_tilt=0, y_tilt=0))
     return result
 
 
@@ -98,7 +98,7 @@ def check():
                 for name in paths(0):
                     paint(ctx, samples(transform, name))
                 data = pixels(image)
-                assert not np.array_equal(data, blank), (projected, floating)
+                assert np.count_nonzero(data != blank) > 250, (projected, floating)
                 if repeat:
                     np.testing.assert_allclose(data, reference, atol=1e-5)
                 else:
