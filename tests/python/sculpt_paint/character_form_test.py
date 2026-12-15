@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Run in background BlendPhys with factory startup."""
+import bpy
+import numpy as np
+from bl_operators import character_form as form
+
+
+class Session:
+    pass
+
+
+for name, method in vars(form.SCULPT_OT_character_form).items():
+    if callable(method) and not name.startswith('_'):
+        setattr(Session, name, method)
+
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=65, y_subdivisions=65, size=2)
+ctx = bpy.context
+obj = ctx.object
+obj.use_mesh_mirror_x = False
+cfg = ctx.scene.character_form
+cfg.radius = .35
+session = Session()
+point = np.array([0., 0., 0., 0., 0., 1., 1., 0., 0., 0.])
+for sculpt in (False, True):
+    if sculpt:
+        bpy.ops.object.mode_set(mode='SCULPT')
+    session.begin(ctx)
+    session.stroke(point)
+    session.stroke(point + np.array([.5] + [0.] * 9))
+    session.end_stroke()
+    assert session.result[:, 2].max() > .01
+    session.adjust(.5)
+    np.testing.assert_allclose(session.surface.xyz[:, 2], session.result[:, 2] * .5)
+    session.finish(False)
+    assert obj.mode == ('SCULPT' if sculpt else 'OBJECT')
+    np.testing.assert_array_equal(form.read(obj.data.vertices, 'co'), session.base)
+bpy.ops.object.mode_set(mode='OBJECT')
+print('Character sculpt session passed')
+

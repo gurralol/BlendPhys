@@ -15,6 +15,7 @@ _modules = [
     "anim",
     "assets",
     "bone_selection_sets",
+    "character_form",
     "clip",
     "connect_to_output",
     "console",
@@ -65,6 +66,7 @@ def register():
     from bpy.utils import register_class
     from . import (
         bone_selection_sets,
+        character_form,
         copy_global_transform,
         paint_stack,
     )
@@ -74,6 +76,7 @@ def register():
             register_class(cls)
 
     bone_selection_sets.register()
+    character_form.register()
     copy_global_transform.register()
     paint_stack.register()
 
@@ -82,11 +85,13 @@ def unregister():
     from bpy.utils import unregister_class
     from . import (
         bone_selection_sets,
+        character_form,
         copy_global_transform,
         paint_stack,
     )
 
     bone_selection_sets.unregister()
+    character_form.unregister()
     copy_global_transform.unregister()
     paint_stack.unregister()
 
