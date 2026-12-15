@@ -136,7 +136,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 11.2 CPU optimization
 - [x] 11.3 GPU acceleration with fallback
 - [x] 11.4 Cache budgets
-- [ ] 11.5 Tablet and mouse testing
+- [x] 11.5 Tablet and mouse testing
 - [ ] 11.6 UI polish
 - [ ] 11.7 Finish three demos
 - [ ] 11.8 Documentation
@@ -215,3 +215,8 @@ and strided extraction before copying. One-shot composites skip hashing.
 Same benchmark after optimization: 276.39 ms cold, 47.54 unchanged, 25.72 source,
 239.26 filter, 79.76 without stamps, 7.20 per 65-event stroke. Three random
 320×345 images at brush widths 2, 9 and 65 matched the previous stamp path exactly.
+
+11.5 — Synthetic mouse, pressure and rotating pen tilt traces on Filbert passed in
+both Image Editor and projected Texture Paint, including seeded repeatability and
+undo. Foreground mouse drags were simulated on the preview pad. Physical tablet
+drivers, tilt calibration and subjective feel remain unverified.
