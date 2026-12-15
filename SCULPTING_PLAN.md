@@ -113,7 +113,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 7.6 Add subtract replace
 - [x] 7.7 Masks
 - [ ] 7.8 Groups solo lock order
-- [ ] 7.9 Merge and bake
+- [x] 7.9 Merge and bake
 - [ ] 7.10 Local erase
 - [ ] 7.11 Mirror
 - [ ] 7.12 Shape key conversion
