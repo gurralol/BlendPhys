@@ -307,3 +307,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **14.4** All 140 new points had mirrored counterparts and none lay on the open border.
 
 - **14.9** Transferred two layer channels and coverage across Multires subdivision and compared with unlayered control copies. Arbitrary unrelated grid layouts remain unsupported.
+
+- **14.11** Show Transfer Error uses the point error metric through the native mask overlay. test_adaptive read it on the new object and then toggled the layer.
