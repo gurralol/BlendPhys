@@ -397,6 +397,42 @@ def test_repeat():
     assert 0 < light < default and 0 < narrow < wide
 
 
+def test_stack_controls():
+    mesh, basis, _, ctx = clay_compare.setup("Clay","relief",65)
+    edit = bpy.ops.sculpt.layer_edit
+    original = positions(mesh)
+    edit(action='ADD',name="A")
+    line(activate("Ribbon"),ctx)
+    first = positions(mesh)
+    edit(action='EDIT',group="Pair")
+    edit(action='ADD',name="B")
+    line(activate("Hair Clump"),ctx,y=.5)
+    both = positions(mesh)
+    edit(action='EDIT',group="Pair")
+    edit(action='SOLO',layer=1)
+    np.testing.assert_allclose(positions(mesh),first,atol=1e-6)
+    edit(action='SOLO',layer=1)
+    edit(action='DOWN',layer=2)
+    stack = mesh["_bp_sculpt_layers"]
+    assert list(stack["order"]) == [2,1]
+    np.testing.assert_allclose(positions(mesh),both,atol=1e-6)
+    edit(action='GROUP')
+    np.testing.assert_allclose(positions(mesh),original,atol=1e-6)
+    edit(action='GROUP')
+    edit(action='LOCK',layer=2)
+    assert stack["layer_2"]["locked"]
+    edit(action='LOCK',layer=2)
+    np.testing.assert_allclose(positions(mesh),both,atol=1e-6)
+    size = 4*len(stack['basis'])
+    for i in stack["order"]:
+        item = stack["layer_%d" % i]
+        assert len(item['offsets']) == len(item['indices'])*3
+        assert np.all(np.diff(item["indices"]) > 0)
+        size += 4*(len(item["indices"])+len(item["offsets"]))
+    assert size < 3*original.nbytes
+    print("Layer groups, solo, order and sparse payload bytes",size,flush=True)
+
+
 if __name__ == '__main__':
     test_dynamics()
     test_forms()
@@ -406,3 +442,4 @@ if __name__ == '__main__':
     test_topology()
     test_closed()
     test_repeat()
+    test_stack_controls()
