@@ -53,3 +53,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **4.7** Planar Polish reduced the ridged fixture in the replay.
 
 - **7.1** The mesh stack persisted with no shape keys. The first regular mesh layer captured its rest coordinates.
+
+- **7.3** Hiding every layer restored the starting points exactly. Showing both restored the sculpted composite.
