@@ -193,3 +193,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **12.8** Growth expanded a seed to five points, erosion restored one and feathering softened it.
 
 - **13.1** test_maps generated four geometry maps on the paint stack.
+
+- **13.5** Cavity and wear were included in packed two-tile map generation.
