@@ -16,6 +16,7 @@
 #include "BLI_math_matrix.hh"
 #include "BLI_math_matrix_c.hh"
 #include "BLI_math_vector_c.hh"
+#include "BLI_hash_c.hh"
 #include "BLI_rand.hh"
 #include "BLI_utildefines.hh"
 
@@ -287,6 +288,10 @@ bool PaintStroke::update(bContext *C,
                                paint_runtime.size_pressure_value;
   paint_runtime.initial_pixel_radius = BKE_brush_radius_get(paint, &brush);
 
+  /* Independent channels keep the angle sequence stable when scatter is toggled. */
+  auto random_channel = [&](const uint channel) {
+    return BLI_hash_int_3d_to_float(texture_seed_, tot_samples_, channel);
+  };
   if (paint_supports_dynamic_tex_coords(brush, mode)) {
 
     if (ELEM(brush.mtex.brush_map_mode,
@@ -298,7 +303,13 @@ bool PaintStroke::update(bContext *C,
     }
 
     if (brush.mtex.brush_map_mode == MTEX_MAP_MODE_RANDOM) {
-      BKE_brush_randomize_texture_coords(paint, false);
+      if (texture_seed_ >= 0) {
+        paint_runtime.tex_mouse[0] = random_channel(0) * paint_runtime.pixel_radius;
+        paint_runtime.tex_mouse[1] = random_channel(1) * paint_runtime.pixel_radius;
+      }
+      else {
+        BKE_brush_randomize_texture_coords(paint, false);
+      }
     }
     else {
       copy_v2_v2(paint_runtime.tex_mouse, mouse);
@@ -316,7 +327,13 @@ bool PaintStroke::update(bContext *C,
       }
 
       if (brush.mask_mtex.brush_map_mode == MTEX_MAP_MODE_RANDOM) {
-        BKE_brush_randomize_texture_coords(paint, true);
+        if (texture_seed_ >= 0) {
+          paint_runtime.mask_tex_mouse[0] = random_channel(2) * paint_runtime.pixel_radius;
+          paint_runtime.mask_tex_mouse[1] = random_channel(3) * paint_runtime.pixel_radius;
+        }
+        else {
+          BKE_brush_randomize_texture_coords(paint, true);
+        }
       }
       else {
         copy_v2_v2(paint_runtime.mask_tex_mouse, mouse);
@@ -390,22 +407,24 @@ bool PaintStroke::update(bContext *C,
     }
   }
 
-  if ((do_random || do_random_mask) && !rng_) {
+  if (texture_seed_ < 0 && (do_random || do_random_mask) && !rng_) {
     /* Lazy initialization. */
     rng_ = RandomNumberGenerator::from_random_seed();
   }
 
   if (do_random) {
     if (brush.mtex.brush_angle_mode & MTEX_ANGLE_RANDOM) {
+      const float random_value = texture_seed_ >= 0 ? random_channel(4) : rng_->get_float();
       paint_runtime.brush_rotation += -brush.mtex.random_angle / 2.0f +
-                                      brush.mtex.random_angle * rng_->get_float();
+                                      brush.mtex.random_angle * random_value;
     }
   }
 
   if (do_random_mask) {
     if (brush.mask_mtex.brush_angle_mode & MTEX_ANGLE_RANDOM) {
+      const float random_value = texture_seed_ >= 0 ? random_channel(5) : rng_->get_float();
       paint_runtime.brush_rotation_sec += -brush.mask_mtex.random_angle / 2.0f +
-                                          brush.mask_mtex.random_angle * rng_->get_float();
+                                          brush.mask_mtex.random_angle * random_value;
     }
   }
 
@@ -456,13 +475,24 @@ float2 paint_stroke_jitter_pos(Paint *paint,
                                float pressure,
                                BrushStrokeMode stroke_mode,
                                float zoom_2d,
-                               const float2 &mval)
+                               const float2 &mval,
+                               const int texture_seed,
+                               const int sample)
 {
   if (paint_stroke_use_jitter(mode, brush, stroke_mode == BrushStrokeMode::Invert)) {
     float factor = zoom_2d;
 
     if (brush.flag & BRUSH_JITTER_PRESSURE) {
       factor *= BKE_curvemapping_evaluateF(brush.curve_jitter, 0, pressure);
+    }
+
+    if (texture_seed >= 0) {
+      const float angle = BLI_hash_int_3d_to_float(texture_seed, sample, 6) * float(2 * M_PI);
+      const float radius = std::sqrt(BLI_hash_int_3d_to_float(texture_seed, sample, 7));
+      const float scale = (brush.flag & BRUSH_ABSOLUTE_JITTER) ?
+                              2.0f * brush.jitter_absolute :
+                              2.0f * BKE_brush_radius_get(paint, &brush) * brush.jitter;
+      return mval + float2(std::cos(angle), std::sin(angle)) * (radius * scale * factor);
     }
 
     float2 jittered_position = BKE_brush_jitter_pos(*paint, brush, mval);
@@ -534,7 +564,7 @@ void PaintStroke::add_step(bContext *C, wmOperator *op, const float2 mval, float
 
   /* Get jitter position (same as mval if no jitter is used). */
   float2 mouse_out = paint_stroke_jitter_pos(
-      this->paint, mode, brush, pressure, stroke_mode_, zoom_2d_, mval);
+      this->paint, mode, brush, pressure, stroke_mode_, zoom_2d_, mval, texture_seed_, tot_samples_);
 
   float3 location;
   bool is_location_is_set;
@@ -885,6 +915,15 @@ PaintStroke::PaintStroke(bContext *C,
                          const PaintMode paint_mode)
 {
   this->paint_mode = paint_mode;
+  if (ELEM(paint_mode, PaintMode::Texture2D, PaintMode::Texture3D) &&
+      RNA_struct_find_property(op->ptr, "stroke_seed"))
+  {
+    texture_seed_ = RNA_int_get(op->ptr, "stroke_seed");
+    if (texture_seed_ < 0) {
+      texture_seed_ = RandomNumberGenerator::from_random_seed().get_int32();
+      RNA_int_set(op->ptr, "stroke_seed", texture_seed_);
+    }
+  }
   this->depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
   this->paint = BKE_paint_get_active_from_context(C);
   this->ups = &paint->unified_paint_settings;
@@ -1676,7 +1715,15 @@ wmOperatorStatus PaintStroke::exec(bContext *C, wmOperator *op)
     RNA_float_get_array(&itemptr, "mouse_event", step.mouse_event);
     step.pressure = RNA_float_get(&itemptr, "pressure");
     step.mouse = paint_stroke_jitter_pos(
-        this->paint, mode, *this->brush, step.pressure, stroke_mode_, zoom_2d_, mval);
+        this->paint,
+        mode,
+        *this->brush,
+        step.pressure,
+        stroke_mode_,
+        zoom_2d_,
+        mval,
+        texture_seed_,
+        tot_samples_);
     step.size = RNA_float_get(&itemptr, "size");
     step.tilt = {RNA_float_get(&itemptr, "x_tilt"), RNA_float_get(&itemptr, "y_tilt")};
     /* TODO: Note, this misses both `time` and `is_start`, but neither of those systems
@@ -1687,6 +1734,7 @@ wmOperatorStatus PaintStroke::exec(bContext *C, wmOperator *op)
     bool dummy_is_set;
     this->update(
         C, *this->brush, mode, mval, step.mouse, step.pressure, dummy_location, &dummy_is_set);
+    tot_samples_++;
 
     if (override_location) {
       if (std::optional<float3> location = this->get_location(step.mouse, false)) {

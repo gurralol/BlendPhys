@@ -22,6 +22,15 @@ def activate(ctx, name):
         return brush
 
 
+def scatter(seed):
+    ctx, image, transform = setup(512, False, True, 128)
+    activate(ctx, 'Speckle')
+    with bpy.context.temp_override(**ctx):
+        result = bpy.ops.paint.image_paint(stroke=samples(transform, 'line', 128), stroke_seed=seed)
+        assert result == {'FINISHED'}
+    return pixels(image)
+
+
 def main():
     source_file = Path(__file__).resolve().parents[4] / 'assets' / LIBRARY
     with bpy.data.libraries.load(str(source_file), assets_only=True) as (source, target):
@@ -42,3 +51,6 @@ def main():
 
 if __name__ == '__main__':
     main()
+    reference = scatter(107)
+    np.testing.assert_array_equal(reference, scatter(107))
+    assert np.count_nonzero(reference != scatter(108)) > 100

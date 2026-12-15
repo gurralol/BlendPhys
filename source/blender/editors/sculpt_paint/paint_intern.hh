@@ -152,6 +152,8 @@ struct PaintStroke : NonCopyable, NonMovable {
   int num_samples_ = 0;
   int cur_sample_ = 0;
   int tot_samples_ = 0;
+  /** Negative for non-texture operators, which retain their own random streams. */
+  int texture_seed_ = -1;
 
   float3 last_world_space_position_ = float3(0.0f, 0.0f, 0.0f);
   float3 last_scene_spacing_delta_ = float3(0.0f, 0.0f, 0.0f);
@@ -313,7 +315,9 @@ float2 paint_stroke_jitter_pos(Paint *paint,
                                float pressure,
                                BrushStrokeMode stroke_mode,
                                float zoom_2d,
-                               const float2 &mval);
+                               const float2 &mval,
+                               int texture_seed = -1,
+                               int sample = 0);
 
 /**
  * Returns true if the stroke dots should be spaced.

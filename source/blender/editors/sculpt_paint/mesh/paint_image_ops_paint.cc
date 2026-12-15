@@ -906,6 +906,16 @@ void PAINT_OT_image_paint(wmOperatorType *ot)
   ot->flag = OPTYPE_BLOCKING;
 
   paint_stroke_operator_properties(ot);
+  PropertyRNA *seed = RNA_def_int(ot->srna,
+                                 "stroke_seed",
+                                 -1,
+                                 -1,
+                                 INT_MAX,
+                                 "Stroke Seed",
+                                 "Random seed for texture dabs, or -1 to generate a seed",
+                                 -1,
+                                 INT_MAX);
+  RNA_def_property_flag(seed, PROP_HIDDEN | PROP_SKIP_SAVE);
   RNA_def_boolean(
       ot->srna,
       "override_location",
