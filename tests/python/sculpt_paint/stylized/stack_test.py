@@ -322,6 +322,14 @@ def recovery():
         assert stack.active.mask.packed_file
 
 
+def maps():
+    stack = bpy.context.object.active_material.paint_stack
+    assert bpy.ops.material.paint_map_bake() == {'FINISHED'}
+    image = stack.maps["COVERAGE"].image
+    coverage = pixels(image)[3::4]
+    assert image.packed_file and .15 < coverage.mean() < .9
+
+
 if __name__ == '__main__':
     ownership()
     setup()
@@ -334,3 +342,4 @@ if __name__ == '__main__':
     cache()
     merge()
     recovery()
+    maps()

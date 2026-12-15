@@ -476,7 +476,46 @@ class MATERIAL_OT_paint_stack_merge(bpy.types.Operator):
         return {'FINISHED'}
 
 
+MAPS = [('COVERAGE', "UV Coverage", "Occupied texels of the selected material")]
+
+
+class MaterialPaintMap(PropertyGroup):
+    image: PointerProperty(type=bpy.types.Image)
+
+
+class MATERIAL_OT_paint_map_bake(bpy.types.Operator):
+    bl_idname = "material.paint_map_bake"
+    bl_label = "Bake Mesh Map"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return MATERIAL_OT_paint_layer_edit.poll(context) and context.object.type == 'MESH'
+
+    def execute(self, context):
+        from .paint_maps import packed_map, rasterize
+        mat = context.object.active_material
+        stack = mat.paint_stack
+        obj = context.object.evaluated_get(context.evaluated_depsgraph_get())
+        slots = {i for i, slot in enumerate(obj.material_slots) if slot.material and slot.material.original == mat}
+        mesh = obj.to_mesh()
+        try:
+            rgba = rasterize(mesh, slots, stack.resolution, stack.map_type)
+        except ValueError as error:
+            self.report({'WARNING'}, str(error))
+            return {'CANCELLED'}
+        finally:
+            obj.to_mesh_clear()
+        image = packed_map(mat.name + " " + stack.map_type.title(), rgba)
+        entry = stack.maps.get(stack.map_type) or stack.maps.add()
+        entry.name = stack.map_type
+        entry.image = image
+        return {'FINISHED'}
+
+
 class MaterialPaintStack(PropertyGroup):
+    maps: CollectionProperty(type=MaterialPaintMap)
+    map_type: EnumProperty(name="Mesh Map", items=MAPS)
     results: CollectionProperty(type=MaterialPaintResult)
     inspection: EnumProperty(
         name="Inspect", update=inspect_channel,
@@ -745,6 +784,8 @@ class MATERIAL_OT_paint_stack_preset(bpy.types.Operator):
 classes = (
     MaterialPaintGroup,
     MaterialPaintLayer,
+    MaterialPaintMap,
+    MATERIAL_OT_paint_map_bake,
     MaterialPaintResult,
     MaterialPaintStack,
     MATERIAL_OT_paint_stack_merge,

@@ -96,7 +96,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 
 ## 8. Mesh maps
 
-- [ ] 8.1 Bake interface
+- [x] 8.1 Bake interface
 - [ ] 8.2 Curvature and cavity
 - [ ] 8.3 AO, position and normals
 - [ ] 8.4 Invalidation

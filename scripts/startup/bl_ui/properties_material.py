@@ -504,6 +504,14 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                     layout.label(text="Erase Alpha hides paint on a white mask")
             else:
                 layout.operator("material.paint_layer_mask")
+            header, panel = layout.panel("paint_mesh_maps", default_closed=True)
+            header.label(text="Mesh Maps")
+            if panel:
+                panel.prop(stack, "map_type")
+                panel.operator("material.paint_map_bake")
+                entry = stack.maps.get(stack.map_type)
+                if entry and entry.image:
+                    panel.label(text=entry.image.name, icon='IMAGE_DATA')
             layout.operator("material.paint_stack_pack", icon='PACKAGE')
             header, panel = layout.panel("paint_stack_results", default_closed=True)
             header.label(text="Merge to Packed Images")
