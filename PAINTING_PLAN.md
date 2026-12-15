@@ -1,0 +1,159 @@
+# Native stylized texture painting
+
+Work on blendphys. One buildable tested commit per step, prefix Painting: and step number.
+Tick its checkbox in that commit. Never push automatically. Preserve legacy assets and files.
+Test with `ctest --test-dir ../build_blendphys -R '^bl_(texture_paint|stylized_paint|paint_stack)' --output-on-failure`.
+Check sculpt, vertex, weight and Grease Pencil after shared changes.
+
+Target native Texture Paint and Image Editor, opt-in advanced brushes and editable PBR stacks.
+Keep color scene-linear during compositing and data channels linear. Source images are authoritative.
+Target 60/30 FPS at 2K/4K for 128 px single-channel brushes, 30 FPS for 2K four-channel.
+Preview target under 100 ms for brushes and one second for quarter-size 2K stylization.
+Compare legacy timings within 5%. Profile CPU before GPU work.
+
+## 0. Baseline
+
+- [x] 0.1 Audit painting paths
+- [ ] 0.2 Build geometry evaluation scene
+- [ ] 0.3 Model character, chest and satchel
+- [ ] 0.4 Replay deterministic strokes
+- [ ] 0.5 Measure latency, memory, undo, redraw and uploads
+- [ ] 0.6 Capture Essentials and model reference images
+
+## 1. Brush library
+
+- [ ] 1.1 Author original masks
+- [ ] 1.2 Create six foundational brushes
+- [ ] 1.3 Complete sixteen presets
+- [ ] 1.4 Package Essentials catalog
+- [ ] 1.5 Render stroke thumbnails
+- [ ] 1.6 Paint evaluation models and document limitations
+
+## 2. Deposition
+
+- [ ] 2.1 Opt-in DNA/RNA settings
+- [ ] 2.2 Bounded coverage calculation
+- [ ] 2.3 Projected painting
+- [ ] 2.4 Image Editor painting
+- [ ] 2.5 Pressure curves and controls
+- [ ] 2.6 Spacing compensation
+- [ ] 2.7 Retune assets
+
+## 3. Dynamics
+
+- [ ] 3.1 Replayable stamp seeds
+- [ ] 3.2 Size and flow jitter
+- [ ] 3.3 Smooth directional rotation
+- [ ] 3.4 Aspect and tilt
+- [ ] 3.5 Directional scatter
+- [ ] 3.6 HSV variation
+- [ ] 3.7 Surface grain
+- [ ] 3.8 Resampling and taper
+- [ ] 3.9 Expression UI
+- [ ] 3.10 Retune brushes
+
+## 4. Preview
+
+- [ ] 4.1 Isolated canvas
+- [ ] 4.2 Cached live updates
+- [ ] 4.3 Interactive input
+- [ ] 4.4 Silhouette cursor
+- [ ] 4.5 Group settings
+- [ ] 4.6 Improve browsing
+
+## 5. Mixing
+
+- [ ] 5.1 Stable dab sampling
+- [ ] 5.2 Textured smudge
+- [ ] 5.3 Pickup and persistence
+- [ ] 5.4 Wet and dry mixing
+- [ ] 5.5 Seam continuity
+- [ ] 5.6 Four mixer presets
+
+## 6. Material painting
+
+- [ ] 6.1 Material-owned paint stack
+- [ ] 6.2 Principled setup operators
+- [ ] 6.3 Shared coverage across channels
+- [ ] 6.4 Channel locks
+- [ ] 6.5 Signed height and derived normals
+- [ ] 6.6 Inspection modes
+- [ ] 6.7 Atomic undo
+- [ ] 6.8 Six material presets
+
+## 7. Layers
+
+- [ ] 7.1 Persistent ordered layers
+- [ ] 7.2 Linear compositing
+- [ ] 7.3 Layer management UI
+- [ ] 7.4 Masks
+- [ ] 7.5 Fills
+- [ ] 7.6 Adjustments
+- [ ] 7.7 Groups and clipping
+- [ ] 7.8 Dirty region caches
+- [ ] 7.9 Merge and flatten
+- [ ] 7.10 Packing and recovery
+
+## 8. Mesh maps
+
+- [ ] 8.1 Bake interface
+- [ ] 8.2 Curvature and cavity
+- [ ] 8.3 AO, position and normals
+- [ ] 8.4 Invalidation
+- [ ] 8.5 Generated masks
+- [ ] 8.6 Brush restrictions
+- [ ] 8.7 Lighting generators
+
+## 9. Stylization
+
+- [ ] 9.1 Editable filter layer
+- [ ] 9.2 Color simplification
+- [ ] 9.3 Orientation fields
+- [ ] 9.4 Stroke synthesis
+- [ ] 9.5 Detail protection
+- [ ] 9.6 Palette control
+- [ ] 9.7 Edges and cavities
+- [ ] 9.8 Baked lighting
+- [ ] 9.9 Surface finish
+- [ ] 9.10 Quarter resolution preview and cancellable refinement
+- [ ] 9.11 Convert to paint
+- [ ] 9.12 Six style presets
+
+## 10. Production
+
+- [ ] 10.1 Flattened maps
+- [ ] 10.2 Tangent conventions
+- [ ] 10.3 Export presets
+- [ ] 10.4 Color encoding
+- [ ] 10.5 UDIM stacks
+- [ ] 10.6 Multi-material strokes
+- [ ] 10.7 Portable assets
+- [ ] 10.8 Maintenance tools
+
+## 11. Polish
+
+- [ ] 11.1 Profile pipeline
+- [ ] 11.2 CPU optimization
+- [ ] 11.3 GPU acceleration with fallback
+- [ ] 11.4 Cache budgets
+- [ ] 11.5 Tablet and mouse testing
+- [ ] 11.6 UI polish
+- [ ] 11.7 Finish three demos
+- [ ] 11.8 Documentation
+- [ ] 11.9 Final regression suite
+
+## Findings
+
+0.1 — Release build 2c93a80ac37e, both bl_texture_paint tests passed (11.56 s total).
+The existing brush suite enables the experimental preference. Exercise the standard path explicitly too.
+
+- paint_stroke.cc supplies spaced samples, jitter, pressure and rotation. paint_image_ops_paint.cc
+  dispatches by editor, experimental preference, brush support and switch mode. Keep creation,
+  retrieval and preconditions in sync. Image strokes bracket edits with image undo.
+- paint_image_2d.cc caches curve and texture masks and blends against undo tiles or the canvas.
+  paint_image_proj.cc projects visible triangles into buckets, applies clipping, seam bleed,
+  occlusion and symmetry, and tracks per-pixel ushort coverage. Both use paint_use_opacity_masking.
+  Projected strokes tag dirty image regions for redraw. Smear needs stable source sampling.
+- paint_image_3d.cc operates on PBVH pixels and an active canvas. Keep unsupported tools on
+  projection. Do not reuse sculpt flow for texture deposition. Preserve ordinary Strength and
+  Accumulate, including existing pressure and spacing behavior.
