@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import bpy
 from bpy.props import (
-    BoolProperty, CollectionProperty, FloatProperty, FloatVectorProperty, IntProperty,
+    BoolProperty, CollectionProperty, EnumProperty, FloatProperty, FloatVectorProperty, IntProperty,
     PointerProperty, StringProperty,
 )
 from bpy.types import PropertyGroup
@@ -90,7 +90,70 @@ class MaterialPaintLayer(PropertyGroup):
     visible: BoolProperty(name="Visible", default=True, update=sync_layer)
 
 
+def inspect_channel(stack, _context):
+    tree = stack.id_data.node_tree
+    if not tree or not stack.active:
+        return
+    # Keep the original material output and all of its connections intact.
+    previous = next((node for node in tree.nodes if node.get("paint_original_output")), None)
+    if previous:
+        previous.is_active_output = True
+        del previous["paint_original_output"]
+    for node in list(tree.nodes):
+        if node.get("paint_inspection"):
+            tree.nodes.remove(node)
+    if stack.inspection == 'MATERIAL':
+        return
+
+    shader = principled(stack.id_data)
+    if not shader:
+        return
+    original = tree.get_output_node('ALL')
+    if stack.inspection == 'coverage':
+        source = next((node.outputs[0] for node in tree.nodes if node.get("paint_uid") == stack.active.uid
+                       and node.get("paint_role") == "coverage"), None)
+    else:
+        socket = shader.inputs["Normal" if stack.inspection in {'normal', 'height'}
+                               else CHANNELS[stack.inspection]]
+        if stack.inspection == 'height' and socket.is_linked and socket.links[0].from_node.type == 'BUMP':
+            socket = socket.links[0].from_node.inputs["Height"]
+        source = socket.links[0].from_socket if socket.is_linked else None
+    if not source:
+        return
+
+    def add(kind, dx):
+        node = tree.nodes.new(kind)
+        node["paint_inspection"] = True
+        node.location = original.location.x + dx, original.location.y - 750
+        return node
+
+    original["paint_original_output"] = True
+    if stack.inspection in {'normal', 'height'}:
+        remap = add("ShaderNodeVectorMath", -220)
+        remap.operation = 'MULTIPLY_ADD'
+        tree.links.new(source, remap.inputs[0])
+        remap.inputs[1].default_value = (.5, .5, .5)
+        remap.inputs[2].default_value = (.5, .5, .5)
+        source = remap.outputs[0]
+    emission = add("ShaderNodeEmission", 0)
+    output = add("ShaderNodeOutputMaterial", 220)
+    tree.links.new(source, emission.inputs["Color"])
+    tree.links.new(emission.outputs[0], output.inputs["Surface"])
+    output.is_active_output = True
+    select_canvas(stack.id_data)
+
+
 class MaterialPaintStack(PropertyGroup):
+    inspection: EnumProperty(
+        name="Inspect", update=inspect_channel,
+        items=[('MATERIAL', "Material", "Shaded surface"),
+               ('coverage', "Coverage", "Active layer alpha and opacity"),
+               ('color', "Base Color", "Unlit base color"),
+               ('roughness', "Roughness", "Unlit roughness"),
+               ('metallic', "Metallic", "Unlit metallic value"),
+               ('height', "Height", "Signed height centered on middle gray"),
+               ('normal', "Normal", "World-space shading normal encoded as RGB")],
+    )
     version: IntProperty(default=0, options={'HIDDEN'})
     resolution: IntProperty(name="Resolution", default=2048, min=32, max=8192)
     layers: CollectionProperty(type=MaterialPaintLayer)

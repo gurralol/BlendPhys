@@ -458,6 +458,7 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
             layout.operator("material.paint_stack_setup")
         elif stack.version == 1 and stack.active:
             layout.operator("material.paint_stack_select", icon='BRUSH_DATA')
+            layout.prop(stack, "inspection")
             layout.label(text="Paint alpha to reveal the material")
             layer = stack.active
             for prop in ("color", "roughness", "metallic", "height"):

@@ -84,6 +84,16 @@ def setup():
     layer.visible = False
     assert factor.inputs[1].default_value == 0
     layer.visible = True
+    output = tree.get_output_node('ALL')
+    count = len(tree.nodes)
+    for mode in ('coverage', 'color', 'metallic', 'roughness', 'normal', 'height'):
+        mat.paint_stack.inspection = mode
+        active = tree.get_output_node('ALL')
+        assert active != output and active.inputs["Surface"].links[0].from_node.type == 'EMISSION'
+        assert tree.nodes.active.image == layer.coverage
+    mat.paint_stack.inspection = 'MATERIAL'
+    assert tree.get_output_node('ALL') == output and len(tree.nodes) == count
+    assert output.inputs["Surface"].links[0].from_node == shader
     tree.nodes.active = tex
     assert bpy.ops.material.paint_stack_select() == {'FINISHED'}
     assert tree.nodes.active.image == mat.paint_stack.active.coverage
