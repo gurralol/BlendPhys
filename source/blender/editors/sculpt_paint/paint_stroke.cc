@@ -583,6 +583,21 @@ void PaintStroke::flush_tail(const bool final)
   while (!stroke.tail.empty()) {
     const PendingDab &dab = stroke.tail.front();
     const float left = stroke.distance - dab.distance;
+    if (paint_mode == PaintMode::Sculpt) {
+      const float fade = brush->sculpt_settings.exit_taper * BKE_brush_radius_get(paint, brush);
+      if (!final && left < fade && stroke.tail.size() < 256) {
+        break;
+      }
+      StrokeStep sample = dab.step;
+      if (fade > 0 && final && stroke.distance > 0) {
+        sample.sculpt_gain *= std::clamp(left / fade, 0.0f, 1.0f);
+      }
+      runtime.pixel_radius = sample.size;
+      runtime.size_pressure_value = dab.pressure_size;
+      this->update_step(stroke.op, sample);
+      stroke.tail.pop_front();
+      continue;
+    }
     if (!final && left < span * settings.end_taper && stroke.tail.size() < 1024) {
       break;
     }
@@ -610,6 +625,40 @@ void PaintStroke::flush_tail(const bool final)
 
 void PaintStroke::emit_step(wmOperator *op, const StrokeStep &step, const double time)
 {
+  if (paint_mode == PaintMode::Sculpt && brush_switch_mode_ == BrushSwitchMode::None &&
+      ELEM(brush->sculpt_brush_type, SCULPT_BRUSH_TYPE_CLAY, SCULPT_BRUSH_TYPE_CLAY_STRIPS) &&
+      (brush->sculpt_settings.exit_taper > 0 || brush->sculpt_settings.speed_attenuation > 0))
+  {
+    if (!dynamics_) {
+      dynamics_ = std::make_unique<StrokeDynamics>();
+    }
+    StrokeDynamics &stroke = *dynamics_;
+    stroke.op = op;
+    if (stroke.started) {
+      const float travel = math::length(step.mouse_event - stroke.previous);
+      const double dt = time - stroke.time;
+      if (travel > 2.0f * BKE_brush_radius_get(paint, brush)) {
+        this->flush_tail(true);
+        stroke.distance = stroke.speed = 0.0f;
+      }
+      else {
+        stroke.distance += travel;
+        if (dt > 0.0) {
+          const float speed = std::min(1.0f, float(travel / (dt * 1600.0)));
+          stroke.speed += (speed - stroke.speed) * -std::expm1(-float(dt) * 24.0f);
+        }
+      }
+    }
+    stroke.time = time;
+    stroke.previous = step.mouse_event;
+    stroke.started = true;
+    StrokeStep sample = step;
+    sample.sculpt_gain = 1.0f - brush->sculpt_settings.speed_attenuation * stroke.speed;
+    stroke.tail.push_back({sample, tot_samples_, stroke.distance, {}, 0, 1, 1,
+                           paint->runtime->size_pressure_value});
+    this->flush_tail(false);
+    return;
+  }
   const auto &settings = brush->texture_paint_settings;
   if (texture_seed_ < 0 || !paint_deposition_enabled(*brush) ||
       brush_switch_mode_ != BrushSwitchMode::None || brush->stroke_method != BRUSH_STROKE_SPACE ||
@@ -780,8 +829,9 @@ void PaintStroke::add_step(bContext *C, wmOperator *op, const float2 mval, float
     step.mouse_event = mval;
     step.pressure = pressure;
     step.tilt = tilt_;
+    last_dab_tilt_ = tilt_;
 
-    this->emit_step(op, step, texture_seed_ >= 0 ? BLI_time_now_seconds() : 0.0);
+    this->emit_step(op, step, (texture_seed_ >= 0 || paint_mode == PaintMode::Sculpt) ? BLI_time_now_seconds() : 0.0);
   }
 
   tot_samples_++;
@@ -1068,7 +1118,12 @@ int PaintStroke::space_stroke(bContext *C,
           brush, spacing / no_pressure_spacing);
 
       stroke_distance_ += spacing / zoom_2d_;
+      const float2 final_tilt = tilt_;
+      if (paint_mode == PaintMode::Sculpt && length > 0) {
+        tilt_ = math::interpolate(last_dab_tilt_, final_tilt, std::min(spacing / length, 1.0f));
+      }
       this->add_step(C, op, mouse, pressure);
+      tilt_ = final_tilt;
 
       length -= spacing;
       pressure = last_pressure_;
@@ -1933,11 +1988,11 @@ wmOperatorStatus PaintStroke::exec(bContext *C, wmOperator *op)
     if (override_location) {
       if (std::optional<float3> location = this->get_location(step.mouse, false)) {
         step.location = *location;
-        this->emit_step(op, step, texture_seed_ >= 0 ? RNA_float_get(&itemptr, "time") : 0.0);
+        this->emit_step(op, step, (texture_seed_ >= 0 || mode == PaintMode::Sculpt) ? RNA_float_get(&itemptr, "time") : 0.0);
       }
     }
     else {
-      this->emit_step(op, step, texture_seed_ >= 0 ? RNA_float_get(&itemptr, "time") : 0.0);
+      this->emit_step(op, step, (texture_seed_ >= 0 || mode == PaintMode::Sculpt) ? RNA_float_get(&itemptr, "time") : 0.0);
     }
     tot_samples_++;
   }

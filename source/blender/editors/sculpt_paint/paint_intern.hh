@@ -112,6 +112,7 @@ struct PaintSample {
 struct PaintStroke : NonCopyable, NonMovable {
  public:
   struct StrokeStep {
+    float sculpt_gain = 1.0f;
     float size = 0.0f;
     float3 location = float3(0.0f);
     float2 mouse = float2(0.0f);
@@ -175,6 +176,7 @@ struct PaintStroke : NonCopyable, NonMovable {
     bool started = false;
   };
   std::unique_ptr<StrokeDynamics> dynamics_;
+  float2 last_dab_tilt_ = float2(0);
   std::optional<float2> scatter_previous_;
   float2 scatter_tangent_ = float2(1.0f, 0.0f);
 
