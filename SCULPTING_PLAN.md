@@ -13,7 +13,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 0.3 Attach dedicated worktree and configure separate Ninja tree
 - [x] 0.4 Build Release with CUDA, XPBD, OptiX, Cycles and DLSS
 - [x] 0.5 Reuse pinned SDKs and Linux libraries
-- [ ] 0.6 Isolate user resources and temp files
+- [x] 0.6 Isolate user resources and temp files
 - [x] 0.7 Brand launcher, icon and title
 - [ ] 0.8 Run both installations concurrently
 - [x] 0.9 Automate build and regression runs
