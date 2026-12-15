@@ -460,7 +460,7 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
             layout.operator("material.paint_stack_select", icon='BRUSH_DATA')
             layout.label(text="Paint alpha to reveal the material")
             layer = stack.active
-            for prop in ("color", "roughness", "metallic"):
+            for prop in ("color", "roughness", "metallic", "height"):
                 row = layout.row(align=True)
                 locked = getattr(layer, "lock_" + prop)
                 value = row.row(align=True)

@@ -45,6 +45,8 @@ def setup():
     mat = bpy.context.object.active_material
     tree = mat.node_tree
     shader = tree.nodes.get("Principled BSDF")
+    normal = tree.nodes.new("ShaderNodeNormalMap")
+    tree.links.new(normal.outputs[0], shader.inputs["Normal"])
     tex = tree.nodes.new("ShaderNodeRGB")
     tree.links.new(tex.outputs[0], shader.inputs["Base Color"])
     mat.paint_stack.resolution = 256
@@ -65,6 +67,16 @@ def setup():
         assert all(mix.inputs[0].is_linked for mix in mixes if mix != mixes[i])
         setattr(layer, "lock_" + key, False)
         assert mixes[i].inputs[0].links[0].from_node == factor
+    bump = shader.inputs["Normal"].links[0].from_node
+    assert bump.inputs["Normal"].links[0].from_node == normal
+    height = bump.inputs["Height"].links[0].from_node
+    for level in (-.5, 0, .5):
+        layer.height = level
+        assert height.inputs[2].default_value == 0 and height.inputs[3].default_value == level
+    layer.lock_height = True
+    assert height.inputs[0].default_value == 0 and not height.inputs[0].is_linked
+    layer.lock_height = False
+    assert height.inputs[0].links[0].from_node == factor
     layer.roughness = .25
     assert mixes[1].inputs[3].default_value == .25
     layer.opacity = .5

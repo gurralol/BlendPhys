@@ -11,7 +11,7 @@ from bpy.props import (
 from bpy.types import PropertyGroup
 
 
-CHANNELS = {"color": "Base Color", "roughness": "Roughness", "metallic": "Metallic"}
+CHANNELS = {"color": "Base Color", "roughness": "Roughness", "metallic": "Metallic", "height": "Height"}
 
 
 def sync_layer(layer, _context):
@@ -53,7 +53,17 @@ def connect_channels(tree, shader, layer, canvas):
     for i, (role, channel) in enumerate(CHANNELS.items()):
         mix = layer_node(tree, layer, "ShaderNodeMix", role, (x-360, y-260*i))
         mix.data_type = 'RGBA' if role == "color" else 'FLOAT'
-        target = shader.inputs[channel]
+        if role == "height":
+            bump = layer_node(tree, layer, "ShaderNodeBump", "bump", (x-160, y-790))
+            bump.inputs["Distance"].default_value = .02
+            normal = shader.inputs["Normal"]
+            if normal.is_linked:
+                tree.links.new(normal.links[0].from_socket, bump.inputs["Normal"])
+            tree.links.new(bump.outputs["Normal"], normal)
+            target = bump.inputs["Height"]
+            target.default_value = 0
+        else:
+            target = shader.inputs[channel]
         base = mix.inputs[6 if role == "color" else 2]
         if target.is_linked:
             tree.links.new(target.links[0].from_socket, base)
@@ -74,7 +84,8 @@ class MaterialPaintLayer(PropertyGroup):
     lock_color: BoolProperty(name="Lock Base Color", update=sync_layer)
     lock_roughness: BoolProperty(name="Lock Roughness", update=sync_layer)
     lock_metallic: BoolProperty(name="Lock Metallic", update=sync_layer)
-    height: FloatProperty(name="Height", min=-1, max=1)
+    lock_height: BoolProperty(name="Lock Height", update=sync_layer)
+    height: FloatProperty(name="Height", min=-1, max=1, update=sync_layer)
     opacity: FloatProperty(name="Opacity", min=0, max=1, default=1, update=sync_layer)
     visible: BoolProperty(name="Visible", default=True, update=sync_layer)
 

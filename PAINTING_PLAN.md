@@ -76,7 +76,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 6.2 Principled setup operators
 - [x] 6.3 Shared coverage across channels
 - [x] 6.4 Channel locks
-- [ ] 6.5 Signed height and derived normals
+- [x] 6.5 Signed height and derived normals
 - [ ] 6.6 Inspection modes
 - [ ] 6.7 Atomic undo
 - [ ] 6.8 Six material presets
