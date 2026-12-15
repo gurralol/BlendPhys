@@ -91,3 +91,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **9.10** Settle moved the unmasked surface under the projected down direction.
 
 - **9.11** Contact ignored the unselected target, responded to the selected target and left that target unchanged.
+
+- **10.1** Ribbon produced matching Y-mirror passes on the grid within 2e-5.
