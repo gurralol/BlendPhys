@@ -33,7 +33,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 
 - [x] 2.1 Opt-in DNA/RNA settings
 - [x] 2.2 Bounded coverage calculation
-- [ ] 2.3 Projected painting
+- [x] 2.3 Projected painting
 - [ ] 2.4 Image Editor painting
 - [ ] 2.5 Pressure curves and controls
 - [ ] 2.6 Spacing compensation

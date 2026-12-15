@@ -44,6 +44,7 @@
 #include "WM_types.hh"
 
 #include "image_paint_intern.hh"
+#include "paint_deposition.hh"
 #include "mesh_paint.hh"
 #include "sculpt_automask.hh"
 #include "sculpt_intern.hh"
@@ -754,16 +755,18 @@ void ExperimentalTexturePaintStroke::done(bool is_cancel, bool stroke_started)
   }
 }
 
+static bool use_experimental_painter(bContext *C, wmOperator *op)
+{
+  const Brush &brush = *BKE_paint_brush_for_read(BKE_paint_get_active_from_context(C));
+  return USER_EXPERIMENTAL_TEST(&U, use_3d_texture_paint) &&
+         !paint_deposition_enabled(brush) && bke::brush::implements_3d_texture_paint(brush) &&
+         BrushSwitchMode(RNA_enum_get(op->ptr, "brush_toggle")) == BrushSwitchMode::None;
+}
+
 static PaintStroke *create_paint_stroke(bContext *C, wmOperator *op, const wmEvent *event)
 {
   if (CTX_wm_region_view3d(C)) {
-    auto switch_mode = BrushSwitchMode(RNA_enum_get(op->ptr, "brush_toggle"));
-
-    const Paint &paint = *BKE_paint_get_active_from_context(C);
-    const Brush &brush = *BKE_paint_brush_for_read(&paint);
-    if (USER_EXPERIMENTAL_TEST(&U, use_3d_texture_paint) &&
-        bke::brush::implements_3d_texture_paint(brush) && switch_mode == BrushSwitchMode::None)
-    {
+    if (use_experimental_painter(C, op)) {
       return MEM_new<ExperimentalTexturePaintStroke>(__func__, C, op, event);
     }
     return MEM_new<TexturePaintStroke>(__func__, C, op, event);
@@ -774,13 +777,7 @@ static PaintStroke *create_paint_stroke(bContext *C, wmOperator *op, const wmEve
 static PaintStroke *get_paint_stroke(bContext *C, wmOperator *op)
 {
   if (CTX_wm_region_view3d(C)) {
-    auto switch_mode = BrushSwitchMode(RNA_enum_get(op->ptr, "brush_toggle"));
-
-    const Paint &paint = *BKE_paint_get_active_from_context(C);
-    const Brush &brush = *BKE_paint_brush_for_read(&paint);
-    if (USER_EXPERIMENTAL_TEST(&U, use_3d_texture_paint) &&
-        bke::brush::implements_3d_texture_paint(brush) && switch_mode == BrushSwitchMode::None)
-    {
+    if (use_experimental_painter(C, op)) {
       return static_cast<ExperimentalTexturePaintStroke *>(op->customdata);
     }
     return static_cast<TexturePaintStroke *>(op->customdata);
@@ -791,13 +788,7 @@ static PaintStroke *get_paint_stroke(bContext *C, wmOperator *op)
 static bool should_check_before_stroke_creation(bContext *C, wmOperator *op)
 {
   if (CTX_wm_region_view3d(C)) {
-    auto switch_mode = BrushSwitchMode(RNA_enum_get(op->ptr, "brush_toggle"));
-
-    const Paint &paint = *BKE_paint_get_active_from_context(C);
-    const Brush &brush = *BKE_paint_brush_for_read(&paint);
-    if (USER_EXPERIMENTAL_TEST(&U, use_3d_texture_paint) &&
-        bke::brush::implements_3d_texture_paint(brush) && switch_mode == BrushSwitchMode::None)
-    {
+    if (use_experimental_painter(C, op)) {
       return true;
     }
   }

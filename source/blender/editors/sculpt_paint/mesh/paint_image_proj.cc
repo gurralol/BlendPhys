@@ -121,6 +121,7 @@
 // #include "bmesh_tools.hh"
 
 #include "../paint_intern.hh"
+#include "paint_deposition.hh"
 
 namespace blender {
 
@@ -382,6 +383,7 @@ struct ProjPaintState {
   bool is_flip_object;
   /** use masking during painting. Some operations such as airbrush may disable. */
   bool do_masking;
+  imbuf::PaintDeposition deposition;
   /** only to avoid running. */
   bool is_texbrush;
   /** mask brush is applied before masking. */
@@ -5728,7 +5730,10 @@ static void do_projectpaint_thread(TaskPool *__restrict /*pool*/, void *ph_v)
               float mask_accum = *projPixel->mask_accum;
               float max_mask = brush_alpha * custom_mask * falloff * 65535.0f;
 
-              if (brush->flag & BRUSH_ACCUMULATE) {
+              if (ps->deposition.enabled) {
+                mask = ps->deposition.coverage(*projPixel->mask_accum, custom_mask * falloff);
+              }
+              else if (brush->flag & BRUSH_ACCUMULATE) {
                 mask = mask_accum + max_mask;
               }
               else {
@@ -6035,6 +6040,8 @@ static void paint_proj_stroke_ps(const bContext * /*C*/,
   Scene *scene = ps->scene;
 
   ps->brush_size = size;
+  ps->deposition = paint_deposition_get(*brush);
+  ps->deposition.enabled &= ps->brush_type == IMAGE_PAINT_BRUSH_TYPE_DRAW;
   ps->blend = brush->blend;
   if (eraser) {
     ps->blend = IMB_BLEND_ERASE_ALPHA;
@@ -6169,7 +6176,9 @@ static void project_state_init(bContext *C,
     }
 
     /* disable for 3d mapping also because painting on mirrored mesh can create "stripes" */
-    ps->do_masking = paint_use_opacity_masking(ps->paint, brush);
+    ps->do_masking = (ps->brush_type == IMAGE_PAINT_BRUSH_TYPE_DRAW &&
+                      paint_deposition_enabled(*brush)) ||
+                     paint_use_opacity_masking(ps->paint, brush);
     ps->is_texbrush = (brush->mtex.tex && ps->brush_type == IMAGE_PAINT_BRUSH_TYPE_DRAW) ? true :
                                                                                            false;
     ps->is_maskbrush = (brush->mask_mtex.tex) ? true : false;

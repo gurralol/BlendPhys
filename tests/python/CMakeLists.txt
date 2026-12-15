@@ -2037,6 +2037,11 @@ if(TEST_SRC_DIR_EXISTS)
   )
 
   add_blender_test(
+    bl_stylized_paint_deposition
+    --python ${CMAKE_CURRENT_LIST_DIR}/sculpt_paint/stylized/deposition_test.py
+  )
+
+  add_blender_test(
     bl_stylized_paint_assets
     --python ${CMAKE_CURRENT_LIST_DIR}/sculpt_paint/stylized/assets_test.py
   )
