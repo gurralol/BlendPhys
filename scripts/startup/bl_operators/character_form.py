@@ -17,9 +17,11 @@ def choices(names):
 
 
 class FormSettings(PropertyGroup):
+    material: EnumProperty(name="Material", items=choices(engine.MATERIALS), default='Skin')
     tool: EnumProperty(name="Brush", items=choices([
         'Clay', 'Smooth', 'Gentle', 'Volume', 'Polish', 'Relax', 'Directional',
         'Grab', 'Inflate', 'Flatten', 'Pinch', 'Crease',
+        'Tissue', 'Compress', 'Gather', 'Fold', 'Stretch', 'Flesh Grab',
     ]))
     radius: FloatProperty(name="Local Radius", default=.25, min=.00001, soft_max=2)
     strength: FloatProperty(name="Strength", default=.5, min=.01, max=1)
@@ -176,7 +178,7 @@ class SCULPT_OT_character_form(Operator):
             self.heading = engine.unit(movement)
         heading = sample[7:] if engine.length(sample[7:]) > .01 else self.heading
         mode = 'Smooth' if shift else cfg.tool
-        direction = movement if mode == 'Grab' else heading
+        direction = movement if mode in {'Grab', 'Flesh Grab'} else heading
         for sign in self.signs:
             pos = center * sign
             if np.any(sign < 0) and engine.length(pos - center) < 1e-8:
@@ -185,7 +187,7 @@ class SCULPT_OT_character_form(Operator):
             ids = np.flatnonzero(np.einsum('ij,ij->i', delta, delta) < radius**2)
             strength = cfg.strength * factor * (-1 if invert else 1)
             self.surface.dab(ids, pos, normal * sign, direction * sign, radius, cfg.aspect,
-                             strength, mode, cfg.connected)
+                             strength, mode, cfg.connected, cfg.material)
         self.preview = center, normal, heading, radius
 
     def stroke(self, sample, shift=False, invert=False):
@@ -309,6 +311,8 @@ class VIEW3D_PT_character_form(Panel):
         layout = self.layout
         cfg = context.scene.character_form
         layout.prop(cfg, 'tool')
+        if cfg.tool in {'Tissue', 'Compress', 'Gather', 'Fold', 'Stretch', 'Flesh Grab'}:
+            layout.prop(cfg, 'material')
         layout.prop(cfg, 'radius')
         layout.prop(cfg, 'strength')
         layout.operator('sculpt.character_form')

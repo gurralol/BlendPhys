@@ -10,6 +10,19 @@ import form_engine as engine
 
 
 class TestForm(unittest.TestCase):
+    def test_patch(self):
+        for mode in ('Tissue', 'Compress', 'Gather', 'Fold', 'Stretch', 'Flesh Grab'):
+            s = self.surface()
+            s.xyz[:, 2] = 0.
+            s.protection[41] = 1.
+            old = s.xyz.copy()
+            self.dab(s, mode)
+            self.assertTrue(np.isfinite(s.xyz).all() and np.any(old != s.xyz), mode)
+            np.testing.assert_array_equal(s.xyz[[0, 41]], old[[0, 41]])
+            if mode == 'Tissue':
+                self.assertLess(s.xyz[40, 2], 0.)
+                self.assertGreater(s.xyz[:, 2].max(), 0.)
+
     def test_form(self):
         for mode in ('Grab', 'Inflate', 'Flatten', 'Pinch', 'Crease', 'Clay'):
             s = self.surface()

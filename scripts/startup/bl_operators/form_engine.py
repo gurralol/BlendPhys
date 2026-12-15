@@ -115,6 +115,24 @@ class Surface:
             return
         lateral = offset - height[:, None] * normal
         across = np.cross(normal, unit(direction))
+        if mode in {'Tissue', 'Compress', 'Gather', 'Fold', 'Stretch', 'Flesh Grab'}:
+            if mode == 'Flesh Grab':
+                push = direction
+            elif mode == 'Gather':
+                push = -.25 * lateral
+            elif mode == 'Stretch':
+                push = .25 * lateral
+            elif mode == 'Fold':
+                push = radius * (.15 * np.exp(-24 * side**2)[:, None] * normal
+                                 - .35 * side[:, None] * across)
+            elif mode == 'Compress':
+                push = -.13 * radius * normal + .18 * lateral
+            else:
+                push = -.22 * radius * weights[:, None] * normal
+            edges = (local >= 0) & (i < local)
+            self.xyz[ids] = solve_patch(xyz, normals, i[edges], local[edges], weights,
+                                        push * (strength * weights)[:, None], material)
+            return
         if mode == 'Grab':
             delta = direction
         elif mode == 'Inflate':
@@ -133,3 +151,36 @@ class Surface:
         else:
             raise ValueError(mode)
         self.xyz[ids] += delta * (strength * weights)[:, None]
+
+
+# Edge compliance, displaced volume fraction and deformation response for a unit dab.
+MATERIALS = {
+    'Wax': (.12, .55, .65), 'Wet Clay': (.6, .75, .9), 'Clay': (.28, .65, .75),
+    'Skin': (.07, .85, .8), 'Fat': (.45, .95, 1.), 'Muscle': (.03, .9, .55),
+    'Rubber': (.02, 1., .8), 'Fabric': (.015, .05, 1.),
+}
+
+
+def solve_patch(xyz, normals, i, j, weights, delta, material):
+    """Jacobi XPBD distance constraints with unit time step and a local volume correction."""
+    compliance, volume, response = MATERIALS[material]
+    n = len(xyz)
+    a, b = i, j
+    rest = length(xyz[a] - xyz[b])
+    points = xyz + delta * response
+    multipliers = np.zeros(len(a))
+    degree = np.maximum(1, np.bincount(np.r_[a, b], minlength=n))
+    ring = weights * (1 - weights)**2
+    for _ in range(5):
+        edge = points[a] - points[b]
+        error = length(edge) - rest
+        dl = (-error - compliance * multipliers) / (weights[a] + weights[b] + compliance)
+        multipliers += dl
+        impulse = unit(edge) * dl[:, None]
+        correction = scatter(a, impulse, n) - scatter(b, impulse, n)
+        points += correction * (weights / degree)[:, None]
+        # Bound local compensation on sparse or nearly fully protected patches.
+        signed = np.sum((points - xyz) * normals)
+        denom = max(ring.sum(), .1 * weights.sum(), 1e-8)
+        points -= (.5 * volume * signed / denom) * ring[:, None] * normals
+    return points
