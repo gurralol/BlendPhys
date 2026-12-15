@@ -74,6 +74,8 @@ struct Patch {
   Map<intptr_t, int> indices;
   Vector<std::array<int, 3>> triangles;
   Vector<float3> translations;
+  bool contact_enabled = false;
+  Vector<int3> fixed_faces;
   float3 center;
   float radius;
 
@@ -98,13 +100,18 @@ struct Patch {
     const int i = indices.lookup_default(a, -1);
     const int j = indices.lookup_default(b, -1);
     const int k = indices.lookup_default(c, -1);
-    if (i < 0 || j < 0 || k < 0 || weights[i] + weights[j] + weights[k] <= 0.0f) {
+    if (i < 0 || j < 0 || k < 0) {
       return;
     }
     const float3 u = (positions[j] - positions[i]) / radius;
     const float3 v = (positions[k] - positions[i]) / radius;
     if (math::length_squared(math::cross(u, v)) > 1e-18f) {
-      triangles.append({i, j, k});
+      if (weights[i] + weights[j] + weights[k] > 0) {
+        triangles.append({i, j, k});
+      }
+      else if (contact_enabled) {
+        fixed_faces.append(int3(i, j, k));
+      }
     }
   }
 
@@ -442,6 +449,7 @@ struct Patch {
       for (const auto &face : triangles) {
         surface.self_faces.append(int3(face[0], face[1], face[2]));
       }
+      surface.self_faces.extend(fixed_faces.as_span());
       xpbd::contact::Settings contact{};
       contact.self_distance = settings.self_contact;
       contact.self_impulse_clamp = .1;
@@ -501,6 +509,7 @@ void do_material_brush(const Depsgraph &depsgraph,
   const Brush &brush = *BKE_paint_brush_for_read(&sd.paint);
   const StrokeCache &cache = *ss.cache;
   Patch patch;
+  patch.contact_enabled = brush.sculpt_settings.self_contact > 0;
   patch.center = cache.location_symm;
   patch.radius = cache.radius;
   const auto solve = [&]() {

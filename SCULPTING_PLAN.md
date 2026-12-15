@@ -148,7 +148,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 9.9 Stretch
 - [x] 9.10 Settle
 - [x] 9.11 Contact
-- [ ] 9.12 Self-contact
+- [x] 9.12 Self-contact
 - [x] 9.13 Directional materials
 - [x] 9.14 Layers and grids
 - [x] 9.15 Convergence bounds

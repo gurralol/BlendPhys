@@ -584,6 +584,76 @@ def test_adaptive():
     print("Refinement with mirrored mask and boundary protection",len(added),flush=True)
 
 
+def test_frames():
+    mesh, basis, _, ctx = clay_compare.setup("Clay","flat",129)
+    obj=bpy.context.object
+    bpy.ops.sculpt.sculptmode_toggle()
+    xyz=positions(mesh)
+    xyz[xyz[:,1]<0,2]=.04
+    mesh.vertices.foreach_set("co",xyz.ravel())
+    mesh.update()
+    obj.use_mesh_mirror_y=True
+    bpy.ops.sculpt.sculptmode_toggle()
+    line(activate("Ribbon"),ctx,scale=.24,y=.55)
+    delta=(positions(mesh)-xyz).reshape(129,129,3)[:,:,2]
+    print("Independent mirrored planes",delta[:64].max(),delta[65:].max(),flush=True)
+    assert delta[:64].max()>.01 and delta[65:].max()>.01
+    assert abs(delta[:64].max()/delta[65:].max()-1)<.25
+
+    mesh,basis,_,ctx=clay_compare.setup("Clay","flat",97)
+    bpy.ops.sculpt.sculptmode_toggle()
+    sets=mesh.attributes.new(".sculpt_face_set",'INT','FACE')
+    sets.data.foreach_set("value",np.array([1 if f.center.x<0 else 2 for f in mesh.polygons],np.int32))
+    bpy.ops.sculpt.sculptmode_toggle()
+    brush=activate("Ribbon")
+    brush.mesh_automasking_settings.use_automasking_face_sets=True
+    line(brush,ctx)
+    xyz=positions(mesh)
+    assert np.max(xyz[:,2])>.01 and not np.any(xyz[xyz[:,0]>.1,2])
+    bpy.context.tool_settings.sculpt.lock_z=True
+    line(brush,ctx,y=.6)
+    np.testing.assert_array_equal(xyz[:,2],positions(mesh)[:,2])
+    print("Face set and locked axis passed",flush=True)
+
+
+def test_self_contact():
+    def indent(gap):
+        mesh,basis,_,ctx=clay_compare.setup("Clay","flat",49)
+        obj=bpy.context.object
+        bpy.ops.sculpt.sculptmode_toggle()
+        rear=obj.copy()
+        rear.data=mesh.copy()
+        bpy.context.collection.objects.link(rear)
+        rear.location=obj.matrix_world.to_3x3()@Vector((0,0,-.035))
+        rear.select_set(True)
+        bpy.context.view_layer.update()
+        bpy.ops.object.join()
+        before=positions(obj.data)
+        fixed=before[:,2]<-.02
+        bpy.ops.sculpt.sculptmode_toggle()
+        brush=activate("Soft Tissue")
+        brush.sculpt_settings.self_contact=gap
+        line(brush,ctx,scale=.47,spacing=.15)
+        result=positions(obj.data)
+        np.testing.assert_array_equal(result[fixed],before[fixed])
+        return result[~fixed,2].min()
+    free=indent(0.)
+    collision=indent(.1)
+    print("Self contact minimum",free,collision,flush=True)
+    assert free<collision<0
+
+
+def test_transport():
+    mesh,basis,_,ctx=clay_compare.setup("Clay","relief",129)
+    xyz=positions(mesh)
+    line(activate("Form Grab"),ctx,scale=.68)
+    moved=positions(mesh)
+    assert np.max(moved[:,0]-xyz[:,0])>.1
+    np.testing.assert_allclose(moved[:,2],xyz[:,2],atol=2e-6)
+    assert np.any(abs(moved[xyz[:,2]>.06,0]-xyz[xyz[:,2]>.06,0])>.01)
+    print("Lateral grab carried relief",flush=True)
+
+
 if __name__ == '__main__':
     test_dynamics()
     test_forms()
@@ -597,3 +667,6 @@ if __name__ == '__main__':
     test_thin()
     test_combined()
     test_adaptive()
+    test_frames()
+    test_transport()
+    test_self_contact()
