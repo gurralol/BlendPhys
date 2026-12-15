@@ -19,6 +19,7 @@
 #include "BLI_listbase.hh"
 #include "BLI_math_color_blend.hh"
 #include "BLI_math_color_c.hh"
+#include "BLI_math_vector_c.hh"
 #include "BLI_stack_c.hh"
 #include "BLI_task_c.hh"
 
@@ -1557,8 +1558,6 @@ void paint_2d_stroke(void *ps,
   ImagePaintState *s = static_cast<ImagePaintState *>(ps);
   BrushPainter *painter = s->painter;
 
-  s->deposition = paint_deposition_get(*s->brush, pressure);
-  s->deposition.enabled &= s->brush_type == IMAGE_PAINT_BRUSH_TYPE_DRAW;
   s->blend = s->brush->blend;
   if (eraser) {
     s->blend = IMB_BLEND_ERASE_ALPHA;
@@ -1642,6 +1641,9 @@ void paint_2d_stroke(void *ps,
 
     brush_painter_2d_refresh_cache(s, painter, tile, new_coord, mval, pressure, distance, size);
 
+    const float step_distance = len_v2v2(tile->last_paintpos, new_coord);
+    s->deposition = paint_deposition_get(*s->brush, pressure, step_distance, size);
+    s->deposition.enabled &= s->brush_type == IMAGE_PAINT_BRUSH_TYPE_DRAW;
     if (paint_2d_op(s, tile, old_coord, new_coord)) {
       tile->need_redraw = true;
     }

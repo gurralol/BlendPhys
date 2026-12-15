@@ -1503,6 +1503,8 @@ def brush_settings_advanced(layout, context, settings, brush, popover=False):
                 container.label(text="Use solid color with a texture mask for deposition", icon='INFO')
         if uses_paint_deposition(brush):
             container.prop(deposition, "use_build_up")
+            if deposition.use_build_up and brush.stroke_method == 'SPACE':
+                container.prop(deposition, "use_spacing_compensation")
         elif capabilities.has_accumulate:
             container.prop(brush, "use_accumulate")
 

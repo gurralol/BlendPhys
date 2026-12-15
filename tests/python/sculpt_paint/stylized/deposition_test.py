@@ -75,7 +75,28 @@ def check_transparent():
     np.testing.assert_allclose(pixels(image)[3::4].max(), .4375, atol=.001)
 
 
+def check_spacing():
+    def run(count):
+        ctx, image, transform = setup(512, True, False, 96)
+        brush = bpy.context.tool_settings.image_paint.brush
+        brush.stroke_method = 'SPACE'
+        props = brush.texture_paint_settings
+        props.use_deposition = True
+        props.use_spacing_compensation = True
+        props.flow = .1
+        props.opacity = .9
+        before = pixels(image)
+        paint(ctx, samples(transform, 'line', 96, count))
+        delta = (before - pixels(image))[::4].reshape(512, 512)
+        return delta[256, 200:312].mean()
+
+    sparse = run(33)
+    dense = run(129)
+    assert sparse > .1 and abs(dense - sparse) < .035, (sparse, dense)
+
+
 if __name__ == '__main__':
     check(True)
     check(False)
     check_transparent()
+    check_spacing()
