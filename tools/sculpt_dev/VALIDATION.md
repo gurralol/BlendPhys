@@ -229,3 +229,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **9.2** Closed-surface fixture used a linear mask transition. All fully pinned vertices remained bitwise unchanged after three tissue passes.
 
 - **9.3** Four local stretch and bend iterations with volume redistribution kept measured Soft Tissue volume drift at 0.033% over three passes.
+
+- **9.15** Material output clamps each particle delta to one quarter radius per dab and rejects nonfinite lengths. Three successive tissue strokes passed the closed mesh displacement and volume bounds.
