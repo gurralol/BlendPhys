@@ -168,8 +168,9 @@ def make(source, output, name):
     bpy.ops.render.render(write_still=True)
 
 
-source, output = (Path(arg).resolve() for arg in sys.argv[-2:])
-assert source != output
-output.mkdir(exist_ok=True, parents=True)
-for title in ("Sunstone", "Sienna"):
-    make(source, output, title)
+if __name__ == '__main__':
+    source, output = (Path(arg).resolve() for arg in sys.argv[-2:])
+    assert source != output
+    output.mkdir(exist_ok=True, parents=True)
+    for title in ("Sunstone", "Sienna"):
+        make(source, output, title)
