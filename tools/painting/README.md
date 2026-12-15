@@ -1,6 +1,8 @@
 # Stylized Painting
 
 In Texture Paint, open the brush shelf and select **Mesh Texture Paint → Stylized Painting**.
+Choose **Shape** for broad strokes, **Texture** for grain and marks, **Detail** for linework,
+or **Blend** for washes and smudging.
 The shelf can filter by active tool. Switch to Smear or clear **By Active Tool** to find
 Textured Smudge. The same assets are available in the Image Editor in Paint mode.
 Use Duplicate Asset to keep a custom version in your own asset library.

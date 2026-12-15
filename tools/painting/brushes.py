@@ -11,7 +11,17 @@ from tips import masks
 from preview import thumbnail
 
 
-CATALOG = "3f9f09da-ae00-4886-97ca-b3c4b26ca929"
+CATALOGS = {
+    "Shape": ("c3607201-bd4e-5c05-94d5-7e79e00da504",
+              ['Gouache', 'Palette Knife', 'Filbert', 'Oil Paint']),
+    "Texture": ("5c8552c8-b41b-5de1-bdbd-5018ec5d19ea",
+              ['Flat Bristle', 'Dry Brush', 'Chalk', 'Crosshatch', 'Stipple', 'Speckle']),
+    "Detail": ("5b77541b-0ddd-5bcb-b492-8556a7fa1556",
+              ['Chisel', 'Tapered Ink', 'Edge Highlight']),
+    "Blend": ("ac7182e0-150f-5a46-88e3-39d2828aeb09",
+              ['Soft Glaze', 'Watercolor', 'Textured Smudge']),
+}
+CATEGORY = {name: key for key, (_, names) in CATALOGS.items() for name in names}
 
 # Diameter, spacing, strength, pressure size, pressure strength, rake, buildup, description.
 PRESETS = {
@@ -115,7 +125,11 @@ def make_brush(name, tip):
         brush.jitter = .23 if name == 'Speckle' else .08
     brush.asset_mark()
     brush.asset_data.description = description
-    brush.asset_data.catalog_id = CATALOG
+    category = CATEGORY[name]
+    brush.asset_data.catalog_id = CATALOGS[category][0]
+    rotation = "Rake" if rake else "Random" if slot.use_random else "Fixed"
+    for tag in ("Stylized Painting", category, rotation):
+        brush.asset_data.tags.new(tag)
     preview = brush.preview_ensure()
     preview.image_size = (256, 256)
     preview.image_pixels_float[:] = thumbnail(brush, tip).ravel()
@@ -131,7 +145,9 @@ def write(path):
         assert set(source.brushes) == PRESETS.keys(), source.brushes
         target.brushes = source.brushes
     for brush in target.brushes:
-        assert brush.use_paint_image and brush.asset_data.catalog_id == CATALOG
+        category = CATEGORY[brush.name]
+        assert brush.use_paint_image and brush.asset_data.catalog_id == CATALOGS[category][0]
+        assert category in brush.asset_data.tags
         assert brush.texture_paint_settings.use_deposition == (brush.name in DEPOSITION)
         for key, value in DYNAMICS.get(brush.name, {}).items():
             actual = getattr(brush.texture_paint_settings, key)
