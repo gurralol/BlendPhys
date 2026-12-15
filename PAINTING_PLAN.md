@@ -56,7 +56,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 
 - [x] 4.1 Isolated canvas
 - [x] 4.2 Cached live updates
-- [ ] 4.3 Interactive input
+- [x] 4.3 Interactive input
 - [ ] 4.4 Silhouette cursor
 - [ ] 4.5 Group settings
 - [ ] 4.6 Improve browsing

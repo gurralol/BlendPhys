@@ -89,3 +89,17 @@ dab-level HSV variation. Non-Color images keep their original data values.
 On spaced strokes, speed can reduce size and flow. Taper distances are fractions
 of five brush diameters. End taper waits until pen release to draw the final section.
 Keep End Taper at zero for immediate feedback all the way to the cursor.
+
+### Try a stroke before painting
+
+In Texture Paint or the Image Editor's Paint mode, use Preview Brush beside Size
+for a solid-color Draw brush. Drag inside the lower-left pad to replace its
+pressure sample. Hover over the pad and press C to clear or R to restore.
+Esc closes the pad. Edits to size, flow, opacity, mask angle and grain refresh
+the sample. The pad is an approximation with a 42 px radius cap, one stroke,
+and a flat surface. Scatter, taper, speed, color variation and surface projection
+are best judged on the test meshes. Reopen after editing a mask image in place.
+
+Run the foreground check in a disposable process with
+`blender --factory-startup --enable-event-simulate -p 0 0 960 720 -P tests/python/sculpt_paint/stylized/preview.py`
+and check for `PASS preview isolation`.

@@ -1868,9 +1868,14 @@ def brush_basic_texpaint_settings(layout, context, brush, *, compact=False):
         text="Size",
         header=True,
     )
-    if UnifiedPaintPanel.get_brush_mode(context) in {'PAINT_TEXTURE', 'PAINT_2D'} and uses_paint_deposition(brush):
-        draw_paint_deposition(layout, brush)
-        return
+    if UnifiedPaintPanel.get_brush_mode(context) in {'PAINT_TEXTURE', 'PAINT_2D'}:
+        if supports_paint_deposition(brush):
+            row = layout.row(align=True)
+            row.operator_context = 'INVOKE_REGION_WIN'
+            row.operator("paint.texture_brush_preview", text="", icon='PREVIEW_RANGE')
+        if uses_paint_deposition(brush):
+            draw_paint_deposition(layout, brush)
+            return
     UnifiedPaintPanel.prop_unified(
         layout,
         context,

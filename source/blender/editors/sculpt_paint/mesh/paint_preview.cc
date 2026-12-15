@@ -54,6 +54,24 @@ struct Canvas {
   ARegionType *type = nullptr;
   void *handle = nullptr;
   Vector<Point> points;
+  bool drawing = false;
+
+  void append(const Point &point)
+  {
+    /* Bound both replay cost and memory for a long drag. */
+    constexpr int limit = 2048;
+    if (points.size() >= limit) {
+      return;
+    }
+    const Point start = points.is_empty() ? point : points.last();
+    const int steps = std::max(1, int(std::ceil(math::distance(start.xy, point.xy))));
+    for (int i = 1; i <= steps && points.size() < limit; i++) {
+      const float t = float(i) / steps;
+      points.append({math::interpolate(start.xy, point.xy, t),
+                     math::interpolate(start.pressure, point.pressure, t)});
+    }
+    signature.reset();
+  }
 
   ~Canvas()
   {
@@ -221,6 +239,32 @@ static wmOperatorStatus modal(bContext *C, wmOperator *op, const wmEvent *event)
     canvas->update(*BKE_paint_get_active_from_context(C), *brush);
     return OPERATOR_RUNNING_MODAL;
   }
+  const float2 xy = float2(event->mval) - float2(16);
+  const bool inside = xy.x >= 0 && xy.x < width && xy.y >= 0 && xy.y < height;
+  if (inside && event->val == KM_PRESS && ELEM(event->type, EVT_CKEY, EVT_RKEY)) {
+    canvas->points.clear();
+    if (event->type == EVT_RKEY) {
+      canvas->standard_stroke();
+    }
+    canvas->signature.reset();
+    return OPERATOR_RUNNING_MODAL;
+  }
+  if (inside && event->type == LEFTMOUSE && event->val == KM_PRESS) {
+    canvas->drawing = true;
+    canvas->points.clear();
+  }
+  if (canvas->drawing && ELEM(event->type, LEFTMOUSE, MOUSEMOVE, INBETWEEN_MOUSEMOVE)) {
+    if (event->type == LEFTMOUSE && event->val == KM_RELEASE) {
+      canvas->drawing = false;
+    }
+    else if (inside) {
+      const float pressure = WM_event_is_tablet(event) ?
+                                 WM_event_tablet_data(event, nullptr, nullptr) :
+                                 1.0f;
+      canvas->append({xy, pressure});
+    }
+    return OPERATOR_RUNNING_MODAL;
+  }
   return OPERATOR_PASS_THROUGH;
 }
 
@@ -254,7 +298,7 @@ void PAINT_OT_texture_brush_preview(wmOperatorType *ot)
 {
   ot->name = "Preview Brush";
   ot->idname = "PAINT_OT_texture_brush_preview";
-  ot->description = "Show a pressure stroke on an isolated canvas. Press Esc to close";
+  ot->description = "Drag to preview a stroke. Hover and press C to clear or R to restore. Esc closes";
   ot->invoke = invoke;
   ot->modal = modal;
   ot->cancel = close_preview;

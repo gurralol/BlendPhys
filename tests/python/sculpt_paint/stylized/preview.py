@@ -51,6 +51,22 @@ def test():
     assert np.abs(blank-stroke).max() > .05, "preview failed to update"
     with bpy.context.temp_override(**ctx):
         assert bpy.ops.paint.texture_brush_preview('INVOKE_DEFAULT') == {'CANCELLED'}
+    brush.texture_paint_settings.flow = 1.0
+    event('MOUSEMOVE', 'NOTHING')
+    event('LEFTMOUSE')
+    event('MOUSEMOVE', 'NOTHING', 250)
+    event('LEFTMOUSE', 'RELEASE', 250)
+    yield .4
+    line = capture()
+    assert np.abs(blank-line).max() > .05
+    event('C')
+    yield .4
+    assert np.allclose(capture(), blank)
+    event('R')
+    yield .4
+    restored = capture()
+    assert np.abs(restored-line).max() > .05
+    assert np.abs(restored-blank).max() > .05
     event('ESC')
     yield .4
     assert np.array_equal(before, pixels(image))
