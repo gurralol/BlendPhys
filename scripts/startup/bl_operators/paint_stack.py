@@ -11,7 +11,7 @@ from bpy.props import (
 from bpy.types import PropertyGroup
 from .paint_style import MATERIAL_OT_paint_style, MATERIAL_OT_paint_refine, MATERIAL_OT_paint_style_preset
 from .paint_export import MATERIAL_OT_paint_export
-from .paint_library import MATERIAL_OT_paint_write_asset
+from .paint_library import MATERIAL_OT_paint_write_asset, MATERIAL_OT_paint_audit, MATERIAL_OT_paint_refresh
 
 
 CHANNELS = {"color": "Base Color", "roughness": "Roughness", "metallic": "Metallic", "height": "Height"}
@@ -1046,6 +1046,8 @@ classes = (
     MATERIAL_OT_paint_style,
     MATERIAL_OT_paint_export,
     MATERIAL_OT_paint_write_asset,
+    MATERIAL_OT_paint_audit,
+    MATERIAL_OT_paint_refresh,
     MATERIAL_OT_paint_refine,
     MATERIAL_OT_paint_style_convert,
     MATERIAL_OT_paint_style_preset,

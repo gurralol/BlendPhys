@@ -12,6 +12,12 @@ mat.paint_stack.active.fill = True
 bpy.ops.material.paint_layer_add()
 bpy.ops.material.paint_layer_mask()
 bpy.ops.material.paint_stack_pack()
+from bl_operators.paint_library import audit
+assert not audit(mat), audit(mat)
+mat.paint_stack.active.name = "Patina"
+assert bpy.ops.material.paint_refresh() == {"FINISHED"}
+assert mat.node_tree.nodes.active.label.startswith("Patina")
+assert bpy.ops.material.paint_audit() == {"FINISHED"}
 with tempfile.TemporaryDirectory() as folder:
     assert bpy.ops.material.paint_write_asset(directory=folder) == {'FINISHED'}
     assert not mat.asset_data

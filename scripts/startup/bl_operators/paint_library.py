@@ -81,3 +81,73 @@ class MATERIAL_OT_paint_write_asset(bpy.types.Operator):
             return {'CANCELLED'}
         self.report({'INFO'}, "Saved material asset in " + str(path))
         return {'FINISHED'}
+
+
+def audit(material):
+    from .paint_stack import tile_numbers
+    stack = material.paint_stack
+    problems = []
+    nodes = {(n.get("paint_uid"), n.get("paint_role")): n for n in material.node_tree.nodes if n.get("paint_uid")}
+    for layer in stack.layers:
+        for role, image in (("canvas", layer.coverage), ("mask", layer.mask), ("pigment", layer.pigment)):
+            node = nodes.get((layer.uid, role))
+            if role != "canvas" and not image and not node:
+                continue
+            prefix = layer.name + " " + role + " "
+            if not image or not node:
+                problems.append(prefix + "missing")
+                continue
+            if node.image != image and not (role == "pigment" and node.image == layer.preview):
+                problems.append(prefix + "source mismatch")
+            if image.size[:] != (stack.resolution,)*2:
+                problems.append(prefix + "resolution mismatch")
+            if image.source == 'TILED' and {t.number for t in image.tiles} != set(tile_numbers(stack)):
+                problems.append(prefix + "tile mismatch")
+            if image.is_dirty or not image.packed_files:
+                problems.append(prefix + "needs packing")
+    return problems
+
+
+class MATERIAL_OT_paint_audit(bpy.types.Operator):
+    bl_idname = "material.paint_audit"
+    bl_label = "Check Paint Sources"
+
+    @classmethod
+    def poll(cls, context):
+        return MATERIAL_OT_paint_write_asset.poll(context)
+
+    def execute(self, context):
+        mat = context.object.active_material
+        issues = audit(mat)
+        if issues:
+            for issue in issues:
+                self.report({'WARNING'}, issue)
+        else:
+            self.report({'INFO'}, "All layer images are connected and packed")
+        return {'FINISHED'}
+
+
+class MATERIAL_OT_paint_refresh(bpy.types.Operator):
+    bl_idname = "material.paint_refresh"
+    bl_label = "Refresh Paint Nodes"
+    bl_description = "Sync node labels, values, clip connections and the active canvas"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return MATERIAL_OT_paint_write_asset.poll(context) and context.object.active_material.is_editable
+
+    def execute(self, context):
+        from .paint_stack import sync_layer, sync_clips, select_canvas
+        mat = context.object.active_material
+        stack = mat.paint_stack
+        names = {layer.uid: layer.name for layer in stack.layers}
+        for node in mat.node_tree.nodes:
+            if node.get("paint_uid") in names:
+                node.label = names[node["paint_uid"]] + " · " + node.get("paint_role", "Paint").title()
+        for layer in stack.layers:
+            sync_layer(layer, context)
+        sync_clips(stack)
+        if stack.active:
+            select_canvas(mat)
+        return {'FINISHED'}

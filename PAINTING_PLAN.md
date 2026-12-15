@@ -128,7 +128,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 10.5 UDIM stacks
 - [x] 10.6 Multi-material strokes
 - [x] 10.7 Portable assets
-- [ ] 10.8 Maintenance tools
+- [x] 10.8 Maintenance tools
 
 ## 11. Polish
 
