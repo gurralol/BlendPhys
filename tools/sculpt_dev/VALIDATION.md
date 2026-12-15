@@ -247,3 +247,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **2.4** Sampled planes use angular rejection and distance based smoothing. Alternating jitter and crossed and reversing Ribbon strokes passed numerical replay checks.
 
 - **2.11** Ridge and cavity use incident edge directions against normals with valence normalization. The relief test found disjoint positive responses.
+
+- **6.2** The active guide projects the simulated tilt into the sampled plane and orients its axes by the current heading. Hair Clump ran with guides enabled in foreground.
