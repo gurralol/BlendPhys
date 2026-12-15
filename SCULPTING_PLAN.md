@@ -60,7 +60,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 3.9 First dab and holds
 - [ ] 3.10 Ray discontinuities
 - [ ] 3.11 Shift smoothing presets
-- [ ] 3.12 Ctrl inversion
+- [x] 3.12 Ctrl inversion
 - [ ] 3.13 Synthetic tablet tests
 
 ## 4. Refinement
