@@ -127,3 +127,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **18.8** Logged the benchmark method, measured times, implementation limits and verification coverage.
 
 - **3.4** Fast Ribbon samples attenuated more than the same path at 30 ms per step in test_dynamics.
+
+- **3.5** Entry and exit taper reduced displacement at their respective ends of the same line.
