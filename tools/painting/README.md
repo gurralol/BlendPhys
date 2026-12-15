@@ -153,3 +153,24 @@ preset changes to that value. Unlocking restores the contribution, including
 coverage painted while locked. Inspect isolates channels using a temporary unlit
 output. Choose Material to return to the original shader before rendering.
 Save painted images along with the blend file.
+
+## Layers and saving
+
+The top row is the top coat. Use + to add a transparent coat. A duplicate
+gets its own coverage and mask. **Fill Layer** temporarily ignores painted
+coverage. **Add Layer Mask** starts with a white mask. Switch on **Paint Mask**
+and use Erase Alpha to hide parts, or Draw to restore them. Disable Paint Mask
+to return to the original coverage. Exposure, saturation and roughness offset
+change the layer values without overwriting the preset.
+
+Enter the same **Group** name on multiple layers for shared visibility and
+opacity. Groups pass opacity through to each member. **Clip to Layer Below**
+multiplies by the lower layer's effective coverage. Return to Material inspection
+before structural changes. Keep the generated node chains intact.
+
+**Merge with Below** and **Flatten All Paint** each create four new packed
+float images in the Image Editor. The maps contain only the paint contribution
+as premultiplied linear values with independent channel alpha. The original
+shader is excluded. Source layers remain editable. **Pack Paint Images** refreshes
+the packed copies before saving and restores deleted image nodes if their
+source images and processing nodes still exist. Save the blend file afterwards.

@@ -504,6 +504,7 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                     layout.label(text="Erase Alpha hides paint on a white mask")
             else:
                 layout.operator("material.paint_layer_mask")
+            layout.operator("material.paint_stack_pack", icon='PACKAGE')
             header, panel = layout.panel("paint_stack_results", default_closed=True)
             header.label(text="Merge to Packed Images")
             if panel:

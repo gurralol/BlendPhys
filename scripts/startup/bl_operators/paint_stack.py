@@ -370,6 +370,51 @@ def activate_layer(stack, context):
             inspect_channel(stack, context)
 
 
+class MATERIAL_OT_paint_stack_pack(bpy.types.Operator):
+    bl_idname = "material.paint_stack_pack"
+    bl_label = "Pack Paint Images"
+    bl_description = "Refresh packed paint images and restore missing canvas nodes from the material"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return MATERIAL_OT_paint_layer_edit.poll(context)
+
+    def execute(self, context):
+        mat = context.object.active_material
+        stack = mat.paint_stack
+        tree = mat.node_tree
+        nodes = {(n.get("paint_uid"), n.get("paint_role")): n for n in tree.nodes if n.get("paint_uid")}
+        jobs = []
+        for layer in stack.layers:
+            for role, target, image in (("canvas", "fill", layer.coverage), ("mask", "invert", layer.mask)):
+                dest = nodes.get((layer.uid, target))
+                if role == "mask" and not dest and not image:
+                    continue
+                node = nodes.get((layer.uid, role))
+                if not image or not dest or not image.has_data and not image.packed_file:
+                    self.report({'WARNING'}, "Missing paint source or processing node on " + layer.name)
+                    return {'CANCELLED'}
+                socket = dest.inputs[0]
+                if (socket.is_linked and socket.links[0].from_node != node) or (node and node.image and node.image != image):
+                    self.report({'WARNING'}, "Conflicting image connection on " + layer.name)
+                    return {'CANCELLED'}
+                jobs.append((layer, role, image, dest, node))
+        for layer, role, image, dest, node in jobs:
+            if image.is_dirty or not image.packed_file:
+                image.pack()
+            if not node:
+                node = layer_node(tree, layer, "ShaderNodeTexImage", role,
+                                  (dest.location.x - 320, dest.location.y))
+            node.image = image
+            if not dest.inputs[0].is_linked:
+                tree.links.new(node.outputs["Alpha"], dest.inputs[0])
+        context.view_layer.update()
+        select_canvas(mat)
+        self.report({'INFO'}, "Packed %d paint images" % len(jobs))
+        return {'FINISHED'}
+
+
 class MaterialPaintResult(PropertyGroup):
     color: PointerProperty(type=bpy.types.Image)
     metallic: PointerProperty(type=bpy.types.Image)
@@ -703,6 +748,7 @@ classes = (
     MaterialPaintResult,
     MaterialPaintStack,
     MATERIAL_OT_paint_stack_merge,
+    MATERIAL_OT_paint_stack_pack,
     MATERIAL_OT_paint_stack_setup,
     MATERIAL_OT_paint_stack_select,
     MATERIAL_OT_paint_layer_add,

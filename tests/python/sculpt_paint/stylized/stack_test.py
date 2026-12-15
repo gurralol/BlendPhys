@@ -301,6 +301,27 @@ def merge():
     assert len(stack.layers) == 2 and len(stack.results) == 2
 
 
+def recovery():
+    mat = bpy.context.object.active_material
+    stack = mat.paint_stack
+    image = stack.active.coverage
+    image.pixels[3] = .25
+    image.update()
+    expected = pixels(image)
+    flat = pixels(stack.results[-1].height)
+    mat.node_tree.nodes.remove(next(n for n in mat.node_tree.nodes if n.type == 'TEX_IMAGE' and n.image == image))
+    assert bpy.ops.material.paint_stack_pack() == {'FINISHED'}
+    assert mat.node_tree.nodes.active.image == image
+    with tempfile.TemporaryDirectory() as folder:
+        path = str(Path(folder) / "packed.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        stack = bpy.context.object.active_material.paint_stack
+        np.testing.assert_array_equal(pixels(stack.active.coverage), expected)
+        np.testing.assert_allclose(pixels(stack.results[-1].height), flat, atol=.0005)
+        assert stack.active.mask.packed_file
+
+
 if __name__ == '__main__':
     ownership()
     setup()
@@ -312,3 +333,4 @@ if __name__ == '__main__':
     grouping()
     cache()
     merge()
+    recovery()
