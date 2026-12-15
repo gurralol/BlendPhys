@@ -274,7 +274,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 - [x] 18.1 Native regression suite
 - [x] 18.2 Paint and physics regressions
-- [ ] 18.3 Dense performance
+- [x] 18.3 Dense performance
 - [ ] 18.4 Library review
 - [ ] 18.5 Side-by-side check
 - [x] 18.6 Prototype absence
