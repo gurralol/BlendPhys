@@ -140,7 +140,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 9.1 Local XPBD solver
 - [ ] 9.2 Pinned transition band
 - [ ] 9.3 Stretch bending and volume
-- [ ] 9.4 Tissue
+- [x] 9.4 Tissue
 - [ ] 9.5 Flesh Grab
 - [ ] 9.6 Compress
 - [ ] 9.7 Gather
