@@ -73,7 +73,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 4.6 Directional smooth
 - [x] 4.7 Plane polish
 - [x] 4.8 Boundary controls
-- [ ] 4.9 Shift presets
+- [x] 4.9 Shift presets
 - [ ] 4.10 Measure repeatability
 
 ## 5. Core
