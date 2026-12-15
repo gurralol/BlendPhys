@@ -59,3 +59,4 @@ def check(projected):
 
 if __name__ == '__main__':
     check(True)
+    check(False)

@@ -18,6 +18,7 @@
 
 #include "IMB_imbuf.hh"
 #include "IMB_imbuf_types.hh"
+#include "IMB_paint_deposition.hh"
 
 #include "IMB_colormanagement.hh"
 
@@ -664,7 +665,8 @@ void IMB_rectblend(ImBuf *dbuf,
                    int width,
                    int height,
                    IMB_BlendMode mode,
-                   bool accumulate)
+                   bool accumulate,
+                   const imbuf::PaintDeposition *deposition)
 {
   uint *drect = nullptr;
   const uint *orect = nullptr;
@@ -926,7 +928,10 @@ void IMB_rectblend(ImBuf *dbuf,
               if (src[3] && mask_lim) {
                 float mask;
 
-                if (accumulate) {
+                if (deposition) {
+                  mask = deposition->coverage(*dmr, mask_lim / 65535.0f);
+                }
+                else if (accumulate) {
                   mask = *dmr + mask_lim;
                 }
                 else {
@@ -1042,7 +1047,10 @@ void IMB_rectblend(ImBuf *dbuf,
               if (srf[3] && mask_lim) {
                 float mask;
 
-                if (accumulate) {
+                if (deposition) {
+                  mask = deposition->coverage(*dmr, mask_lim / 65535.0f);
+                }
+                else if (accumulate) {
                   mask = min_ff(*dmr + mask_lim, 65535.0);
                 }
                 else {

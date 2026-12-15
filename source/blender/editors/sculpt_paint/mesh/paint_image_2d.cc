@@ -46,6 +46,7 @@
 #include "UI_view2d.hh"
 
 #include "../paint_intern.hh"
+#include "paint_deposition.hh"
 
 namespace blender {
 
@@ -138,6 +139,7 @@ struct ImagePaintState {
   ImBuf *clonecanvas;
 
   bool do_masking;
+  imbuf::PaintDeposition deposition;
 
   int symmetry;
 
@@ -1299,7 +1301,8 @@ static void paint_2d_do_making_brush(ImagePaintState *s,
                     region->width,
                     region->height,
                     IMB_BlendMode(blend),
-                    ((s->brush->flag & BRUSH_ACCUMULATE) != 0));
+                    (s->brush->flag & BRUSH_ACCUMULATE) != 0,
+                    s->deposition.enabled ? &s->deposition : nullptr);
     }
   }
 }
@@ -1351,7 +1354,7 @@ static int paint_2d_op(void *state,
   short blend = s->blend;
   const float *offset = image_paint_settings.clone_offset;
   float liftpos[2];
-  float mask_max = BKE_brush_alpha_get(s->paint, s->brush);
+  float mask_max = s->deposition.enabled ? 1.0f : BKE_brush_alpha_get(s->paint, s->brush);
   int bpos[2], blastpos[2], bliftpos[2];
   int a, tot;
 
@@ -1504,7 +1507,9 @@ static int paint_2d_canvas_set(ImagePaintState *s, const Paint *paint)
   }
 
   /* set masking */
-  s->do_masking = paint_use_opacity_masking(paint, s->brush);
+  s->do_masking = (s->brush_type == IMAGE_PAINT_BRUSH_TYPE_DRAW &&
+                   paint_deposition_enabled(*s->brush)) ||
+                  paint_use_opacity_masking(paint, s->brush);
 
   return 1;
 }
@@ -1552,6 +1557,8 @@ void paint_2d_stroke(void *ps,
   ImagePaintState *s = static_cast<ImagePaintState *>(ps);
   BrushPainter *painter = s->painter;
 
+  s->deposition = paint_deposition_get(*s->brush);
+  s->deposition.enabled &= s->brush_type == IMAGE_PAINT_BRUSH_TYPE_DRAW;
   s->blend = s->brush->blend;
   if (eraser) {
     s->blend = IMB_BLEND_ERASE_ALPHA;

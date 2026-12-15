@@ -29,6 +29,10 @@ struct ColorManagedColorspaceSettings;
 struct ImageFormatData;
 struct Stereo3dFormat;
 
+namespace imbuf {
+struct PaintDeposition;
+}
+
 namespace imbuf::partial_update {
 struct Changes;
 }
@@ -332,7 +336,8 @@ void IMB_rectblend(ImBuf *dbuf,
                    int width,
                    int height,
                    IMB_BlendMode mode,
-                   bool accumulate);
+                   bool accumulate,
+                   const imbuf::PaintDeposition *deposition = nullptr);
 
 enum eIMBInterpolationFilterMode {
   IMB_FILTER_NEAREST,
