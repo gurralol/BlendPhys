@@ -59,6 +59,7 @@ set(SRC
   IMB_interp.hh
   IMB_metadata.hh
   IMB_openexr.hh
+  IMB_paint_deposition.hh
   IMB_partial_update.hh
   IMB_thumbs.hh
   intern/IMB_colormanagement_intern.hh
@@ -135,6 +136,7 @@ add_library(bf::imbuf ALIAS bf_imbuf)
 if(WITH_GTESTS)
   set(TEST_SRC
     tests/IMB_colormanagement_test.cc
+    tests/IMB_paint_deposition_test.cc
     tests/IMB_partial_update_test.cc
     tests/IMB_scaling_test.cc
     tests/IMB_transform_test.cc
