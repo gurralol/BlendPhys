@@ -2464,6 +2464,53 @@ static void rna_def_brush_texture_paint_settings(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Extra Stamps",
                            "Additional dabs at each stroke sample");
   RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "grain_strength", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Grain Strength",
+                           "Amount of texture grain across the stamp");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "grain_scale", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Grain Scale",
+                           "Grain cell size relative to the tip");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "start_taper", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Start Taper",
+                           "Distance to reach full size in multiples of five diameters");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "end_taper", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "End Taper",
+                           "Distance to taper at the end of replayed strokes");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "speed_size", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Speed Size",
+                           "Reduce diameter at higher pen speeds");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "speed_flow", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Speed Flow",
+                           "Reduce flow at higher pen speeds");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+  static const EnumPropertyItem grain_modes[] = {
+      {0, "TIP", 0, "Brush Tip", "Move the grain with the brush"},
+      {1, "CANVAS", 0, "Canvas", "Anchor grain to image pixels"},
+      {2, "OBJECT", 0, "Object", "Anchor grain to the mesh in object space"},
+      {0, nullptr, 0, nullptr, nullptr},
+  };
+  prop = RNA_def_property(srna, "grain_mapping", PROP_ENUM, PROP_NONE);
+  RNA_def_property_enum_items(prop, grain_modes);
+  RNA_def_property_ui_text(prop, "Grain Mapping", "Space in which to sample grain");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
 }
 
 static void rna_def_brush(BlenderRNA *brna)

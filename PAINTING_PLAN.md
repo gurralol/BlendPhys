@@ -47,7 +47,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 3.4 Aspect and tilt
 - [x] 3.5 Directional scatter
 - [x] 3.6 HSV variation
-- [ ] 3.7 Surface grain
+- [x] 3.7 Surface grain
 - [ ] 3.8 Resampling and taper
 - [ ] 3.9 Expression UI
 - [ ] 3.10 Retune brushes

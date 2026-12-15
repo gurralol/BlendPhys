@@ -903,7 +903,17 @@ void IMB_rectblend(ImBuf *dbuf,
     }
 
     /* blend */
-    for (; height > 0; height--) {
+    for (int row = 0; height > 0; height--, row++) {
+      auto dab_coverage = [&](const ushort previous, float mask, const int column) {
+        if (deposition->grain_strength > 0.0f) {
+          /* Image Editor strokes have no mesh. Object grain falls back to canvas mapping. */
+          const bool tip = deposition->grain_mapping == 0;
+          const float x = column + (tip ? srcx - sbuf->x / 2 : destx);
+          const float y = row + (tip ? srcy - sbuf->y / 2 : desty);
+          mask *= deposition->grain(float3(x, y, 0.0f));
+        }
+        return deposition->coverage(previous, mask / 65535.0f);
+      };
       if (do_char) {
         dr = drect;
         outr = orect;
@@ -929,7 +939,7 @@ void IMB_rectblend(ImBuf *dbuf,
                 float mask;
 
                 if (deposition) {
-                  mask = deposition->coverage(*dmr, mask_lim / 65535.0f);
+                  mask = dab_coverage(*dmr, mask_lim, width - x);
                 }
                 else if (accumulate) {
                   mask = *dmr + mask_lim;
@@ -1048,7 +1058,7 @@ void IMB_rectblend(ImBuf *dbuf,
                 float mask;
 
                 if (deposition) {
-                  mask = deposition->coverage(*dmr, mask_lim / 65535.0f);
+                  mask = dab_coverage(*dmr, mask_lim, width - x);
                 }
                 else if (accumulate) {
                   mask = min_ff(*dmr + mask_lim, 65535.0);

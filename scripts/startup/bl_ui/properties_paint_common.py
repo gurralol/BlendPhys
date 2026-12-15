@@ -1511,6 +1511,12 @@ def brush_settings_advanced(layout, context, settings, brush, popover=False):
                 container.prop(deposition, "tilt_influence")
             if brush.mask_texture and brush.mask_texture_slot.use_rake:
                 container.prop(deposition, "direction_smoothing")
+            container.prop(deposition, "grain_strength")
+            if deposition.grain_strength:
+                container.prop(deposition, "grain_scale")
+                container.prop(deposition, "grain_mapping")
+                if mode == 'PAINT_2D' and deposition.grain_mapping == 'OBJECT':
+                    container.label(text="Object grain uses canvas coordinates in 2D")
             container.prop(deposition, "scatter_along")
             container.prop(deposition, "scatter_across")
             container.prop(deposition, "extra_stamps")

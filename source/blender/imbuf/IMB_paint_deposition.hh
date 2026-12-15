@@ -4,6 +4,8 @@
 
 #include <algorithm>
 
+#include "BLI_noise.hh"
+
 namespace blender::imbuf {
 
 /** Per-dab values in [0, 1]. Both image painters store stroke coverage in 16-bit undo tiles.
@@ -13,6 +15,15 @@ struct PaintDeposition {
   float opacity;
   bool build_up;
   bool enabled;
+  float grain_strength;
+  float grain_frequency;
+  int grain_mapping;
+
+  float grain(const float3 &point) const
+  {
+    const float value = noise::perlin_signed(point * grain_frequency + float3(0.37f, 0.53f, 0.19f));
+    return 1.0f - grain_strength * std::clamp(0.5f + value, 0.0f, 1.0f);
+  }
 
   float coverage(const unsigned short previous, const float mask) const
   {

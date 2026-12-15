@@ -68,7 +68,16 @@ inline imbuf::PaintDeposition paint_deposition_get(const Brush &brush,
     flow = -std::expm1(steps * std::log1p(-flow));
   }
   const float opacity = settings.opacity * (settings.use_opacity_pressure ? pressure : 1.0f);
-  return {flow, opacity, bool(settings.use_build_up), true};
+  /* Canvas cells range from one to 32 pixels. Object cells use local mesh units. */
+  const float cell = 1.0f + 31.0f * settings.grain_scale;
+  const float frequency = settings.grain_mapping == 2 ? 512.0f / cell : 1.0f / cell;
+  return {flow,
+          opacity,
+          bool(settings.use_build_up),
+          true,
+          settings.grain_strength,
+          frequency,
+          settings.grain_mapping};
 }
 
 }  // namespace blender

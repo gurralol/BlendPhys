@@ -83,3 +83,9 @@ if __name__ == '__main__':
     assert np.count_nonzero(single) < np.count_nonzero(multi)
     np.testing.assert_array_equal(multi, masked(scatter_across=.75, extra_stamps=4))
     assert np.count_nonzero(single != masked(scatter_along=.75)) > 100
+    tip = masked(grain_strength=.9, grain_scale=.1, grain_mapping='TIP')
+    canvas = masked(grain_strength=.9, grain_scale=.1, grain_mapping='CANVAS')
+    obj = masked(grain_strength=.9, grain_scale=.1, grain_mapping='OBJECT')
+    assert np.count_nonzero(tip != canvas) > 100
+    assert np.count_nonzero(obj != canvas) > 100
+    np.testing.assert_array_equal(obj, masked(grain_strength=.9, grain_scale=.1, grain_mapping='OBJECT'))

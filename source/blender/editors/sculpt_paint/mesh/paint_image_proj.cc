@@ -2023,7 +2023,9 @@ static ProjPixel *project_paint_uvpixel_init(const ProjPaintState *ps,
   }
 
   /* Screen-space unclamped, we could keep its z and w values but don't need them at the moment. */
-  if (ps->brush->mtex.brush_map_mode == MTEX_MAP_MODE_3D) {
+  if (ps->brush->mtex.brush_map_mode == MTEX_MAP_MODE_3D ||
+      (ps->deposition.grain_mapping == 2 && ps->deposition.grain_strength > 0.0f))
+  {
     copy_v3_v3(projPixel->worldCoSS, world_spaceCo);
   }
 
@@ -3125,7 +3127,9 @@ static void project_paint_face_init(const ProjPaintState *ps,
   /* for convenience only, these will be assigned to tri_uv[0],1,2 or tri_uv[0],2,3 */
   float *uv1co, *uv2co, *uv3co;
   float pixelScreenCo[4];
-  bool do_3d_mapping = ps->brush->mtex.brush_map_mode == MTEX_MAP_MODE_3D;
+  const bool do_3d_mapping = ps->brush->mtex.brush_map_mode == MTEX_MAP_MODE_3D ||
+                             (ps->deposition.grain_mapping == 2 &&
+                              ps->deposition.grain_strength > 0.0f);
 
   /* Image-space bounds. */
   rcti bounds_px;
@@ -5690,6 +5694,24 @@ static void do_projectpaint_thread(TaskPool *__restrict /*pool*/, void *ph_v)
 
             /* Extra mask for normal, layer stencil, etc. */
             float custom_mask = float(projPixel->mask) * (1.0f / 65535.0f);
+
+            if (ps->deposition.enabled && ps->deposition.grain_strength > 0.0f) {
+              float3 point;
+              if (ps->deposition.grain_mapping == 2) {
+                point = float3(projPixel->worldCoSS);
+              }
+              else if (ps->deposition.grain_mapping == 1) {
+                const int width = projImages[projPixel->image_index].ibuf->x;
+                const int pixel = projPixel->pixel_offset / 4;
+                point = float3(pixel % width, pixel / width, 0.0f);
+              }
+              else {
+                point = float3(projPixel->projCoSS[0] - pos[0],
+                               projPixel->projCoSS[1] - pos[1],
+                               0.0f);
+              }
+              custom_mask *= ps->deposition.grain(point);
+            }
 
             /* Mask texture. */
             if (ps->is_maskbrush) {
