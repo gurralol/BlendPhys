@@ -1584,6 +1584,15 @@ def brush_settings_advanced(layout, context, settings, brush, popover=False):
                 container.prop(brush, "blur_kernel_radius")
             container.prop(brush, "blur_mode")
 
+        elif brush.image_brush_type == 'SMEAR':
+            mixing = brush.texture_paint_settings
+            container.prop(mixing, "grain_strength", text="Smudge Grain")
+            if mixing.grain_strength:
+                container.prop(mixing, "grain_scale")
+                container.prop(mixing, "grain_mapping")
+                if mode == 'PAINT_2D' and mixing.grain_mapping == 'OBJECT':
+                    container.label(text="Object grain uses canvas coordinates in 2D")
+
         elif brush.image_brush_type == 'MASK':
             container.prop(brush, "weight", text="Mask Value", slider=True)
 

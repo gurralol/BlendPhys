@@ -5689,7 +5689,9 @@ static void do_projectpaint_thread(TaskPool *__restrict /*pool*/, void *ph_v)
             /* Extra mask for normal, layer stencil, etc. */
             float custom_mask = float(projPixel->mask) * (1.0f / 65535.0f);
 
-            if (ps->deposition.enabled && ps->deposition.grain_strength > 0.0f) {
+            if ((ps->deposition.enabled || brush_type == IMAGE_PAINT_BRUSH_TYPE_SMEAR) &&
+                ps->deposition.grain_strength > 0.0f)
+            {
               float3 point;
               if (ps->deposition.grain_mapping == 2) {
                 point = float3(projPixel->worldCoSS);

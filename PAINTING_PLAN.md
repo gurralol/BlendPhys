@@ -64,7 +64,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 ## 5. Mixing
 
 - [x] 5.1 Stable dab sampling
-- [ ] 5.2 Textured smudge
+- [x] 5.2 Textured smudge
 - [ ] 5.3 Pickup and persistence
 - [ ] 5.4 Wet and dry mixing
 - [ ] 5.5 Seam continuity

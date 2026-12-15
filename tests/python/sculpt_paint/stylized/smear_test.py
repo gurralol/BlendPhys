@@ -11,7 +11,7 @@ from assets_test import activate
 from strokes import setup, paint, pixels, samples
 
 
-def smear(projected, floating, workers, textured=True):
+def smear(projected, floating, workers, textured=True, grain=None):
     ctx, image, transform = setup(512, floating, projected, 144)
     scene = bpy.context.scene
     scene.render.threads_mode = 'FIXED'
@@ -22,6 +22,11 @@ def smear(projected, floating, workers, textured=True):
     image.update()
     before = pixels(image)
     brush = activate(ctx, 'Textured Smudge')
+    settings = brush.texture_paint_settings
+    settings.grain_strength = 0.9 if grain else 0
+    if grain:
+        settings.grain_mapping = grain
+        settings.grain_scale = .1
     if not textured:
         brush.mask_texture = None
     paint(ctx, samples(transform, 'curve', 144, count=24))
@@ -37,4 +42,15 @@ if __name__ == '__main__':
             expected = smear(projected, floating, 1)
             for _ in range(2):
                 np.testing.assert_array_equal(expected, smear(projected, floating, 4))
+            plain = smear(projected, floating, 4, textured=False)
+            assert np.count_nonzero(expected != plain) > 100
+            canvas = smear(projected, floating, 4, grain='CANVAS')
+            assert np.count_nonzero(expected != canvas) > 100
+            tip = smear(projected, floating, 4, grain='TIP')
+            assert np.count_nonzero(tip != canvas) > 100
+            surface = smear(projected, floating, 4, grain='OBJECT')
+            if projected:
+                assert np.count_nonzero(surface != canvas) > 100
+            else:
+                np.testing.assert_array_equal(surface, canvas)
             print("PASS smear", projected, floating, flush=True)

@@ -52,6 +52,15 @@ inline imbuf::PaintDeposition paint_deposition_get(const Brush &brush,
                                                      const float flow_factor)
 {
   const BrushTexturePaintSettings &settings = brush.texture_paint_settings;
+  if (brush.image_brush_type == IMAGE_PAINT_BRUSH_TYPE_SMEAR && settings.grain_strength > 0) {
+    /* Smear modulates pickup directly, without accumulating draw coverage. */
+    imbuf::PaintDeposition dab{};
+    dab.grain_strength = settings.grain_strength;
+    dab.grain_mapping = settings.grain_mapping;
+    dab.grain_frequency = (settings.grain_mapping == 2 ? 512.0f : 1.0f) /
+                          (1.0f + 31.0f * settings.grain_scale);
+    return dab;
+  }
   if (!paint_deposition_enabled(brush)) {
     return {};
   }

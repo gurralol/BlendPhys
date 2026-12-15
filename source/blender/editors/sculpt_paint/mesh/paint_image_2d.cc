@@ -49,6 +49,7 @@
 #include "UI_view2d.hh"
 
 #include "../paint_intern.hh"
+#include "BLI_array.hh"
 #include "paint_deposition.hh"
 
 namespace blender {
@@ -1404,6 +1405,28 @@ static int paint_2d_op(void *state,
     tot = 1;
   }
 
+  /* The texture mask is cached across dabs. Keep the moving grain separate. */
+  ushort *texture_mask = tile->cache.tex_mask;
+  Array<ushort> grain;
+  if (s->brush_type == IMAGE_PAINT_BRUSH_TYPE_SMEAR && s->deposition.grain_strength > 0.0f) {
+    const bool tip = s->deposition.grain_mapping == 0;
+    imbuf::PaintDeposition dab = s->deposition;
+    if (dab.grain_mapping == 2) {
+      dab.grain_frequency /= 512.0f;
+    }
+    grain.reinitialize(int64_t(frombuf->x) * frombuf->y);
+    for (int y = 0; y < frombuf->y; y++) {
+      for (int x = 0; x < frombuf->x; x++) {
+        const int offset = y * frombuf->x + x;
+        const float3 point(x + (tip ? -frombuf->x / 2 : bpos[0]),
+                           y + (tip ? -frombuf->y / 2 : bpos[1]),
+                           0);
+        grain[offset] = ushort((texture_mask ? texture_mask[offset] : 65535) * dab.grain(point));
+      }
+    }
+    texture_mask = grain.data();
+  }
+
   /* blend into canvas */
   for (a = 0; a < tot; a++) {
     ED_imapaint_dirty_region(s->image,
@@ -1471,7 +1494,7 @@ static int paint_2d_op(void *state,
                              frombuf,
                              nullptr,
                              tile->cache.curve_mask_cache.curve_mask,
-                             tile->cache.tex_mask,
+                             texture_mask,
                              mask_max,
                              region[a].destx,
                              region[a].desty,
