@@ -941,6 +941,10 @@ class VIEW3D_PT_sculpt_layers(Panel, View3DPaintPanel):
         button(row, 'ADD', "New Layer", 'ADD')
         if context.sculpt_object.active_material and context.sculpt_object.active_material.paint_stack.active:
             row.operator("material.paint_sculpt_transfer", text="Paint Transfer", icon='BRUSH_DATA')
+            layer = context.sculpt_object.active_material.paint_stack.active
+            if mesh.uv_layers.active and not layer.fill and not context.sculpt_object.use_dynamic_topology_sculpting and not any(
+                    mod.type == 'MULTIRES' for mod in context.sculpt_object.modifiers):
+                layout.prop(layer, "sculpt_flow", text="Paint " + layer.name, slider=True)
         if not stack:
             return
         button(row, 'DUPLICATE', icon='DUPLICATE')

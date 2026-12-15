@@ -5871,6 +5871,9 @@ void SculptPaintStroke::done(bool is_cancel, bool stroke_started)
     brush = BKE_paint_brush(&sd.paint);
   }
 
+  if (!is_cancel && stroke_started && !brush_type_is_attribute_only(brush->sculpt_brush_type)) {
+    undo::apply_paint_coverage(ob, ss.cache->initial_radius);
+  }
   MEM_delete(ss.cache);
   ss.cache = nullptr;
 

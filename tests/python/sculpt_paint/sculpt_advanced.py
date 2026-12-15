@@ -507,6 +507,43 @@ def test_thin():
     print("Thin surface rays, edge density, vertex weights and isolated pinch passed",flush=True)
 
 
+def test_combined():
+    mesh, basis, _, ctx = clay_compare.setup("Clay","flat",65)
+    mat = bpy.data.materials.new("Sculpt gradient")
+    mesh.materials.append(mat)
+    mesh.materials.append(bpy.data.materials.new("Isolated"))
+    for face in mesh.polygons:
+        if face.center.y < 0:
+            face.material_index = 1
+        if face.center.x >= 0:
+            for loop in face.loop_indices:
+                mesh.uv_layers.active.uv[loop].vector.x += 1
+    stack = mat.paint_stack
+    stack.resolution = 128
+    stack.tile_count = 2
+    assert bpy.ops.material.paint_stack_setup() == {'FINISHED'}
+    layer = stack.active
+
+    def coverage(tile):
+        rgba = np.empty((128,128,4),np.float32)
+        tile.pixels.foreach_get(rgba.ravel())
+        return rgba[:,:,3].copy()
+
+    brush = activate("Ribbon")
+    line(brush,ctx,y=.75)
+    for tile in layer.coverage.tiles:
+        assert not coverage(tile).any()
+    layer.sculpt_flow = .85
+    line(brush,ctx)
+    for i,tile in enumerate(layer.coverage.tiles):
+        alpha = coverage(tile)
+        print("Stroke paint",i,np.count_nonzero(alpha),alpha.max(),flush=True)
+        assert np.any(alpha[64:])
+        assert not np.any(alpha[:64])
+        assert not np.any(alpha[:,:64] if i else alpha[:,64:])
+    print("Combined paint slots and tiles passed", flush=True)
+
+
 if __name__ == '__main__':
     test_dynamics()
     test_forms()
@@ -518,3 +555,4 @@ if __name__ == '__main__':
     test_repeat()
     test_stack_controls()
     test_thin()
+    test_combined()

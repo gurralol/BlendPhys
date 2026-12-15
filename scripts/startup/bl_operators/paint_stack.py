@@ -370,6 +370,8 @@ class PaintStyle(PropertyGroup):
 
 
 class MaterialPaintLayer(PropertyGroup):
+    sculpt_flow: FloatProperty(name="Sculpt Paint", min=0, max=1, subtype='FACTOR',
+                               description="Add paint coverage where a mesh sculpt stroke moves the surface")
     style: PointerProperty(type=PaintStyle)
     preview: PointerProperty(type=bpy.types.Image)
     pigment: PointerProperty(type=bpy.types.Image)

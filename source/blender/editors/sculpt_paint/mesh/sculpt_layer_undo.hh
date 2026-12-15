@@ -15,6 +15,7 @@ namespace undo {
 
 /* Independent of the tree and its node indices. A stack edit can rebuild
  * the tree, including when switching between Multires levels. */
+void apply_paint_coverage(Object &ob, float radius);
 struct Recording;
 std::shared_ptr<const Recording> active_recording();
 void attach_recording(std::shared_ptr<const Recording> recording, size_t bytes);
