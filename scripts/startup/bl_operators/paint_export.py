@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Export the paint contribution into a new directory without replacing source images."""
+
+from pathlib import Path
+import tempfile
+
+import bpy
+
+
+def save_exr(path, values, alpha):
+    import numpy as np
+    h, w = values.shape[:2]
+    image = bpy.data.images.new("Paint Export", w, h, alpha=True, float_buffer=True)
+    scene = bpy.data.scenes.new("Paint Export")
+    try:
+        image.colorspace_settings.name = 'Non-Color'
+        image.alpha_mode = 'CHANNEL_PACKED'
+        scene.render.image_settings.file_format = 'OPEN_EXR'
+        scene.render.image_settings.color_mode = 'RGBA'
+        scene.render.image_settings.color_depth = '32'
+        rgba = np.empty((h, w, 4), dtype=np.float32)
+        rgba[:, :, :3] = values
+        rgba[:, :, 3:] = alpha
+        image.pixels.foreach_set(rgba.ravel())
+        image.update()
+        image.save_render(filepath=str(path), scene=scene)
+        if not path.is_file():
+            raise OSError("Could not save " + str(path))
+    finally:
+        bpy.data.images.remove(image)
+        bpy.data.scenes.remove(scene)
+
+
+def export_maps(material, parent):
+    from .paint_stack import CHANNELS, composite
+    stack = material.paint_stack
+    prefix = bpy.path.clean_name(material.name) + "_paint_"
+    directory = Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+    for channel in CHANNELS:
+        values, alpha = composite(stack, channel)
+        save_exr(directory / (channel + ".exr"), values, alpha)
+    return directory
+
+
+class MATERIAL_OT_paint_export(bpy.types.Operator):
+    bl_idname = "material.paint_export"
+    bl_label = "Export Paint Maps"
+    bl_description = "Write the composited paint contribution into a new subdirectory"
+
+    directory: bpy.props.StringProperty(subtype='DIR_PATH')
+
+    @classmethod
+    def poll(cls, context):
+        mat = getattr(context.object, "active_material", None)
+        return bool(mat and mat.paint_stack.version == 1 and mat.paint_stack.layers)
+
+    def invoke(self, context, _event):
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
+
+    def execute(self, context):
+        if not self.directory:
+            return {'CANCELLED'}
+        try:
+            path = export_maps(context.object.active_material, bpy.path.abspath(self.directory))
+        except (ValueError, RuntimeError, OSError, MemoryError) as error:
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        self.report({'INFO'}, "Saved paint maps in " + str(path))
+        return {'FINISHED'}

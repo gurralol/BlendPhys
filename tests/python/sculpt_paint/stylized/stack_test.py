@@ -494,6 +494,22 @@ def style():
     assert bpy.context.object.active_material.node_tree.nodes.active.image == layer.coverage
 
 
+def export():
+    from bl_operators.paint_stack import composite
+    stack = bpy.context.object.active_material.paint_stack
+    with tempfile.TemporaryDirectory() as folder:
+        assert bpy.ops.material.paint_export(directory=folder) == {'FINISHED'}
+        directory, = list(Path(folder).iterdir())
+        for key in ("color", "height", "metallic", "roughness"):
+            image = bpy.data.images.load(str(directory / (key + ".exr")))
+            assert image.file_format == "OPEN_EXR" and image.is_float
+            values = pixels(image).reshape(stack.resolution, stack.resolution, 4)
+            expected, alpha = composite(stack, key)
+            np.testing.assert_allclose(values[:, :, 0], expected[:, :, 0], atol=.001)
+            np.testing.assert_allclose(values[:, :, 3:], alpha, atol=.001)
+            bpy.data.images.remove(image)
+
+
 if __name__ == '__main__':
     ownership()
     setup()
@@ -509,3 +525,4 @@ if __name__ == '__main__':
     maps()
     stencil()
     style()
+    export()

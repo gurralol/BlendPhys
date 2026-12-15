@@ -10,6 +10,7 @@ from bpy.props import (
 )
 from bpy.types import PropertyGroup
 from .paint_style import MATERIAL_OT_paint_style, MATERIAL_OT_paint_refine, MATERIAL_OT_paint_style_preset
+from .paint_export import MATERIAL_OT_paint_export
 
 
 CHANNELS = {"color": "Base Color", "roughness": "Roughness", "metallic": "Metallic", "height": "Height"}
@@ -978,6 +979,7 @@ class MATERIAL_OT_paint_stack_preset(bpy.types.Operator):
 classes = (
     PaintStyle,
     MATERIAL_OT_paint_style,
+    MATERIAL_OT_paint_export,
     MATERIAL_OT_paint_refine,
     MATERIAL_OT_paint_style_convert,
     MATERIAL_OT_paint_style_preset,
