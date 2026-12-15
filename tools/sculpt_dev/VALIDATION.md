@@ -253,3 +253,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **6.4** The guide draws every valid mirror pass from the primary frame. Mirrored Ribbon geometry agreed within 2e-5 and the foreground grid test ran with guides enabled.
 
 - **6.5** Guide ring opacity uses sampled tip distances, hardness and the brush curve. This is a planar falloff preview before masking and texture factors.
+
+- **6.9** Input is retained only with the sculpt undo step. Up to 4096 samples include local coordinates, pressure, tilt and gain. Replay passed with pen input.
