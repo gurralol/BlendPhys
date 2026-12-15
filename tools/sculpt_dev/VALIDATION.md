@@ -57,3 +57,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **7.3** Hiding every layer restored the starting points exactly. Showing both restored the sculpted composite.
 
 - **7.5** Successive native strokes on separate active layers survived visibility changes and reopening.
+
+- **7.6** Duplicating and replacing preserved the shape, then negative additive influence canceled the original relief.
