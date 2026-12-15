@@ -1,0 +1,68 @@
+# Stylized Painting
+
+In Texture Paint, open the brush shelf and select **Mesh Texture Paint → Stylized Painting**.
+The shelf can filter by active tool. Switch to Smear or clear **By Active Tool** to find
+Textured Smudge. The same assets are available in the Image Editor in Paint mode.
+Use Duplicate Asset to keep a custom version in your own asset library.
+
+## Choosing a brush
+
+| Task | Start with | Try next |
+| --- | --- | --- |
+| Block out planes | Gouache | Turn Palette Knife across the edge for angular shapes |
+| Paint skin | Filbert | Build thin passes of Soft Glaze over cheeks and eyelids |
+| Indicate grain | Flat Bristle | Drag Dry Brush along the fibers with a lighter color |
+| Vary a smooth area | Watercolor | Add small Chalk patches where the light turns |
+| Blend edges | Textured Smudge | Restore directional highlights with Oil Paint |
+| Draw folds | Chisel | Add fine lines with Tapered Ink |
+| Describe a bevel | Edge Highlight | Break up the shadow side with Crosshatch |
+| Wear a surface | Stipple | Add isolated flecks with Speckle |
+
+A mask controls where color lands. The color swatch still determines the pigment.
+Raked tips follow a stroke, so drag them to see their shape. The small mark at the
+top of each thumbnail shows the isolated tip. The curve illustrates the preset using
+a synthetic pressure ramp. Smudge moves existing paint and needs a color boundary.
+
+## Rebuilding the library
+
+Use a factory-startup BlendPhys binary. From the repository root run
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P tools/painting/brushes.py -- /tmp/stylized.blend
+```
+
+This generates the tips, packs them into the brushes, renders swatches, writes a
+standalone library and reloads it to check the data. Install the verified file as
+`assets/brushes/blendphys_stylized.blend`. The catalog UUID must match the entry
+in `assets/blender_assets.cats.txt`. Use the normal Blender install target to copy
+both into the versioned datafiles directory. Restart Blender after replacing assets.
+
+## Evaluation
+
+The scripts under `tests/python/sculpt_paint/stylized` use factory settings.
+Use disposable processes. Never run these scripts inside a working project.
+The foreground benchmark and studies exit Blender automatically.
+
+- Run `scenes.py` or `reference.py` with `-b --factory-startup -P SCRIPT -- NEW_DIRECTORY`.
+  The former creates the geometry and three models. The latter also captures unlit and
+  studio views plus the unwrapped results of Essentials strokes.
+- Run `studies.py` with `--factory-startup -p 0 0 960 720 -P SCRIPT -- NEW_DIRECTORY`.
+  This paints through a live viewport and saves packed copies and PNG renders.
+- Run `benchmark.py` with `--factory-startup -t 4 -noaudio` and either `-b` for CPU
+  measurements or `-p 0 0 960 720` for display measurements on Linux.
+- Run the CTest selection in the repository painting plan after installing the assets.
+
+## Flow and opacity
+
+For solid-color Draw brushes, open Brush Settings → Advanced and enable
+**Advanced Deposition**. Use **Texture Mask** for the tip. Choosing a gradient
+or a color Texture switches back to Strength and Accumulate.
+
+**Flow** controls the contribution per dab. **Stroke Opacity** limits how much one
+continuous stroke contributes. Lifting the pen starts a new stroke. Disable
+**Build Up** for an even pass. Pressure can control the flow curve and the
+opacity ceiling independently. Reducing pressure preserves paint already applied.
+
+With spaced strokes and buildup enabled, **Spacing Compensation** adjusts flow for
+the distance between dabs relative to 10% of brush diameter. Turn this off for
+intentional stamp patterns.

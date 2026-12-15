@@ -34,6 +34,23 @@ PRESETS = {
 }
 
 
+# Flow, stroke opacity, pressure flow, buildup. Discrete and smear tips retain legacy behavior.
+DEPOSITION = {
+    'Gouache': (.82, .96, True, True),
+    'Flat Bristle': (.76, .93, True, False),
+    'Dry Brush': (.93, .78, True, False),
+    'Filbert': (.34, .87, True, True),
+    'Palette Knife': (1.0, 1.0, False, False),
+    'Soft Glaze': (.075, .32, True, True),
+    'Chalk': (.74, .78, True, False),
+    'Oil Paint': (.65, .92, True, True),
+    'Watercolor': (.16, .37, True, True),
+    'Chisel': (1.0, 1.0, False, False),
+    'Tapered Ink': (1.0, 1.0, False, False),
+    'Edge Highlight': (.57, .90, True, True),
+}
+
+
 def make_brush(name, tip):
     diameter, spacing, strength, size_pressure, alpha_pressure, rake, buildup, description = PRESETS[name]
     brush = bpy.data.brushes.new(name, mode='TEXTURE_PAINT')
@@ -45,6 +62,11 @@ def make_brush(name, tip):
     brush.use_pressure_strength = alpha_pressure
     brush.curve_distance_falloff_preset = 'CONSTANT'
     brush.use_accumulate = buildup
+    if name in DEPOSITION:
+        dep = brush.texture_paint_settings
+        dep.use_deposition = True
+        dep.flow, dep.opacity, dep.use_flow_pressure, dep.use_build_up = DEPOSITION[name]
+        dep.use_spacing_compensation = dep.use_build_up
     brush.stroke_method = 'SPACE'
 
     image = bpy.data.images.new(name + " Tip", tip.shape[1], tip.shape[0], alpha=False)
@@ -89,6 +111,7 @@ def write(path):
         target.brushes = source.brushes
     for brush in target.brushes:
         assert brush.use_paint_image and brush.asset_data.catalog_id == CATALOG
+        assert brush.texture_paint_settings.use_deposition == (brush.name in DEPOSITION)
         assert brush.preview.image_size[:] == (256, 256)
         if brush.mask_texture_slot.use_rake:
             assert np.isclose(brush.mask_texture_slot.angle, 1.5 * np.pi)

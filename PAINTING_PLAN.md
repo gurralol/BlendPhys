@@ -37,7 +37,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 2.4 Image Editor painting
 - [x] 2.5 Pressure curves and controls
 - [x] 2.6 Spacing compensation
-- [ ] 2.7 Retune assets
+- [x] 2.7 Retune assets
 
 ## 3. Dynamics
 
@@ -183,3 +183,12 @@ The foreground view is needed to refresh matrices. The studies show isolated mar
 not finished artwork. Glaze can saturate under dense samples, dry strands repeat,
 and ink taper requires explicit radius modulation. The shared toolbar size is a
 diameter while replay events take radii. CPU timings and references use both.
+
+2.7 — Twelve solid-color Draw presets now use bounded deposition. Crosshatch, Stipple,
+Speckle and Textured Smudge keep legacy behavior. Gradients and color textures fall back
+to Strength and Accumulate. Mask textures are supported. Flow uses the brush strength
+pressure curve. Opacity pressure is linear. Compensation uses 10% diameter as reference.
+All 11 selected CTests passed (52.66 seconds), including brush and image undo suites,
+asset loading, settings round trip, transparent painting, deposition, replay, sculpt,
+vertex, weight and Grease Pencil. Release excludes experimental alpha-only checks.
+WITH_GTESTS is off. A standalone C++ check covered all 65,536 initial mask values.

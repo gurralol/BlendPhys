@@ -8,6 +8,7 @@ def thumbnail(brush, mask):
     rng = np.random.default_rng(42)
     coverage = np.zeros(x.shape)
     slot = brush.mask_texture_slot
+    dep = brush.texture_paint_settings
 
     def stamp(cx, cy, radius, angle, pressure):
         u, v = (x-cx)/radius, (y-cy)/radius
@@ -16,7 +17,12 @@ def thumbnail(brush, mask):
         i = np.clip(np.rint((a+1)*127.5).astype(int), 0, 255)
         j = np.clip(np.rint((b+1)*127.5).astype(int), 0, 255)
         dab = mask[j, i]*(a*a+b*b <= 1)*pressure
-        if brush.use_accumulate:
+        if dep.use_deposition:
+            if dep.use_build_up:
+                coverage[:] += (dep.opacity-coverage)*dab
+            else:
+                np.maximum(coverage, dep.opacity*dab, out=coverage)
+        elif brush.use_accumulate:
             coverage[:] += (1-coverage)*dab
         else:
             np.maximum(coverage, dab, out=coverage)
@@ -37,8 +43,13 @@ def thumbnail(brush, mask):
         if slot.use_random:
             angle += rng.uniform(-.5, .5)*slot.random_angle
         offset = brush.jitter*radius*rng.uniform(-1, 1, 2)
-        stamp(xs[i]+offset[0], ys[i]+offset[1], radius, angle,
-              brush.strength*(pressure if brush.use_pressure_strength else 1))
+        if dep.use_deposition:
+            amount = dep.flow*(pressure if dep.use_flow_pressure else 1)
+            if dep.use_spacing_compensation and i:
+                amount = 1-(1-amount)**(brush.spacing/10)
+        else:
+            amount = brush.strength*(pressure if brush.use_pressure_strength else 1)
+        stamp(xs[i]+offset[0], ys[i]+offset[1], radius, angle, amount)
         distance = max(1, radius*brush.spacing/50)
     stamp(49, 201, 39, 0, 1)
     rgba = np.ones((256, 256, 4), dtype=np.float32)
