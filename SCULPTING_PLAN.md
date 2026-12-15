@@ -3,7 +3,7 @@
 Track each step with regression coverage. Keep the existing Essentials brush defaults compatible.
 
 - [x] 0. Repeatable comparison strokes and timing baseline
-- [ ] 1. Dynamics, stabilization, taper and tablet controls
+- [x] 1. Dynamics, stabilization, taper and tablet controls
 - [ ] 2. Feature-aware smoothing and polish
 - [ ] 3. Refine form brushes
 - [ ] 4. Footprint preview and stroke adjustment
