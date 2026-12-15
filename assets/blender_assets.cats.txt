@@ -74,3 +74,13 @@ c676fe02-8d25-49a1-b672-11aee0918221:Hair/Read:Hair-Read
 f8291c19-ec70-4a53-82d5-40b68a0c3a86:Shading:Shading
 2571be08-e20a-48a8-80c8-26171509f863:Shading/Utilities:Shading-Utilities
 9cd554d5-1d8f-43dd-a2ab-41635557769b:Shading/Utilities/Vector:Shading-Utilities-Vector
+7e6c3e6d-67d9-5976-be3b-8e19e3afa7c7:Brushes/Mesh Sculpt/BlendPhys/Anatomy:BlendPhys-Anatomy
+15bc756e-35d1-507a-a0d5-0c9d584540f0:Brushes/Mesh Sculpt/BlendPhys/Carve:BlendPhys-Carve
+4f8d6f83-bffc-5034-a30b-6ba0ff0c852d:Brushes/Mesh Sculpt/BlendPhys/Clay:BlendPhys-Clay
+f4b26c05-67f7-5c94-ae20-3fd3c6dfe865:Brushes/Mesh Sculpt/BlendPhys/Deform:BlendPhys-Deform
+b31a2aab-b75c-56ed-bba1-ec5ed362f425:Brushes/Mesh Sculpt/BlendPhys/Detail:BlendPhys-Detail
+783a6d63-4d70-5435-8fb8-a196ff3a642e:Brushes/Mesh Sculpt/BlendPhys/Form:BlendPhys-Form
+a0e9d4bd-6c9d-5f26-9511-637114a0562e:Brushes/Mesh Sculpt/BlendPhys/Masks:BlendPhys-Masks
+8c1341f3-3f2c-55f5-9b8d-d9fbb9158cb7:Brushes/Mesh Sculpt/BlendPhys/Physics:BlendPhys-Physics
+6620dca6-f7cb-59ac-9865-a5a181f169db:Brushes/Mesh Sculpt/BlendPhys/Smooth and Polish:BlendPhys-Smooth and Polish
+e3efc923-9b47-594f-b5ce-3f9ab404f569:Brushes/Mesh Sculpt/BlendPhys/Stylized:BlendPhys-Stylized

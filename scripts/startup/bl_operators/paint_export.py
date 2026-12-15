@@ -84,6 +84,14 @@ def save_png(path, channel, values, alpha):
 def export_maps(material, parent):
     from .paint_stack import CHANNELS, composite
     stack = material.paint_stack
+    if stack.sculpt_maps:
+        from .paint_maps import sculpt_refresh
+        obj = bpy.context.object
+        if not obj or obj.type != 'MESH':
+            raise ValueError("Select the source mesh for this sculpt map export")
+        slots = {i for i, slot in enumerate(obj.material_slots) if slot.material == material}
+        if not slots or sculpt_refresh(obj.data, slots, stack, False):
+            raise ValueError("Refresh sculpt maps on the source mesh before export")
     prefix = bpy.path.clean_name(material.name) + "_paint_"
     directory = Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
     for number in range(1001, 1001 + stack.tile_count):
@@ -104,6 +112,19 @@ def export_tile(stack, directory, number):
         else:
             save_exr(directory / (channel_name + ".exr"), values, alpha)
 
+    if stack.sculpt_maps:
+        import numpy as np
+        from .paint_stack import tile_buffer
+        for entry in stack.sculpt_maps:
+            if entry.stale or not entry.image:
+                raise ValueError("Refresh sculpt maps before export")
+            n = stack.resolution
+            rgba = np.empty((n, n, 4), dtype=np.float32)
+            tile_buffer(entry.image, number).pixels.foreach_get(rgba.ravel())
+            label = entry.name.lower().replace(" ", "_")
+            # Preserve signed relief in full precision regardless of color export format.
+            filename = label + (("." + str(number)) if stack.tile_count > 1 else "") + ".exr"
+            save_exr(directory / filename, rgba[:, :, :3], rgba[:, :, 3:])
     if stack.export_preset == 'ORM':
         import numpy as np
         from .paint_maps import map_values

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -euo pipefail
+src="$(cd "$(dirname "$0")/../.." && pwd)"
+build="$HOME/Projects/build_blendphys_sculpt"
+daily="$HOME/Projects/build_blendphys"
+dep="$daily/dependencies"
+cmake -S "$src" -B "$build" -G Ninja -C "$daily/main-preset.cmake" \
+  -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$build/bin" \
+  -DLIBDIR="$HOME/Projects/BlendPhys/lib/linux_x64" -DWITH_INSTALL_PORTABLE=ON \
+  -DCUDA_HOST_COMPILER="$dep/toolchain/g++" -DCUDAToolkit_ROOT="$dep/cuda" \
+  -DCUDA_TOOLKIT_ROOT_DIR="$dep/cuda" -DCYCLES_CUDA_BINARIES_ARCH=sm_89 \
+  -DDLSS_SDK_ROOT="$dep/dlss" -DOPTIX_ROOT_DIR="$dep/optix-9.0" \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+nice -n 10 ninja -C "$build" -j "${JOBS:-10}" install
+install -m 755 "$src/tools/sculpt_dev/launch" "$build/BlendPhys-Sculpt-Dev"
+install -m 644 "$src/tools/sculpt_dev/sculpt.svg" "$build/sculpt.svg"
+mkdir -p "$HOME/.local/share/applications"
+cat > "$HOME/.local/share/applications/blendphys-sculpt-dev.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=BlendPhys Sculpt Dev
+Exec="$build/BlendPhys-Sculpt-Dev" %f
+Icon=$build/sculpt.svg
+Terminal=false
+Categories=Graphics;3DGraphics;
+DESKTOP

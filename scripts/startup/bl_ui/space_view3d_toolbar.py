@@ -911,6 +911,102 @@ class VIEW3D_PT_tools_brush_falloff_normal(View3DPaintPanel, Panel):
         row.prop(ipaint, "normal_angle", text="Angle")
 
 
+class VIEW3D_PT_sculpt_layers(Panel, View3DPaintPanel):
+    bl_context = ".sculpt_mode"
+    bl_label = "Sculpt Layers"
+    bl_ui_units_x = 16
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.sculpt_object)
+
+    def draw(self, context):
+        layout = self.layout
+        mesh = context.sculpt_object.data
+        stack = mesh.get("_bp_sculpt_layers")
+        if mesh.shape_keys or context.sculpt_object.use_dynamic_topology_sculpting:
+            layout.label(text="Requires stable mesh or Multires", icon='INFO')
+            return
+        if mesh.users > 1:
+            layout.label(text="Make mesh single-user first", icon='INFO')
+            return
+
+        def button(row, action, label="", icon='NONE', index=0, selected=False):
+            op = row.operator("sculpt.layer_edit", text=label, icon=icon, depress=selected)
+            op.action = action
+            op.layer = index
+            return op
+
+        row = layout.row(align=True)
+        button(row, 'ADD', "New Layer", 'ADD')
+        if context.sculpt_object.active_material and context.sculpt_object.active_material.paint_stack.active:
+            row.operator("material.paint_sculpt_transfer", text="Paint Transfer", icon='BRUSH_DATA')
+            layer = context.sculpt_object.active_material.paint_stack.active
+            if mesh.uv_layers.active and not layer.fill and not context.sculpt_object.use_dynamic_topology_sculpting and not any(
+                    mod.type == 'MULTIRES' for mod in context.sculpt_object.modifiers):
+                layout.prop(layer, "sculpt_flow", text="Paint " + layer.name, slider=True)
+        if not stack:
+            return
+        button(row, 'DUPLICATE', icon='DUPLICATE')
+        button(row, 'REMOVE', icon='REMOVE')
+        active = stack.get("active")
+        order = list(stack.get("order", []))
+        previous_group = ""
+        for index in reversed(order):
+            item = stack.get("layer_%d" % index)
+            if not item:
+                continue
+            row = layout.row(align=True)
+            group = item.get("group", "")
+            if group and group != previous_group:
+                button(row, 'GROUP', group, 'HIDE_ON' if item.get("group_hidden") else 'FILE_FOLDER', index)
+                row = layout.row(align=True)
+            previous_group = group
+            button(row, 'VISIBILITY', icon='HIDE_ON' if item.get("hidden") else 'HIDE_OFF', index=index)
+            button(row, 'SELECT', item.get("name", "Layer"), index=index, selected=index == active)
+            influence = item.get("influence", 1.0)
+            op = button(row, 'EDIT', "%.0f%%" % (100 * influence), index=index)
+            op.name = item.get("name", "")
+            op.group = group
+            op.influence = influence
+            op.replace = bool(item.get("replace"))
+            button(row, 'LOCK', icon='LOCKED' if item.get("locked") else 'UNLOCKED', index=index)
+            button(row, 'SOLO', icon='SOLO_ON' if index == stack.get("solo") else 'SOLO_OFF', index=index)
+        size = len(stack.get("basis", ())) * 4
+        for index in order:
+            item = stack.get("layer_%d" % index, {})
+            size += sum(len(item.get(key, ())) * 4 for key in ("indices", "offsets", "mask"))
+        layout.label(text="%d layers  ·  %.2f MiB data" % (len(order), size / 1048576))
+        row = layout.row(align=True)
+        button(row, 'UP', icon='TRIA_UP')
+        button(row, 'DOWN', icon='TRIA_DOWN')
+        button(row, 'MERGE', "Merge Down")
+        button(row, 'BAKE', "Bake")
+        row = layout.row(align=True)
+        if "mask" in stack.get("layer_%d" % active, {}):
+            button(row, 'UNMASK', "Clear Layer Mask")
+        else:
+            button(row, 'MASK', "Use Mask")
+        button(row, 'ERASE', "Erase Masked")
+        row = layout.row(align=True)
+        button(row, 'SMOOTH', "Smooth Layer")
+        if not stack.get("grid_area"):
+            button(row, 'MIRROR', "Flip X")
+            layout.label(text="Create Separate Object")
+            row = layout.row(align=True)
+            button(row, 'COPY', "Baked Copy")
+            button(row, 'KEYS', "Shape Keys")
+            row = layout.row(align=True)
+            row.prop(mesh, "remesh_voxel_size", text="Size")
+            button(row, 'VOXEL', "Voxel Copy")
+            button(row, 'UNIFORM', "Uniform Copy")
+            layout.operator("sculpt.layer_edit", text="Refine Unmasked Copy").action = 'ADAPTIVE'
+            if "Sculpt Transfer Error" in mesh.attributes:
+                metric = layout.operator("sculpt.surface_mask", text="Show Transfer Error")
+                metric.source = 'ATTRIBUTE'
+                metric.name = "Sculpt Transfer Error"
+
+
 class VIEW3D_PT_sculpt_dyntopo(Panel, View3DPaintPanel):
     bl_context = ".sculpt_mode"  # dot on purpose (access from topbar)
     bl_label = "Dyntopo"
@@ -2424,6 +2520,7 @@ classes = (
     VIEW3D_PT_tools_brush_display,
     VIEW3D_PT_tools_weight_gradient,
 
+    VIEW3D_PT_sculpt_layers,
     VIEW3D_PT_sculpt_dyntopo,
     VIEW3D_PT_sculpt_voxel_remesh,
     VIEW3D_PT_sculpt_symmetry,

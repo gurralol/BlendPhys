@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -euo pipefail
+build="${BLENDPHYS_TEST_BUILD:-$HOME/Projects/build_blendphys}"
+export BLENDER_USER_RESOURCES="$build/test-profile"
+export BLENDER_USER_CONFIG="$BLENDER_USER_RESOURCES/config"
+export BLENDER_USER_DATAFILES="$BLENDER_USER_RESOURCES/datafiles"
+export BLENDER_USER_SCRIPTS="$BLENDER_USER_RESOURCES/scripts"
+export BLENDER_USER_EXTENSIONS="$BLENDER_USER_RESOURCES/extensions"
+export TMPDIR="$BLENDER_USER_RESOURCES/temp"
+export XDG_CACHE_HOME="$BLENDER_USER_RESOURCES/cache"
+mkdir -p "$BLENDER_USER_CONFIG" "$BLENDER_USER_DATAFILES" "$BLENDER_USER_SCRIPTS" \
+  "$BLENDER_USER_EXTENSIONS" "$TMPDIR" "$XDG_CACHE_HOME"
+ctest --test-dir "$build" --output-on-failure --no-tests=error -j "${TEST_JOBS:-2}" \
+  -R '^(bl_(sculpt_.*|multires|texture_paint_.*|stylized_paint_.*|paint_stack_.*|voxel_remesh)|modifier_tetrahedral_softbody_(world|skin|scale|collisions|cache|pins|fields|framerate))$' "$@"

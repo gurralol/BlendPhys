@@ -22,6 +22,7 @@
  * versions that allow a custom name; try to avoid using them. These can break the redo panel since
  * it requires the undo push to have the same name as the calling operator.
  */
+#include "sculpt_layer_undo.hh"
 #include "sculpt_undo.hh"
 
 #include <mutex>
@@ -85,6 +86,8 @@
 #include "sculpt_dyntopo.hh"
 #include "sculpt_face_set.hh"
 #include "sculpt_intern.hh"
+
+#include "sculpt_coverage.hh"
 
 namespace blender {
 
@@ -204,6 +207,10 @@ struct StepData {
    * first undo node is pushed.
    */
   Type type = Type::None;
+  std::unique_ptr<LayerChange> layer_change;
+  std::shared_ptr<const Recording> recording;
+  size_t recording_bytes = 0;
+  CoveragePass coverage;
 
   /** Name of the object associated with this undo data (`object.id.name`). */
   std::string object_name;
@@ -493,6 +500,86 @@ static StepData *get_step_data()
     return &us->data;
   }
   return nullptr;
+}
+
+void apply_paint_coverage(Object &ob, float radius)
+{
+  Material *material = BKE_object_material_get(&ob,ob.actcol);
+  if (!material || !material->id.system_properties || !ED_undo_stack_get() || radius <= 0) {
+    return;
+  }
+  IDProperty *stack = IDP_GetPropertyTypeFromGroup(
+      material->id.system_properties, "paint_stack", IDP_GROUP);
+  if (!stack) {
+    return;
+  }
+  IDProperty *layers = IDP_GetPropertyTypeFromGroup(stack, "layers", IDP_IDPARRAY);
+  const int index = IDP_group_lookup_int(*stack, "active_index").value_or(0);
+  if (!layers || index < 0 || index >= layers->len) {
+    return;
+  }
+  IDProperty &item = IDP_property_array_get(layers)[index];
+  const float flow = IDP_group_lookup_float(item, "sculpt_flow").value_or(0);
+  if (!(flow > 0) || IDP_group_lookup_bool(item, "fill").value_or(false)) {
+    return;
+  }
+  IDProperty *canvas = IDP_GetPropertyTypeFromGroup(&item, "coverage", IDP_ID);
+  if (!canvas || !IDP_ID_get(canvas) || GS(IDP_ID_get(canvas)->name) != ID_IM) {
+    return;
+  }
+  Image &image = *id_cast<Image *>(IDP_ID_get(canvas));
+  StepData *data = get_step_data();
+  const Mesh &mesh = *id_cast<Mesh *>(ob.data);
+  if (!data || data->type != Type::Position || mesh.key ||
+      ob.runtime->sculpt_session->subdiv_ccg || ob.runtime->sculpt_session->bm ||
+      ID_IS_LINKED(&image.id))
+  {
+    return;
+  }
+  const auto attrs = mesh.attributes();
+  const auto slots = *attrs.lookup_or_default<int>("material_index", bke::AttrDomain::Face, 0);
+  const auto hidden = *attrs.lookup_or_default<bool>(".hide_poly", bke::AttrDomain::Face, false);
+  const auto coords = mesh.vert_positions();
+  const auto incident = mesh.vert_to_face_map();
+  Set<int> faces;
+  Map<int, float> weights;
+  for (const auto &node : data->undo_nodes_by_pbvh_node.values()) {
+    const Span<float3> start = node->orig_position.is_empty() ? node->position :
+                                                                node->orig_position;
+    for (const int j : IndexRange(node->unique_verts_num)) {
+      const int i = node->vert_indices[j];
+      const float delta = math::distance(coords[i], start[j]);
+      if (delta > 1e-7f * radius) {
+        weights.add_overwrite(i, std::min(1.0f, flow * 20.0f * delta / radius));
+        for (const int face : incident[i]) {
+          if (!hidden[face] && slots[face] == ob.actcol - 1) {
+            faces.add(face);
+          }
+        }
+      }
+    }
+  }
+  data->coverage.paint(image, mesh, faces, weights);
+}
+
+std::shared_ptr<const Recording> active_recording()
+{
+  UndoStack *stack = ED_undo_stack_get();
+  UndoStep *step = stack ? stack->step_active : nullptr;
+  if (!step || step->type != BKE_UNDOSYS_TYPE_SCULPT || !step->is_applied) {
+    return {};
+  }
+  return reinterpret_cast<SculptUndoStep *>(step)->data.recording;
+}
+
+void attach_recording(std::shared_ptr<const Recording> recording, size_t bytes)
+{
+  if (ED_undo_stack_get()) {
+    if (StepData *data = get_step_data()) {
+      data->recording = std::move(recording);
+      data->recording_bytes = bytes;
+    }
+  }
 }
 
 static bool use_multires_undo(const StepData &step_data, const SculptSession &ss)
@@ -1079,6 +1166,10 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
   if (step_data.object_name != object.id.name) {
     return;
   }
+  if (step_data.layer_change) {
+    step_data.layer_change->swap_state(C, object);
+    return;
+  }
   SculptSession &ss = *object.runtime->sculpt_session;
   bke::pbvh::Tree &pbvh = bke::object::pbvh_ensure(*depsgraph, object);
 
@@ -1114,6 +1205,7 @@ static void restore_list(bContext *C, Depsgraph *depsgraph, StepData &step_data)
                           !BKE_sculptsession_use_pbvh_draw(&object, rv3d) || ss.shapekey_active ||
                           ss.deform_modifiers_active;
 
+  step_data.coverage.swap(*CTX_data_main(C));
   switch (step_data.type) {
     case Type::None: {
       BLI_assert_unreachable();
@@ -2146,6 +2238,20 @@ void push_end_ex(Object &ob, const bool use_nested_undo)
   save_active_attribute(ob, &us->active_color_end);
 }
 
+void push_layer_change(const Scene &scene,
+                       Object &ob,
+                       const wmOperator *op,
+                       std::unique_ptr<LayerChange> change)
+{
+  if (!ED_undo_stack_get()) {
+    return;
+  }
+  /* A tree-independent step also works for the first layer before a dab. */
+  push_enter_sculpt_mode(scene, ob, op);
+  get_step_data()->layer_change = std::move(change);
+  push_end_ex(ob, false);
+}
+
 void push_end(Object &ob)
 {
   push_end_ex(ob, false);
@@ -2218,7 +2324,13 @@ static bool step_encode(bContext * /*C*/, Main *bmain, UndoStep *us_p)
   /* Dummy, encoding is done along the way by adding tiles
    * to the current 'SculptUndoStep' added by encode_init. */
   SculptUndoStep *us = reinterpret_cast<SculptUndoStep *>(us_p);
-  us->step.data_size = us->data.undo_size;
+  us->step.data_size = us->data.undo_size + us->data.recording_bytes;
+  for (const CoveragePass::Tile &tile : us->data.coverage.tiles) {
+    us->step.data_size += tile.pixels.capacity()*sizeof(int) + tile.alpha.capacity();
+  }
+  if (us->data.layer_change) {
+    us->step.data_size += us->data.layer_change->bytes;
+  }
 
   if (us->data.type == Type::DyntopoEnd) {
     us->step.use_memfile_step = true;
@@ -2226,7 +2338,7 @@ static bool step_encode(bContext * /*C*/, Main *bmain, UndoStep *us_p)
   us->step.is_applied = true;
 
   /* We do not flush data when entering sculpt mode - this is currently indicated by Type::None */
-  if (us->data.type != Type::None) {
+  if (us->data.type != Type::None || us->data.layer_change) {
     bmain->is_memfile_undo_flush_needed = true;
   }
 

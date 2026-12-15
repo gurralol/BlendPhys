@@ -785,6 +785,10 @@ static AssetWeakReference *paint_brush_asset_reference_ptr_from_essentials(
 {
   const char *essentials_file_name = paint_brush_essentials_asset_file_name_from_asset_category(
       asset_category);
+  if (asset_category == bke::paint::AssetCategory::MeshSculpt &&
+      STR_ELEM(name, "Soft Clay", "Edge Aware", "Volume Smooth", "Directional Smooth", "Surface Relax")) {
+    essentials_file_name = "blendphys_sculpt.blend";
+  }
   if (!essentials_file_name) {
     return nullptr;
   }
@@ -802,6 +806,10 @@ static std::optional<AssetWeakReference> paint_brush_asset_reference_from_essent
 {
   const char *essentials_file_name = paint_brush_essentials_asset_file_name_from_asset_category(
       asset_category);
+  if (asset_category == bke::paint::AssetCategory::MeshSculpt &&
+      STR_ELEM(name, "Soft Clay", "Edge Aware", "Volume Smooth", "Directional Smooth", "Surface Relax")) {
+    essentials_file_name = "blendphys_sculpt.blend";
+  }
   if (!essentials_file_name) {
     return {};
   }
@@ -847,7 +855,7 @@ static void paint_brush_default_essentials_name_get(const bke::paint::AssetCateg
 
   switch (asset_category) {
     case bke::paint::AssetCategory::MeshSculpt:
-      name = "Draw";
+      name = brush_type ? "Draw" : "Soft Clay";
       if (brush_type) {
         switch (eBrushSculptType(*brush_type)) {
           case SCULPT_BRUSH_TYPE_MASK:

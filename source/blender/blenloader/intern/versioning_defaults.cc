@@ -26,6 +26,7 @@
 #include "BLI_string_utf8.hh"
 #include "BLI_utildefines.hh"
 
+#include "DNA_asset_types.h"
 #include "DNA_camera_types.h"
 #include "DNA_curveprofile_types.h"
 #include "DNA_gpencil_legacy_types.h"
@@ -528,6 +529,18 @@ static void blo_update_defaults_scene(Main *bmain, Scene *scene)
 
   if (ts->sculpt) {
     ts->sculpt->flags = Sculpt().flags;
+    /* The bundled startup file has its own saved Draw binding. Only update
+     * factory defaults here, preserving brushes stored in users' projects. */
+    Paint &paint = ts->sculpt->paint;
+    const auto brush = BKE_paint_brush_type_default_reference(
+        bke::paint::AssetCategory::MeshSculpt, std::nullopt);
+    if (brush) {
+      MEM_delete(paint.brush_asset_reference);
+      MEM_delete(paint.tool_brush_bindings.main_brush_asset_reference);
+      paint.brush_asset_reference = MEM_new<AssetWeakReference>(__func__, *brush);
+      paint.tool_brush_bindings.main_brush_asset_reference = MEM_new<AssetWeakReference>(
+          __func__, *brush);
+    }
   }
 
   /* Correct default startup UVs. */

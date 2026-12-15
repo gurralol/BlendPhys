@@ -56,6 +56,7 @@
 #include "ED_sculpt.hh"
 
 #include "../paint_intern.hh"
+#include "ED_sculpt_layers.hh"
 #include "mesh_brush_common.hh"
 #include "mesh_paint.hh"
 #include "paint_mask.hh"
@@ -64,6 +65,7 @@
 #include "sculpt_dyntopo.hh"
 #include "sculpt_flood_fill.hh"
 #include "sculpt_intern.hh"
+#include "sculpt_layer_undo.hh"
 #include "sculpt_undo.hh"
 
 #include "RNA_access.hh"
@@ -79,6 +81,7 @@
 #include <cstring>
 
 namespace blender::ed::sculpt_paint {
+
 
 /* -------------------------------------------------------------------- */
 /** \name Set Persistent Base Operator
@@ -221,6 +224,9 @@ static wmOperatorStatus symmetrize_exec(bContext *C, wmOperator *op)
   const Scene &scene = *CTX_data_scene(C);
   const Depsgraph &depsgraph = *CTX_data_depsgraph_pointer(C);
   Object &ob = *CTX_data_active_object(C);
+  if (protect_sculpt_layers(ob, op->reports)) {
+    return OPERATOR_CANCELLED;
+  }
   const Sculpt &sd = *CTX_data_tool_settings(C)->sculpt;
   SculptSession &ss = *ob.runtime->sculpt_session;
   const bke::pbvh::Tree *pbvh = bke::object::pbvh_get(ob);
@@ -1417,8 +1423,11 @@ static void SCULPT_OT_mask_from_boundary(wmOperatorType *ot)
 void operatortypes_sculpt()
 {
   WM_operatortype_append(SCULPT_OT_brush_stroke);
+  WM_operatortype_append(SCULPT_OT_replay_form);
   WM_operatortype_append(SCULPT_OT_sculptmode_toggle);
   WM_operatortype_append(SCULPT_OT_set_persistent_base);
+  WM_operatortype_append(SCULPT_OT_layer_edit);
+  WM_operatortype_append(SCULPT_OT_surface_mask);
   WM_operatortype_append(dyntopo::SCULPT_OT_dynamic_topology_toggle);
   WM_operatortype_append(SCULPT_OT_optimize);
   WM_operatortype_append(SCULPT_OT_symmetrize);

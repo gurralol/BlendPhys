@@ -37,6 +37,8 @@
 #include "WM_api.hh"
 #include "WM_types.hh"
 
+#include "ED_sculpt_layers.hh"
+
 namespace blender::ed::object {
 
 /* ------------------------------------------------------------------- */
@@ -50,6 +52,9 @@ static bool multires_poll(bContext *C)
 
 static wmOperatorStatus multires_higher_levels_delete_exec(bContext *C, wmOperator *op)
 {
+  if (sculpt_paint::protect_sculpt_layers(*context_active_object(C), op->reports)) {
+    return OPERATOR_CANCELLED;
+  }
   Scene *scene = CTX_data_scene(C);
   Object *ob = context_active_object(C);
   MultiresModifierData *mmd = reinterpret_cast<MultiresModifierData *>(
@@ -130,7 +135,11 @@ static wmOperatorStatus multires_subdivide_exec(bContext *C, wmOperator *op)
 
   const MultiresSubdivideModeType subdivide_mode = MultiresSubdivideModeType(
       RNA_enum_get(op->ptr, "mode"));
-  multiresModifier_subdivide(object, mmd, subdivide_mode);
+  if (!sculpt_paint::subdivide_sculpt_layers(
+          *CTX_data_scene(C), *object, *mmd, subdivide_mode, op->reports))
+  {
+    return OPERATOR_CANCELLED;
+  }
 
   Mesh *mesh = id_cast<Mesh *>(object->data);
   if (mesh->attributes().contains(".sculpt_mask") &&
@@ -187,6 +196,9 @@ void OBJECT_OT_multires_subdivide(wmOperatorType *ot)
 
 static wmOperatorStatus multires_reshape_exec(bContext *C, wmOperator *op)
 {
+  if (sculpt_paint::protect_sculpt_layers(*context_active_object(C), op->reports)) {
+    return OPERATOR_CANCELLED;
+  }
   Depsgraph *depsgraph = CTX_data_ensure_evaluated_depsgraph(C);
   Object *ob = context_active_object(C), *secondob = nullptr;
   MultiresModifierData *mmd = reinterpret_cast<MultiresModifierData *>(
@@ -389,6 +401,9 @@ void OBJECT_OT_multires_external_pack(wmOperatorType *ot)
 
 static wmOperatorStatus multires_base_apply_exec(bContext *C, wmOperator *op)
 {
+  if (sculpt_paint::protect_sculpt_layers(*context_active_object(C), op->reports)) {
+    return OPERATOR_CANCELLED;
+  }
   Depsgraph *depsgraph = CTX_data_depsgraph_pointer(C);
   Object *object = context_active_object(C);
   MultiresModifierData *mmd = reinterpret_cast<MultiresModifierData *>(
@@ -455,6 +470,9 @@ void OBJECT_OT_multires_base_apply(wmOperatorType *ot)
 
 static wmOperatorStatus multires_unsubdivide_exec(bContext *C, wmOperator *op)
 {
+  if (sculpt_paint::protect_sculpt_layers(*context_active_object(C), op->reports)) {
+    return OPERATOR_CANCELLED;
+  }
   Depsgraph *depsgraph = CTX_data_depsgraph_pointer(C);
   Object *object = context_active_object(C);
   MultiresModifierData *mmd = reinterpret_cast<MultiresModifierData *>(
@@ -511,6 +529,9 @@ void OBJECT_OT_multires_unsubdivide(wmOperatorType *ot)
 
 static wmOperatorStatus multires_rebuild_subdiv_exec(bContext *C, wmOperator *op)
 {
+  if (sculpt_paint::protect_sculpt_layers(*context_active_object(C), op->reports)) {
+    return OPERATOR_CANCELLED;
+  }
   Depsgraph *depsgraph = CTX_data_depsgraph_pointer(C);
   Object *object = context_active_object(C);
   MultiresModifierData *mmd = reinterpret_cast<MultiresModifierData *>(

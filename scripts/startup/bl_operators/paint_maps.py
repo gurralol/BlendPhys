@@ -4,7 +4,7 @@
 import bpy
 
 
-def fragments(mesh, slots, size):
+def fragments(mesh, slots, size, tile=1001):
     """Yield texel centers, triangle indices and barycentric coordinates in bounded blocks."""
     import numpy as np
     uv = mesh.uv_layers.active
@@ -14,6 +14,8 @@ def fragments(mesh, slots, size):
         if tri.material_index not in slots:
             continue
         coords = np.array([uv.uv[i].vector[:] for i in tri.loops]) * size - .5
+        if tile != 1001:
+            coords -= np.array([(tile-1001) % 10, (tile-1001) // 10]) * size
         a, b, c = coords
         u, v = b - a, c - a
         det = u[0]*v[1] - u[1]*v[0]
@@ -191,3 +193,121 @@ def lighting(stack):
     result[:, :, :3] = shade[:, :, None]
     result[:, :, 3] = normals[:, :, 3]
     return result
+
+
+def pad_sculpt_map(rgba, pixels):
+    """Extend colors without wrapping opposite image boundaries or blending across islands."""
+    import numpy as np
+    valid = rgba[:, :, 3] > 0
+    for _ in range(pixels):
+        if valid.all():
+            break
+        expanded = valid.copy()
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            dst = np.s_[max(dy, 0):valid.shape[0]+min(dy, 0), max(dx, 0):valid.shape[1]+min(dx, 0)]
+            src = np.s_[max(-dy, 0):valid.shape[0]-max(dy, 0), max(-dx, 0):valid.shape[1]-max(dx, 0)]
+            take = valid[src] & ~expanded[dst]
+            rgba[dst][take] = rgba[src][take]
+            expanded[dst][take] = True
+        valid = expanded
+
+
+def sculpt_signature(mesh, slots, stack):
+    from hashlib import blake2b
+    import numpy as np
+    sig = blake2b(digest_size=24)
+    sig.update(fingerprint(mesh, slots, stack.resolution).encode())
+    sig.update(str((stack.tile_count, stack.normal_convention, stack.sculpt_padding)).encode())
+    sig.update(np.asarray(mesh.get("_bp_sculpt_layers", {}).get("basis", ()), dtype=np.float32).tobytes())
+    return sig.hexdigest()
+
+
+def sculpt_field(mesh, stack, mode):
+    """Sample current normals in the MikkTSpace frame of the rest mesh."""
+    import numpy as np
+    if mode in {'CAVITY', 'WEAR'}:
+        bend = vertex_curvature(mesh)
+        return np.clip(bend * (-12 if mode == 'CAVITY' else 12), 0, 1)[:, None]
+    layers = mesh.get("_bp_sculpt_layers", {})
+    if layers.get("grid_area") or len(layers.get("basis", ())) != 3*len(mesh.vertices):
+        raise ValueError("Requires a matching Mesh sculpt stack")
+    basis = np.asarray(layers["basis"], dtype=np.float32).reshape(-1, 3)
+    if mode == 'RELIEF':
+        xyz = np.empty_like(basis)
+        normals = np.empty_like(xyz)
+        mesh.vertices.foreach_get("co", xyz.ravel())
+        mesh.vertices.foreach_get("normal", normals.ravel())
+        return np.sum((xyz-basis)*normals, axis=1, keepdims=True)
+    rest = mesh.copy()
+    try:
+        rest.vertices.foreach_set("co", basis.ravel())
+        rest.update()
+        rest.calc_tangents(uvmap=mesh.uv_layers.active.name)
+        def vectors(collection, prop):
+            data = np.empty((len(collection), 3), np.float32)
+            collection.foreach_get(prop, data.ravel())
+            return data
+        current = vectors(mesh.corner_normals, "vector")
+        frame = [vectors(rest.loops, field) for field in ("tangent", "bitangent", "normal")]
+        result = np.stack([np.sum(current * axis, axis=1) for axis in frame], axis=1)
+        if stack.normal_convention == 'DIRECTX':
+            result[:, 1] *= -1
+        return result
+    finally:
+        bpy.data.meshes.remove(rest)
+
+
+def sculpt_bake(mesh, slots, stack, mode):
+    import numpy as np
+    from .paint_stack import new_canvas, tile_buffer, tile_numbers
+    values = sculpt_field(mesh, stack, mode)
+    n = stack.resolution
+    key = "Sculpt " + mode.title()
+    entry = stack.sculpt_maps.get(key)
+    image = entry.image if entry else None
+    if image and (image.size[0] != n or len(image.tiles) != stack.tile_count):
+        raise ValueError("Resolution or tile count changed. Restore the original paint stack layout")
+    # Keep one tile in memory. An invalid refresh must never be marked as current.
+    if entry:
+        entry.stale = True
+    if not image:
+        image = new_canvas(stack, stack.id_data.name + " " + key, floating=True)
+    covered = False
+    for number in tile_numbers(stack):
+        rgba = np.zeros((n, n, 4), np.float32)
+        for y, x, tri, weights in fragments(mesh, slots, n, tile=number):
+            samples = weights @ values[list(tri.loops if mode == 'TANGENT' else tri.vertices)]
+            if mode == 'TANGENT':
+                samples /= np.maximum(np.linalg.norm(samples, axis=1, keepdims=True), 1e-8)
+                samples = samples * .5 + .5
+            rgba[y, x, :3] = samples
+            rgba[y, x, 3] = 1
+            covered = True
+        pad_sculpt_map(rgba, stack.sculpt_padding)
+        tile_buffer(image, number).pixels.foreach_set(rgba.ravel())
+    if not covered:
+        if not entry:
+            bpy.data.images.remove(image)
+        raise ValueError("No UV area for this material in the paint tiles")
+    image.update()
+    image.pack()
+    if not entry:
+        entry = stack.sculpt_maps.add()
+        entry.name = key
+    entry.image = image
+    entry.signature = sculpt_signature(mesh, slots, stack)
+    entry.stale = False
+    return image
+
+
+def sculpt_refresh(mesh, slots, stack, refresh):
+    signature = sculpt_signature(mesh, slots, stack)
+    stale = []
+    for entry in stack.sculpt_maps:
+        entry.stale = not entry.image or entry.signature != signature
+        if entry.stale:
+            stale.append(entry.name.removeprefix("Sculpt ").upper())
+    if refresh:
+        for mode in stale:
+            sculpt_bake(mesh, slots, stack, mode)
+    return len(stale)

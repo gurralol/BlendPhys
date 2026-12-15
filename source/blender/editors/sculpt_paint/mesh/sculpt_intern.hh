@@ -22,6 +22,7 @@
 #include "BLI_math_quaternion_types.hh"
 #include "BLI_math_vector_types.hh"
 #include "BLI_set.hh"
+#include "BLI_map.hh"
 #include "BLI_span.hh"
 #include "BLI_vector.hh"
 
@@ -225,10 +226,24 @@ struct StrokeCache {
     float3 normal = float3(0);
     float3 center = float3(0);
     float travel = 0.0f;
+    float accumulated = 0.0f;
     float strength = 0.0f;
     float3 direction = float3(0);
     float3 direction_symm = float3(0);
+    float gain = 1.0f;
+    float width = 1.0f;
+    float depth = 1.0f;
   } clay;
+
+  struct LocalPlane {
+    bool valid = false;
+    float3 location = float3(0);
+    float3 normal = float3(0);
+    float3 center = float3(0);
+  };
+  int frame_axis = 0;
+  Map<int4, LocalPlane> form_frames;
+  Map<int, Vector<int3>> material_triangles;
 
   float3 last_location = float3(0);
   float3 location_symm = float3(0);
@@ -453,6 +468,10 @@ struct StrokeCache {
 /** \name Sculpt Poll Functions
  * \{ */
 
+bool has_sculpt_stack(const Mesh &mesh);
+bool sculpt_layer_writable(const Object &object, ReportList *reports);
+void SCULPT_OT_layer_edit(wmOperatorType *ot);
+void SCULPT_OT_surface_mask(wmOperatorType *ot);
 bool sculpt_mode_poll(bContext *C);
 bool sculpt_mode_poll_view3d(bContext *C);
 /**

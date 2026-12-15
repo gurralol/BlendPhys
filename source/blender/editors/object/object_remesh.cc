@@ -31,6 +31,7 @@
 #include "BKE_lib_id.hh"
 #include "BKE_library.hh"
 #include "BKE_main.hh"
+#include "BKE_idprop.hh"
 #include "BKE_mesh.hh"
 #include "BKE_mesh_mirror.hh"
 #include "BKE_mesh_remesh_voxel.hh"
@@ -95,6 +96,11 @@ static bool object_remesh_poll(bContext *C)
 
   if (ob->mode == OB_MODE_SCULPT && ob->runtime->sculpt_session->bm) {
     CTX_wm_operator_poll_msg_set(C, "The remesher cannot run with dyntopo activated");
+    return false;
+  }
+
+  if (ob->type == OB_MESH && IDP_GetPropertyFromGroup_null(ob->data->properties, "_bp_sculpt_layers")) {
+    CTX_wm_operator_poll_msg_set(C, "Use Voxel Copy in Sculpt Layers or bake the stack first");
     return false;
   }
 

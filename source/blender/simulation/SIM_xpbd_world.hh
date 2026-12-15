@@ -260,6 +260,14 @@ class HingeBendingSet final : public ConstraintSet {
   void solve(Particles &particles, double inverse_dt_squared) override;
 };
 
+/** Build constraints for a non-degenerate triangulated patch in particle rest space. */
+void build_membrane(const Particles &sim,
+                    const Span<std::array<int, 3>> faces,
+                    const double stretch_compliance,
+                    const double bending_compliance,
+                    TriangleStretchSet &stretch,
+                    HingeBendingSet &bending);
+
 struct PatchSettings {
   double stiffness = 0.0;
   double falloff = 0.0;

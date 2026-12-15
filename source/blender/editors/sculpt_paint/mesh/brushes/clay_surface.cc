@@ -185,6 +185,8 @@ CursorSampleResult sample_surface(const Depsgraph &depsgraph,
 {
   StrokeCache &cache = *object.runtime->sculpt_session->cache;
   auto &state = cache.clay;
+  const BrushSculptSettings &settings = brush.sculpt_settings;
+  const bool form = settings.profile != SCULPT_FORM_STANDARD;
   const bke::pbvh::Tree &tree = *bke::object::pbvh_get(object);
   const float radius = cache.radius;
   if (radius <= 0.0f) {
@@ -274,15 +276,20 @@ CursorSampleResult sample_surface(const Depsgraph &depsgraph,
       if (math::dot(axis, state.direction) < 0.0f) {
         axis = -axis;
       }
-      state.direction = math::normalize(
-          math::interpolate(axis, state.direction, std::exp(-travel / 0.12f)));
+      const float smoothing = form ? settings.heading_smoothing : 0.12f;
+      const float weight = smoothing > 0.0f ? std::exp(-travel / smoothing) : 0.0f;
+      state.direction = math::normalize(math::interpolate(axis, state.direction, weight));
     }
-    const float strength = std::abs(cache.bstrength);
-    const float length = 0.5f * brush.clay_pressure_smoothing;
+    state.accumulated = restart ? travel : state.accumulated + travel;
+    const float taper = form && settings.entry_taper > 0.0f ?
+                            std::min(1.0f, state.accumulated / settings.entry_taper) :
+                            1.0f;
+    const float strength = std::abs(cache.bstrength) * taper;
+    const float length = 0.5f * (form ? settings.pressure_smoothing : brush.clay_pressure_smoothing);
     const float keep = restart || length <= 0.0f || strength == 0.0f ?
                            0.0f :
                            std::exp(-travel / length);
-    state.strength = math::interpolate(strength, state.strength, keep);
+    state.strength = math::interpolate(strength, state.strength, keep) * state.gain;
     state.valid = true;
     state.mouse = cache.mouse;
     state.location = cache.location;
@@ -296,13 +303,71 @@ CursorSampleResult sample_surface(const Depsgraph &depsgraph,
   const auto transform = [&](const float3 &v) {
     return math::transform_direction(cache.symm_rot_mat, symmetry_flip(v, cache.mirror_symmetry_pass));
   };
-  state.direction_symm = transform(state.direction);
-  const float3 normal = tilt_apply_to_normal(
-      transform(state.normal), cache, brush.tilt_strength_factor);
+  float3 direction = state.direction;
+  if (form && settings.tilt > 0 && math::length_squared(cache.tilt) > 1e-5f) {
+    const float3 tilted = tilt_apply_to_normal(state.normal, cache, 1.0f);
+    float3 axis = math::normalize(tilted - math::dot(tilted, state.normal) * state.normal);
+    if (math::dot(axis, direction) < 0.0f) {
+      axis = -axis;
+    }
+    direction = math::normalize(math::interpolate(direction, axis, settings.tilt));
+  }
+  float3 plane_normal = transform(state.normal);
+  float3 plane_center = transform(state.center) + cache.plane_offset;
+  state.direction_symm = transform(direction);
+  if (form && !stroke_is_main_symmetry_pass(cache) && brush.sculpt_plane == SCULPT_DISP_DIR_AREA) {
+    /* Mirror the intent, then fit a local plane. A parallel but offset
+     * surface must not be pulled toward the main stroke's height. */
+    const float3 location = cache.location_symm;
+    const float nr = std::max(brush.normal_radius_factor, .05f);
+    const float cr = std::max(brush.area_radius_factor, .05f);
+    const auto nodes = gather(std::max(nr, cr));
+    const int4 key(int(cache.mirror_symmetry_pass),
+                   cache.radial_symmetry_pass,
+                   cache.tile_pass,
+                   cache.frame_axis);
+    auto &frame = cache.form_frames.lookup_or_add_default(key);
+    const bool reset = !frame.valid ||
+                       math::distance_squared(location, frame.location) > 4 * radius * radius;
+    const Sampler local{location,
+                        reset ? plane_normal : frame.normal,
+                        math::square(nr * radius),
+                        math::square(cr * radius),
+                        brush.clay_normal_limit > 0 ? std::cos(brush.clay_normal_limit) : -1.0f};
+    const Sample sample = sample_nodes(depsgraph, object, nodes, local);
+    if (sample.weight > 0 && !math::is_zero(sample.normal)) {
+      plane_normal = math::normalize(sample.normal);
+      const bool restart = reset || math::dot(plane_normal, frame.normal) < .35f;
+      if (!restart) {
+        plane_normal = math::normalize(math::interpolate(
+            plane_normal,
+            frame.normal,
+            brush.flag & BRUSH_ORIGINAL_NORMAL ? 1.0f :
+                                                 retention(brush.stabilize_normal, state.travel)));
+      }
+      float height = math::dot(sample.offset / sample.weight, plane_normal);
+      if (!restart) {
+        height = math::interpolate(height,
+                                   math::dot(frame.center - location, plane_normal),
+                                   brush.flag & BRUSH_ORIGINAL_PLANE ?
+                                       1.0f :
+                                       retention(brush.stabilize_plane, state.travel));
+      }
+      plane_center = location + plane_normal * height;
+      frame = {true, location, plane_normal, plane_center};
+      const float3 d = state.direction_symm;
+      state.direction_symm = math::normalize(d - plane_normal * math::dot(d, plane_normal));
+    }
+    else {
+      frame.valid = false;
+    }
+  }
+  const float3 normal = tilt_apply_to_normal(plane_normal, cache, brush.tilt_strength_factor);
   const float sign = cache.bstrength < 0.0f ? -1.0f : 1.0f;
-  const float offset = std::abs(brush_plane_offset_get(brush, *object.runtime->sculpt_session));
-  const float3 center = transform(state.center) + cache.plane_offset +
-                        normal * cache.scale * (radius * offset * sign);
+  const float offset = form ? 0.0f :
+                              std::abs(
+                                  brush_plane_offset_get(brush, *object.runtime->sculpt_session));
+  const float3 center = plane_center + normal * cache.scale * (radius * offset * sign);
   const bool projected = brush.falloff_shape == PAINT_FALLOFF_SHAPE_TUBE;
   const float4x4 mat = calc_local_matrix(
       brush, cache, projected ? cache.view_normal_symm : normal, center, sign < 0);
@@ -313,7 +378,7 @@ CursorSampleResult sample_surface(const Depsgraph &depsgraph,
         }
         return projected ?
                    node_in_box(mat, node.bounds(), float3(0), float3(1), false) :
-                   node_in_box_positive_z(mat, node.bounds());
+                   (form ? node_in_box(mat, node.bounds()) : node_in_box_positive_z(mat, node.bounds()));
       });
   return {affected, center, normal};
 }

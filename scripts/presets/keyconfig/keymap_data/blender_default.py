@@ -5358,6 +5358,9 @@ def km_sculpt(params):
     )
 
     items.extend([
+        ("wm.call_panel", {"type": 'L', "value": 'PRESS', "ctrl": True, "shift": True},
+         {"properties": [("name", "VIEW3D_PT_sculpt_layers")]}),
+        ("sculpt.replay_form", {"type": 'R', "value": 'PRESS', "alt": True, "shift": True}, None),
         # Brush strokes
         ("sculpt.brush_stroke", {"type": 'LEFTMOUSE', "value": 'PRESS'}, None),
         ("sculpt.brush_stroke", {"type": 'LEFTMOUSE', "value": 'PRESS', "ctrl": True},

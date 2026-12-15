@@ -354,6 +354,9 @@ static void brush_blend_write(BlendWriter *writer, ID *id, const void *id_addres
 static void brush_blend_read_data(BlendDataReader *reader, ID *id)
 {
   Brush *brush = reinterpret_cast<Brush *>(id);
+  if (brush->sculpt_settings.version == 0) {
+    new (&brush->sculpt_settings) BrushSculptSettings();
+  }
   /* Older brush libraries have no texture paint deposition settings. */
   if (brush->texture_paint_settings.version == 0) {
     brush->texture_paint_settings.flow = 1.0f;
