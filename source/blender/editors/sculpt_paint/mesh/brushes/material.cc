@@ -30,6 +30,7 @@
 
 #include "editors/sculpt_paint/mesh/mesh_brush_common.hh"
 #include "editors/sculpt_paint/mesh/sculpt_intern.hh"
+#include "simulation/SIM_xpbd_contact.hh"
 #include "simulation/SIM_xpbd_world.hh"
 
 #include "bmesh.hh"
@@ -128,27 +129,63 @@ struct Patch {
         normals[v] += n;
       }
     }
+    if (settings.boundary > 0) {
+      Map<int2, int> incidence;
+      for (const auto &face : triangles) {
+        for (const int k : IndexRange(3)) {
+          const int a = face[k], b = face[(k + 1) % 3];
+          incidence.lookup_or_add(int2(std::min(a, b), std::max(a, b)), 0)++;
+        }
+      }
+      Array<bool> boundary(count, false);
+      for (const auto item : incidence.items()) {
+        if (item.value == 1) {
+          boundary[item.key.x] = boundary[item.key.y] = true;
+        }
+      }
+      for (const int i : positions.index_range()) {
+        if (boundary[i]) {
+          weights[i] *= 1.0f - settings.boundary;
+        }
+      }
+    }
+    const int passes = 1 + std::clamp(settings.smoothing_passes, 0, 8);
+    Array<float3> filtered(positions.as_span());
+    Array<float3> first(count, float3(0));
     const float3 heading = math::normalize(cache.location_symm - cache.last_location_symm);
-    const auto sample = [&](const int i, const int j) {
-      if (weights[i] == 0.0f) {
-        return;
+    for (const int pass : IndexRange(passes)) {
+      translations.fill(float3(0));
+      total.fill(0);
+      const auto sample = [&](const int i, const int j) {
+        if (weights[i] == 0.0f) {
+          return;
+        }
+        const float3 delta = filtered[j] - filtered[i];
+        const float3 n = math::normalize(normals[i]);
+        const float alignment = std::clamp(math::dot(n, math::normalize(normals[j])), 0.0f, 1.0f);
+        const float bend = 1.0f - alignment + math::square(math::dot(n, math::normalize(delta)));
+        float weight = std::exp(-settings.edge * 24.0f * bend);
+        if (settings.profile == SCULPT_FORM_DIRECTIONAL && !math::is_zero(heading)) {
+          weight *= math::square(math::dot(math::normalize(delta), heading));
+        }
+        translations[i] += delta * weight;
+        total[i] += weight;
+      };
+      for (const auto &face : triangles) {
+        for (const int k : IndexRange(3)) {
+          const int a = face[k], b = face[(k + 1) % 3];
+          sample(a, b);
+          sample(b, a);
+        }
       }
-      const float3 delta = positions[j] - positions[i];
-      const float3 n = math::normalize(normals[i]);
-      const float alignment = std::clamp(math::dot(n, math::normalize(normals[j])), 0.0f, 1.0f);
-      const float bend = 1.0f - alignment + math::square(math::dot(n, math::normalize(delta)));
-      float weight = std::exp(-settings.edge * 24.0f * bend);
-      if (settings.profile == SCULPT_FORM_DIRECTIONAL && !math::is_zero(heading)) {
-        weight *= math::square(math::dot(math::normalize(delta), heading));
-      }
-      translations[i] += delta * weight;
-      total[i] += weight;
-    };
-    for (const auto &face : triangles) {
-      for (const int k : IndexRange(3)) {
-        const int a = face[k], b = face[(k + 1) % 3];
-        sample(a, b);
-        sample(b, a);
+      for (const int i : positions.index_range()) {
+        if (total[i] > 1e-6f && weights[i] > 0) {
+          const float3 change = translations[i] / total[i];
+          if (pass == 0) {
+            first[i] = change;
+          }
+          filtered[i] += change * (passes == 1 ? 1.0f : 0.55f);
+        }
       }
     }
     double signed_sum = 0.0, area = 0.0;
@@ -158,7 +195,8 @@ struct Patch {
         continue;
       }
       const float3 n = math::normalize(normals[i]);
-      const float3 mean = translations[i] / total[i];
+      const float3 mean = (filtered[i] - positions[i]) -
+                          first[i] * (passes > 1 ? .55f * settings.detail : 0.0f);
       const float3 height = math::dot(mean, n) * n;
       const float3 target = settings.profile == SCULPT_FORM_RELAX ? mean - height : height;
       const float gain = std::min(1.0f, 2.0f * std::abs(cache.bstrength));
@@ -239,9 +277,10 @@ struct Patch {
       {
         delta = motion * (settings.depth * 5.0f);
       }
-      if (settings.material == SCULPT_MATERIAL_MUSCLE) {
-        delta -= 0.6f * across * math::dot(delta, across);
-      }
+      const float fibers = std::max(settings.anisotropy,
+                                    settings.material == SCULPT_MATERIAL_MUSCLE ? .6f : 0.0f);
+      delta -= fibers * across * math::dot(delta, across);
+      delta *= cache.clay.depth;
       particles.rest[i] = particles.previous[i] = double3(p);
       particles.positions[i] = double3(p + delta * (response * w));
       particles.inverse_masses[i] = w;
@@ -288,6 +327,33 @@ struct Patch {
                                                        math::square(1.0 - w));
         }
       }
+    }
+    if (settings.self_contact > 0) {
+      xpbd::contact::Frame frame({}, {});
+      xpbd::contact::Surface surface;
+      surface.self_faces.reserve(triangles.size());
+      for (const auto &face : triangles) {
+        surface.self_faces.append(int3(face[0], face[1], face[2]));
+      }
+      xpbd::contact::Settings contact{};
+      contact.self_distance = settings.self_contact;
+      contact.self_impulse_clamp = .1;
+      contact.quality = 2;
+      /* Keep existing folds at their original separation. There is no
+       * persistent simulation state outside the current brush footprint. */
+      Array<int> pieces(count, 0);
+      frame.solve(surface,
+                  contact,
+                  particles.rest,
+                  particles.previous,
+                  particles.inverse_masses,
+                  pieces,
+                  particles.positions,
+                  1.0,
+                  [&](MutableSpan<double3> corrections, MutableSpan<int> counts, double limit) {
+                    xpbd::contact::apply_average(
+                        IndexRange(count), corrections, counts, particles.positions, limit);
+                  });
     }
     for (const int i : positions.index_range()) {
       const float3 delta(particles.positions[i] - particles.rest[i]);

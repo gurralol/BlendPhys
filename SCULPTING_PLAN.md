@@ -68,7 +68,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 4.1 Weighted filters
 - [x] 4.2 Edge retention
 - [ ] 4.3 Volume correction
-- [ ] 4.4 Multiscale filtering
+- [x] 4.4 Multiscale filtering
 - [ ] 4.5 Relax
 - [x] 4.6 Directional smooth
 - [x] 4.7 Plane polish
