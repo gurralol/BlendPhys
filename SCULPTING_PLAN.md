@@ -192,7 +192,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 12.9 Named masks
 - [x] 12.10 Mask composition
 - [x] 12.11 Geodesic isolation
-- [ ] 12.12 Menu integration
+- [x] 12.12 Menu integration
 
 ## 13. Painting
 
