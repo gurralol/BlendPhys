@@ -265,3 +265,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **7.15** The layer panel reports basis, mask and sparse channel payload in MiB. The stack test checks array lengths and payload against dense storage.
 
 - **8.2** Level one visibility changes restored the full level three evaluated surface within 2e-5.
+
+- **8.4** test_grid_refine switched sculpt levels from three to one and back with a layered surface.
