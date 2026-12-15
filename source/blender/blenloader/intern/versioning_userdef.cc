@@ -1825,6 +1825,21 @@ void blo_do_versions_userdef(UserDef *userdef)
     }
   }
 
+  if (!USER_VERSION_ATLEAST(503, 32)) {
+    /* Consolidate the old BlendPhys catalog tabs once, leaving custom tabs untouched. */
+    const char *shelf = "VIEW3D_AST_brush_sculpt";
+    const char *old_catalogs[] = {
+        "Anatomy", "Carve", "Clay", "Deform", "Detail",
+        "Form", "Masks", "Physics", "Smooth and Polish", "Stylized",
+    };
+    for (const char *catalog : old_catalogs) {
+      const std::string path = fmt::format("Brushes/Mesh Sculpt/BlendPhys/{}", catalog);
+      BKE_preferences_asset_shelf_settings_disable_catalog_path(userdef, shelf, path.c_str());
+    }
+    BKE_preferences_asset_shelf_settings_ensure_catalog_path_enabled(
+        userdef, shelf, "Brushes/Mesh Sculpt/BlendPhys");
+  }
+
   /**
    * Always bump subversion in BKE_blender_version.h when adding versioning
    * code here, and wrap it inside a USER_VERSION_ATLEAST check.

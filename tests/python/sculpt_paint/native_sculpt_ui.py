@@ -140,7 +140,7 @@ def test():
         obj = bpy.context.object
         obj.use_mesh_mirror_x = False
         bpy.ops.object.mode_set(mode='SCULPT')
-        assert bpy.context.tool_settings.sculpt.brush.name == "Soft Clay"
+        assert bpy.context.tool_settings.sculpt.brush.name == "Clay"
         activate("Hair Clump").sculpt_settings.guide = 1.
         bpy.ops.sculpt.layer_edit(action='ADD', name="Strand")
         material = bpy.data.materials.new("Combined")
@@ -170,7 +170,7 @@ def test():
         print("Active", bpy.context.workspace.tools.from_space_view3d_mode('SCULPT').idname,
               bpy.context.tool_settings.sculpt.brush.name, region.width, region.height, flush=True)
     from bl_ui import sculpt_families as shelf
-    assert shelf.VIEW3D_MT_sculpt_primary.poll(bpy.context)
+    assert not hasattr(bpy.types, "VIEW3D_MT_sculpt_primary")
     send('M')
     yield .3
     send('M', 'RELEASE')

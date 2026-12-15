@@ -390,3 +390,9 @@ Foreground event dispatch to viewport draw, in milliseconds, using `viewport.py 
 Median timings met the frame budgets at the target densities. Soft Tissue exceeded 33.3 ms at the 95th percentile at one million points. The faster five-million-point Soft Tissue result is a single measurement and should not be used to predict scaling. Undo at five million took 311–458 ms. Background layer visibility changes in `benchmark.py` took 9–18 ms at one million points and 53–85 ms at five million.
 
 The separate Sculpt Dev build and daily build ran `legacy.py` with four threads. Median stroke times in milliseconds were 66.21 / 64.53 for Clay, 55.44 / 54.31 for Draw and 53.37 / 51.01 for Inflate. Integrated displacement matched for all three and peak differences were below 1e-8.
+
+## 21. Standard sculpt library · 15 December 2026
+
+- **21.1** Replaced the compact shelf with the native mesh sculpt shelf. The installed BlendPhys file exposes ten public brushes under one catalog, each with a different 256 × 256 shaded relief illustration. The original modes remain loadable by name. The stock Essentials file was unchanged.
+- Clicked the BlendPhys tab in the daily build, selected Soft Tissue from its thumbnail and inspected the Variants menu. Verified All shows the ten tiles alongside stock brushes. The old file opened on Palm Crease and switched to Ribbon and Clay. The local-copy and reload tests passed. The preferences migration at file subversion 503.32 removes the retired BlendPhys subcategory tabs and enables the combined tab.
+- The 50 stroke and mask results matched the pre-consolidation fixture within the original tolerances. The library digest changed with the new catalog and previews, so this cross-build check compared the point arrays. The regular regression suite passed 33/33. Foreground M toggle, cancellation, deferred switching, replay, coordinated paint undo, layer visibility and Multires checks passed.

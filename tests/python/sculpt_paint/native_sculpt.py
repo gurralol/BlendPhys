@@ -67,11 +67,16 @@ def test_library():
     path = Path(bpy.utils.system_resource('DATAFILES')) / 'assets/brushes/blendphys_sculpt.blend'
     with bpy.data.libraries.load(str(path), assets_only=True) as (source, target):
         names = list(source.brushes)
-    assert len(names) == 50, names
+    from bl_ui.sculpt_families import PRIMARY
+    assert len(names) == 10 and set(names) == set(PRIMARY), names
     _, _, legacy, _ = clay_compare.setup("Clay", "flat", 33)
     assert legacy.sculpt_settings.profile == 'STANDARD'
+    previews = set()
     for name in names:
-        activate(name)
+        brush = activate(name)
+        assert brush.asset_data.catalog_id == "5bdb5b9e-37d1-5a66-b0bd-f176574f1f1b"
+        previews.add(np.array(brush.preview.image_pixels_float[:], dtype=np.float32).tobytes())
+    assert len(previews) == 10
     print("Activated all", len(names), flush=True)
 
 

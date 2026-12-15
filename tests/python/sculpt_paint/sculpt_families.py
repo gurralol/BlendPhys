@@ -26,7 +26,8 @@ def sample(name, select):
         target.select_set(True)
         bpy.context.view_layer.update()
     brush = select(name)
-    assert brush.name == name and brush.preview.image_size[:] == (256, 256)
+    from bl_ui.sculpt_families import active
+    assert active(bpy.context) == name and brush.preview.image_size[:] == (256, 256)
     frame = bpy.context.scene.frame_current
     line(brush, ctx, scale=.69, pen=True, start=.15 if name == "Silhouette Grab" else -.8)
     assert bpy.context.scene.frame_current == frame
@@ -41,8 +42,10 @@ def sample(name, select):
 
 def baseline(select=activate):
     path = Path(bpy.utils.system_resource('DATAFILES')) / 'assets/brushes/blendphys_sculpt.blend'
+    from bl_ui.sculpt_families import BY_NAME, PRIMARY
     with bpy.data.libraries.load(str(path), assets_only=True) as (source, _):
-        names = sorted(source.brushes)
+        assert set(source.brushes) == set(PRIMARY)
+    names = sorted(BY_NAME)
     assert len(names) == 50
     # Fingerprint the entire asset file, including inherited data, textures and previews.
     data = {'library': sha256(path.read_bytes()).hexdigest()}
@@ -57,13 +60,11 @@ def compare(reference, actual):
     assert reference['library'] == actual['library']
     for name in actual.keys() - {'library'}:
         np.testing.assert_allclose(actual[name], reference[name], atol=1e-6, rtol=1e-5, err_msg=name)
-    print("PASS 50 sculpt assets and stroke results", flush=True)
+    print("PASS 50 sculpt variant stroke results", flush=True)
 
 
 def choose(name):
     from bl_ui import sculpt_families as shelf
-    if not shelf.VIEW3D_MT_sculpt_primary.poll(bpy.context):
-        bpy.ops.sculpt.primary_shelf()
     assert bpy.ops.sculpt.choose_variant(variant=name) == {'FINISHED'}
     assert shelf.active(bpy.context) == name
     return bpy.context.tool_settings.sculpt.brush
@@ -115,9 +116,10 @@ def test_temporary_tools():
     assert toggle() == {'FINISHED'}
     assert bpy.context.tool_settings.sculpt.brush == original and original.size == 49
     assert shelf.active(bpy.context) == "Flesh Grab"
-    bpy.ops.sculpt.primary_shelf()
+    bpy.ops.brush.asset_activate(asset_library_type='ESSENTIALS',
+                                 relative_asset_identifier="brushes/essentials_brushes-mesh_sculpt.blend/Brush/Draw")
     assert toggle() == {'FINISHED'} and bpy.context.tool_settings.sculpt.brush.name == "Mask"
-    assert toggle() == {'FINISHED'} and shelf.active(bpy.context) == "Flesh Grab"
+    assert toggle() == {'FINISHED'} and bpy.context.tool_settings.sculpt.brush.name == "Draw"
     print("PASS mask smoothing and toggle restoration", flush=True)
 
 

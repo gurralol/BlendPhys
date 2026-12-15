@@ -9,6 +9,7 @@
 #include "BLI_fileops.hh"
 #include "BLI_listbase.hh"
 #include "BLI_path_utils.hh"
+#include "BLI_string.hh"
 #include "BLI_string_utf8.hh"
 
 #include "DNA_brush_types.h"
@@ -54,12 +55,29 @@
 
 namespace blender::ed::sculpt_paint {
 
-static wmOperatorStatus brush_asset_activate_exec(bContext *C, wmOperator *op)
+/* Internal variants are still addressable by saved brush references, but are no longer
+ * standalone assets in the shelf. Only resolve names inside this bundled brush file. */
+static bool is_sculpt_family_brush(const StringRef path)
 {
-  /* This operator currently covers both cases: the file/asset browser file list and the asset list
-   * used for the asset-view template. Once the asset list design is used by the Asset Browser,
-   * this can be simplified to just that case. */
-  Main *bmain = CTX_data_main(C);
+  constexpr StringRef prefix = "brushes/blendphys_sculpt.blend/Brush/";
+  if (!path.startswith(prefix)) {
+    return false;
+  }
+  const StringRef name = path.drop_prefix(prefix.size());
+  return !name.is_empty() && name.find_first_of("/\\") == StringRef::not_found;
+}
+
+static std::optional<AssetWeakReference> brush_reference_from_operator(bContext *C, wmOperator *op)
+{
+  if (RNA_enum_get(op->ptr, "asset_library_type") == ASSET_LIBRARY_ESSENTIALS) {
+    const std::string path = RNA_string_get(op->ptr, "relative_asset_identifier");
+    if (is_sculpt_family_brush(path)) {
+      AssetWeakReference reference;
+      reference.asset_library_type = ASSET_LIBRARY_ESSENTIALS;
+      reference.relative_asset_identifier = BLI_strdup(path.c_str());
+      return reference;
+    }
+  }
 
   if (G.background) {
     /* As asset loading can take upwards of a few minutes on production libraries, we typically
@@ -71,23 +89,33 @@ static wmOperatorStatus brush_asset_activate_exec(bContext *C, wmOperator *op)
   const asset_system::AssetRepresentation *asset =
       asset::operator_asset_reference_props_get_asset_from_all_library(*C, *op->ptr, op->reports);
   if (!asset) {
-    return OPERATOR_CANCELLED;
+    return std::nullopt;
   }
 
   if (asset->get_id_type() != ID_BR) {
     BKE_reportf(op->reports, RPT_ERROR, "Asset '%s' is not a brush", asset->get_name().c_str());
-    return OPERATOR_CANCELLED;
+    return std::nullopt;
   }
   if (asset->is_online_only()) {
     BKE_reportf(op->reports,
                 RPT_ERROR,
                 "Brush '%s' needs downloading before it can be used (check context menu)",
                 asset->get_name().c_str());
-    return OPERATOR_CANCELLED;
+    return std::nullopt;
   }
 
+  return asset->make_weak_reference();
+}
+
+static wmOperatorStatus brush_asset_activate_exec(bContext *C, wmOperator *op)
+{
+  Main *bmain = CTX_data_main(C);
+  std::optional<AssetWeakReference> reference = brush_reference_from_operator(C, op);
+  if (!reference) {
+    return OPERATOR_CANCELLED;
+  }
+  AssetWeakReference &brush_asset_reference = *reference;
   const bool use_toggle = RNA_boolean_get(op->ptr, "use_toggle");
-  AssetWeakReference brush_asset_reference = asset->make_weak_reference();
   Paint *paint = BKE_paint_get_active_from_context(C);
   std::optional<AssetWeakReference> asset_to_save;
   if (use_toggle && paint->brush_asset_reference) {
@@ -105,7 +133,10 @@ static wmOperatorStatus brush_asset_activate_exec(bContext *C, wmOperator *op)
   if (!brush) {
     /* The asset may have been removed or renamed externally (e.g. in another Blender session),
      * leaving a stale reference behind. */
-    BKE_reportf(op->reports, RPT_ERROR, "Brush asset '%s' not found", asset->get_name().c_str());
+    BKE_reportf(op->reports,
+                RPT_ERROR,
+                "Brush asset '%s' not found",
+                brush_asset_reference.relative_asset_identifier);
     return OPERATOR_CANCELLED;
   }
 
@@ -295,20 +326,21 @@ static wmOperatorStatus brush_asset_save_as_invoke(bContext *C,
 {
   Paint *paint = BKE_paint_get_active_from_context(C);
   const AssetWeakReference &brush_weak_ref = *paint->brush_asset_reference;
-  const asset_system::AssetRepresentation *asset = asset::find_asset_from_weak_ref(
-      *C, brush_weak_ref, op->reports);
-  if (!asset) {
+  const bool internal = brush_weak_ref.asset_library_type == ASSET_LIBRARY_ESSENTIALS &&
+                        is_sculpt_family_brush(brush_weak_ref.relative_asset_identifier) &&
+                        !ID_IS_ASSET(&BKE_paint_brush(paint)->id);
+  const asset_system::AssetRepresentation *asset =
+      internal ? nullptr : asset::find_asset_from_weak_ref(*C, brush_weak_ref, op->reports);
+  if (!asset && !internal) {
     return OPERATOR_CANCELLED;
   }
-  const asset_system::AssetLibrary &library = asset->owner_asset_library();
-
-  RNA_string_set(op->ptr, "name", asset->get_name().c_str());
+  RNA_string_set(op->ptr, "name", asset ? asset->get_name().c_str() : BKE_paint_brush(paint)->id.name + 2);
 
   /* If the library isn't saved from the operator's last execution, use the asset's owner library
    * or fall back to the first library if the current library isn't editable. */
   if (!RNA_struct_property_is_set_ex(op->ptr, "asset_library_reference", false)) {
     std::optional<AssetLibraryReference> dest_library_ref =
-        ed::asset::get_user_library_ref_for_save(&library);
+        ed::asset::get_user_library_ref_for_save(asset ? &asset->owner_asset_library() : nullptr);
 
     if (!dest_library_ref) {
       BKE_report(op->reports, RPT_WARNING, "No editable asset library to save into");
@@ -320,7 +352,8 @@ static wmOperatorStatus brush_asset_save_as_invoke(bContext *C,
   }
 
   /* By default, put the new asset in the same catalog as the existing asset. */
-  if (!RNA_struct_property_is_set(op->ptr, "catalog_path")) {
+  if (asset && !RNA_struct_property_is_set(op->ptr, "catalog_path")) {
+    const asset_system::AssetLibrary &library = asset->owner_asset_library();
     const asset_system::CatalogID &id = asset->get_metadata().catalog_id;
     if (const asset_system::AssetCatalog *catalog = library.catalog_service().find_catalog(id)) {
       RNA_string_set(op->ptr, "catalog_path", catalog->path.c_str());
@@ -490,7 +523,7 @@ static bool brush_asset_edit_metadata_poll(bContext *C)
     return false;
   }
   if (!ID_IS_ASSET(&brush->id)) {
-    BLI_assert_unreachable();
+    /* Internal sculpt variants have no public asset metadata. */
     return false;
   }
   const AssetWeakReference *brush_weak_ref = paint->brush_asset_reference;
@@ -678,11 +711,15 @@ static std::optional<AssetLibraryReference> get_asset_library_reference(const bC
                                                                         const Paint &paint,
                                                                         const Brush &brush)
 {
+  const AssetWeakReference *brush_weak_ref = paint.brush_asset_reference;
+  if (brush_weak_ref && brush_weak_ref->asset_library_type == ASSET_LIBRARY_ESSENTIALS &&
+      is_sculpt_family_brush(brush_weak_ref->relative_asset_identifier))
+  {
+    return asset_system::essentials_library_reference();
+  }
   if (!ID_IS_ASSET(&brush.id)) {
-    BLI_assert_unreachable();
     return std::nullopt;
   }
-  const AssetWeakReference *brush_weak_ref = paint.brush_asset_reference;
   if (!brush_weak_ref) {
     BLI_assert_unreachable();
     return std::nullopt;

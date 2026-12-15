@@ -375,3 +375,7 @@ primary entries, all 50 variants reachable, and no regression in existing sculpt
 or physics tests before changing defaults. Start fresh profiles on Clay using Soft Clay.
 Preserve existing workspace choices. Document variant lookup, shortcuts and full library
 access in `tools/sculpt_dev/README.md`.
+
+## 21. Standard sculpt brush library
+
+- [x] 21.1 Replace the compact shelf and old preset tiles with ten native BlendPhys assets in one catalog. Generate distinct embedded previews, retain internal variants and legacy file references, and verify shelf and stroke behavior.

@@ -90,13 +90,11 @@ class AssetSaveAsTest(unittest.TestCase):
                 self.assertEqual(restored.clay_pressure_smoothing, brush.clay_pressure_smoothing)
                 self.assertEqual(restored.stabilize_plane, brush.stabilize_plane)
 
-    def test_primary_shelf_round_trip(self):
+    def test_sculpt_variant_round_trip(self):
         import tempfile
         from bl_ui import sculpt_families as shelf
 
         ctx = bpy.context
-        if not shelf.VIEW3D_MT_sculpt_primary.poll(ctx):
-            bpy.ops.sculpt.primary_shelf()
         self.assertIsNone(shelf.active(ctx))
         self.assertEqual(ctx.tool_settings.sculpt.brush.name, "Smooth")
         bpy.ops.sculpt.choose_variant(variant="Palm Crease")
@@ -105,21 +103,17 @@ class AssetSaveAsTest(unittest.TestCase):
         self.assertIsNone(shelf.active(ctx))
         custom.strength = .31
         custom.sculpt_settings.shift_mode = 'MICRO'
-        bpy.ops.sculpt.primary_shelf()
         self.assertEqual(ctx.tool_settings.sculpt.brush, custom)
-        self.assertFalse(shelf.VIEW3D_MT_sculpt_primary.poll(ctx))
         with tempfile.TemporaryDirectory() as directory:
             filename = os.path.join(directory, "custom.blend")
             bpy.ops.wm.save_as_mainfile(filepath=filename)
             bpy.ops.wm.open_mainfile(filepath=filename)
-            self.assertFalse(shelf.VIEW3D_MT_sculpt_primary.poll(ctx))
             self.assertEqual(shelf.remembered(ctx.workspace, "Crease"), "Palm Crease")
             self.assertIsNone(shelf.active(ctx))
             restored = ctx.tool_settings.sculpt.brush
             self.assertEqual(restored.name, "Custom Palm")
             self.assertAlmostEqual(restored.strength, .31)
             self.assertEqual(restored.sculpt_settings.shift_mode, 'MICRO')
-            bpy.ops.sculpt.primary_shelf()
             self.assertEqual(ctx.tool_settings.sculpt.brush, restored)
             bpy.ops.sculpt.choose_variant(family="Crease")
             self.assertEqual(shelf.active(ctx), "Palm Crease")

@@ -10,8 +10,10 @@ from bpy_extras.view3d_utils import location_3d_to_region_2d
 from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(ROOT / "tests/python/sculpt_paint"))
 import clay_compare
+from brush_icons import thumbnail
 
 ASSETS = ROOT / "assets"
 OUTPUT = ASSETS / "brushes/blendphys_sculpt.blend"
@@ -164,51 +166,60 @@ def preview(preset):
     return rgba
 
 
+def set_preview(brush, pixels):
+    thumb = brush.preview_ensure()
+    thumb.image_size = (256, 256)
+    thumb.image_pixels_float[:] = pixels.ravel()
+
+
 def write():
-    from bl_ui.sculpt_families import FAMILIES
+    from bl_ui.sculpt_families import FAMILIES, PRIMARY
     assert sorted(row[0] for row in BRUSHES) == sorted(name for group in FAMILIES.values() for name in group)
-    previews = {preset[0]: preview(preset) for preset in BRUSHES}
+    previews = {preset[0]: preview(preset) for preset in BRUSHES if preset[0] not in PRIMARY}
     bpy.ops.wm.read_factory_settings(use_empty=True)
     with bpy.data.libraries.load(str(ASSETS / 'brushes/essentials_brushes-mesh_sculpt.blend'),
                                  assets_only=True) as (source, target):
         target.brushes = sorted({preset[2] for preset in BRUSHES})
-    brushes = set()
+    sources = {brush.name: brush for brush in target.brushes}
+    for brush in sources.values():
+        brush.name = "Source " + brush.name
+
+    # Preserve the old paths as private data-blocks so old files and individual modes still load.
+    brushes = {}
     for preset in BRUSHES:
-        name, category, origin = preset[:3]
-        brush = bpy.data.brushes[origin].copy()
+        name, _, origin = preset[:3]
+        brush = sources[origin].copy()
         brush.name = name
         assert brush.name == name
         configure(brush, preset)
-        if not brush.asset_data:
-            brush.asset_mark()
-        purpose = {
-            "Lid Fold": "Taper a shallow crease along the eyelid",
-            "Palm Crease": "Cut branching creases into the palm",
-            "Hand Tendon": "Raise a tapered tendon along the back of the hand",
-            "Cheek Plane": "Flatten broad cheek transitions with a stabilized stroke",
-            "Micro Polish": "Soften grain while protecting edges and open borders",
-            "Hair Rake": "Build a lock of hair with parallel ridges",
-            "Silhouette Grab": "Pull the outline from a grazing angle",
-            "Soft Tissue": "Press into a soft surface and redistribute volume around the rim",
-            "Ribbon": "Lay down a flat band aligned to the stroke direction",
-            "Contact": "Conform to another selected surface within the brush",
-            "Skin Pores": "Stipple deterministic pores in object space",
-        }
-        brush.asset_data.description = purpose.get(name, f"{category} · {name} with topology masking")
-        brush.asset_data.catalog_id = catalog(category)
+        if brush.asset_data:
+            brush.asset_clear()
+        if name in previews:
+            set_preview(brush, previews[name])
+        brushes[name] = brush
+
+    for family, variants in PRIMARY.items():
+        brush = brushes[variants[0]]
+        if family != brush.name:
+            brush = brush.copy()
+            brush.name = family
+            brushes[family] = brush
+        assert brush.name == family
+        brush.asset_mark()
+        brush.asset_data.catalog_id = catalog("BlendPhys")
+        brush.asset_data.description = "BlendPhys · " + ", ".join(variants)
         brush.asset_data.tags.new("BlendPhys Sculpt")
-        thumb = brush.preview_ensure()
-        thumb.image_size = (256, 256)
-        thumb.image_pixels_float[:] = previews[name].ravel()
-        brushes.add(brush)
-    bpy.data.libraries.write(str(OUTPUT), brushes, fake_user=True, compress=True)
+        set_preview(brush, thumbnail(family))
+
+    bpy.data.libraries.write(str(OUTPUT), set(brushes.values()), fake_user=True, compress=True)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     with bpy.data.libraries.load(str(OUTPUT), assets_only=True) as (source, target):
-        assert set(source.brushes) == set(previews), source.brushes
+        assert set(source.brushes) == set(PRIMARY), source.brushes
         target.brushes = source.brushes
     for brush in target.brushes:
         assert brush.preview.image_size[:] == (256, 256)
-        assert brush.asset_data.catalog_id == catalog(next(row[1] for row in BRUSHES if row[0] == brush.name))
+        assert brush.asset_data.catalog_id == catalog("BlendPhys")
+    print("Verified ten BlendPhys assets", flush=True)
 
 
 if __name__ == "__main__":

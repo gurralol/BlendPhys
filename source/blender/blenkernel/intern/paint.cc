@@ -798,22 +798,6 @@ static const char *paint_brush_essentials_file(const char *name,
   return paint_brush_essentials_asset_file_name_from_asset_category(asset_category);
 }
 
-static AssetWeakReference *paint_brush_asset_reference_ptr_from_essentials(
-    const char *name, const bke::paint::AssetCategory asset_category)
-{
-  const char *essentials_file_name = paint_brush_essentials_file(name, asset_category);
-  if (!essentials_file_name) {
-    return nullptr;
-  }
-
-  AssetWeakReference *weak_ref = MEM_new<AssetWeakReference>(__func__);
-  weak_ref->asset_library_type = eAssetLibraryType::ASSET_LIBRARY_ESSENTIALS;
-  weak_ref->asset_library_identifier = nullptr;
-  weak_ref->relative_asset_identifier = BLI_sprintfN(
-      "brushes/%s/Brush/%s", essentials_file_name, name);
-  return weak_ref;
-}
-
 static std::optional<AssetWeakReference> paint_brush_asset_reference_from_essentials(
     const char *name, const bke::paint::AssetCategory asset_category)
 {
@@ -826,8 +810,20 @@ static std::optional<AssetWeakReference> paint_brush_asset_reference_from_essent
   weak_ref.asset_library_type = eAssetLibraryType::ASSET_LIBRARY_ESSENTIALS;
   weak_ref.asset_library_identifier = nullptr;
   weak_ref.relative_asset_identifier = BLI_sprintfN(
-      "brushes/%s/Brush/%s", essentials_file_name, name);
+      "brushes/%s/Brush/%s",
+      essentials_file_name,
+      STREQ(name, "Soft Clay") && asset_category == bke::paint::AssetCategory::MeshSculpt ?
+          "Clay" :
+          name);
   return weak_ref;
+}
+
+static AssetWeakReference *paint_brush_asset_reference_ptr_from_essentials(
+    const char *name, const bke::paint::AssetCategory asset_category)
+{
+  std::optional<AssetWeakReference> reference = paint_brush_asset_reference_from_essentials(
+      name, asset_category);
+  return reference ? MEM_new<AssetWeakReference>(__func__, std::move(*reference)) : nullptr;
 }
 
 Brush *BKE_paint_brush_from_essentials(Main *bmain,

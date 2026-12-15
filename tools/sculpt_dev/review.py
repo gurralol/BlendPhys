@@ -11,6 +11,7 @@ import numpy as np
 sys.path.insert(0,str(Path(__file__).parent))
 from brushes import BRUSHES, catalog, clay_compare
 from native_sculpt import activate
+from bl_ui.sculpt_families import PRIMARY
 
 folder=Path(sys.argv[-1])
 page="""<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -22,7 +23,7 @@ h2{font-weight:500;margin:2em 0 .7em;border-bottom:1px solid #485058;padding-bot
 img{width:100%;border-radius:8px}a,small{color:#91dcd0}figure{margin:0}p{color:#bdc6cc}
 input{width:min(360px,90%);padding:12px;border:1px solid #556168;border-radius:8px;background:#22282c;color:white;font:inherit}
 </style><a href="index.html">Character studies</a><h1>Brush library</h1>
-<p>Find these brushes in the BlendPhys catalogs in Sculpt Mode. Each preview uses a recorded stroke on a test surface.</p>
+<p>Find these ten thumbnails in the BlendPhys catalog in Sculpt Mode. Open Variants for additional stroke profiles.</p>
 <input type="search" aria-label="Filter brushes" placeholder="Search brushes or groups" oninput="filter(this.value)">
 <script>function filter(term){for(let group of document.querySelectorAll('article')){
 let visible=false;for(let item of group.querySelectorAll('figure')){
@@ -33,7 +34,10 @@ clay_compare.setup("Clay","flat",33)
 seen=set()
 groups={}
 with tempfile.TemporaryDirectory() as tmp:
-    for name,group,source,strength,spacing,settings in BRUSHES:
+    presets = {row[0]: row for row in BRUSHES}
+    group = "BlendPhys"
+    for name, variants in PRIMARY.items():
+        _, _, source, strength, spacing, settings = presets[variants[0]]
         brush=activate(name)
         assert brush.asset_data.catalog_id==catalog(group)
         assert brush.mesh_automasking_settings.use_automasking_topology
@@ -55,6 +59,6 @@ with tempfile.TemporaryDirectory() as tmp:
         groups.setdefault(group,[]).append(f'<figure><img alt="{html.escape(name)}" src="data:image/png;base64,{png}"><figcaption>{html.escape(name)}<br><small>Strength {strength:.2f} · Spacing {spacing}%</small></figcaption></figure>')
 for group,items in groups.items():
     page+=f'<article><h2>{html.escape(group)}</h2><section>{"".join(items)}</section></article>'
-assert len(seen)==50
+assert seen == set(PRIMARY)
 (folder/'Brushes.html').write_text(page,encoding='utf-8')
 print("Library review passed",len(seen),len(groups),flush=True)
