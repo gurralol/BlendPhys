@@ -157,7 +157,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 ## 10. Stylized
 
 - [x] 10.1 Directional profiles
-- [ ] 10.2 Plane simplification
+- [x] 10.2 Plane simplification
 - [x] 10.3 Chisel bevel and edge
 - [x] 10.4 Hair clump groove ribbon
 - [x] 10.5 Stylized fold
