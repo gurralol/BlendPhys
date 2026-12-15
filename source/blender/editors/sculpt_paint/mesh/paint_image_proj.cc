@@ -124,6 +124,7 @@
 
 #include "../paint_intern.hh"
 #include "paint_deposition.hh"
+#include "paint_pickup.hh"
 
 namespace blender {
 
@@ -387,6 +388,7 @@ struct ProjPaintState {
   /** use masking during painting. Some operations such as airbrush may disable. */
   bool do_masking;
   imbuf::PaintDeposition deposition;
+  PaintPickup pickup;
   /** only to avoid running. */
   bool is_texbrush;
   /** mask brush is applied before masking. */
@@ -767,7 +769,8 @@ static int project_paint_PickFace(const ProjPaintState *ps, const float pt[2], f
 /* Set the top-most face color that the screen space coord 'pt' touches
  * (or return 0 if none touch) */
 static bool project_paint_PickColor(
-    const ProjPaintState *ps, const float pt[2], float *rgba_fp, uchar *rgba, const bool interp)
+    const ProjPaintState *ps, const float pt[2], float *rgba_fp, uchar *rgba, const bool interp,
+    float4 *linear = nullptr)
 {
   const float *tri_uv[3];
   float w[3], uv[2];
@@ -792,6 +795,9 @@ static bool project_paint_PickColor(
   }
 
   ima = project_paint_face_paint_image(ps, tri_index);
+  if (!ima) {
+    return false;
+  }
   /** we must have got the imbuf before getting here. */
   int tile_number;
   if (ps->poly_to_loop_uv_single) {
@@ -817,21 +823,33 @@ static bool project_paint_PickColor(
     y -= 0.5f;
   }
 
+  if (linear && ibuf->colorspace_is_data()) {
+    BKE_image_release_ibuf(ima, ibuf, nullptr);
+    return false;
+  }
   if (ibuf->float_data()) {
     float4 col = interp ? imbuf::interpolate_bilinear_wrap_fl(ibuf, x, y) :
                           imbuf::interpolate_nearest_wrap_fl(ibuf, x, y);
-    col = math::clamp(col, 0.0f, 1.0f);
-    if (rgba_fp) {
-      memcpy(rgba_fp, &col, sizeof(col));
+    if (linear) {
+      *linear = col;
     }
     else {
-      premul_float_to_straight_uchar(rgba, col);
+      col = math::clamp(col, 0.0f, 1.0f);
+      if (rgba_fp) {
+        memcpy(rgba_fp, &col, sizeof(col));
+      }
+      else {
+        premul_float_to_straight_uchar(rgba, col);
+      }
     }
   }
   else {
     uchar4 col = interp ? imbuf::interpolate_bilinear_wrap_byte(ibuf, x, y) :
                           imbuf::interpolate_nearest_wrap_byte(ibuf, x, y);
-    if (rgba) {
+    if (linear) {
+      *linear = PaintPickup::linear(col, *ibuf);
+    }
+    else if (rgba) {
       memcpy(rgba, &col, sizeof(col));
     }
     else {
@@ -5158,6 +5176,10 @@ static void do_projectpaint_smear(ProjPaintState *ps,
     return;
   }
 
+  const ImBuf &target = *ps->projImages[projPixel->image_index].ibuf;
+  if (ps->pickup.amount > 0 && !target.colorspace_is_data()) {
+    ps->pickup.apply(rgba_ub, target);
+  }
   blend_color_interpolate_byte(
       (reinterpret_cast<ProjPixelClone *>(projPixel))->clonepx.ch, data, rgba_ub, mask);
   pending.append(projPixel);
@@ -5177,6 +5199,10 @@ static void do_projectpaint_smear_f(ProjPaintState *ps,
     return;
   }
 
+  const ImBuf &target = *ps->projImages[projPixel->image_index].ibuf;
+  if (ps->pickup.amount > 0 && !target.colorspace_is_data()) {
+    ps->pickup.apply(rgba);
+  }
   blend_color_interpolate_float(
       (reinterpret_cast<ProjPixelClone *>(projPixel))->clonepx.f, data, rgba, mask);
   pending.append(projPixel);
@@ -5968,6 +5994,13 @@ static bool project_paint_op(void *state, const float lastpos[2], const float po
   }
 
   const bool smear = ps->brush_type == IMAGE_PAINT_BRUSH_TYPE_SMEAR;
+  if (smear) {
+    ps->pickup.update(*ps->brush, ps->brush_size, [&](const float2 offset) {
+      float4 sample(0);
+      project_paint_PickColor(ps, float2(lastpos) + offset, nullptr, nullptr, true, &sample);
+      return sample;
+    });
+  }
   const int width = ps->bucketMax[0] - ps->bucketMin[0];
   const int height = ps->bucketMax[1] - ps->bucketMin[1];
   Array<Vector<ProjPixel *>> buckets(smear ? width * height : 0);

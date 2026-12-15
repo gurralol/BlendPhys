@@ -11,7 +11,7 @@ from assets_test import activate
 from strokes import setup, paint, pixels, samples
 
 
-def smear(projected, floating, workers, textured=True, grain=None):
+def smear(projected, floating, workers, textured=True, grain=None, pickup=None, persistence=0):
     ctx, image, transform = setup(512, floating, projected, 144)
     scene = bpy.context.scene
     scene.render.threads_mode = 'FIXED'
@@ -23,6 +23,9 @@ def smear(projected, floating, workers, textured=True, grain=None):
     before = pixels(image)
     brush = activate(ctx, 'Textured Smudge')
     settings = brush.texture_paint_settings
+    settings.use_deposition = pickup is not None
+    brush.wet_mix = pickup or 0
+    brush.wet_persistence = persistence
     settings.grain_strength = 0.9 if grain else 0
     if grain:
         settings.grain_mapping = grain
@@ -53,4 +56,10 @@ if __name__ == '__main__':
                 assert np.count_nonzero(surface != canvas) > 100
             else:
                 np.testing.assert_array_equal(surface, canvas)
+            np.testing.assert_array_equal(expected, smear(projected, floating, 4, pickup=0))
+            wet = smear(projected, floating, 1, pickup=.8)
+            assert np.count_nonzero(expected != wet) > 100
+            carried = smear(projected, floating, 1, pickup=.8, persistence=.95)
+            assert np.count_nonzero(wet != carried) > 100
+            np.testing.assert_array_equal(carried, smear(projected, floating, 4, pickup=.8, persistence=.95))
             print("PASS smear", projected, floating, flush=True)

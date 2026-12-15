@@ -1586,6 +1586,11 @@ def brush_settings_advanced(layout, context, settings, brush, popover=False):
 
         elif brush.image_brush_type == 'SMEAR':
             mixing = brush.texture_paint_settings
+            container.prop(mixing, "use_deposition", text="Pigment Pickup")
+            if mixing.use_deposition:
+                container.prop(brush, "wet_mix", text="Pickup")
+                container.prop(brush, "wet_persistence", text="Persistence")
+                container.prop(brush, "wet_paint_radius_factor", text="Sample Radius")
             container.prop(mixing, "grain_strength", text="Smudge Grain")
             if mixing.grain_strength:
                 container.prop(mixing, "grain_scale")

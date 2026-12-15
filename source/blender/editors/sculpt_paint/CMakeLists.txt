@@ -81,6 +81,7 @@ set(SRC
   mesh/paint_cursor.cc
   mesh/paint_hide.cc
   mesh/paint_deposition.hh
+  mesh/paint_pickup.hh
   mesh/paint_image.cc
   mesh/paint_image_2d.cc
   mesh/paint_image_2d_curve_mask.cc

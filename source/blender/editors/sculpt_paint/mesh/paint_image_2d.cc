@@ -51,6 +51,7 @@
 #include "../paint_intern.hh"
 #include "BLI_array.hh"
 #include "paint_deposition.hh"
+#include "paint_pickup.hh"
 
 namespace blender {
 
@@ -117,6 +118,7 @@ enum ImagePaintTileState {
 };
 
 struct ImagePaintTile {
+  PaintPickup pickup;
   ImageUser iuser;
   ImBuf *canvas = nullptr;
   float radius_fac = 0.0f;
@@ -1384,6 +1386,29 @@ static int paint_2d_op(void *state,
 
     paint_2d_convert_brushco(ibufb, lastpos, blastpos);
     paint_2d_lift_smear(canvas, ibufb, blastpos, paint_tile);
+    if (!canvas->colorspace_is_data() && s->brush->texture_paint_settings.use_deposition) {
+      tile->pickup.update(*s->brush, ibufb->x * 0.5f, [&](const float2 offset) {
+        const int2 xy(math::floor(float2(lastpos) + offset));
+        if (xy.x < 0 || xy.y < 0 || xy.x >= canvas->x || xy.y >= canvas->y) {
+          return float4(0);
+        }
+        const int index = 4 * (xy.y * canvas->x + xy.x);
+        return canvas->float_data() ? float4(canvas->float_data() + index) :
+                                      PaintPickup::linear(canvas->byte_data() + index, *canvas);
+      });
+      if (tile->pickup.amount > 0) {
+        float *floats = ibufb->float_data_for_write();
+        uchar *bytes = ibufb->byte_data_for_write();
+        for (int i = 0; i < ibufb->x * ibufb->y; i++) {
+          if (floats) {
+            tile->pickup.apply(floats + 4 * i);
+          }
+          else {
+            tile->pickup.apply(bytes + 4 * i, *canvas);
+          }
+        }
+      }
+    }
     blend = IMB_BLEND_INTERPOLATE;
   }
   else if (s->brush_type == IMAGE_PAINT_BRUSH_TYPE_CLONE && s->clonecanvas) {
