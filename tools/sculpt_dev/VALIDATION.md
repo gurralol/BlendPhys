@@ -333,3 +333,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **17.5** Applied Hair Clump, Hair Groove and Hair Rake on both fringe pieces, two Stylized Fold passes on the cape and a Chisel Cut on the brooch.
 
 - **17.6** Soft Tissue shaped the malar transition and the palm heel. Each pass changed coordinates and remained a separate layer.
+
+- **17.7** Skin Pores, Wrinkle and Lid Fold made measurable small-scale changes on Sienna. Palm Crease and Micro Polish were checked on the hand.
