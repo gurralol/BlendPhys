@@ -34,4 +34,3 @@ Set up the active material with the texture painting project and an active UV ma
 Run `tools/sculpt_dev/build` from the attached worktree. It reuses the daily SDKs and Linux libraries and installs into the separate build directory. Run `tools/sculpt_dev/test` for the background suite. The foreground test uses `BlendPhys-Sculpt-Dev --factory-startup --enable-event-simulate -P tests/python/sculpt_paint/native_sculpt_ui.py`. Check the log for PASS. The dense benchmark uses `BlendPhys-Sculpt-Dev -b --factory-startup --python-exit-code 1 -P tools/sculpt_dev/benchmark.py -- 317 1000 2236 3162`. Large runs require substantial RAM.
 
 The studies are adaptations of the two existing project files. Use the original **Studies** folder as input and a new folder for output with `BlendPhys-Sculpt-Dev -b --factory-startup --python-exit-code 1 -P tools/sculpt_dev/studies.py -- INPUT OUTPUT`. This replaces same-named study outputs in that folder.
-

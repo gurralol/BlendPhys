@@ -173,4 +173,3 @@ assert source != output
 output.mkdir(exist_ok=True, parents=True)
 for title in ("Sunstone", "Sienna"):
     make(source, output, title)
-

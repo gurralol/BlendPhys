@@ -42,4 +42,3 @@ def run(n):
 
 for n in sys.argv[sys.argv.index('--')+1:]:
     run(int(n))
-
