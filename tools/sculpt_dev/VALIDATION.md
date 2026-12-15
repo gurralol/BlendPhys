@@ -109,3 +109,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **13.6** The sculpt mask transferred into the active paint layer mask with expected alpha.
 
 - **13.7** Composite paint coverage produced full sculpt protection on the test grid.
+
+- **15.5** Legacy Clay retained its standard profile and remained available alongside the 44 new assets.

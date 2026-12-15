@@ -233,7 +233,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 15.2 Rendered thumbnails
 - [ ] 15.3 Alphas
 - [x] 15.4 Fresh profile default
-- [ ] 15.5 Preserve legacy assets
+- [x] 15.5 Preserve legacy assets
 - [ ] 15.6 Native settings
 - [ ] 15.7 Groups
 - [ ] 15.8 Context visibility
