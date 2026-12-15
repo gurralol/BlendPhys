@@ -227,6 +227,62 @@ def draw_paint_deposition(layout, brush):
         row.prop(settings, "use_" + name + "_pressure", text="", icon='STYLUS_PRESSURE')
 
 
+def draw_texture_dynamics(layout, brush, mode):
+    settings = brush.texture_paint_settings
+
+    def section(identifier, name):
+        header, panel = layout.panel("texture_dynamics_" + identifier, default_closed=True)
+        header.label(text=name)
+        return panel
+
+    if brush.mask_texture and brush.mask_texture_slot.mask_map_mode == 'VIEW_PLANE':
+        panel = section("tip", "Brush Tip")
+        if panel:
+            slot = brush.mask_texture_slot
+            panel.prop(slot, "angle")
+            panel.prop(slot, "use_rake")
+            if slot.use_rake:
+                panel.prop(settings, "direction_smoothing")
+            row = panel.row(align=True)
+            row.prop(settings, "tip_flattening")
+            row.prop(settings, "use_tip_pressure", text="", icon='STYLUS_PRESSURE')
+            panel.prop(settings, "tip_jitter")
+            panel.prop(settings, "tilt_influence")
+
+    panel = section("variation", "Size and Flow Dynamics")
+    if panel:
+        for key in ("size", "flow"):
+            row = panel.row(align=True)
+            row.prop(settings, key + "_jitter", slider=True)
+            row.prop(settings, "use_" + key + "_jitter_pressure", text="", icon='STYLUS_PRESSURE')
+            if getattr(settings, key + "_jitter"):
+                panel.prop(settings, "minimum_" + key, slider=True)
+            if brush.stroke_method == 'SPACE':
+                panel.prop(settings, "speed_" + key, slider=True)
+
+    panel = section("scatter", "Scatter")
+    if panel:
+        panel.prop(settings, "scatter_along")
+        panel.prop(settings, "scatter_across")
+        panel.prop(settings, "extra_stamps")
+
+    panel = section("grain", "Grain")
+    if panel:
+        panel.prop(settings, "grain_strength")
+        panel.prop(settings, "grain_scale")
+        panel.prop(settings, "grain_mapping")
+        if mode == 'PAINT_2D' and settings.grain_mapping == 'OBJECT':
+            panel.label(text="Object grain uses canvas coordinates in 2D")
+
+    if brush.stroke_method == 'SPACE':
+        panel = section("taper", "Taper")
+        if panel:
+            panel.prop(settings, "start_taper")
+            panel.prop(settings, "end_taper")
+            if settings.end_taper:
+                panel.label(text="The last dabs appear on release", icon='INFO')
+
+
 def show_experimental_texture_paint(brush):
     if not bpy.context.preferences.experimental.use_3d_texture_paint or not brush:
         return False
@@ -1503,36 +1559,9 @@ def brush_settings_advanced(layout, context, settings, brush, popover=False):
                 container.label(text="Use solid color with a texture mask for deposition", icon='INFO')
         if uses_paint_deposition(brush):
             container.prop(deposition, "use_build_up")
-            if brush.mask_texture and brush.mask_texture_slot.mask_map_mode == 'VIEW_PLANE':
-                row = container.row(align=True)
-                row.prop(deposition, "tip_flattening")
-                row.prop(deposition, "use_tip_pressure", text="", icon='STYLUS_PRESSURE')
-                container.prop(deposition, "tip_jitter")
-                container.prop(deposition, "tilt_influence")
-            if brush.mask_texture and brush.mask_texture_slot.use_rake:
-                container.prop(deposition, "direction_smoothing")
-            if brush.stroke_method == 'SPACE':
-                container.prop(deposition, "start_taper")
-                container.prop(deposition, "end_taper")
-                container.prop(deposition, "speed_size")
-                container.prop(deposition, "speed_flow")
-            container.prop(deposition, "grain_strength")
-            if deposition.grain_strength:
-                container.prop(deposition, "grain_scale")
-                container.prop(deposition, "grain_mapping")
-                if mode == 'PAINT_2D' and deposition.grain_mapping == 'OBJECT':
-                    container.label(text="Object grain uses canvas coordinates in 2D")
-            container.prop(deposition, "scatter_along")
-            container.prop(deposition, "scatter_across")
-            container.prop(deposition, "extra_stamps")
-            for key in ("size", "flow"):
-                row = container.row(align=True)
-                row.prop(deposition, key + "_jitter", slider=True)
-                row.prop(deposition, "use_" + key + "_jitter_pressure", text="", icon='STYLUS_PRESSURE')
-                if getattr(deposition, key + "_jitter"):
-                    container.prop(deposition, "minimum_" + key, slider=True)
             if deposition.use_build_up and brush.stroke_method == 'SPACE':
                 container.prop(deposition, "use_spacing_compensation")
+            draw_texture_dynamics(container, brush, mode)
         elif capabilities.has_accumulate:
             container.prop(brush, "use_accumulate")
 

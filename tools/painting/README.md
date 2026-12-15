@@ -78,3 +78,14 @@ jitter for slight variations in a line of dabs.
 For automated tests, pass an integer `stroke_seed` to `bpy.ops.paint.image_paint`.
 The same samples, settings and seed reproduce the same texture coordinates, scatter
 and random tip rotation. The default of -1 generates a new seed.
+
+Under Advanced Deposition, expand **Brush Tip** for view-plane masks to follow
+the stroke, smooth the angle or compress the tip with pressure and tilt. **Scatter**
+places extra stamps along or across the path. **Grain** anchors procedural texture to
+a moving tip, image pixels or the evaluated mesh. Object grain uses canvas coordinates
+in the Image Editor. The existing Randomize Color controls support stroke-level and
+dab-level HSV variation. Non-Color images keep their original data values.
+
+On spaced strokes, speed can reduce size and flow. Taper distances are fractions
+of five brush diameters. End taper waits until pen release to draw the final section.
+Keep End Taper at zero for immediate feedback all the way to the cursor.
