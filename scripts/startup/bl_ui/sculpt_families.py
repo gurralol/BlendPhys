@@ -61,6 +61,10 @@ class SCULPT_OT_primary_shelf(Operator):
     bl_idname = "sculpt.primary_shelf"
     bl_label = "Switch Sculpt Shelf"
 
+    @classmethod
+    def poll(cls, context):
+        return context.mode == 'SCULPT'
+
     def execute(self, context):
         workspace = context.workspace
         workspace[ENABLED] = not workspace.get(ENABLED, False)
@@ -103,11 +107,19 @@ class SCULPT_OT_choose_variant(Operator):
     def poll(cls, context):
         return context.mode == 'SCULPT'
 
+    @classmethod
+    def description(cls, context, properties):
+        if properties.family in FAMILIES:
+            return "Select " + remembered(context.workspace, properties.family)
+        if properties.is_property_set("variant"):
+            return "Use " + properties.variant
+        return "Search all 50 BlendPhys sculpt variants"
+
     def invoke(self, context, event):
         if self.family or self.properties.is_property_set("variant"):
             return self.execute(context)
         context.window_manager.invoke_search_popup(self)
-        return {'RUNNING_MODAL'}
+        return {'INTERFACE'}
 
     def execute(self, context):
         workspace = context.workspace
@@ -166,7 +178,9 @@ def draw_selector(layout, context):
         name = active(context)
         family = BY_NAME.get(name)
         if family:
-            row.menu("VIEW3D_MT_sculpt_variants", text=name)
+            brush = context.tool_settings.sculpt.brush
+            label = "* " + name if brush and brush.has_unsaved_changes else name
+            row.menu("VIEW3D_MT_sculpt_variants", text=label, icon='DOWNARROW_HLT')
             row.operator("sculpt.choose_variant", text="", icon='LOOP_BACK').variant = FAMILIES[family][0]
             return True
     return False
@@ -203,6 +217,8 @@ class VIEW3D_MT_sculpt_primary_header(Menu):
         layout.operator("sculpt.primary_shelf", text="Full Library", icon='ASSET_MANAGER')
         layout.operator("sculpt.choose_variant", text="", icon='VIEWZOOM')
         layout.separator()
+        if not context.space_data.show_region_tool_header:
+            draw_selector(layout, context)
         layout.operator("sculpt.choose_variant", text="Smooth", icon='MOD_SMOOTH').family = "Smooth"
         layout.operator("sculpt.toggle_shelf_mask", text="Mask", icon='MOD_MASK',
                         depress=active(context) == "Soft Mask")

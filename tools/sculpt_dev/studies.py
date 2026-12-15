@@ -10,7 +10,8 @@ from mathutils import Quaternion, Vector
 from bpy_extras.view3d_utils import location_3d_to_region_2d
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/python/sculpt_paint"))
-from native_sculpt import activate, positions, set_view3d_context_override
+from native_sculpt import positions, set_view3d_context_override
+from sculpt_families import choose
 
 
 def paint(obj, style):
@@ -71,7 +72,7 @@ def paint(obj, style):
 def stroke(obj, brush_name, path, radius, strength):
     ctx = bpy.context.copy()
     set_view3d_context_override(ctx)
-    brush = activate(brush_name)
+    brush = choose(brush_name)
     brush.use_unified_strength = False
     brush.use_unified_size = False
     brush.strength = strength

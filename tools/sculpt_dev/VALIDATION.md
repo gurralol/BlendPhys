@@ -365,3 +365,28 @@ Legacy factory comparison used nine timed strokes per brush after warmup. Daily 
 - **5.7** Form Grab translated a raised ridge sideways by more than 0.1 units while retaining its individual vertex heights within 2e-6.
 
 - **8.7** Sculpted Wrinkle at level three and Soft Clay at level one on independent layers. Hiding the coarse pass restored the detailed surface within 3e-5. Showing it restored the shaped result.
+
+## 20. Primary sculpt shelf · 15 December 2026
+
+- **20.1–20.2** Verified the inventory against the 50 installed assets. Captured direct strokes on build a214063d37af and repeated them with pressure and tilt, a curved surface for grabs, a selected contact target and point weights for Soft Mask. Silhouette Grab needs a directional start on the curved surface. Every fixture produced a measurable change. The reference includes the asset file SHA-256 and per-point output for each original name.
+- **20.3–20.4** The picker matched all 50 pre-change results within 1e-6 absolute and 1e-5 relative tolerance, with an unchanged library digest. The regression test also compares direct and picker activation on the same build. Reproduce the cross-build comparison with `-b --factory-startup --python-exit-code 1 -P tests/python/sculpt_paint/sculpt_families.py -- capture /tmp/reference.npz` on the reference executable and replace `capture` with `picker` on the candidate.
+- **20.5–20.6** Tested all six Shift choices, mask smoothing, M toggling and previous brush restoration. Foreground input verified deferred selection after cancelling a stroke, replay, coordinated paint undo, layer visibility and Multires undo/redo. The pre-change file opened on Palm Crease in the original shelf. Enabling primary brushes retained Palm Crease. A saved local copy retained strength and Micro Polish after reload. Original library paths remain available for saved shortcuts and favorites. Individual user keymaps and favorites were not edited.
+- **20.7** Daily Release passed all 33 tests in `tools/sculpt_dev/test` and seven brush asset tests. The foreground factory session started on Soft Clay. Pointer clicks selected brushes at 100% and 160% scale in a 1350 × 780 window, with ten columns and five columns respectively. Searching for Ribbon activated it. Sunstone, Sienna, the fringe pieces, cape, brooch and seven-layer palm passed through the picker with temporary output directories. Fixed an unescaped gallery link that prevented the hand fixture from importing its helpers.
+- **Hardware** Pressure and tilt were simulated. Physical pen pressure, tilt, lift and Shift on a real tablet remain unverified.
+
+Foreground event dispatch to viewport draw, in milliseconds, using `viewport.py -- 1000 2236`. Each row includes 30 movement events. The timing includes redraw and can vary with display load.
+
+| Points | Brush | Median | 95th percentile | Redo |
+| ---: | --- | ---: | ---: | ---: |
+| 1,000,000 | Clay (Essentials) | 5.43 | 6.88 | 2.99 |
+| 1,000,000 | Soft Clay | 4.27 | 5.26 | 3.02 |
+| 1,000,000 | Ribbon | 4.67 | 7.01 | 3.90 |
+| 1,000,000 | Soft Tissue | 27.11 | 39.29 | 4.67 |
+| 4,999,696 | Clay (Essentials) | 11.78 | 13.38 | 23.27 |
+| 4,999,696 | Soft Clay | 10.68 | 11.97 | 16.71 |
+| 4,999,696 | Ribbon | 23.19 | 25.07 | 20.66 |
+| 4,999,696 | Soft Tissue | 14.52 | 18.62 | 21.48 |
+
+Median timings met the frame budgets at the target densities. Soft Tissue exceeded 33.3 ms at the 95th percentile at one million points. The faster five-million-point Soft Tissue result is a single measurement and should not be used to predict scaling. Undo at five million took 311–458 ms. Background layer visibility changes in `benchmark.py` took 9–18 ms at one million points and 53–85 ms at five million.
+
+The separate Sculpt Dev build and daily build ran `legacy.py` with four threads. Median stroke times in milliseconds were 66.21 / 64.53 for Clay, 55.44 / 54.31 for Draw and 53.37 / 51.01 for Inflate. Integrated displacement matched for all three and peak differences were below 1e-8.

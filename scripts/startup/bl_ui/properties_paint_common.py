@@ -208,6 +208,8 @@ def brush_asset_shelf_filter_draw(panel, context):
     layout = panel.layout
     prefs = context.preferences
 
+    if context.mode == 'SCULPT':
+        layout.operator("sculpt.primary_shelf", text="Primary Brushes", icon='BRUSHES_ALL')
     layout.prop(prefs.view, "use_filter_brushes_by_tool", text="By Active Tool")
 
 

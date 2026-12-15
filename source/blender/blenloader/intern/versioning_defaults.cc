@@ -337,6 +337,12 @@ void BLO_update_defaults_workspace(WorkSpace *workspace, const char *app_templat
   }
 
   if (blo_is_builtin_template(app_template)) {
+    /* Only factory workspaces opt into the compact shelf. Keep saved workspaces untouched. */
+    IDProperty *properties = IDP_EnsureProperties(&workspace->id);
+    if (!IDP_GetPropertyFromGroup(properties, "_bp_primary_sculpt")) {
+      IDP_AddToGroup(properties, bke::idprop::create_bool("_bp_primary_sculpt", true).release());
+    }
+
     /* Clear all tools to use default options instead, ignore the tool saved in the file. */
     while (!workspace->tools.is_empty()) {
       BKE_workspace_tool_remove(workspace, workspace->tools.first());
