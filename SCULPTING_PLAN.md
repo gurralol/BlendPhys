@@ -224,7 +224,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 14.9 Multires transfer
 - [ ] 14.10 Projection error
 - [ ] 14.11 Quality overlays
-- [ ] 14.12 Dependency guard
+- [x] 14.12 Dependency guard
 - [ ] 14.13 Thin surface tests
 
 ## 15. Library
