@@ -51,3 +51,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **4.6** Directional Smooth modified both positive and negative relief on the test ridges.
 
 - **4.7** Planar Polish reduced the ridged fixture in the replay.
+
+- **7.1** The mesh stack persisted with no shape keys. The first regular mesh layer captured its rest coordinates.

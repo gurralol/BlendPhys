@@ -105,7 +105,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 ## 7. Dedicated sculpt layers
 
-- [ ] 7.1 Mesh-owned versioned sparse stack
+- [x] 7.1 Mesh-owned versioned sparse stack
 - [ ] 7.2 Block compaction
 - [ ] 7.3 Evaluated geometry
 - [ ] 7.4 Rest space and inverse deformation
