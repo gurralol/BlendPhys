@@ -171,3 +171,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **9.14** Soft Tissue on the second Multires layer could be hidden separately after subdivision and restored after reopening.
 
 - **10.3** Chisel Cut, Soft Bevel and Edge Define displaced relief in test_forms.
+
+- **10.4** Hair Clump, Hair Groove and Ribbon each produced distinct peak displacement on the relief fixture.
