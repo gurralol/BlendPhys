@@ -42,6 +42,9 @@ def composite(stack, channel, base=None):
         if not layer.visible or layer.opacity == 0 or getattr(layer, "lock_" + channel):
             continue
         weight = coverage_alpha(layer.coverage, n)[:, :, None]
+        if layer.mask and layer.use_mask:
+            mask = coverage_alpha(layer.mask, n)[:, :, None]
+            weight *= 1 - mask if layer.invert_mask else mask
         weight *= layer.opacity
         np.clip(weight, 0, 1, out=weight)
         value = np.asarray(getattr(layer, channel), dtype=np.float32)
@@ -61,6 +64,9 @@ def sync_layer(layer, _context):
         role = node.get("paint_role")
         if role == "coverage":
             node.inputs[1].default_value = layer.opacity if layer.visible else 0
+        elif role == "invert":
+            node.inputs[1].default_value = (-1 if layer.invert_mask else 1) if layer.use_mask else 0
+            node.inputs[2].default_value = 1 if layer.invert_mask or not layer.use_mask else 0
         elif role in CHANNELS:
             factor = node.inputs[0]
             if getattr(layer, "lock_" + role):
@@ -114,7 +120,68 @@ def connect_channels(tree, shader, layer, canvas):
     sync_layer(layer, None)
 
 
+def select_layer_target(layer, _context):
+    if layer == layer.id_data.paint_stack.active:
+        select_canvas(layer.id_data)
+
+
+def add_mask(layer, source=None):
+    import numpy as np
+    mat = layer.id_data
+    tree = mat.node_tree
+    size = mat.paint_stack.resolution
+    owned = {n.get("paint_role"): n for n in tree.nodes if n.get("paint_uid") == layer.uid}
+    coverage = owned["coverage"]
+    x, y = coverage.location
+    image = bpy.data.images.new(mat.name + " Layer Mask", size, size, alpha=True)
+    image.colorspace_settings.name = 'Non-Color'
+    image.generated_color = (1, 1, 1, 1)
+    if source:
+        values = np.empty(len(source.pixels), dtype=np.float32)
+        source.pixels.foreach_get(values)
+        image.pixels.foreach_set(values)
+    else:
+        image.pixels[0] = 1
+    image.update()
+    image.pack()
+    layer.mask = image
+    node = layer_node(tree, layer, "ShaderNodeTexImage", "mask", (x-320, y-430))
+    node.image = image
+    invert = layer_node(tree, layer, "ShaderNodeMath", "invert", (x, y-460))
+    invert.operation = 'MULTIPLY_ADD'
+    tree.links.new(node.outputs["Alpha"], invert.inputs[0])
+    product = layer_node(tree, layer, "ShaderNodeMath", "masked", (x, y-210))
+    product.operation = 'MULTIPLY'
+    tree.links.new(coverage.inputs[0].links[0].from_socket, product.inputs[0])
+    tree.links.new(invert.outputs[0], product.inputs[1])
+    tree.links.new(product.outputs[0], coverage.inputs[0])
+    sync_layer(layer, None)
+
+
+class MATERIAL_OT_paint_layer_mask(bpy.types.Operator):
+    bl_idname = "material.paint_layer_mask"
+    bl_label = "Add Layer Mask"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        if not MATERIAL_OT_paint_layer_edit.poll(context):
+            return False
+        return not context.object.active_material.paint_stack.active.mask
+
+    def execute(self, context):
+        layer = context.object.active_material.paint_stack.active
+        add_mask(layer)
+        context.view_layer.update()
+        layer.edit_mask = True
+        return {'FINISHED'}
+
+
 class MaterialPaintLayer(PropertyGroup):
+    mask: PointerProperty(type=bpy.types.Image)
+    use_mask: BoolProperty(name="Enable Mask", default=True, update=sync_layer)
+    edit_mask: BoolProperty(name="Paint Mask", update=select_layer_target)
+    invert_mask: BoolProperty(name="Invert Mask", update=sync_layer)
     uid: StringProperty(options={'HIDDEN'})
     coverage: PointerProperty(type=bpy.types.Image)
     color: FloatVectorProperty(name="Base Color", subtype='COLOR', size=3, min=0, max=1,
@@ -225,14 +292,15 @@ def principled(material):
 def select_canvas(material):
     tree = material.node_tree
     layer = material.paint_stack.active
+    target = layer.mask if layer.edit_mask and layer.mask else layer.coverage
     node = next((node for node in tree.nodes if node.get("paint_uid") == layer.uid and
-                 node.type == 'TEX_IMAGE' and node.image == layer.coverage), None)
+                 node.type == 'TEX_IMAGE' and node.image == target), None)
     if not node:
         return False
     tree.nodes.active = node
     node.select = True
     for i, image in enumerate(material.texture_paint_images or ()):
-        if image == layer.coverage:
+        if image == target:
             material.paint_active_slot = i
             break
     return True
@@ -367,6 +435,10 @@ class MATERIAL_OT_paint_layer_edit(bpy.types.Operator):
             layer.coverage.pixels.foreach_set(data)
             layer.coverage.update()
             layer.coverage.pack()
+            if source.mask:
+                add_mask(layer, source.mask)
+                layer.use_mask = source.use_mask
+                layer.invert_mask = source.invert_mask
         else:
             destination = {'UP': index+1, 'DOWN': index-1, 'REMOVE': None}[self.action]
             if len(stack.layers) <= 1 or (destination is not None and not 0 <= destination < len(stack.layers)):
@@ -454,6 +526,7 @@ classes = (
     MATERIAL_OT_paint_stack_setup,
     MATERIAL_OT_paint_stack_select,
     MATERIAL_OT_paint_layer_add,
+    MATERIAL_OT_paint_layer_mask,
     MATERIAL_OT_paint_layer_edit,
     MATERIAL_OT_paint_stack_preset,
 )

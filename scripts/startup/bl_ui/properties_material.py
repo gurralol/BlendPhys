@@ -484,6 +484,14 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                 row.prop(layer, "lock_" + prop, text="", icon='LOCKED' if locked else 'UNLOCKED')
             layout.prop(layer, "opacity")
             layout.prop(layer, "visible")
+            if layer.mask:
+                layout.prop(layer, "use_mask")
+                layout.prop(layer, "invert_mask")
+                layout.prop(layer, "edit_mask", toggle=True)
+                if layer.edit_mask:
+                    layout.label(text="Erase Alpha hides paint on a white mask")
+            else:
+                layout.operator("material.paint_layer_mask")
         else:
             layout.label(text="Unsupported or empty paint stack", icon='ERROR')
 

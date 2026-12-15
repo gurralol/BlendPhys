@@ -211,6 +211,26 @@ def edit():
     assert len(stack.layers) == 2 and stack.layers[0].uid == first
 
 
+def masks():
+    from bl_operators.paint_stack import composite
+    mat = bpy.context.object.active_material
+    stack = mat.paint_stack
+    assert bpy.ops.material.paint_layer_mask() == {'FINISHED'}
+    layer = stack.active
+    assert mat.node_tree.nodes.active.image == layer.mask
+    assert np.all(composite(stack, 'color')[1] == .75)
+    layer.mask.pixels[3] = 0
+    layer.mask.update()
+    alpha = composite(stack, 'color')[1]
+    assert alpha[0, 0, 0] == .5 and alpha[0, 1, 0] == .75
+    layer.invert_mask = True
+    assert composite(stack, 'color')[1][0, 0, 0] == .75
+    layer.use_mask = False
+    assert np.all(composite(stack, 'color')[1] == .75)
+    layer.edit_mask = False
+    assert mat.node_tree.nodes.active.image == layer.coverage
+
+
 if __name__ == '__main__':
     ownership()
     setup()
@@ -218,3 +238,4 @@ if __name__ == '__main__':
     layers()
     compositing()
     edit()
+    masks()
