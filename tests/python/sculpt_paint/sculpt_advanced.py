@@ -1,0 +1,214 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""Numerical fixtures for native Sculpt Dev."""
+import sys
+from pathlib import Path
+import bpy
+import numpy as np
+from mathutils import Vector
+from bpy_extras.view3d_utils import location_3d_to_region_2d
+
+sys.path.insert(0, str(Path(__file__).parent))
+from native_sculpt import activate, positions, clay_compare, line, set_view3d_context_override
+
+
+def replay(name='Ribbon', surface='flat', path='line', dt=1/120, pen=False, pen_tilt=(0., 0.),
+           mode='NORMAL', size=97, **settings):
+    mesh, basis, _, ctx = clay_compare.setup("Clay", surface, size)
+    obj = bpy.context.object
+    brush = activate(name)
+    for key, value in settings.items():
+        setattr(brush.sculpt_settings, key, value)
+    brush.use_unified_size = False
+    with bpy.context.temp_override(**ctx):
+        def project(p):
+            return location_3d_to_region_2d(ctx["region"], bpy.context.region_data, obj.matrix_world @ Vector(p))
+        brush.size = round(2 * (project((.35, 0, 0)) - project((0, 0, 0))).length)
+        points = [(x, 0., 0.) for x in np.linspace(-1., 1., 51)]
+        if path == 'cross':
+            points += [(0., y, 0.) for y in np.linspace(-1., 1., 51)]
+        elif path == 'reverse':
+            points += points[-2::-1]
+        elif path == 'jitter':
+            points = [(x, .06*(-1)**i, z) for i,(x,y,z) in enumerate(points)]
+        elif path == 'jump':
+            points = points[:7]+points[-7:]
+        elif path == 'edge':
+            points = [(x, 1.94, z) for x,y,z in points]
+        elif path == 'tap':
+            points = [(0., 0., 0.)]
+        elif path == 'hold':
+            points = [(0., 0., 0.)]*20
+        events = [dict(name="dab", mouse_event=project(p), mouse=project(p), location=p,
+                       is_start=i == 0, pressure=.55 if pen else 1., size=brush.size,
+                       time=i*dt, x_tilt=pen_tilt[0], y_tilt=pen_tilt[1]) for i,p in enumerate(points)]
+        result = bpy.ops.sculpt.brush_stroke(stroke=events, override_location=True, **({'brush_toggle': 'SMOOTH'} if mode == 'SMOOTH' else {'mode': mode}))
+        assert result == {'FINISHED'}
+    delta = (positions(mesh)-basis.reshape(-1,3)).reshape(size,size,3)
+    assert np.isfinite(delta).all(), name
+    return delta
+
+
+def test_dynamics():
+    ordinary = replay()
+    assert np.any(ordinary)
+    np.testing.assert_array_equal(replay(path='tap'), replay(path='hold'))
+    assert np.any(replay(path='tap'))
+    assert not replay(path='jump')[:,40:57].any()
+    assert abs(replay(exit_taper=1.5)[:,70:].sum()) < abs(ordinary[:,70:].sum())
+    assert abs(replay(entry_taper=1.8)[:,:27].sum()) < abs(ordinary[:,:27].sum())
+    fast = replay(dt=.0005, speed_attenuation=1.)
+    slow = replay(dt=.03, speed_attenuation=1.)
+    assert fast.sum() < slow.sum(), (fast.sum(),slow.sum())
+    pen = replay(pen=True)
+    for key in ('width_pressure', 'depth_pressure'):
+        assert replay(pen=True, **{key:1.}).sum() < pen.sum(), key
+    assert replay(pen_tilt=(.45,.3), tilt_aspect=.8).sum() < ordinary.sum()
+    assert not np.allclose(replay(pen_tilt=(.1,.8), tilt=.8), ordinary)
+    assert not np.allclose(replay(path='jitter', position_smoothing=.9), replay(path='jitter'))
+    assert not np.allclose(replay(path='jitter', heading_smoothing=.9), replay(path='jitter'))
+    for pattern in ('RAKE','BRISTLE','BROKEN'):
+        assert 0 < replay(tip_pattern=pattern, tip_grain=.95).sum() < ordinary.sum()
+    assert not np.allclose(replay('Wrinkle', branching=.9), replay('Wrinkle', branching=0))
+    assert not np.allclose(replay('Sculpt Crease', shoulder=1), replay('Sculpt Crease', shoulder=0))
+    print("Dynamics, taper, spacing, heading, holds and alphas passed", flush=True)
+
+
+def test_forms():
+    for name in ('Soft Clay','Clay Buildup','Crisp Strips','Thumb Smear','Round Draw','Fine Incision',
+                 'Pinch Edge','Form Inflate','Surface Flatten','Plane Scrape','Hollow Fill','Form Grab',
+                 'Elastic Move','Surface Move','Surface Relax','Skin Tension','Chisel Cut','Soft Bevel',
+                 'Edge Define','Hair Clump','Hair Groove','Ribbon','Stylized Fold','Fine Grain'):
+        delta = replay(name, 'relief')
+        assert np.any(delta), name
+        print("Form",name,float(abs(delta).max()),flush=True)
+    a = replay('Ribbon', path='cross')
+    b = replay('Ribbon', path='reverse')
+    assert a.max() < .5 and b.max() < .5 and a.max() > .001 and b.max() > .001
+    one = replay('Volume Smooth', 'relief')
+    many = replay('Volume Smooth', 'relief', smoothing_passes=4)
+    detail = replay('Volume Smooth', 'relief', smoothing_passes=4, detail=1)
+    assert not np.allclose(one,many) and not np.allclose(many,detail)
+    np.testing.assert_allclose(one, replay('Volume Smooth', 'relief'), atol=1e-6)
+    assert np.any(replay('Volume Smooth','relief',path='edge')[-1])
+    assert not np.any(replay('Volume Smooth','relief',path='edge',boundary=1)[-1])
+    for shift in ('EDGE','DIRECTIONAL','RELAX','VOLUME'):
+        delta = replay('Ribbon','relief',mode='SMOOTH',shift_mode=shift)
+        assert np.any(delta) and bpy.context.tool_settings.sculpt.brush.name == 'Ribbon', shift
+    assert not np.allclose(replay("Stretch", anisotropy=1),replay("Stretch", anisotropy=0))
+    assert np.any(replay("Fold", self_contact=.03, size=49))
+    print("Crossings, multiscale filtering, boundary and Shift passed",flush=True)
+
+
+def test_surface():
+    mesh, basis, _, ctx = clay_compare.setup("Clay", "flat", 33)
+    obj = bpy.context.object
+    def read(source, **options):
+        assert bpy.ops.sculpt.surface_mask(source=source, **options) == {'FINISHED'}
+        values = np.empty(33*33,np.float32)
+        mesh.attributes[".sculpt_mask"].data.foreach_get("value",values)
+        return values.reshape(33,33)
+    assert read('FACING', direction=(0,0,-1)).max() == 0
+    assert read('FACING', direction=(0,0,1)).min() == 1
+    assert read('MATERIAL').min() == 1
+    sets = mesh.attributes.get(".sculpt_face_set") or mesh.attributes.new(".sculpt_face_set",'INT','FACE')
+    sets.data[0].value = 7
+    assert read('FACE_SET',face_set=7).sum() == 4
+    attr = mesh.attributes.new("Compliance",'FLOAT','POINT')
+    attr.data[544].value = 1.
+    assert read('ATTRIBUTE',name="Compliance").sum() == 1
+    assert read('GROW').sum() == 5
+    assert read('SHRINK').sum() == 1
+    assert read('GEODESIC',distance=.5)[16,17] == .75
+    assert read('CONNECTED').min() == 1
+    read('ATTRIBUTE',name="Compliance")
+    assert 0 < read('FEATHER')[16,16] < 1
+    np.testing.assert_allclose(read('DENSITY',distance=.25),.5,atol=1e-5)
+    other = obj.copy()
+    other.data = mesh.copy()
+    bpy.context.collection.objects.link(other)
+    other.location = obj.matrix_world.to_3x3() @ Vector((0,0,-.08))
+    other.select_set(True)
+    bpy.context.view_layer.update()
+    np.testing.assert_allclose(read("PROXIMITY",distance=.16),.5,atol=1e-4)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.ed.undo_push()
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=.1)
+    bpy.ops.sculpt.sculptmode_toggle()
+    bpy.ops.sculpt.surface_mask(source='THIN',distance=.4)
+    mask = bpy.context.object.data.attributes[".sculpt_mask"]
+    assert .45 < np.median([v.value for v in mask.data]) < .55
+    print("Surface masks passed",flush=True)
+
+
+def test_maps():
+    from bl_operators.paint_export import export_maps
+    from bl_operators.paint_maps import pad_sculpt_map
+    from bl_operators.paint_stack import tile_buffer
+    import tempfile
+    mesh, basis, _, ctx = clay_compare.setup("Clay", "flat", 17)
+    mat = bpy.data.materials.new("Tile test")
+    mesh.materials.append(mat)
+    mesh.materials.append(bpy.data.materials.new("Other"))
+    for face in mesh.polygons:
+        if face.center.y < 0:
+            face.material_index = 1
+        if face.center.x > 0:
+            for loop in face.loop_indices:
+                mesh.uv_layers.active.uv[loop].vector.x += 1
+    mesh.update()
+    stack = mat.paint_stack
+    stack.resolution = 64
+    stack.tile_count = 2
+    assert bpy.ops.material.paint_stack_setup() == {'FINISHED'}
+    stack.active.height = .5
+    for i, tile in enumerate(stack.active.coverage.tiles):
+        rgba = np.ones((64,64,4), np.float32)
+        rgba[:,:,3] = i
+        tile.pixels.foreach_set(rgba.ravel())
+    stack.active.coverage.update()
+    transfer = bpy.ops.material.paint_sculpt_transfer
+    assert transfer(mode='HEIGHT', scale=.2) == {'FINISHED'}
+    xyz = positions(mesh)
+    assert np.max(xyz[xyz[:,0] < -.25,2]) == 0
+    assert np.max(xyz[xyz[:,1] < -.25,2]) == 0
+    assert abs(xyz[:,2].max()-.1) < 1e-5
+    for mode in ('RELIEF','TANGENT','CAVITY','WEAR'):
+        assert transfer(mode=mode) == {'FINISHED'}
+    assert len(stack.sculpt_maps) == 4
+    for entry in stack.sculpt_maps:
+        assert len(entry.image.packed_files) == 2
+    normal = stack.sculpt_maps["Sculpt Tangent"].image
+    rgba = np.empty((64,64,4),np.float32)
+    tile_buffer(normal,1002).pixels.foreach_get(rgba.ravel())
+    vectors = rgba[rgba[:,:,3] > 0,:3]*2-1
+    np.testing.assert_allclose(np.linalg.norm(vectors,axis=1),1,atol=1e-4)
+    assert np.any(abs(vectors[:,0]) > .01)
+    assert transfer(mode='CHECK') == {'FINISHED'}
+    assert not any(e.stale for e in stack.sculpt_maps)
+    bpy.ops.sculpt.layer_edit(action='VISIBILITY')
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            export_maps(mat,folder)
+            raise AssertionError("export accepted stale maps")
+        except ValueError as ex:
+            assert "Refresh" in str(ex)
+        assert all(e.stale for e in stack.sculpt_maps)
+        bpy.ops.sculpt.layer_edit(action='VISIBILITY')
+        stack.sculpt_padding = 2
+        assert transfer(mode='REFRESH') == {'FINISHED'}
+        assert stack.sculpt_maps["Sculpt Tangent"].image == normal
+        assert not any(e.stale for e in stack.sculpt_maps)
+        path = export_maps(mat, folder)
+        assert len(list(path.glob('sculpt_*.exr'))) == 8
+    test = np.zeros((8,8,4),np.float32)
+    test[0,0] = 1
+    pad_sculpt_map(test,2)
+    assert test[2,0,3] == 1 and test[-1,0,3] == 0
+    print("Sculpt paint maps, UDIM, slots, padding and export passed",flush=True)
+
+
+if __name__ == '__main__':
+    test_dynamics()
+    test_forms()
+    test_surface()
+    test_maps()
