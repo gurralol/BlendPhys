@@ -137,7 +137,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 ## 9. Material sculpting
 
-- [ ] 9.1 Local XPBD solver
+- [x] 9.1 Local XPBD solver
 - [ ] 9.2 Pinned transition band
 - [ ] 9.3 Stretch bending and volume
 - [ ] 9.4 Tissue

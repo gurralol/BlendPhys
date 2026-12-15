@@ -713,12 +713,12 @@ static bool invert_masses(Particles &sim, const Body &body)
  * Build the stretch and bending constraints of a membrane over the triangles. Bending acts
  * across each edge that exactly two of the triangles share.
  */
-static void build_membrane(const Particles &sim,
-                           const Span<std::array<int, 3>> faces,
-                           const double stretch_compliance,
-                           const double bending_compliance,
-                           TriangleStretchSet &stretch,
-                           HingeBendingSet &bending)
+void build_membrane(const Particles &sim,
+                    const Span<std::array<int, 3>> faces,
+                    const double stretch_compliance,
+                    const double bending_compliance,
+                    TriangleStretchSet &stretch,
+                    HingeBendingSet &bending)
 {
   Map<OrderedEdge, int2> opposite_vertices;
   for (const std::array<int, 3> &face : faces) {
