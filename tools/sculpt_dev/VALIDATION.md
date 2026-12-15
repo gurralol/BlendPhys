@@ -255,3 +255,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **6.5** Guide ring opacity uses sampled tip distances, hardness and the brush curve. This is a planar falloff preview before masking and texture factors.
 
 - **6.9** Input is retained only with the sculpt undo step. Up to 4096 samples include local coordinates, pressure, tilt and gain. Replay passed with pen input.
+
+- **6.10** Changing object transform or active brush canceled replay and left coordinates unchanged. The guard also compares viewport matrices and dimensions.

@@ -100,7 +100,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 6.7 Native redo
 - [x] 6.8 Replay width and strength
 - [x] 6.9 Local input retention
-- [ ] 6.10 Replay invalidation
+- [x] 6.10 Replay invalidation
 - [ ] 6.11 Preview isolation tests
 
 ## 7. Dedicated sculpt layers
