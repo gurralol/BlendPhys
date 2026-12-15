@@ -2,11 +2,11 @@
 
 Evaluate each physics body and each rig in two stages, before and after the physics world, so
 one character needs one mesh and one rig, with no driver objects and no control and deform rig
-split. This is the "Later (optional)" item of `PHYSICS_PLAN.md`.
+split. This is the "Later (optional)" item of `docs/plans/PHYSICS_PLAN.md`.
 
 ## Working rules
 
-- Same as `PHYSICS_PLAN.md`: branch `blendphys`, never push; one commit per step, prefixed
+- Same as `docs/plans/PHYSICS_PLAN.md`: branch `blendphys`, never push; one commit per step, prefixed
   `Split: <step>`, with the step's checkbox ticked in the same commit; tag `split-pN` at each
   phase end, then stop.
 - Keep every existing test passing, and the soft body reference dump identical unless a step

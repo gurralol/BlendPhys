@@ -11,7 +11,7 @@ collide with the recorded motion or follow it through an attachment.
 Work on `blendphys` and never push to `origin`. Make one buildable, tested commit
 per step. Start its commit message with `Physics World:` and the step number,
 and tick the checkbox here in that commit. Batch DNA and RNA changes. Physics
-Precision belongs to the separate go/no-go decision in PHYSICS_PLAN.md step 10.5.
+Precision belongs to the separate go/no-go decision in docs/plans/PHYSICS_PLAN.md step 10.5.
 
 Run the physics suite after every step:
 

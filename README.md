@@ -34,17 +34,22 @@ Files that use BlendPhys features lose them when opened in regular Blender.
 
 ### Build on Kubuntu (x86-64)
 
-For a fresh checkout, install the prerequisites, clone BlendPhys, and fetch the Linux libraries.
+For a smaller download, clone only the latest commit and skip the Git LFS test data.
+The separate `git lfs pull` step downloads the brushes, startup file, and other runtime assets.
 
 ```bash
 sudo apt update
 sudo apt install git git-lfs python3
 git lfs install
-git clone https://github.com/gurralol/BlendPhys.git
+GIT_LFS_SKIP_SMUDGE=1 git clone --depth 1 https://github.com/gurralol/BlendPhys.git
 cd BlendPhys
+git lfs pull --exclude="tests/**"
 python3 build_files/build_environment/install_linux_packages.py
 git submodule update --init --checkout lib/linux_x64
 ```
+
+To download the test data later, run `git lfs pull` from the checkout.
+To fetch the full history of the cloned branch, run `git fetch --unshallow`.
 
 Build in a directory next to the checkout, then launch BlendPhys.
 
@@ -84,6 +89,10 @@ To check the build without opening a window, run this from the checkout. It prin
 ../build_blendphys_5_3_1/bin/blender --background --factory-startup --python-exit-code 1 \
   --python-expr "import bpy; mods = bpy.context.active_object.modifiers; print([mods.new(t, t).type for t in ('POLYFILL', 'VERTEX_GROUPS')])"
 ```
+
+## Development
+
+The [development plans](docs/plans/) track implementation and testing for BlendPhys features.
 
 ## License
 

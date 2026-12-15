@@ -1144,7 +1144,7 @@ Tagged `physics-p9`.
 
 Split each object's evaluation into a before-physics and after-physics part inside Blender's
 core, so driver objects and the control/deform rig split are no longer needed. Planned in
-`EVALUATION_SPLIT_PLAN.md`.
+`docs/plans/EVALUATION_SPLIT_PLAN.md`.
 
 ## Physics 2.0
 
@@ -1269,9 +1269,9 @@ solver settings. Preview is explicit and has its own disposable cache.
   Open chains use host rod constraints with CUDA contacts. Curl retention, animated
   twist, subframe replay and two hair clumps passed on both devices. All 33 CPU
   and five CUDA tests passed.
-- [x] **16.2a** J.6 in JIGGLE_PLAN.md. Verify the stability map, hand posing,
+- [x] **16.2a** J.6 in docs/plans/JIGGLE_PLAN.md. Verify the stability map, hand posing,
   skipped frames, repeated evaluation, scrub and replay in a shared world.
-- [x] **16.2b** J.7 in JIGGLE_PLAN.md. Support length compensation for jiggle rigs.
+- [x] **16.2b** J.7 in docs/plans/JIGGLE_PLAN.md. Support length compensation for jiggle rigs.
 - [x] **16.2c** Add frequency, damping ratio, angular limits and twist controls.
   Standalone and world bones track 2 and 4 Hz, preserve swing timing under
   a tenfold mass change and respect twist limits. All 35 CPU checks passed.
@@ -1306,7 +1306,7 @@ solver settings. Preview is explicit and has its own disposable cache.
 
 ### Phase 19 — Evaluation and caches
 
-- [x] **19.1** Complete E.0–E.4 in EVALUATION_SPLIT_PLAN.md for single evaluation
+- [x] **19.1** Complete E.0–E.4 in docs/plans/EVALUATION_SPLIT_PLAN.md for single evaluation
   of body inputs and a single animated and simulated armature.
 - [x] **19.2a** Link source and receiving groups next to assigned objects.
   Warn about stale, missing, disabled and short source bakes before evaluation.

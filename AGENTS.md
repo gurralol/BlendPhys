@@ -2,11 +2,11 @@
 
 Paths below are relative to this checkout. Start with the requested modifier in `source/blender/modifiers/intern/` and its matching test in `tests/python/modeling/modifiers/`.
 
-For the unified character physics work, follow `PHYSICS_PLAN.md`: one commit per step, and tick the step's checkbox in the same commit.
-For moving the physics world's settings (substeps, cache, frame range, colliders) from the bodies to the scene, follow `WORLD_SETTINGS_PLAN.md` the same way.
-For the DLSS denoiser backport and Cycles DLSS viewport playblasts, follow `DLSS_PLAN.md` the same way.
-For native stylized texture painting, follow `PAINTING_PLAN.md` the same way. Start in `source/blender/editors/sculpt_paint/` and `tests/python/sculpt_paint/`.
-For native sculpting follow `SCULPTING_PLAN.md` on `blendphys`. Build and test in `~/Projects/build_blendphys`.
+For the unified character physics work, follow `docs/plans/PHYSICS_PLAN.md`: one commit per step, and tick the step's checkbox in the same commit.
+For moving the physics world's settings (substeps, cache, frame range, colliders) from the bodies to the scene, follow `docs/plans/WORLD_SETTINGS_PLAN.md` the same way.
+For the DLSS denoiser backport and Cycles DLSS viewport playblasts, follow `docs/plans/DLSS_PLAN.md` the same way.
+For native stylized texture painting, follow `docs/plans/PAINTING_PLAN.md` the same way. Start in `source/blender/editors/sculpt_paint/` and `tests/python/sculpt_paint/`.
+For native sculpting follow `docs/plans/SCULPTING_PLAN.md` on `blendphys`. Build and test in `~/Projects/build_blendphys`.
 
 | Feature | Implementation | Tests or related code |
 | --- | --- | --- |

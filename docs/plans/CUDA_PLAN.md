@@ -194,5 +194,5 @@ for it to use.
 
 - [x] **4.1 Write down what was learned.** Fill in the *Rebuild costs* times and the MSVC
   answer from 1.2–1.4 (done). Then commit this file on its own:
-  `git -C blender add CUDA_PLAN.md`, then commit with `Build: CUDA kernel for sm_61 plan`.
+  `git -C blender add docs/plans/CUDA_PLAN.md`, then commit with `Build: CUDA kernel for sm_61 plan`.
   *Done when:* committed.

@@ -2,7 +2,7 @@
 
 One XPBD solver simulates flesh, cloth, strands, rigid props and jiggle bones together, with
 contact and attachments between all of them, also between characters. This guide shows how to
-set a character up. `PHYSICS_PLAN.md` records how each part was built and tested.
+set a character up. [The physics plan](docs/plans/PHYSICS_PLAN.md) records how each part was built and tested.
 
 ## Bodies
 

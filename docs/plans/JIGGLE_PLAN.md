@@ -6,7 +6,7 @@ it, and locks the result in with tests.
 
 ## Working rules
 
-- Same as `PHYSICS_PLAN.md`: branch `blendphys`, never push; one commit per step, prefixed
+- Same as `docs/plans/PHYSICS_PLAN.md`: branch `blendphys`, never push; one commit per step, prefixed
   `Jiggle: <step>`, with the step's checkbox ticked in the same commit; tag `jiggle-p1` when all
   steps are done, then stop.
 - Keep every existing test passing (the 26 physics tests and the soft body reference dump).
