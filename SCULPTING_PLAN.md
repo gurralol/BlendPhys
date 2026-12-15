@@ -216,7 +216,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 14.1 Invalidation audit
 - [x] 14.2 Local density
 - [x] 14.3 Mask restrictions
-- [ ] 14.4 Boundary and symmetry
+- [x] 14.4 Boundary and symmetry
 - [x] 14.5 Adaptive sizing
 - [x] 14.6 Uniform triangles
 - [x] 14.7 Attribute transfer

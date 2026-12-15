@@ -303,3 +303,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **14.2** Coarse Areas returned 0.5 for a grid with 0.125 edge length and 0.25 reference distance.
 
 - **14.3** test_adaptive retained all original points and split only eligible edges inside the unprotected strip.
+
+- **14.4** All 140 new points had mirrored counterparts and none lay on the open border.
