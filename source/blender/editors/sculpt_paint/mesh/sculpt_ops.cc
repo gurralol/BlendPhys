@@ -65,6 +65,7 @@
 #include "sculpt_dyntopo.hh"
 #include "sculpt_flood_fill.hh"
 #include "sculpt_intern.hh"
+#include "sculpt_layer_undo.hh"
 #include "sculpt_undo.hh"
 
 #include "RNA_access.hh"
@@ -80,6 +81,7 @@
 #include <cstring>
 
 namespace blender::ed::sculpt_paint {
+
 
 /* -------------------------------------------------------------------- */
 /** \name Set Persistent Base Operator
@@ -1421,6 +1423,7 @@ static void SCULPT_OT_mask_from_boundary(wmOperatorType *ot)
 void operatortypes_sculpt()
 {
   WM_operatortype_append(SCULPT_OT_brush_stroke);
+  WM_operatortype_append(SCULPT_OT_replay_form);
   WM_operatortype_append(SCULPT_OT_sculptmode_toggle);
   WM_operatortype_append(SCULPT_OT_set_persistent_base);
   WM_operatortype_append(SCULPT_OT_layer_edit);

@@ -64,6 +64,15 @@ def test():
     yield .4
     saved = positions(obj.data)
     assert np.any(original != saved)
+    with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
+        assert bpy.ops.sculpt.replay_form('EXEC_DEFAULT', True, width=.6, strength=.4) == {'FINISHED'}
+    yield .3
+    assert np.any(saved != positions(obj.data))
+    with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
+        assert bpy.ops.ed.undo() == {'FINISHED'}
+    yield .3
+    np.testing.assert_array_equal(saved, positions(obj.data))
+    print("Replay undo passed",flush=True)
     name = obj.name
     with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
         assert bpy.ops.ed.undo() == {'FINISHED'}

@@ -3864,6 +3864,19 @@ class VIEW3D_MT_sculpt(Menu):
 
         layout.menu("VIEW3D_MT_sculpt_transform", text="Transform")
 
+        brush = context.tool_settings.sculpt.brush
+        if brush and brush.sculpt_brush_type == 'CLAY' and brush.sculpt_settings.profile != 'STANDARD':
+            passes = layout.column()
+            passes.operator_context = 'EXEC_REGION_WIN'
+            for label, width, strength in (
+                    ("Repeat Sculpt Pass", 1.0, 1.0),
+                    ("Repeat Narrow", 0.5, 1.0),
+                    ("Repeat Wide", 1.5, 1.0),
+                    ("Repeat Lightly", 1.0, 0.35)):
+                props = passes.operator("sculpt.replay_form", text=label)
+                props.width = width
+                props.strength = strength
+
         layout.separator()
 
         props = layout.operator("sculpt.face_set_change_visibility", text="Toggle Visibility")

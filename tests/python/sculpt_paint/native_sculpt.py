@@ -46,7 +46,7 @@ def line(brush, ctx, scale=.38, spacing=.1, pen=False, y=0., invert=False):
                        is_start=i == 0, pressure=.12+.88*i/(count-1) if pen else 1.,
                        size=brush.size, time=i/120, x_tilt=.35 if pen else 0., y_tilt=.05)
                   for i, p in enumerate(points)]
-        assert bpy.ops.sculpt.brush_stroke(stroke=stroke, override_location=True,
+        assert bpy.ops.sculpt.brush_stroke('EXEC_DEFAULT', True, stroke=stroke, override_location=True,
                                            mode='INVERT' if invert else 'NORMAL') == {'FINISHED'}
 
 

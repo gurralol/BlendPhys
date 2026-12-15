@@ -206,6 +206,8 @@ struct StepData {
    */
   Type type = Type::None;
   std::unique_ptr<LayerChange> layer_change;
+  std::shared_ptr<const Recording> recording;
+  size_t recording_bytes = 0;
 
   /** Name of the object associated with this undo data (`object.id.name`). */
   std::string object_name;
@@ -495,6 +497,26 @@ static StepData *get_step_data()
     return &us->data;
   }
   return nullptr;
+}
+
+std::shared_ptr<const Recording> active_recording()
+{
+  UndoStack *stack = ED_undo_stack_get();
+  UndoStep *step = stack ? stack->step_active : nullptr;
+  if (!step || step->type != BKE_UNDOSYS_TYPE_SCULPT || !step->is_applied) {
+    return {};
+  }
+  return reinterpret_cast<SculptUndoStep *>(step)->data.recording;
+}
+
+void attach_recording(std::shared_ptr<const Recording> recording, size_t bytes)
+{
+  if (ED_undo_stack_get()) {
+    if (StepData *data = get_step_data()) {
+      data->recording = std::move(recording);
+      data->recording_bytes = bytes;
+    }
+  }
 }
 
 static bool use_multires_undo(const StepData &step_data, const SculptSession &ss)
@@ -2238,7 +2260,7 @@ static bool step_encode(bContext * /*C*/, Main *bmain, UndoStep *us_p)
   /* Dummy, encoding is done along the way by adding tiles
    * to the current 'SculptUndoStep' added by encode_init. */
   SculptUndoStep *us = reinterpret_cast<SculptUndoStep *>(us_p);
-  us->step.data_size = us->data.undo_size;
+  us->step.data_size = us->data.undo_size + us->data.recording_bytes;
   if (us->data.layer_change) {
     us->step.data_size += us->data.layer_change->bytes;
   }

@@ -369,6 +369,34 @@ def test_closed():
     measure('Soft Tissue',1)
 
 
+def test_repeat():
+    def repeat(width=1., strength=1.):
+        mesh, basis, _, ctx = clay_compare.setup("Clay","flat",97)
+        brush = activate('Ribbon')
+        line(brush,ctx,pen=True)
+        initial = positions(mesh)
+        with bpy.context.temp_override(**ctx):
+            assert bpy.ops.sculpt.replay_form(width=width,strength=strength) == {'FINISHED'}
+            result = positions(mesh)
+            assert np.any(result != initial) and np.isfinite(result).all()
+            obj = bpy.context.object
+            obj.location.x += .2
+            bpy.context.view_layer.update()
+            assert bpy.ops.sculpt.replay_form() == {'CANCELLED'}
+            obj.location.x -= .2
+            bpy.context.view_layer.update()
+            activate("Hair Clump")
+            assert bpy.ops.sculpt.replay_form() == {'CANCELLED'}
+            np.testing.assert_array_equal(result,positions(mesh))
+        return np.linalg.norm(result-initial,axis=1).sum()
+    default = repeat()
+    narrow = repeat(width=.5)
+    wide = repeat(width=1.5)
+    light = repeat(strength=.25)
+    print("Repeat pass",default,narrow,wide,light,flush=True)
+    assert 0 < light < default and 0 < narrow < wide
+
+
 if __name__ == '__main__':
     test_dynamics()
     test_forms()
@@ -377,3 +405,4 @@ if __name__ == '__main__':
     test_grid_refine()
     test_topology()
     test_closed()
+    test_repeat()

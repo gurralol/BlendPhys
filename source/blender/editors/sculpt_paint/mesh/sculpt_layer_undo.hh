@@ -8,10 +8,17 @@ struct Object;
 struct Scene;
 struct bContext;
 struct wmOperator;
-namespace ed::sculpt_paint::undo {
+struct wmOperatorType;
+namespace ed::sculpt_paint {
+void SCULPT_OT_replay_form(wmOperatorType *ot);
+namespace undo {
 
 /* Independent of the tree and its node indices. A stack edit can rebuild
  * the tree, including when switching between Multires levels. */
+struct Recording;
+std::shared_ptr<const Recording> active_recording();
+void attach_recording(std::shared_ptr<const Recording> recording, size_t bytes);
+
 struct LayerChange {
   virtual ~LayerChange() = default;
   virtual void swap_state(bContext *C, Object &object) = 0;
@@ -23,5 +30,6 @@ void push_layer_change(const Scene &scene,
                        const wmOperator *op,
                        std::unique_ptr<LayerChange> change);
 
-}  // namespace ed::sculpt_paint::undo
+}  // namespace undo
+}  // namespace ed::sculpt_paint
 }  // namespace blender

@@ -98,6 +98,7 @@
 #include "sculpt_pose.hh"
 #include "sculpt_tetrahedral.hh"
 #include "sculpt_undo.hh"
+#include "sculpt_layer_undo.hh"
 
 #include "RNA_access.hh"
 #include "RNA_define.hh"
@@ -4907,8 +4908,45 @@ std::optional<float3> stroke_get_location_bvh(bContext *C,
   return stroke_get_location_bvh(*depsgraph, vc, sd, brush, mval, force_original);
 }
 
+namespace undo {
+struct Recording {
+  Vector<PaintStroke::StrokeStep> samples;
+  float4x4 projection, transform;
+  unsigned int object_id, mesh_id, brush_id;
+  int verts, profile, mode;
+  int2 viewport;
+
+  void initialize(const ViewContext &vc, const Object &object, const Brush &brush, wmOperator *op)
+  {
+    projection = float4x4(vc.rv3d->persmat);
+    transform = object.object_to_world();
+    object_id = object.id.session_uid;
+    const Mesh &mesh = *id_cast<const Mesh *>(object.data);
+    mesh_id = mesh.id.session_uid;
+    brush_id = brush.id.session_uid;
+    verts = mesh.verts_num;
+    profile = brush.sculpt_settings.profile;
+    mode = RNA_enum_get(op->ptr, "mode");
+    viewport = int2(vc.region->winx, vc.region->winy);
+  }
+
+  bool matches(const Recording &other) const
+  {
+    return object_id == other.object_id && mesh_id == other.mesh_id &&
+           brush_id == other.brush_id && profile == other.profile && verts == other.verts &&
+           viewport == other.viewport && transform == other.transform &&
+           projection == other.projection;
+  }
+};
+}  // namespace undo
+
 struct SculptPaintStroke final : public PaintStroke {
   TetrahedralSculptDeform tet_deform_;
+  std::shared_ptr<undo::Recording> capture_;
+  std::shared_ptr<const undo::Recording> source_;
+  int sample_index_ = 0;
+  float width_ = 1.0f;
+  float strength_ = 1.0f;
   Main *bmain_;
   Sculpt *sculpt_;
   Base *base_;
@@ -5558,6 +5596,16 @@ bool SculptPaintStroke::test_start(wmOperator *op, const float2 mouse)
 
     cursor_geometry_info_update(*this->depsgraph, *paint, sculpt_, this->vc, base_, mouse, false);
 
+    if (!source_ && brush.sculpt_brush_type == SCULPT_BRUSH_TYPE_CLAY &&
+        brush.sculpt_settings.profile != SCULPT_FORM_STANDARD &&
+        bke::object::pbvh_get(*this->object)->type() == bke::pbvh::Type::Mesh &&
+        ELEM(BrushStrokeMode(RNA_enum_get(op->ptr, "mode")),
+             BrushStrokeMode::Normal,
+             BrushStrokeMode::Invert))
+    {
+      capture_ = std::make_shared<undo::Recording>();
+      capture_->initialize(this->vc, *this->object, brush, op);
+    }
     undo::push_begin_ex(*this->scene, *this->object, sculpt_brush_type_name(brush));
     Object &ob = *this->object;
     if (bke::object::pbvh_get(ob)->type() == bke::pbvh::Type::Mesh &&
@@ -5729,15 +5777,27 @@ void SculptPaintStroke::update_step(wmOperator * /*op*/, const StrokeStep &strok
 
   stroke_modifiers_check(depsgraph, ob, &brush);
   stroke_cache_update(this->vc, depsgraph, sd.paint, brush, ob, stroke_step);
+  if (capture_) {
+    if (capture_->samples.size() < 4096) {
+      capture_->samples.append(stroke_step);
+    }
+    else {
+      capture_.reset();
+    }
+  }
+  if (source_ && sample_index_ < source_->samples.size()) {
+    cache->clay.width *= width_;
+    cache->clay.gain = source_->samples[sample_index_++].sculpt_gain;
+  }
   restore_from_undo_step_if_necessary(depsgraph, sd, ob);
 
   if (dyntopo::stroke_is_dyntopo(ob, brush)) {
-    cache->base_brush_strength = brush_strength(sd, *cache);
+    cache->base_brush_strength = brush_strength(sd, *cache) * strength_;
     do_symmetrical_brush_actions_with_tiling_and_feathering(
         depsgraph, scene, sd.paint, ob, dynamic_topology_update, nullptr);
   }
 
-  cache->base_brush_strength = brush_strength(sd, *cache);
+  cache->base_brush_strength = brush_strength(sd, *cache) * strength_;
   do_symmetrical_brush_actions_with_tiling_and_feathering(
       depsgraph, scene, sd.paint, ob, do_brush_action, nullptr);
 
@@ -5805,6 +5865,14 @@ void SculptPaintStroke::done(bool is_cancel, bool stroke_started)
   ss.cache = nullptr;
 
   if (!is_cancel && stroke_started) {
+    if (capture_) {
+      undo::attach_recording(
+          capture_, sizeof(undo::Recording) + capture_->samples.capacity() * sizeof(StrokeStep));
+    }
+    else if (source_) {
+      undo::attach_recording(
+          source_, sizeof(undo::Recording) + source_->samples.capacity() * sizeof(StrokeStep));
+    }
     undo::push_end(*this->object);
   }
 
@@ -6020,6 +6088,60 @@ void SCULPT_OT_brush_stroke(wmOperatorType *ot)
                          "Ignore Background Click",
                          "Clicks on the background do not start the stroke");
   RNA_def_property_flag(prop, PROP_SKIP_SAVE);
+}
+
+static wmOperatorStatus replay_exec(bContext *C, wmOperator *op)
+{
+  const auto recorded = undo::active_recording();
+  const Brush *brush = BKE_paint_brush_for_read(&CTX_data_tool_settings(C)->sculpt->paint);
+  Object &object = *CTX_data_active_object(C);
+  if (!brush || !recorded || recorded->samples.is_empty() || !CTX_wm_region_view3d(C)) {
+    BKE_report(op->reports, RPT_WARNING, "Replay needs a recent form stroke in this viewport");
+    return OPERATOR_CANCELLED;
+  }
+  ViewContext vc = ED_view3d_viewcontext_init(C, CTX_data_depsgraph_pointer(C));
+  undo::Recording current;
+  current.initialize(vc, object, *brush, op);
+  if (!current.matches(*recorded) || !sculpt_layer_writable(object, op->reports)) {
+    BKE_report(op->reports, RPT_WARNING, "The brush, object or view changed since the stroke");
+    return OPERATOR_CANCELLED;
+  }
+  RNA_enum_set(op->ptr, "mode", recorded->mode);
+  RNA_collection_clear(op->ptr, "stroke");
+  for (const PaintStroke::StrokeStep &sample : recorded->samples) {
+    PointerRNA item;
+    RNA_collection_add(op->ptr, "stroke", &item);
+    RNA_float_set_array(&item, "mouse_event", sample.mouse_event);
+    RNA_float_set_array(&item, "location", sample.location);
+    RNA_float_set(&item, "pressure", sample.pressure);
+    RNA_float_set(&item, "x_tilt", sample.tilt.x);
+    RNA_float_set(&item, "y_tilt", sample.tilt.y);
+    RNA_float_set(&item, "size", sample.size);
+  }
+  brush_stroke_init(C, op);
+  SculptPaintStroke *stroke = MEM_new<SculptPaintStroke>(__func__, C, op, nullptr);
+  stroke->source_ = recorded;
+  stroke->width_ = RNA_float_get(op->ptr, "width");
+  stroke->strength_ = RNA_float_get(op->ptr, "strength");
+  op->customdata = stroke;
+  const wmOperatorStatus status = stroke->exec(C, op);
+  MEM_delete(stroke);
+  op->customdata = nullptr;
+  RNA_collection_clear(op->ptr, "stroke");
+  return status;
+}
+
+void SCULPT_OT_replay_form(wmOperatorType *ot)
+{
+  ot->name = "Replay Sculpt Pass";
+  ot->idname = "SCULPT_OT_replay_form";
+  ot->description = "Apply another pass along the last form stroke in the same view";
+  ot->exec = replay_exec;
+  ot->poll = sculpt_mode_and_brush_poll;
+  paint_stroke_operator_properties(ot);
+  RNA_def_float(ot->srna, "width", 1, .05f, 3, "Width", "Scale the recorded tip width", .25f, 2);
+  RNA_def_float(
+      ot->srna, "strength", 1, .01f, 2, "Strength", "Scale the deposition strength", .1f, 2);
 }
 
 /* Fake Neighbors. */
