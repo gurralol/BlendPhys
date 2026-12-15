@@ -281,3 +281,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **16.4** Clay uses per-thread scratch vectors and node-local arrays on the three tested backends.
 
 - **16.5** Local material deformation updates changed PBVH bounds and tags affected nodes. The foreground cancellation and undo suite passed.
+
+- **16.9** Repeated simulated pen strokes and repeated weighted smoothing produced the same positions within the numerical test tolerances.
