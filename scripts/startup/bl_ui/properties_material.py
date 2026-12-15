@@ -559,6 +559,7 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                         panel.label(text="Rebake after mesh changes", icon='ERROR')
             layout.operator("material.paint_stack_pack", icon='PACKAGE')
             layout.prop(stack, "export_preset")
+            layout.prop(stack, "export_format")
             if stack.export_preset != 'UNLIT':
                 layout.prop(stack, "normal_convention")
                 layout.prop(stack, "normal_strength")

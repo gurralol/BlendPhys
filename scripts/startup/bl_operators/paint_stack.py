@@ -692,6 +692,9 @@ class MATERIAL_OT_paint_map_mask(bpy.types.Operator):
 
 
 class MaterialPaintStack(PropertyGroup):
+    export_format: EnumProperty(name="File Format", items=[
+        ('EXR', "Linear EXR", "32-bit float with premultiplied alpha"),
+        ('PNG', "16-bit PNG", "Straight sRGB color, linear data and height centered at half")])
     export_preset: EnumProperty(name="Export Preset", items=[
         ('SEPARATE', "Separate Maps", "Paint contribution with independent channel alpha"),
         ('ORM', "Base Color + ORM", "Opaque occlusion, roughness, metallic packed into RGB"),

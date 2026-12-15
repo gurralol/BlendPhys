@@ -41,11 +41,57 @@ def tangent_normal(height, convention, strength):
     return normal*.5 + .5
 
 
+def save_png(path, channel, values, alpha):
+    """16-bit straight RGBA. Apply sRGB only to scene-linear color in standard Rec.709."""
+    import numpy as np
+    import struct
+    import zlib
+    from .paint_stack import CHANNELS
+    h, w = values.shape[:2]
+    rgb = np.divide(values, alpha, out=np.zeros_like(values), where=alpha > 0) if channel in CHANNELS else values
+    if channel == 'color':
+        rgb = np.maximum(0, rgb)
+        rgb = np.where(rgb <= .0031308, 12.92*rgb, 1.055*rgb**(1/2.4)-.055)
+    elif channel == 'height':
+        rgb = .5 + .5*rgb
+
+    def chunk(tag, data):
+        file.write(struct.pack(">I", len(data)))
+        file.write(tag)
+        file.write(data)
+        file.write(struct.pack(">I", zlib.crc32(data, zlib.crc32(tag))))
+
+    with path.open("xb") as file:
+        file.write(b"\x89PNG\r\n\x1a\n")
+        chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 16, 6, 0, 0, 0))
+        if channel == 'color':
+            chunk(b"sRGB", bytes([0]))
+        else:
+            chunk(b"gAMA", struct.pack(">I", 100000))
+        stream = zlib.compressobj(4)
+        line = np.empty((w, 4), dtype=np.float32)
+        for row in reversed(range(h)):
+            line[:, :3] = rgb[row]
+            line[:, 3:] = alpha[row]
+            encoded = np.rint(np.clip(line, 0, 1)*65535).astype(">u2")
+            data = stream.compress(b"\0"+encoded.tobytes())
+            if data:
+                chunk(b"IDAT", data)
+        chunk(b"IDAT", stream.flush())
+        chunk(b"IEND", b"")
+
+
 def export_maps(material, parent):
     from .paint_stack import CHANNELS, composite
     stack = material.paint_stack
     prefix = bpy.path.clean_name(material.name) + "_paint_"
     directory = Path(tempfile.mkdtemp(prefix=prefix, dir=parent))
+    def write(channel, values, alpha):
+        if stack.export_format == 'PNG':
+            save_png(directory / (channel + ".png"), channel, values, alpha)
+        else:
+            save_exr(directory / (channel + ".exr"), values, alpha)
+
     if stack.export_preset == 'ORM':
         import numpy as np
         from .paint_maps import map_values
@@ -55,17 +101,17 @@ def export_maps(material, parent):
             orm[:, :, 0] = 1 - ao[:, :, 3]*(1-ao[:, :, 0])
         orm[:, :, 1:2] = composite(stack, 'roughness', base=.5)[0]
         orm[:, :, 2:] = composite(stack, 'metallic', base=0)[0]
-        save_exr(directory / "orm.exr", orm, np.ones_like(orm[:, :, :1]))
+        write("orm", orm, np.ones_like(orm[:, :, :1]))
     for channel in CHANNELS:
         if stack.export_preset == 'UNLIT' and channel != 'color':
             continue
         if stack.export_preset == 'ORM' and channel in {'roughness', 'metallic'}:
             continue
         values, alpha = composite(stack, channel)
-        save_exr(directory / (channel + ".exr"), values, alpha)
+        write(channel, values, alpha)
         if channel == "height":
             normal = tangent_normal(values, stack.normal_convention, stack.normal_strength)
-            save_exr(directory / "normal.exr", normal, alpha*0 + 1)
+            write("normal", normal, alpha*0 + 1)
     return directory
 
 

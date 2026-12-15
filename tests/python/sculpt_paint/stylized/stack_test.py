@@ -528,6 +528,27 @@ def export():
         assert {file.stem for file in path.iterdir()} == {'color'}
 
 
+        stack.export_format = 'PNG'
+        stack.export_preset = 'SEPARATE'
+        path = export_maps(stack.id_data, folder)
+        for key in ('color', 'height', 'roughness'):
+            file = path / (key + ".png")
+            assert file.read_bytes()[24] == 16
+            image = bpy.data.images.load(str(file))
+            if key != 'color':
+                image.colorspace_settings.name = "Non-Color"
+            values = pixels(image).reshape(stack.resolution, stack.resolution, 4)
+            expected, alpha = composite(stack, key)
+            if key == 'color':
+                np.testing.assert_allclose(values[:, :, :3], expected, atol=.001)
+            else:
+                result = values[:, :, :1]
+                if key == 'height':
+                    result = 2*result - 1
+                np.testing.assert_allclose(result*alpha, expected, atol=.001)
+            bpy.data.images.remove(image)
+
+
 if __name__ == '__main__':
     ownership()
     setup()
