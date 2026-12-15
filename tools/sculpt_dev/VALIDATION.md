@@ -133,3 +133,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **3.6** Alternating jitter produced different geometry with heading smoothing at 0.9.
 
 - **3.7** Simulated tilt changed orientation and reduced footprint area with tilt aspect enabled.
+
+- **3.9** test_dynamics checked stationary taps and repeated holds.
