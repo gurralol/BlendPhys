@@ -11,16 +11,62 @@ from bpy.props import (
 from bpy.types import PropertyGroup
 
 
+CHANNELS = {"color": "Base Color", "roughness": "Roughness", "metallic": "Metallic"}
+
+
+def sync_layer(layer, _context):
+    tree = layer.id_data.node_tree
+    if not tree or not layer.uid:
+        return
+    for node in tree.nodes:
+        if node.get("paint_uid") != layer.uid:
+            continue
+        role = node.get("paint_role")
+        if role == "coverage":
+            node.inputs[1].default_value = layer.opacity if layer.visible else 0
+        elif role in CHANNELS:
+            value = getattr(layer, role)
+            node.inputs[7 if role == "color" else 3].default_value = (*value, 1) if role == "color" else value
+
+
+def layer_node(tree, layer, kind, role, location):
+    node = tree.nodes.new(kind)
+    node["paint_uid"] = layer.uid
+    node["paint_role"] = role
+    node.label = layer.name + " · " + CHANNELS.get(role, role.title())
+    node.location = location
+    return node
+
+
+def connect_channels(tree, shader, layer, canvas):
+    x, y = shader.location
+    coverage = layer_node(tree, layer, "ShaderNodeMath", "coverage", (x-680, y-400))
+    coverage.operation = 'MULTIPLY'
+    tree.links.new(canvas.outputs["Alpha"], coverage.inputs[0])
+    for i, (role, channel) in enumerate(CHANNELS.items()):
+        mix = layer_node(tree, layer, "ShaderNodeMix", role, (x-360, y-260*i))
+        mix.data_type = 'RGBA' if role == "color" else 'FLOAT'
+        target = shader.inputs[channel]
+        base = mix.inputs[6 if role == "color" else 2]
+        if target.is_linked:
+            tree.links.new(target.links[0].from_socket, base)
+        else:
+            base.default_value = target.default_value
+        tree.links.new(coverage.outputs[0], mix.inputs[0])
+        tree.links.new(mix.outputs[2 if role == "color" else 0], target)
+    sync_layer(layer, None)
+
+
 class MaterialPaintLayer(PropertyGroup):
     uid: StringProperty(options={'HIDDEN'})
     coverage: PointerProperty(type=bpy.types.Image)
     color: FloatVectorProperty(name="Base Color", subtype='COLOR', size=3, min=0, max=1,
-                               default=(.32, .12, .04))
-    roughness: FloatProperty(name="Roughness", min=0, max=1, default=.6)
-    metallic: FloatProperty(name="Metallic", min=0, max=1)
+                               default=(.32, .12, .04), update=sync_layer)
+    roughness: FloatProperty(name="Roughness", min=0, max=1, default=.6, update=sync_layer)
+    metallic: FloatProperty(name="Metallic", min=0, max=1, update=sync_layer)
     height: FloatProperty(name="Height", min=-1, max=1)
-    opacity: FloatProperty(name="Opacity", min=0, max=1, default=1)
-    visible: BoolProperty(name="Visible", default=True)
+    opacity: FloatProperty(name="Opacity", min=0, max=1, default=1, update=sync_layer)
+    visible: BoolProperty(name="Visible", default=True, update=sync_layer)
 
 
 class MaterialPaintStack(PropertyGroup):
@@ -78,9 +124,9 @@ class MATERIAL_OT_paint_stack_setup(bpy.types.Operator):
         tree = mat.node_tree
         shader = principled(mat)
         image = bpy.data.images.new(mat.name + " Coverage", stack.resolution, stack.resolution,
-                                    alpha=False)
+                                    alpha=True)
         image.colorspace_settings.name = 'Non-Color'
-        image.generated_color = (0, 0, 0, 1)
+        image.generated_color = (0, 0, 0, 0)
         image.pixels[0] = 0
         image.update()
         image.pack()
@@ -93,6 +139,7 @@ class MATERIAL_OT_paint_stack_setup(bpy.types.Operator):
         node.label = "Paint Coverage"
         node.image = image
         node.location = shader.location.x - 1000, shader.location.y - 400
+        connect_channels(tree, shader, layer, node)
         stack.version = 1
         context.view_layer.update()
         select_canvas(mat)

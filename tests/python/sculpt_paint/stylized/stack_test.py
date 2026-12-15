@@ -2,8 +2,14 @@
 """Material ownership, save/reload and paint stack regression checks."""
 from pathlib import Path
 import tempfile
+import sys
+import numpy as np
 
 import bpy
+
+sys.path.insert(0, str(Path(__file__).parent))
+from strokes import paint, pixels, samples, set_view3d_context_override
+from assets_test import activate
 
 
 def ownership():
@@ -41,17 +47,51 @@ def setup():
     shader = tree.nodes.get("Principled BSDF")
     tex = tree.nodes.new("ShaderNodeRGB")
     tree.links.new(tex.outputs[0], shader.inputs["Base Color"])
-    mat.paint_stack.resolution = 64
+    mat.paint_stack.resolution = 256
     assert bpy.ops.material.paint_stack_setup() == {'FINISHED'}
     assert not bpy.ops.material.paint_stack_setup.poll()
     assert mat.paint_stack.active.coverage.packed_file
     assert tree.nodes.active.image == mat.paint_stack.active.coverage
-    assert shader.inputs["Base Color"].links[0].from_node == tex
+    layer = mat.paint_stack.active
+    assert max(layer.coverage.pixels[:][3::4]) == 0
+    mixes = [shader.inputs[key].links[0].from_node for key in ("Base Color", "Roughness", "Metallic")]
+    assert mixes[0].inputs[6].links[0].from_node == tex
+    factor = mixes[0].inputs[0].links[0].from_node
+    assert all(mix.inputs[0].links[0].from_node == factor for mix in mixes)
+    assert factor.inputs[0].links[0].from_socket == tree.nodes.active.outputs["Alpha"]
+    layer.roughness = .25
+    assert mixes[1].inputs[3].default_value == .25
+    layer.opacity = .5
+    assert factor.inputs[1].default_value == .5
+    layer.visible = False
+    assert factor.inputs[1].default_value == 0
+    layer.visible = True
     tree.nodes.active = tex
     assert bpy.ops.material.paint_stack_select() == {'FINISHED'}
     assert tree.nodes.active.image == mat.paint_stack.active.coverage
 
 
+def stroke():
+    mat = bpy.context.object.active_material
+    ctx = bpy.context.copy()
+    set_view3d_context_override(ctx)
+    with bpy.context.temp_override(**ctx):
+        bpy.ops.view3d.view_axis(type='FRONT')
+        bpy.ops.view3d.view_selected()
+    bpy.ops.paint.texture_paint_toggle()
+    bpy.ops.material.paint_stack_select()
+    ctx = bpy.context.copy()
+    set_view3d_context_override(ctx)
+    brush = activate(ctx, 'Gouache')
+    brush.use_alpha = True
+    region = ctx['region']
+    image = mat.paint_stack.active.coverage
+    bpy.ops.ed.undo_push(message="Material")
+    paint(ctx, samples(lambda x, y: (region.width*x, region.height*y), 'line', 96))
+    assert np.count_nonzero(pixels(image)[3::4]) > 10
+
+
 if __name__ == '__main__':
     ownership()
     setup()
+    stroke()
