@@ -328,6 +328,20 @@ def maps():
     image = stack.maps["COVERAGE"].image
     coverage = pixels(image)[3::4]
     assert image.packed_file and .15 < coverage.mean() < .9
+    for mode in ('CURVATURE', 'CAVITY'):
+        stack.map_type = mode
+        assert bpy.ops.material.paint_map_bake() == {'FINISHED'}
+        values = pixels(stack.maps[mode].image)[::4][coverage > 0]
+        if mode == 'CURVATURE':
+            assert np.all(values > .5)
+        else:
+            assert np.all(values == 0)
+    from bl_operators.paint_maps import vertex_curvature
+    mesh = bpy.context.object.data.copy()
+    mesh.flip_normals()
+    mesh.update()
+    assert np.all(vertex_curvature(mesh) < 0)
+    bpy.data.meshes.remove(mesh)
 
 
 if __name__ == '__main__':

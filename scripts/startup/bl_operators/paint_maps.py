@@ -34,11 +34,34 @@ def fragments(mesh, slots, size):
                 yield y[inside], x[inside], tri, np.stack((w0[inside], w1[inside], w2[inside]), axis=1)
 
 
+def vertex_curvature(mesh):
+    """Signed normal displacement averaged over normalized neighboring edge directions."""
+    import numpy as np
+    coords = np.array([v.co[:] for v in mesh.vertices])
+    normals = np.array([v.normal[:] for v in mesh.vertices])
+    pairs = np.array([e.vertices[:] for e in mesh.edges], dtype=int).reshape(-1, 2)
+    a, b = pairs.T
+    edge = coords[b] - coords[a]
+    edge /= np.maximum(np.linalg.norm(edge, axis=1, keepdims=True), 1e-10)
+    total = np.zeros(len(coords))
+    np.add.at(total, a, -np.sum(edge*normals[a], axis=1))
+    np.add.at(total, b, np.sum(edge*normals[b], axis=1))
+    count = np.bincount(pairs.ravel(), minlength=len(coords))
+    return np.clip(total / np.maximum(count, 1), -1, 1)
+
+
 def rasterize(mesh, slots, size, mode):
     import numpy as np
     rgba = np.zeros((size, size, 4), dtype=np.float32)
+    if mode in {'CURVATURE', 'CAVITY'}:
+        bend = vertex_curvature(mesh)
     for y, x, tri, weights in fragments(mesh, slots, size):
-        rgba[y, x, :3] = 1
+        if mode in {'CURVATURE', 'CAVITY'}:
+            signed = weights @ bend[list(tri.vertices)]
+            value = .5 + .5*signed if mode == 'CURVATURE' else np.maximum(-signed, 0)
+            rgba[y, x, :3] = value[:, None]
+        else:
+            rgba[y, x, :3] = 1
         rgba[y, x, 3] = 1
     if not rgba[:, :, 3].any():
         raise ValueError("No UV area for this material in tile 1001")

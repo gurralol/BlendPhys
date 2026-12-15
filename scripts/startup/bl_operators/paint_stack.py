@@ -476,7 +476,9 @@ class MATERIAL_OT_paint_stack_merge(bpy.types.Operator):
         return {'FINISHED'}
 
 
-MAPS = [('COVERAGE', "UV Coverage", "Occupied texels of the selected material")]
+MAPS = [('CURVATURE', "Curvature", "Convex surfaces above gray, concave surfaces below"),
+        ('CAVITY', "Cavity", "Strength of concave bends"),
+        ('COVERAGE', "UV Coverage", "Occupied texels of the selected material")]
 
 
 class MaterialPaintMap(PropertyGroup):
@@ -515,7 +517,7 @@ class MATERIAL_OT_paint_map_bake(bpy.types.Operator):
 
 class MaterialPaintStack(PropertyGroup):
     maps: CollectionProperty(type=MaterialPaintMap)
-    map_type: EnumProperty(name="Mesh Map", items=MAPS)
+    map_type: EnumProperty(name="Mesh Map", items=MAPS, default='COVERAGE')
     results: CollectionProperty(type=MaterialPaintResult)
     inspection: EnumProperty(
         name="Inspect", update=inspect_channel,
