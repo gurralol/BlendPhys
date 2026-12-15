@@ -24,7 +24,7 @@ def test():
         obj.use_mesh_mirror_x = False
         bpy.ops.object.mode_set(mode='SCULPT')
         assert bpy.context.tool_settings.sculpt.brush.name == "Soft Clay"
-        activate("Hair Clump")
+        activate("Hair Clump").sculpt_settings.guide = 1.
         bpy.ops.sculpt.layer_edit(action='ADD', name="Strand")
         bpy.ops.ed.undo_push(message="Before stroke")
         bpy.ops.view3d.view_selected()
@@ -120,7 +120,7 @@ def test():
         for _ in range(2):
             bpy.ops.object.multires_subdivide(modifier="Multires")
         bpy.ops.object.mode_set(mode='SCULPT')
-        activate("Hair Clump")
+        activate("Hair Clump").sculpt_settings.guide = 1.
         bpy.ops.sculpt.layer_edit(action='ADD', name="Grid")
         bpy.ops.ed.undo_push(message="Grid test")
         bpy.ops.view3d.view_selected()

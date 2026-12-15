@@ -43,6 +43,7 @@
 #include "vw_paint_intern.hh"
 
 #include "brushes/brushes.hh"
+#include "brushes/clay_preview.hh"
 
 #include "editors/sculpt_paint/paint_intern.hh"
 
@@ -273,9 +274,19 @@ static void form_tip_draw(const PaintCursorContext &pcontext, const StrokeCache 
     return;
   }
   const float3 forward = math::cross(side, normal);
-  const float width = settings.profile >= SCULPT_FORM_TISSUE ||
-                      ELEM(settings.profile, SCULPT_FORM_PORES, SCULPT_FORM_PLANAR_POLISH,
-                           SCULPT_FORM_SKIN_TENSION) ? 1.0f : settings.width * std::max(.03f, cache.clay.width);
+  const float width = settings.profile >= SCULPT_FORM_TISSUE || ELEM(settings.profile,
+                                                                     SCULPT_FORM_PORES,
+                                                                     SCULPT_FORM_PLANAR_POLISH,
+                                                                     SCULPT_FORM_SKIN_TENSION) ?
+                          1.0f :
+                          settings.width * std::max(.03f, cache.clay.width);
+  const bool show_section = settings.guide > 0 && settings.profile < SCULPT_FORM_TISSUE &&
+                            settings.profile != SCULPT_FORM_SKIN_TENSION;
+  std::array<float3, 65> section;
+  std::array<float, 65> falloff;
+  if (show_section) {
+    brushes::clay::preview_section(*pcontext.brush, cache, side, section, falloff);
+  }
   const int symmetry = mesh_symmetry_xyz_get(*pcontext.vc.obact);
   GPU_line_width(1.0f);
   for (int pass = 0; pass <= symmetry; pass++) {
@@ -303,28 +314,42 @@ static void form_tip_draw(const PaintCursorContext &pcontext, const StrokeCache 
       const float alpha = pcontext.outline_alpha * settings.guide * (pass ? .45f : 1.0f);
       immUniformColor3fvAlpha(pcontext.outline_col, alpha);
       immBegin(GPU_PRIM_LINES, 6);
-      vertex(0,-1);
-      vertex(0,1);
-      vertex(-1,0);
-      vertex(1,0);
+      vertex(0, -1);
+      vertex(0, 1);
+      vertex(-1, 0);
+      vertex(1, 0);
       const float3 center = cache.clay.center;
-      const bool cut = ELEM(settings.profile, SCULPT_FORM_CHISEL, SCULPT_FORM_SCULPT_CREASE,
-                            SCULPT_FORM_WRINKLE, SCULPT_FORM_HAIR_GROOVE, SCULPT_FORM_TISSUE);
+      const bool cut = ELEM(settings.profile,
+                            SCULPT_FORM_CHISEL,
+                            SCULPT_FORM_SCULPT_CREASE,
+                            SCULPT_FORM_WRINKLE,
+                            SCULPT_FORM_HAIR_GROOVE,
+                            SCULPT_FORM_TISSUE);
       const float depth = cache.radius * settings.depth * cache.clay.depth *
                           ((cache.bstrength < 0) != cut ? -1.0f : 1.0f);
       immVertex3fv(pcontext.pos, symmetry_flip(center, ePaintSymmetryFlags(pass)));
-      immVertex3fv(pcontext.pos, symmetry_flip(center + normal * depth, ePaintSymmetryFlags(pass)));
+      immVertex3fv(pcontext.pos,
+                   symmetry_flip(center + normal * depth, ePaintSymmetryFlags(pass)));
       immEnd();
-      for (int ring = 1; ring < 4; ring++) {
-        const float fraction = .25f * ring;
-        immUniformColor3fvAlpha(pcontext.outline_col, alpha * (1.0f - fraction) *
-                                std::min(1.0f, 2.0f * cache.clay.strength));
-        immBegin(GPU_PRIM_LINE_STRIP, 33);
-        for (const int step : IndexRange(33)) {
-          const float angle = step * (float(M_PI) / 16.0f);
-          vertex(fraction * std::cos(angle), fraction * std::sin(angle));
+      if (show_section) {
+        immUniformColor3fvAlpha(pcontext.outline_col, alpha);
+        immBegin(GPU_PRIM_LINE_STRIP, 65);
+        for (const float3 &point : section) {
+          immVertex3fv(pcontext.pos, symmetry_flip(point, ePaintSymmetryFlags(pass)));
         }
         immEnd();
+        for (int ring = 1; ring < 4; ring++) {
+          const int sample = ring * 8;
+          const float fraction = sample / 32.0f;
+          immUniformColor3fvAlpha(pcontext.outline_col,
+                                  alpha * std::clamp(falloff[32 + sample], 0.0f, 1.0f));
+          immBegin(GPU_PRIM_LINE_STRIP, 33);
+          for (const int step : IndexRange(33)) {
+            const float angle = step * (float(M_PI) / 16.0f);
+            vertex(fraction * std::cos(angle), fraction * std::sin(angle));
+          }
+          immEnd();
+        }
       }
     }
   }

@@ -36,6 +36,8 @@
 
 #include "bmesh.hh"
 
+#include "clay_preview.hh"
+
 namespace blender::ed::sculpt_paint::brushes::clay {
 
 namespace {
@@ -430,6 +432,40 @@ static void calc_bmesh(const Depsgraph &depsgraph,
 }
 
 }  // namespace
+
+/* Evaluate a section of the current dab on its sampled plane. Never access
+ * the PBVH or write paint state from the overlay callback. */
+void preview_section(const Brush &brush,
+                     const StrokeCache &cache,
+                     const float3 &side,
+                     MutableSpan<float3> points,
+                     MutableSpan<float> influence)
+{
+  const int count = points.size();
+  Array<float2, 65> xy(count);
+  Array<float, 65> distances(count), depths(count, 0.0f);
+  Array<float3, 65> delta(count);
+  for (const int i : points.index_range()) {
+    const float x = 2.0f * i / (count - 1) - 1.0f;
+    xy[i] = {x, 0.0f};
+    points[i] = cache.clay.center + side * (cache.radius * x);
+  }
+  influence.fill(1.0f);
+  tip_distances(brush, xy, distances);
+  filter_distances_with_radius(1.0f, distances, influence);
+  apply_hardness_to_distances(1.0f, cache.hardness, distances);
+  BKE_brush_calc_curve_factors(eBrushCurvePreset(brush.curve_distance_falloff_preset),
+                               brush.curve_distance_falloff,
+                               distances,
+                               1.0f,
+                               influence);
+  const float3 offset = cache.clay.normal * (cache.bstrength < 0 ? -cache.radius : cache.radius);
+  form_deposit(
+      brush, cache, xy, depths, [&](int i) { return points[i]; }, offset, influence, delta);
+  for (const int i : points.index_range()) {
+    points[i] += delta[i];
+  }
+}
 
 void apply(const Depsgraph &depsgraph,
            const Sculpt &sd,
