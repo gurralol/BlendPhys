@@ -267,3 +267,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **8.2** Level one visibility changes restored the full level three evaluated surface within 2e-5.
 
 - **8.4** test_grid_refine switched sculpt levels from three to one and back with a layered surface.
+
+- **8.9** After synchronizing Multires data the smoothing test checked exact equality on all four borders of every 5 by 5 grid.
