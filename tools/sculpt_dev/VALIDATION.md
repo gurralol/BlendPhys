@@ -297,3 +297,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **11.8** Micro Polish moved 486 points at the palm knuckle. Its two passes use edge, volume and boundary protection.
 
 - **11.11** Reopened both portrait projects and the seven-layer hand. The palm retained its exact saved coordinates.
+
+- **12.7** Point attributes and vertex groups can supply simulation weights. test_thin read Stiffness weights of 0.75 on the back sheet and zero elsewhere. test_surface read Compliance.
