@@ -133,7 +133,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 ## 11. Polish
 
 - [x] 11.1 Profile pipeline
-- [ ] 11.2 CPU optimization
+- [x] 11.2 CPU optimization
 - [ ] 11.3 GPU acceleration with fallback
 - [ ] 11.4 Cache budgets
 - [ ] 11.5 Tablet and mouse testing
@@ -209,3 +209,9 @@ one 2K alpha image driving four shader channels took 7.32 ms excluding display.
 These figures do not establish interactive frame rates. The legacy 16/128/512 px
 diameter runs took 13.36/7.86/59.93 ms at 1K, 16.96/14.77/204.80 at 2K and
 24.20/34.76/808.97 at 4K. No measured legacy median exceeded baseline by 5%.
+
+11.2 — CPU optimization uses broadcast coordinates, cached validity and rotation,
+and strided extraction before copying. One-shot composites skip hashing.
+Same benchmark after optimization: 276.39 ms cold, 47.54 unchanged, 25.72 source,
+239.26 filter, 79.76 without stamps, 7.20 per 65-event stroke. Three random
+320×345 images at brush widths 2, 9 and 65 matched the previous stamp path exactly.

@@ -80,24 +80,29 @@ def stamp_rows(rgb, alpha, angles, size, seed):
     cos, sin = np.cos(theta), np.sin(theta)
     tint = rng.uniform(.94, 1.06, gy.shape).astype(np.float32)
     pigment = rgb[cy, cx]*tint[:, :, None]
+    valid = alpha[cy, cx, 0] > 0
+    cx, cy = cx.astype(np.float32), cy.astype(np.float32)
     output = rgb.copy()
     for start in range(0, h, 64):
         yield
         end = min(start+64, h)
-        y, x = np.mgrid[start:end, :w].astype(np.int32)
-        best = np.zeros_like(y, dtype=np.float32)
+        y, x = np.ogrid[start:end, :w]
+        iy, ix = y//size, x//size
+        y, x = y.astype(np.float32), x.astype(np.float32)
+        best = np.zeros((end-start, w), dtype=np.float32)
         block = output[start:end]
         for j in (-1, 0, 1):
             for i in (-1, 0, 1):
-                cell = (np.clip(y//size+j, 0, rows-1), np.clip(x//size+i, 0, cols-1))
-                u = (x-cx[cell]).astype(np.float32)/size
-                v = (y-cy[cell]).astype(np.float32)/size
-                a = u*cos[cell] + v*sin[cell]
-                b = v*cos[cell] - u*sin[cell]
+                cell = (np.clip(iy+j, 0, rows-1), np.clip(ix+i, 0, cols-1))
+                u = (x-cx[cell])/size
+                v = (y-cy[cell])/size
+                c, s = cos[cell], sin[cell]
+                a = u*c + v*s
+                b = v*c - u*s
                 strength = 1 - .55*a*a - 3.5*b*b + .09*np.cos(44*b+tint[cell]*30)
-                keep = (strength > best) & (alpha[cy[cell], cx[cell], 0] > 0)
-                best[keep] = strength[keep]
-                block[keep] = pigment[cell][keep]
+                keep = (strength > best) & valid[cell]
+                np.copyto(best, strength, where=keep)
+                np.copyto(block, pigment[cell], where=keep[:, :, None])
         blend = np.clip(best*4, 0, 1)[:, :, None]*(alpha[start:end] > 0)
         block[:] = rgb[start:end] + blend*(block-rgb[start:end])
     return output

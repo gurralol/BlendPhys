@@ -59,7 +59,7 @@ def copy_pixels(stack, source, target):
     target.update()
 
 
-def coverage_alpha(image, resolution, tile=1001):
+def coverage_alpha(image, resolution, tile=1001, stride=1):
     if image:
         image = tile_buffer(image, tile)
     import numpy as np
@@ -67,7 +67,7 @@ def coverage_alpha(image, resolution, tile=1001):
         raise ValueError("Missing or incompatible coverage image")
     values = np.empty(resolution * resolution * 4, dtype=np.float32)
     image.pixels.foreach_get(values)
-    return values.reshape(resolution, resolution, 4)[:, :, 3].copy()
+    return values.reshape(resolution, resolution, 4)[::stride, ::stride, 3].copy()
 
 
 def adjusted_value(layer, channel):
@@ -94,7 +94,8 @@ class CompositeCache:
     Compare alpha in tiles so one brush edit only recomposites the affected tiles.
     """
 
-    def __init__(self):
+    def __init__(self, track_changes=True):
+        self.track_changes = track_changes
         self.signature = None
         self.tiles = {}
         self.dirty = set()
@@ -123,22 +124,24 @@ class CompositeCache:
                 tile_buffer(layer.pigment, tile).pixels.foreach_get(data)
                 sources[layer.uid, "pigment"] = data.reshape(full, full, 4)[::stride, ::stride, :3].copy()
             if not layer.fill:
-                sources[layer.uid, "paint"] = coverage_alpha(layer.coverage, full, tile)[::stride, ::stride].copy()
+                sources[layer.uid, "paint"] = coverage_alpha(layer.coverage, full, tile, stride)
             if layer.mask and layer.use_mask:
-                sources[layer.uid, "mask"] = coverage_alpha(layer.mask, full, tile)[::stride, ::stride].copy()
+                sources[layer.uid, "mask"] = coverage_alpha(layer.mask, full, tile, stride)
         background = None if base is None else np.broadcast_to(np.asarray(base, np.float32), self.values.shape)
         self.dirty.clear()
         for y in range(0, n, 128):
             for x in range(0, n, 128):
                 region = np.s_[y:y+128, x:x+128]
-                digest = blake2b(digest_size=16)
-                for data in sources.values():
-                    digest.update(data[region].tobytes())
-                if background is not None:
-                    digest.update(background[region].tobytes())
-                key = digest.digest()
-                if self.tiles.get((x, y)) == key:
-                    continue
+                key = None
+                if self.track_changes:
+                    digest = blake2b(digest_size=16)
+                    for data in sources.values():
+                        digest.update(data[region].tobytes())
+                    if background is not None:
+                        digest.update(background[region].tobytes())
+                    key = digest.digest()
+                    if self.tiles.get((x, y)) == key:
+                        continue
                 values = self.values[region]
                 alpha = self.alpha[region]
                 values[:] = 0 if background is None else background[region]
@@ -168,7 +171,7 @@ class CompositeCache:
 
 def composite(stack, channel, base=None, layers=None, stride=1, tile=1001):
     """Premultiplied linear paint over an optional sampled base. Preserve signed scalars."""
-    return CompositeCache().update(stack, channel, base, layers, stride, tile)
+    return CompositeCache(track_changes=False).update(stack, channel, base, layers, stride, tile)
 
 
 def sync_layer(layer, _context):
