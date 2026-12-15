@@ -94,7 +94,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 6.1 Tip outline
 - [x] 6.2 Tilt and direction
 - [x] 6.3 Plane
-- [ ] 6.4 Mirror tips
+- [x] 6.4 Mirror tips
 - [ ] 6.5 Influence overlay
 - [x] 6.6 Displacement preview
 - [x] 6.7 Native redo
