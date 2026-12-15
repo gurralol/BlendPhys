@@ -32,6 +32,7 @@ _modules = [
     "object_align",
     "object_quick_effects",
     "object_randomize_transform",
+    "paint_stack",
     "presets",
     "render",
     "rigidbody",
@@ -65,6 +66,7 @@ def register():
     from . import (
         bone_selection_sets,
         copy_global_transform,
+        paint_stack,
     )
 
     for mod in _modules_loaded:
@@ -73,6 +75,7 @@ def register():
 
     bone_selection_sets.register()
     copy_global_transform.register()
+    paint_stack.register()
 
 
 def unregister():
@@ -80,10 +83,12 @@ def unregister():
     from . import (
         bone_selection_sets,
         copy_global_transform,
+        paint_stack,
     )
 
     bone_selection_sets.unregister()
     copy_global_transform.unregister()
+    paint_stack.unregister()
 
     for mod in reversed(_modules_loaded):
         for cls in reversed(mod.classes):

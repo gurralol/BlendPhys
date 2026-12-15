@@ -2052,6 +2052,11 @@ if(TEST_SRC_DIR_EXISTS)
   )
 
   add_blender_test(
+    bl_paint_stack_material
+    --python ${CMAKE_CURRENT_LIST_DIR}/sculpt_paint/stylized/stack_test.py
+  )
+
+  add_blender_test(
     bl_stylized_paint_seam
     --python ${CMAKE_CURRENT_LIST_DIR}/sculpt_paint/stylized/seam_test.py
   )
