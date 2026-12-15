@@ -984,6 +984,8 @@ class VIEW3D_PT_sculpt_layers(Panel, View3DPaintPanel):
         else:
             button(row, 'MASK', "Use Mask")
         button(row, 'ERASE', "Erase Masked")
+        row = layout.row(align=True)
+        button(row, 'SMOOTH', "Smooth Layer")
         if not stack.get("grid_area"):
             button(row, 'MIRROR', "Flip X")
             layout.label(text="Create Separate Object")

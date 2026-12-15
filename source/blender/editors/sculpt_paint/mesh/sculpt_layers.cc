@@ -78,6 +78,7 @@ enum Action {
   Keys,
   BakedCopy,
   Mirror,
+  SmoothLayer,
   GroupVisibility,
   Height
 };
@@ -1008,7 +1009,8 @@ static wmOperatorStatus execute(bContext *C, wmOperator *op)
   {
     return OPERATOR_CANCELLED;
   }
-  if (item && integer(*item, "locked") && ELEM(action, Merge, Remove, Erase, Mask, Unmask, Mirror))
+  if (item && integer(*item, "locked") &&
+      ELEM(action, Merge, Remove, Erase, Mask, Unmask, Mirror, SmoothLayer))
   {
     BKE_report(op->reports, RPT_WARNING, "Unlock this layer first");
     return OPERATOR_CANCELLED;
@@ -1133,6 +1135,58 @@ static wmOperatorStatus execute(bContext *C, wmOperator *op)
   }
   else if (action == Up || action == Down) {
     std::swap(order[pos], order[pos + (action == Up ? 1 : -1)]);
+  }
+  else if (action == SmoothLayer) {
+    Array<float3> delta(count);
+    decode(*item, delta);
+    result.as_mutable_span().copy_from(delta);
+    if (surface.grids) {
+      /* Grid border samples are shared between tangent frames. Preserve
+       * them exactly, including the shared corner of all incident grids. */
+      const int width = int(std::sqrt(surface.area));
+      if (width * width != surface.area || width < 3) {
+        BKE_report(op->reports, RPT_WARNING, "Subdivide before smoothing grid interiors");
+        return OPERATOR_CANCELLED;
+      }
+      Array<float> mask(count, 0.0f);
+      if (!grid_mask(surface, mask)) {
+        mask.fill(0.0f);
+      }
+      threading::parallel_for(IndexRange(mesh.corners_num), 128, [&](IndexRange range) {
+        for (const int g : range) {
+          for (int y = 1; y < width - 1; y++) {
+            for (int x = 1; x < width - 1; x++) {
+              const int i = g * surface.area + y * width + x;
+              result[i] = delta[i] * .5f + .125f * (delta[i - 1] + delta[i + 1] +
+                                                    delta[i - width] + delta[i + width]);
+              result[i] = math::interpolate(result[i], delta[i], mask[i]);
+            }
+          }
+        }
+      });
+    }
+    else {
+      const auto hidden = *mesh.attributes().lookup_or_default<bool>(
+          ".hide_vert", bke::AttrDomain::Point, false);
+      const auto mask = *mesh.attributes().lookup_or_default<float>(
+          ".sculpt_mask", bke::AttrDomain::Point, 0.0f);
+      Array<int> degree(count, 0);
+      result.fill(float3(0));
+      for (const int2 edge : mesh.edges()) {
+        if (!hidden[edge.x] && !hidden[edge.y]) {
+          result[edge.x] += delta[edge.y];
+          result[edge.y] += delta[edge.x];
+          degree[edge.x]++;
+          degree[edge.y]++;
+        }
+      }
+      for (const int i : result.index_range()) {
+        result[i] = degree[i] ? math::interpolate(
+                                    delta[i], result[i] / float(degree[i]), .5f * (1 - mask[i])) :
+                                delta[i];
+      }
+    }
+    encode(*item, result);
   }
   else if (action == Mask || action == Erase) {
     Array<float> mask(count, 0.0f);
@@ -1296,6 +1350,11 @@ void SCULPT_OT_layer_edit(wmOperatorType *ot)
        "Flip X",
        "Reflect offsets and coverage using the nearest rest position"},
       {GroupVisibility, "GROUP", 0, "Group", "Toggle all layers with this group name"},
+      {SmoothLayer,
+       "SMOOTH",
+       0,
+       "Smooth Layer",
+       "Soften the active displacement, protecting masked points and grid seams"},
       {Erase, "ERASE", 0, "Erase Masked", "Erase active layer displacement where masked"},
       {0, nullptr, 0, nullptr, nullptr},
   };

@@ -51,6 +51,7 @@ def replay(name='Ribbon', surface='flat', path='line', dt=1/120, pen=False, pen_
 def test_dynamics():
     ordinary = replay()
     assert np.any(ordinary)
+    np.testing.assert_array_equal(ordinary,replay(guide=1.))
     np.testing.assert_array_equal(replay(path='tap'), replay(path='hold'))
     assert np.any(replay(path='tap'))
     assert not replay(path='jump')[:,40:57].any()
@@ -271,6 +272,38 @@ def test_grid_refine():
         np.testing.assert_allclose(snapshot(), refined, atol=2e-5)
         edit(action='UNMASK')
         np.testing.assert_allclose(snapshot(), new_both, atol=5e-4)
+        def offsets():
+            item = stack()["layer_2"]
+            d = np.zeros((len(stack()["basis"])//3,3), np.float32)
+            d[np.asarray(item["indices"],dtype=int)] = np.asarray(item["offsets"]).reshape(-1,3)
+            return d.reshape(-1,5,5,3)
+
+        def evaluate(level):
+            toggle()
+            ob = bpy.context.object
+            ob.modifiers["Multires"].levels = level
+            bpy.context.view_layer.update()
+            xyz = positions(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
+            toggle()
+            return xyz
+        high = evaluate(3)
+        bpy.context.object.modifiers["Multires"].sculpt_levels = 1
+        bpy.context.view_layer.update()
+        edit(action='VISIBILITY')
+        lower = evaluate(3)
+        assert np.any(abs(high-lower) > 1e-5)
+        edit(action='VISIBILITY')
+        bpy.context.object.modifiers["Multires"].sculpt_levels = 3
+        bpy.context.view_layer.update()
+        np.testing.assert_allclose(evaluate(3),high,atol=2e-5)
+        bpy.ops.paint.mask_flood_fill(mode='VALUE', value=0.)
+        edit(action='SELECT',layer=2)
+        before = offsets()
+        edit(action='SMOOTH')
+        after = offsets()
+        assert np.any(abs(after-before) > 1e-6)
+        np.testing.assert_array_equal(before[:,[0,-1]],after[:,[0,-1]])
+        np.testing.assert_array_equal(before[:,:,[0,-1]],after[:,:,[0,-1]])
         bpy.ops.paint.mask_flood_fill(mode='VALUE', value=1.)
         edit(action='ERASE')
         np.testing.assert_allclose(snapshot(), new_first, atol=2e-4)
@@ -430,6 +463,10 @@ def test_stack_controls():
         assert np.all(np.diff(item["indices"]) > 0)
         size += 4*(len(item["indices"])+len(item["offsets"]))
     assert size < 3*original.nbytes
+    edit(action="SMOOTH")
+    assert np.any(positions(mesh) != both)
+    edit(action="VISIBILITY",layer=1)
+    np.testing.assert_allclose(positions(mesh)-original,both-first,atol=2e-6)
     print("Layer groups, solo, order and sparse payload bytes",size,flush=True)
 
 
