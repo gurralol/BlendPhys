@@ -166,6 +166,21 @@ struct BrushCurvesSculptSettings {
   struct CurveMapping *curve_parameter_falloff = nullptr;
 };
 
+/** Opt-in deposition for texture draw brushes. Independent of sculpt paint flow. */
+struct BrushTexturePaintSettings {
+  DNA_DEFINE_CXX_METHODS(BrushTexturePaintSettings)
+
+  float flow = 1.0f;
+  float opacity = 1.0f;
+  char use_deposition = 0;
+  char use_flow_pressure = 0;
+  char use_opacity_pressure = 0;
+  char use_build_up = 1;
+  char use_spacing_compensation = 0;
+  char version = 1;
+  char _pad[2] = {};
+};
+
 /** Max number of propagation steps for automasking settings. */
 #define AUTOMASKING_BOUNDARY_EDGES_MAX_PROPAGATION_STEPS 20
 /**
@@ -184,6 +199,7 @@ struct Brush {
   struct CurveMapping *curve_distance_falloff = nullptr;
   struct MTex mtex;
   struct MTex mask_mtex;
+  BrushTexturePaintSettings texture_paint_settings;
 
   PreviewImage *preview = nullptr;
   /** Color gradient. */

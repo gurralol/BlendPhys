@@ -31,7 +31,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 
 ## 2. Deposition
 
-- [ ] 2.1 Opt-in DNA/RNA settings
+- [x] 2.1 Opt-in DNA/RNA settings
 - [ ] 2.2 Bounded coverage calculation
 - [ ] 2.3 Projected painting
 - [ ] 2.4 Image Editor painting

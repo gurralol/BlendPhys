@@ -354,6 +354,14 @@ static void brush_blend_write(BlendWriter *writer, ID *id, const void *id_addres
 static void brush_blend_read_data(BlendDataReader *reader, ID *id)
 {
   Brush *brush = reinterpret_cast<Brush *>(id);
+  /* Older brush libraries have no texture paint deposition settings. */
+  if (brush->texture_paint_settings.version == 0) {
+    brush->texture_paint_settings.flow = 1.0f;
+    brush->texture_paint_settings.opacity = 1.0f;
+    brush->texture_paint_settings.use_build_up = true;
+    brush->texture_paint_settings.version = 1;
+  }
+
 
   /* Falloff curve. */
   BLO_read_struct(reader, CurveMapping, &brush->curve_distance_falloff);

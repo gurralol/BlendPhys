@@ -753,6 +753,13 @@ static void rna_Brush_update(Main * /*bmain*/, Scene * /*scene*/, PointerRNA *pt
   // WM_main_add_notifier(NC_SPACE | ND_SPACE_VIEW3D, nullptr);
 }
 
+static void rna_BrushTexturePaintSettings_update(Main * /*bmain*/, Scene * /*scene*/, PointerRNA *ptr)
+{
+  Brush *brush = reinterpret_cast<Brush *>(ptr->owner_id);
+  BKE_brush_tag_unsaved_changes(brush);
+  WM_main_add_notifier(NC_BRUSH | NA_EDITED, brush);
+}
+
 static void rna_Brush_color_update(Main *bmain, Scene *scene, PointerRNA *ptr)
 {
   Brush *br = static_cast<Brush *>(ptr->data);
@@ -2337,6 +2344,48 @@ static void rna_def_curves_sculpt_options(BlenderRNA *brna)
                            "Curve Parameter Falloff",
                            "Falloff that is applied from the tip to the root of each curve");
   RNA_def_property_update(prop, 0, "rna_BrushCurvesSculptSettings_update");
+}
+
+static void rna_def_brush_texture_paint_settings(BlenderRNA *brna)
+{
+  StructRNA *srna = RNA_def_struct(brna, "BrushTexturePaintSettings", nullptr);
+  RNA_def_struct_ui_text(srna, "Texture Paint Settings", "Texture paint brush deposition");
+  PropertyRNA *prop;
+
+  prop = RNA_def_property(srna, "use_deposition", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "use_deposition", 1);
+  RNA_def_property_ui_text(prop, "Advanced Deposition", "Control individual dab flow and the opacity of the full stroke");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "flow", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Flow", "Amount of paint deposited by one dab");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "opacity", PROP_FLOAT, PROP_FACTOR);
+  RNA_def_property_range(prop, 0.0f, 1.0f);
+  RNA_def_property_ui_text(prop, "Stroke Opacity", "Maximum opacity contributed by one continuous stroke");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "use_flow_pressure", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "use_flow_pressure", 1);
+  RNA_def_property_ui_text(prop, "Pressure for Flow", "Scale flow with the brush pressure curve");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "use_opacity_pressure", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "use_opacity_pressure", 1);
+  RNA_def_property_ui_text(prop, "Pressure for Opacity", "Limit stroke opacity by pen pressure");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "use_build_up", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "use_build_up", 1);
+  RNA_def_property_ui_text(prop, "Build Up", "Increase coverage when dabs overlap within a stroke");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
+
+  prop = RNA_def_property(srna, "use_spacing_compensation", PROP_BOOLEAN, PROP_NONE);
+  RNA_def_property_boolean_sdna(prop, nullptr, "use_spacing_compensation", 1);
+  RNA_def_property_ui_text(prop, "Spacing Compensation", "Adjust flow to compensate for the distance between dabs");
+  RNA_def_property_update(prop, 0, "rna_BrushTexturePaintSettings_update");
 }
 
 static void rna_def_brush(BlenderRNA *brna)
@@ -4018,6 +4067,12 @@ static void rna_def_brush(BlenderRNA *brna)
   RNA_def_property_ui_text(prop, "Use Sculpt", "Use this brush in sculpt curves mode");
   RNA_def_property_update(prop, 0, "rna_Brush_update");
 
+  prop = RNA_def_property(srna, "texture_paint_settings", PROP_POINTER, PROP_NONE);
+  RNA_def_property_struct_type(prop, "BrushTexturePaintSettings");
+  RNA_def_property_pointer_sdna(prop, nullptr, "texture_paint_settings");
+  RNA_def_property_clear_flag(prop, PROP_EDITABLE);
+  RNA_def_property_ui_text(prop, "Texture Paint Settings", "Texture paint brush deposition");
+
   /* texture */
   prop = RNA_def_property(srna, "texture_slot", PROP_POINTER, PROP_NONE);
   RNA_def_property_struct_type(prop, "BrushTextureSlot");
@@ -4228,6 +4283,7 @@ static void rna_def_operator_stroke_element(BlenderRNA *brna)
 
 void RNA_def_brush(BlenderRNA *brna)
 {
+  rna_def_brush_texture_paint_settings(brna);
   rna_def_brush(brna);
   rna_def_brush_capabilities(brna);
   rna_def_sculpt_capabilities(brna);
