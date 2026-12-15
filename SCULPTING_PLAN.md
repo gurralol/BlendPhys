@@ -213,7 +213,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 ## 14. Topology
 
-- [ ] 14.1 Invalidation audit
+- [x] 14.1 Invalidation audit
 - [ ] 14.2 Local density
 - [ ] 14.3 Mask restrictions
 - [ ] 14.4 Boundary and symmetry

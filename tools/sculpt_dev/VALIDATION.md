@@ -235,3 +235,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **10.2** Planar Polish ran on the relief fixture through the sampled-plane brush path.
 
 - **11.9** Four weighted passes with detail preservation produced a different result from four ordinary passes while fully protected boundaries remained fixed.
+
+- **14.1** Symmetrize, destructive Multires operators, voxel replacement and Dyntopo can invalidate correspondence. Source guards plus the winding-change test prevent applying offsets to changed topology. Bake preserves current geometry.
