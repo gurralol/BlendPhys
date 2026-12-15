@@ -47,7 +47,9 @@ buildbot_assert_path_exists("${DLSS_SDK_ROOT}" "DLSS root directory")
 
 # HIP configuration.
 if(NOT BUILDBOT_ARM64)
-  set(HIP_ROOT_DIR "${BUILDBOT_HIP_TOOLKITS_ROOT_DIR}/hip_sdk_${HIP_VERSION}" CACHE PATH "" FORCE)
+  if(NOT HIP_ROOT_DIR)
+    set(HIP_ROOT_DIR "${BUILDBOT_HIP_TOOLKITS_ROOT_DIR}/hip_sdk_${HIP_VERSION}" CACHE PATH "" FORCE)
+  endif()
   buildbot_assert_path_exists("${HIP_ROOT_DIR}" "HIP root directory")
 endif()
 

@@ -8,9 +8,12 @@ work around build failures. Record each step and its verification in the same co
   order, and preserve explicit CUDA errors and Automatic CPU fallback.
   Local checks passed for bf_simulation and a dual SM 75/89 fatbin with PTX.
   Windows toolkits and hardware execution remain release verification items.
-- [ ] 2. Configure native Windows builds using Blender's pinned libraries and
+- [x] 2. Configure native Windows builds using Blender's pinned libraries and
   release SDK versions. Require CUDA physics, Cycles CUDA, OptiX, DLSS and the
   upstream platform backends including HIP/HIPRT and oneAPI on x64.
+  Verified vendor manifests and inspected SDK contents. The public AMD ROCm 7.1.1
+  Windows archive provides HIP 7.1.52802 instead of buildbot 7.1.51803. Pin its
+  checksum and require every HIP and HIPRT architecture. Hardware parity pending.
 - [ ] 3. Package the complete portable installation, licenses, instructions and
   checksums. Validate extracted archives without developer tools in the runtime path.
 - [ ] 4. Automate manual builds, independent testing, and gated GitHub prereleases.
