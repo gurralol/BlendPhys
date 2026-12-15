@@ -111,6 +111,46 @@ def test():
     yield .3
     assert "Sculpt Mask Crown" in bpy.data.objects[name].data.attributes
     print("PASS native stroke, visibility and mask undo/redo", flush=True)
+    with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
+        bpy.ops.object.mode_set(mode='OBJECT')
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=24,ring_count=12,radius=2.2)
+        grid = bpy.context.object
+        grid_name = grid.name
+        grid.modifiers.new("Multires","MULTIRES")
+        for _ in range(2):
+            bpy.ops.object.multires_subdivide(modifier="Multires")
+        bpy.ops.object.mode_set(mode='SCULPT')
+        activate("Hair Clump")
+        bpy.ops.sculpt.layer_edit(action='ADD', name="Grid")
+        bpy.ops.ed.undo_push(message="Grid test")
+        bpy.ops.view3d.view_selected()
+    yield .6
+    send('MOUSEMOVE','NOTHING',-40)
+    yield .1
+    send('LEFTMOUSE','PRESS',-40)
+    yield .2
+    for x in range(-30,41,10):
+        send('MOUSEMOVE','NOTHING',x)
+        yield .04
+    send('LEFTMOUSE','RELEASE',40)
+    yield .4
+
+    def state():
+        item = bpy.data.objects[grid_name].data["_bp_sculpt_layers"]["layer_1"]
+        return item.get("hidden",0), np.array(item["offsets"])
+
+    with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
+        bpy.ops.sculpt.layer_edit('EXEC_DEFAULT',True,action='VISIBILITY')
+    yield .3
+    hidden, data = state()
+    assert hidden and np.any(data)
+    for operation, expected in [(bpy.ops.ed.undo,False),(bpy.ops.ed.redo,True),(bpy.ops.ed.undo,False)]:
+        with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
+            assert operation() == {'FINISHED'}
+        yield .3
+        assert state()[0] == expected
+        np.testing.assert_array_equal(state()[1], data)
+    print("PASS Multires channel undo/redo",flush=True)
 
 
 steps = test()

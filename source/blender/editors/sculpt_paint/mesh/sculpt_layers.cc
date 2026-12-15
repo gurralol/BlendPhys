@@ -249,12 +249,33 @@ struct Surface {
  * copied into each undo record. */
 struct Change final : undo::LayerChange {
   IDProperty *saved = nullptr;
-  Vector<int> points;
+  Vector<int2> runs;
+  bool share_channels = false;
+
+  /* Only metadata changes can borrow immutable channels. Offset capture is
+   * complete before the undo record is created. */
+  static void move_channels(IDProperty &from, IDProperty &to)
+  {
+    for (const int id : indices(from, "order")) {
+      IDProperty *src = layer(from, id);
+      IDProperty *dst = layer(to, id);
+      if (!src || !dst) {
+        continue;
+      }
+      for (const char *name : {"indices", "offsets", "mask"}) {
+        if (IDProperty *data = IDP_GetPropertyFromGroup(src, name)) {
+          IDP_RemoveFromGroup(src, data);
+          IDP_ReplaceInGroup(dst, data);
+        }
+      }
+    }
+  }
   Vector<float3> positions;
   int area = 0;
   int count = 0;
 
-  explicit Change(IDProperty *stack, const bool keep_basis)
+  explicit Change(IDProperty *stack, const bool keep_basis, bool share = false)
+      : share_channels(share)
   {
     if (!stack) {
       return;
@@ -263,9 +284,31 @@ struct Change final : undo::LayerChange {
     if (basis && !keep_basis) {
       IDP_RemoveFromGroup(stack, basis);
     }
+    struct Detached {
+      IDProperty *item, *data;
+    };
+    Vector<Detached> borrowed;
+    if (share_channels) {
+      for (const int id : indices(*stack, "order")) {
+        IDProperty *item = layer(*stack, id);
+        for (const char *name : {"indices", "offsets", "mask"}) {
+          if (IDProperty *data = IDP_GetPropertyFromGroup(item, name)) {
+            IDP_RemoveFromGroup(item, data);
+            borrowed.append({item, data});
+          }
+        }
+      }
+    }
     saved = IDP_CopyProperty(stack);
+    for (const Detached &pair : borrowed) {
+      IDP_AddToGroup(pair.item, pair.data);
+    }
+    bytes += sizeof(Change) + sizeof(IDProperty) * indices(*stack, "order").size();
     if (basis && !keep_basis) {
       IDP_AddToGroup(stack, basis);
+    }
+    if (share_channels) {
+      return;
     }
     for (const int id : indices(*stack, "order")) {
       if (const IDProperty *item = layer(*stack, id)) {
@@ -293,19 +336,24 @@ struct Change final : undo::LayerChange {
     count = result.size();
     for (const int i : result.index_range()) {
       if (surface.current[i] != result[i]) {
-        points.append(i);
+        if (runs.is_empty() || runs.last().x + runs.last().y != i) {
+          runs.append(int2(i, 1));
+        }
+        else {
+          runs.last().y++;
+        }
         positions.append(surface.current[i]);
       }
     }
-    bytes += points.size() * (sizeof(int) + sizeof(float3));
+    bytes += runs.capacity() * sizeof(int2) + positions.capacity() * sizeof(float3);
   }
 
   void swap_state(bContext *C, Object &object) override
   {
     Mesh &mesh = *id_cast<Mesh *>(object.data);
     Surface surface(mesh);
-    if (!points.is_empty() && (!surface.read(object, *CTX_data_scene(C)) || surface.area != area ||
-                               surface.current.size() != count))
+    if (!runs.is_empty() && (!surface.read(object, *CTX_data_scene(C)) || surface.area != area ||
+                             surface.current.size() != count))
     {
       return;
     }
@@ -318,6 +366,9 @@ struct Change final : undo::LayerChange {
       }
       IDP_RemoveFromGroup(current, basis);
       IDP_AddToGroup(saved, basis);
+      if (share_channels) {
+        move_channels(*current, *saved);
+      }
     }
     if (current) {
       IDP_RemoveFromGroup(root, current);
@@ -326,10 +377,13 @@ struct Change final : undo::LayerChange {
       IDP_AddToGroup(root, saved);
     }
     saved = current;
-    if (!points.is_empty()) {
+    if (!runs.is_empty()) {
       Array<float3> result(surface.current);
-      for (const int j : points.index_range()) {
-        std::swap(positions[j], result[points[j]]);
+      int j = 0;
+      for (const int2 run : runs) {
+        for (const int i : IndexRange(run.x, run.y)) {
+          std::swap(positions[j++], result[i]);
+        }
       }
       surface.publish(C, object, result);
     }
@@ -982,8 +1036,10 @@ static wmOperatorStatus execute(bContext *C, wmOperator *op)
     }
     return copy_result(C, op, ob, action, *stack, basis, order);
   }
-  auto change = std::make_unique<Change>(order.is_empty() ? nullptr : stack,
-                                         action == Remove && order.size() == 1);
+  auto change = std::make_unique<Change>(
+      order.is_empty() ? nullptr : stack,
+      action == Remove && order.size() == 1,
+      ELEM(action, Select, Edit, Visibility, Lock, GroupVisibility, Solo, Up, Down));
   if (ELEM(action, Add, Duplicate, Height)) {
     const int next = integer(*stack, "next", 1);
     const std::string name = "layer_" + std::to_string(next);
