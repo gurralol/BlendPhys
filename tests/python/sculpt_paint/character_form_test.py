@@ -69,3 +69,19 @@ for op in ('Save', 'Grow', 'Feather', 'Shrink', 'Cavity', 'Ridges', 'Clear', 'Lo
         assert form.protection(obj.data).sum() == 5
 np.testing.assert_array_equal(form.protection(obj.data), mask)
 print("Named protection masks passed")
+mat = bpy.data.materials.new("Test")
+obj.data.materials.append(mat)
+stack = mat.paint_stack
+stack.resolution = 256
+bpy.ops.material.paint_stack_setup()
+stack.active.fill = True
+stack.active.height = -.5
+assert bpy.ops.sculpt.character_paint(action='Height to Layer') == {'FINISHED'}
+np.testing.assert_allclose(form.read(obj.active_shape_key.data, 'co')[0, 2], -.01, atol=1e-5)
+form.write_mask(obj.data, np.ones_like(mask) * .75)
+assert bpy.ops.sculpt.character_paint(action='Mask to Paint') == {'FINISHED'}
+assert stack.active.mask.packed_file
+bpy.ops.sculpt.character_mask(action='Clear')
+assert bpy.ops.sculpt.character_paint(action='Paint to Mask') == {'FINISHED'}
+np.testing.assert_allclose(form.protection(obj.data), .75, atol=.005)
+print("Paint and sculpt transfer passed")

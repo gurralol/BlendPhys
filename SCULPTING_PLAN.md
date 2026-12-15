@@ -12,7 +12,7 @@ Track each step with regression coverage. Keep the existing Essentials brush def
 - [x] 7. Stylized brush collection
 - [x] 8. Anatomy and detail tools
 - [x] 9. Connected masks and named masks
-- [ ] 10. Paint and sculpt interchange
+- [x] 10. Paint and sculpt interchange
 - [ ] 11. Remesh and transfer
 - [ ] 12. Performance and finished character validation
 

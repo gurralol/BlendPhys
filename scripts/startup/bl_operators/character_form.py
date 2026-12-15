@@ -17,6 +17,7 @@ def choices(names):
 
 
 class FormSettings(PropertyGroup):
+    depth: FloatProperty(name="Height Scale", default=.02, soft_min=-.2, soft_max=.2)
     mask_name: bpy.props.StringProperty(name="Mask", default="Features", maxlen=40)
 
     material: EnumProperty(name="Material", items=choices(engine.MATERIALS), default='Skin')
@@ -371,6 +372,88 @@ class SCULPT_OT_character_mask(Operator):
 
 
 
+def sample_uv(mesh, image):
+    uv = read(mesh.uv_layers.active.uv, "vector", 2)
+    if np.any((uv < -1e-5) | (uv > 1.00001)):
+        raise ValueError("UVs must be in tile 1001")
+    h, w = image.shape
+    x, y = np.clip(uv * [w, h] - .5, 0, [w - 1, h - 1]).T
+    i, j = x.astype(int), y.astype(int)
+    a, b = np.minimum(i + 1, w - 1), np.minimum(j + 1, h - 1)
+    u, v = x - i, y - j
+    samples = ((image[j, i] * (1 - u) + image[j, a] * u) * (1 - v) +
+               (image[b, i] * (1 - u) + image[b, a] * u) * v)
+    ids = read(mesh.loops, 'vertex_index', 1, np.int32).ravel()
+    n = len(mesh.vertices)
+    return np.bincount(ids, samples, minlength=n) / np.maximum(1, np.bincount(ids, minlength=n))
+
+
+class SCULPT_OT_character_paint(Operator):
+    """Exchange sculpt protection and signed height with the active material on a single UV tile"""
+    bl_idname = "sculpt.character_paint"
+    bl_label = "Transfer Paint"
+    bl_options = {'UNDO'}
+    action: EnumProperty(items=choices(['Height to Layer', 'Paint to Mask', 'Mask to Paint']))
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.object
+        return bool(supported(obj) and obj.mode == 'OBJECT' and obj.data.uv_layers.active
+                    and len(obj.material_slots) == 1 and obj.active_material
+                    and obj.active_material.paint_stack.active and obj.active_material.paint_stack.tile_count == 1
+                    and obj.active_material.is_editable)
+
+    def execute(self, context):
+        from . import paint_maps, paint_stack
+        obj = context.object
+        mesh = obj.data
+        mat = obj.active_material
+        stack = mat.paint_stack
+        try:
+            if self.action == 'Mask to Paint':
+                shader = paint_stack.principled(mat)
+                if not shader or stack.inspection != 'MATERIAL':
+                    raise ValueError("Restore the painted material before adding a layer")
+                values = point_values(mesh, '.sculpt_mask')
+                size = stack.resolution
+                rgba = np.ones((size, size, 4), dtype=np.float32)
+                rgba[:, :, 3] = 0
+                for y, x, tri, weights in paint_maps.fragments(mesh, {0}, size):
+                    rgba[y, x, 3] = weights @ values[list(tri.vertices)]
+                if not rgba[:, :, 3].any():
+                    raise ValueError("No mask coverage in this tile")
+                paint_stack.append_layer(mat, shader)
+                layer = stack.active
+                layer.name = "Sculpt Mask"
+                layer.fill = True
+                paint_stack.add_mask(layer)
+                layer.mask.pixels.foreach_set(rgba.ravel())
+                layer.mask.update()
+                layer.mask.pack()
+                layer.edit_mask = True
+            elif self.action == 'Paint to Mask':
+                layer = stack.active
+                image = layer.mask if layer.mask else layer.coverage
+                alpha = paint_stack.coverage_alpha(image, stack.resolution)
+                write_mask(mesh, sample_uv(mesh, alpha))
+            else:
+                height, _ = paint_stack.composite(stack, 'height')
+                values = sample_uv(mesh, height[:, :, 0]) * context.scene.character_form.depth
+                normals = read(obj.evaluated_get(context.evaluated_depsgraph_get()).data.vertices, 'normal')
+                if not bpy.ops.sculpt.character_layer.poll():
+                    raise ValueError("Use relative shape keys")
+                bpy.ops.sculpt.character_layer()
+                key = obj.active_shape_key
+                key.name = "Paint Height"
+                coords = read(key.data, 'co') + normals * values[:, None]
+                key.data.foreach_set('co', coords.astype(np.float32).ravel())
+                mesh.shape_keys.update_tag()
+        except ValueError as error:
+            self.report({'WARNING'}, str(error))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
 class VIEW3D_PT_character_form(Panel):
     bl_label = "Character Sculpt"
     bl_space_type = 'VIEW_3D'
@@ -418,6 +501,13 @@ class VIEW3D_PT_character_form(Panel):
             for op in ('Save', 'Load', 'Cavity', 'Ridges', 'Grow', 'Shrink', 'Feather', 'Clear'):
                 grid.operator('sculpt.character_mask', text=op).action = op
 
+        header, body = layout.panel("character_paint", default_closed=True)
+        header.label(text="Material Painting")
+        if body:
+            body.label(text="Object Mode · One UV tile")
+            body.prop(cfg, 'depth')
+            for op in ('Height to Layer', 'Paint to Mask', 'Mask to Paint'):
+                body.operator('sculpt.character_paint', text=op).action = op
         header, body = layout.panel("character_form_dynamics", default_closed=True)
         header.label(text="Stroke")
         if body:
@@ -425,7 +515,7 @@ class VIEW3D_PT_character_form(Panel):
                 body.prop(cfg, field)
 
 
-classes = (FormSettings, SCULPT_OT_character_mask, SCULPT_OT_character_layer, SCULPT_OT_character_form, VIEW3D_PT_character_form)
+classes = (FormSettings, SCULPT_OT_character_paint, SCULPT_OT_character_mask, SCULPT_OT_character_layer, SCULPT_OT_character_form, VIEW3D_PT_character_form)
 
 
 def register():
