@@ -321,3 +321,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **16.1** viewport.py measures simulated input injection through the next region POST_PIXEL callback on a fixed path and verifies geometry actually moved. It excludes device sampling and monitor scanout.
 
 - **16.6** Current background peak RSS was 1340 MiB at one million points and 4975 MiB at five million. Undo records account for changed runs, recording samples and coverage bytes. Foreground redo stayed below 16 ms through five million.
+
+- **16.8** Keep dense local solves on CPU for this release. The measured one million point target is met, and GPU readback, grid seams and determinism require separate validation before enabling an accelerator.
