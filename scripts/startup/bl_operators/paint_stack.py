@@ -9,6 +9,7 @@ from bpy.props import (
     PointerProperty, StringProperty,
 )
 from bpy.types import PropertyGroup
+from .paint_style import MATERIAL_OT_paint_style
 
 
 CHANNELS = {"color": "Base Color", "roughness": "Roughness", "metallic": "Metallic", "height": "Height"}
@@ -70,6 +71,10 @@ class CompositeCache:
             self.signature = signature
         sources = {}
         for layer in layers:
+            if channel == "color" and layer.pigment:
+                data = np.empty(n*n*4, dtype=np.float32)
+                layer.pigment.pixels.foreach_get(data)
+                sources[layer.uid, "pigment"] = data.reshape(n, n, 4)[:, :, :3]
             if not layer.fill:
                 sources[layer.uid, "paint"] = coverage_alpha(layer.coverage, n)
             if layer.mask and layer.use_mask:
@@ -104,7 +109,8 @@ class CompositeCache:
                     previous = weight
                     if getattr(layer, "lock_" + channel):
                         continue
-                    value = np.asarray(adjusted_value(layer, channel), dtype=np.float32)
+                    value = (sources[layer.uid, "pigment"][region] if channel == "color" and layer.pigment
+                             else np.asarray(adjusted_value(layer, channel), dtype=np.float32))
                     values *= 1 - weight
                     values += value * weight
                     alpha += (1 - alpha) * weight
@@ -284,7 +290,14 @@ class MATERIAL_OT_paint_layer_mask(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class PaintStyle(PropertyGroup):
+    contrast: FloatProperty(name="Contrast", min=0, max=3, default=1.1)
+
+
 class MaterialPaintLayer(PropertyGroup):
+    style: PointerProperty(type=PaintStyle)
+    pigment: PointerProperty(type=bpy.types.Image)
+    is_filter: BoolProperty()
     group: StringProperty(name="Group", description="Enter a shared group name or clear to ungroup", update=assign_group)
     clip: BoolProperty(name="Clip to Layer Below", update=lambda layer, ctx: sync_clips(layer.id_data.paint_stack))
     exposure: FloatProperty(name="Exposure", min=-8, max=8, update=sync_layer)
@@ -818,6 +831,14 @@ class MATERIAL_OT_paint_layer_edit(bpy.types.Operator):
             layer.coverage.pixels.foreach_set(data)
             layer.coverage.update()
             layer.coverage.pack()
+            if source.pigment:
+                from .paint_style import store_color
+                rgba = np.empty(len(source.pigment.pixels), dtype=np.float32)
+                source.pigment.pixels.foreach_get(rgba)
+                store_color(layer, rgba.reshape(stack.resolution, stack.resolution, 4)[:, :, :3])
+                layer.is_filter = source.is_filter
+                for prop in source.style.keys():
+                    setattr(layer.style, prop, getattr(source.style, prop))
             if source.mask:
                 add_mask(layer, source.mask)
                 layer.use_mask = source.use_mask
@@ -904,6 +925,8 @@ class MATERIAL_OT_paint_stack_preset(bpy.types.Operator):
 
 
 classes = (
+    PaintStyle,
+    MATERIAL_OT_paint_style,
     MaterialPaintGroup,
     MaterialPaintLayer,
     PaintStencilState,

@@ -484,6 +484,10 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                 value.enabled = not locked
                 value.prop(layer, prop)
                 row.prop(layer, "lock_" + prop, text="", icon='LOCKED' if locked else 'UNLOCKED')
+            layout.operator("material.paint_style", text="New Style Layer").create = True
+            if layer.is_filter:
+                layout.prop(layer.style, "contrast")
+                layout.operator("material.paint_style")
             layout.prop(layer, "fill")
             layout.prop(layer, "clip")
             layout.prop(layer, "group")

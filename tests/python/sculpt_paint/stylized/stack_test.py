@@ -395,6 +395,19 @@ def stencil():
     assert settings.stencil_image == old and not settings.use_stencil_layer and not settings.invert_stencil
 
 
+def style():
+    stack = bpy.context.object.active_material.paint_stack
+    before = pixels(stack.active.coverage)
+    assert bpy.ops.material.paint_style(create=True) == {'FINISHED'}
+    layer = stack.active
+    assert layer.is_filter and layer.pigment.packed_file
+    old = pixels(layer.pigment)
+    layer.style.contrast = .5
+    assert bpy.ops.material.paint_style() == {'FINISHED'}
+    assert np.count_nonzero(old != pixels(layer.pigment)) > 100
+    np.testing.assert_array_equal(before, pixels(stack.layers[-2].coverage))
+
+
 if __name__ == '__main__':
     ownership()
     setup()
@@ -409,3 +422,4 @@ if __name__ == '__main__':
     recovery()
     maps()
     stencil()
+    style()
