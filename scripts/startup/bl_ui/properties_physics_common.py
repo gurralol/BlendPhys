@@ -638,7 +638,13 @@ class PHYSICS_PT_tetrahedral_soft_body_attachments(TetrahedralSoftBodyPanel, Pan
 
 def body_collision_filter_ui(layout, modifier):
     layout.separator()
-    layout.prop(modifier, "collision_layers")
+    # One decorator per layer would stretch the two-row grid to 20 rows.
+    row = layout.row(align=True)
+    layers = row.column()
+    layers.use_property_decorate = False
+    layers.prop(modifier, "collision_layers")
+    if layout.use_property_decorate:
+        row.label(text="", icon='BLANK1')
     layout.prop(modifier, "collision_exclusion_group")
     layout.prop(modifier, "collision_pair_object")
     if modifier.collision_pair_object:
