@@ -32,6 +32,7 @@ def main():
         if name == 'Textured Smudge':
             paint(ctx, samples(transform, 'line', 96))
         brush = activate(ctx, name)
+        assert brush.preview.image_size[:] == (256, 256)
         before = pixels(image)
         paint(ctx, samples(transform, 'curve', 128))
         changed = np.count_nonzero(before != pixels(image))

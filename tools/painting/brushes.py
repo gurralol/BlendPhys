@@ -8,6 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from tips import masks
+from preview import thumbnail
 
 
 CATALOG = "3f9f09da-ae00-4886-97ca-b3c4b26ca929"
@@ -62,6 +63,9 @@ def make_brush(name, tip):
     slot = brush.mask_texture_slot
     slot.mask_map_mode = 'VIEW_PLANE'
     slot.use_rake = rake
+    if rake:
+        # Blender rake adds a quarter turn. These masks run along local X.
+        slot.angle = 1.5 * np.pi
     if name in {'Stipple', 'Speckle'}:
         slot.use_random = True
         slot.random_angle = np.pi
@@ -69,6 +73,9 @@ def make_brush(name, tip):
     brush.asset_mark()
     brush.asset_data.description = description
     brush.asset_data.catalog_id = CATALOG
+    preview = brush.preview_ensure()
+    preview.image_size = (256, 256)
+    preview.image_pixels_float[:] = thumbnail(brush, tip).ravel()
     return brush
 
 
@@ -82,6 +89,9 @@ def write(path):
         target.brushes = source.brushes
     for brush in target.brushes:
         assert brush.use_paint_image and brush.asset_data.catalog_id == CATALOG
+        assert brush.preview.image_size[:] == (256, 256)
+        if brush.mask_texture_slot.use_rake:
+            assert np.isclose(brush.mask_texture_slot.angle, 1.5 * np.pi)
         image = brush.mask_texture.image
         assert image.packed_file and image.size[:] == (256, 256)
         values = np.empty(len(image.pixels), dtype=np.float32)
