@@ -153,3 +153,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **5.1** Soft Clay, Clay Buildup, Crisp Strips and Thumb Smear each displaced the relief fixture.
 
 - **5.2** Round Draw and Fine Incision changed relief with peak displacement 0.262 and 0.152.
+
+- **5.3** Changing Sculpt Crease shoulder from zero to one changed the displacement field.
