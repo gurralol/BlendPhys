@@ -244,7 +244,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 ## 16. Performance
 
-- [ ] 16.1 Input to viewport profiles
+- [x] 16.1 Input to viewport profiles
 - [x] 16.2 Local gathering
 - [ ] 16.3 Connectivity cache
 - [x] 16.4 Thread scratch
