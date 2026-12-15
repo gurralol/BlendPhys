@@ -327,8 +327,8 @@ class VIEW3D_PT_character_form(Panel):
         box.operator("sculpt.character_layer", icon='ADD')
         keys = obj.data.shape_keys
         if keys and keys.use_relative:
-            box.template_list("MESH_UL_shape_keys", "character_form", keys, "key_blocks",
-                              obj, "active_shape_key_index", rows=3)
+            box.template_shape_key_tree()
+            box.operator("object.shape_key_folder_add", icon="NEWFOLDER")
             key = obj.active_shape_key
             if key and obj.active_shape_key_index:
                 box.prop(key, 'value', text="Influence")
