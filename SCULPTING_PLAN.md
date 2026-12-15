@@ -11,7 +11,7 @@ Track each step with regression coverage. Keep the existing Essentials brush def
 - [x] 6. Local material deformation with permanent results
 - [x] 7. Stylized brush collection
 - [x] 8. Anatomy and detail tools
-- [ ] 9. Connected masks and named masks
+- [x] 9. Connected masks and named masks
 - [ ] 10. Paint and sculpt interchange
 - [ ] 11. Remesh and transfer
 - [ ] 12. Performance and finished character validation

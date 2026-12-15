@@ -60,3 +60,12 @@ np.testing.assert_array_equal(form.read(first.data, 'co'), first_coords)
 assert form.read(obj.active_shape_key.data, 'co')[:, 2].max() > 0
 assert not form.read(obj.data.vertices, 'co')[:, 2].any()
 print('Independent sculpt layers passed')
+mask = np.zeros(len(obj.data.vertices), dtype=np.float32)
+mask[100] = 1
+form.write_mask(obj.data, mask)
+for op in ('Save', 'Grow', 'Feather', 'Shrink', 'Cavity', 'Ridges', 'Clear', 'Load'):
+    assert bpy.ops.sculpt.character_mask(action=op) == {'FINISHED'}
+    if op == 'Grow':
+        assert form.protection(obj.data).sum() == 5
+np.testing.assert_array_equal(form.protection(obj.data), mask)
+print("Named protection masks passed")

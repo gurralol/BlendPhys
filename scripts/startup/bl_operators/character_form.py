@@ -17,6 +17,8 @@ def choices(names):
 
 
 class FormSettings(PropertyGroup):
+    mask_name: bpy.props.StringProperty(name="Mask", default="Features", maxlen=40)
+
     material: EnumProperty(name="Material", items=choices(engine.MATERIALS), default='Skin')
     tool: EnumProperty(name="Brush", items=choices([
         'Clay', 'Smooth', 'Gentle', 'Volume', 'Polish', 'Relax', 'Directional',
@@ -298,6 +300,77 @@ class SCULPT_OT_character_form(Operator):
         return {'RUNNING_MODAL'}
 
 
+def point_values(mesh, name):
+    attr = mesh.attributes.get(name)
+    if not attr:
+        return np.zeros(len(mesh.vertices), dtype=np.float32)
+    if attr.domain != 'POINT' or attr.data_type != 'FLOAT':
+        raise ValueError("Expected a float point attribute")
+    return read(attr.data, 'value', 1).ravel()
+
+
+def write_mask(mesh, values, name='.sculpt_mask'):
+    attr = mesh.attributes.get(name) or mesh.attributes.new(name, 'FLOAT', 'POINT')
+    if attr.domain != 'POINT' or attr.data_type != 'FLOAT':
+        raise ValueError("Expected a float point attribute")
+    attr.data.foreach_set("value", np.clip(values, 0, 1).astype(np.float32))
+    mesh.update()
+
+
+class SCULPT_OT_character_mask(Operator):
+    """Edit the protection mask or store it on the mesh"""
+    bl_idname = "sculpt.character_mask"
+    bl_label = "Update Sculpt Mask"
+    bl_options = {'UNDO'}
+    action: EnumProperty(items=choices(['Save', 'Load', 'Cavity', 'Ridges', 'Grow', 'Shrink', 'Feather', 'Clear']))
+
+    @classmethod
+    def poll(cls, context):
+        return bool(supported(context.object))
+
+    def execute(self, context):
+        from .paint_maps import vertex_curvature
+        obj = context.object
+        name = "Sculpt Mask " + context.scene.character_form.mask_name.strip()
+        sculpt = obj.mode == 'SCULPT'
+        if sculpt:
+            bpy.ops.object.mode_set(mode='OBJECT')
+        try:
+            mesh = obj.data
+            op = self.action
+            values = point_values(mesh, '.sculpt_mask')
+            if op == 'Save':
+                write_mask(mesh, values, name)
+                return {'FINISHED'}
+            if op == 'Load':
+                if name not in mesh.attributes:
+                    raise ValueError("No mask saved under this name")
+                values = point_values(mesh, name)
+            elif op == 'Clear':
+                values.fill(0)
+            elif op in {'Cavity', 'Ridges'}:
+                evaluated = obj.evaluated_get(context.evaluated_depsgraph_get())
+                values = vertex_curvature(evaluated.data) * (-1 if op == 'Cavity' else 1)
+            else:
+                edges = read(mesh.edges, 'vertices', 2, np.int32)
+                a, b = np.concatenate((edges, edges[:, ::-1])).T
+                if op == 'Feather':
+                    values = (values + np.bincount(a, values[b], minlength=len(values))) / (
+                        1 + np.bincount(a, minlength=len(values)))
+                else:
+                    function = np.maximum if op == 'Grow' else np.minimum
+                    function.at(values, a, values[b])
+            write_mask(mesh, values)
+        except ValueError as error:
+            self.report({'WARNING'}, str(error))
+            return {'CANCELLED'}
+        finally:
+            if sculpt:
+                bpy.ops.object.mode_set(mode='SCULPT')
+        return {'FINISHED'}
+
+
+
 class VIEW3D_PT_character_form(Panel):
     bl_label = "Character Sculpt"
     bl_space_type = 'VIEW_3D'
@@ -337,6 +410,14 @@ class VIEW3D_PT_character_form(Panel):
                 box.prop_search(key, 'vertex_group', obj, 'vertex_groups', text="Mask")
             if not editable_layer(obj):
                 box.label(text="Add a layer to sculpt", icon='INFO')
+        header, body = layout.panel("character_masks", default_closed=True)
+        header.label(text="Protection Masks")
+        if body:
+            body.prop(cfg, 'mask_name')
+            grid = body.grid_flow(columns=2, align=True)
+            for op in ('Save', 'Load', 'Cavity', 'Ridges', 'Grow', 'Shrink', 'Feather', 'Clear'):
+                grid.operator('sculpt.character_mask', text=op).action = op
+
         header, body = layout.panel("character_form_dynamics", default_closed=True)
         header.label(text="Stroke")
         if body:
@@ -344,7 +425,7 @@ class VIEW3D_PT_character_form(Panel):
                 body.prop(cfg, field)
 
 
-classes = (FormSettings, SCULPT_OT_character_layer, SCULPT_OT_character_form, VIEW3D_PT_character_form)
+classes = (FormSettings, SCULPT_OT_character_mask, SCULPT_OT_character_layer, SCULPT_OT_character_form, VIEW3D_PT_character_form)
 
 
 def register():
