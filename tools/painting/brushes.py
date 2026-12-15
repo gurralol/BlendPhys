@@ -20,13 +20,23 @@ PRESETS = {
     'Filbert': (42, 7, .82, True, True, True, False, "Model soft forms with a rounded flat tip"),
     'Palette Knife': (64, 15, 1, True, False, False, False, "Cut angular planes with an asymmetric blade"),
     'Soft Glaze': (77, 9, .12, False, True, False, True, "Build translucent gradients with repeated passes"),
+    'Chalk': (39, 21, .71, False, True, False, False, "Shade with a grainy powder edge"),
+    'Oil Paint': (52, 11, .83, True, True, True, False, "Leave uneven streaks along forms"),
+    'Watercolor': (74, 16, .29, False, True, False, False, "Layer translucent broken washes"),
+    'Chisel': (35, 7, 1, True, False, False, False, "Draw crisp angled calligraphic strokes"),
+    'Tapered Ink': (11, 5, 1, True, False, False, False, "Use pen pressure to taper an opaque line"),
+    'Edge Highlight': (24, 6, .86, True, True, True, False, "Pick out a narrow broken highlight"),
+    'Crosshatch': (46, 85, .83, True, True, False, False, "Stamp diagonal groups of lines"),
+    'Stipple': (48, 47, .86, False, True, False, True, "Build tonal patches from scattered dots"),
+    'Speckle': (82, 62, .94, False, True, False, True, "Scatter fine flecks of wear"),
+    'Textured Smudge': (44, 8, .63, True, True, True, False, "Drag color through separated fibers"),
 }
 
 
 def make_brush(name, tip):
     radius, spacing, strength, size_pressure, alpha_pressure, rake, buildup, description = PRESETS[name]
     brush = bpy.data.brushes.new(name, mode='TEXTURE_PAINT')
-    brush.image_brush_type = 'DRAW'
+    brush.image_brush_type = 'SMEAR' if name == 'Textured Smudge' else 'DRAW'
     brush.size = radius
     brush.spacing = spacing
     brush.strength = strength
@@ -52,6 +62,10 @@ def make_brush(name, tip):
     slot = brush.mask_texture_slot
     slot.mask_map_mode = 'VIEW_PLANE'
     slot.use_rake = rake
+    if name in {'Stipple', 'Speckle'}:
+        slot.use_random = True
+        slot.random_angle = np.pi
+        brush.jitter = .23 if name == 'Speckle' else .08
     brush.asset_mark()
     brush.asset_data.description = description
     brush.asset_data.catalog_id = CATALOG

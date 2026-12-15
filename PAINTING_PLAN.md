@@ -24,7 +24,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 
 - [x] 1.1 Author original masks
 - [x] 1.2 Create six foundational brushes
-- [ ] 1.3 Complete sixteen presets
+- [x] 1.3 Complete sixteen presets
 - [ ] 1.4 Package Essentials catalog
 - [ ] 1.5 Render stroke thumbnails
 - [ ] 1.6 Paint evaluation models and document limitations
