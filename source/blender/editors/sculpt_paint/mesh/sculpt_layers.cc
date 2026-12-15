@@ -14,11 +14,14 @@
 #include "BLI_kdtree.hh"
 #include "BLI_math_vector.hh"
 
+#include "BKE_bvhutils.hh"
 #include "BKE_collection.hh"
 #include "BKE_key.hh"
 #include "BKE_lib_id.hh"
 #include "BKE_material.hh"
 #include "BKE_mesh_remesh_voxel.hh"
+#include "BLI_hash_mm3.hh"
+#include "BLI_task.hh"
 #include "DNA_key_types.h"
 #include "DNA_meshdata_types.h"
 #include "DNA_object_types.h"
@@ -93,6 +96,38 @@ static int integer(const IDProperty &group, const StringRef name, int fallback =
 template<typename T> static void store(IDProperty &group, const StringRef name, const T &value)
 {
   IDP_ReplaceInGroup(&group, bke::idprop::create(name, value).release());
+}
+
+static std::string topology_key(const Mesh &mesh)
+{
+  uint64_t hash = mesh.verts_num;
+  /* Independent blocks allow deterministic parallel hashing on dense meshes. */
+  auto mix = [&](Span<int> data) {
+    constexpr int block = 16384;
+    Array<uint32_t> chunks((data.size() + block - 1) / block);
+    threading::parallel_for(chunks.index_range(), 4, [&](IndexRange range) {
+      for (const int i : range) {
+        const auto part = data.drop_front(i * block).take_front(
+            std::min<int64_t>(block, data.size() - i * block));
+        chunks[i] = BLI_hash_mm3(
+            reinterpret_cast<const unsigned char *>(part.data()), part.size_in_bytes(), i);
+      }
+    });
+    hash = (hash ^ data.size()) * 1099511628211ULL;
+    for (const uint32_t chunk : chunks) {
+      hash = (hash ^ chunk) * 1099511628211ULL;
+    }
+  };
+  mix(mesh.face_offsets());
+  mix(mesh.corner_verts());
+  mix(mesh.edges().cast<int>());
+  return std::to_string(hash);
+}
+
+static bool topology_matches(const Mesh &mesh, const IDProperty &stack)
+{
+  const auto saved = IDP_group_lookup_string(stack, "topology");
+  return !saved || *saved == topology_key(mesh);
 }
 
 static IDProperty *layer(const IDProperty &stack, int id)
@@ -679,6 +714,43 @@ static wmOperatorStatus copy_result(bContext *C,
       return OPERATOR_CANCELLED;
     }
     auto attributes = rest->attributes_for_write();
+    const auto reject = [&](const char *reason) {
+      BKE_id_free(nullptr, rest);
+      BKE_id_free(nullptr, remeshed);
+      BKE_report(op->reports, RPT_ERROR, reason);
+      return OPERATOR_CANCELLED;
+    };
+    for (const int id : order) {
+      const std::string name = ".bp_transfer_" + std::to_string(id);
+      if (attributes.contains(name) || attributes.contains(name + "_mask")) {
+        return reject("Rename the conflicting layer transfer attribute before remeshing");
+      }
+    }
+    const char *metric = "Sculpt Transfer Error";
+    if (attributes.contains(metric)) {
+      attributes.remove(metric);
+    }
+    bke::BVHTreeFromMesh tree = rest->bvh_corner_tris();
+    if (!tree.tree) {
+      return reject("No source triangles for layer transfer");
+    }
+    const Span<float3> coords = remeshed->vert_positions();
+    Array<float> error(coords.size());
+    const float limit = 2.0f * mesh.remesh_voxel_size;
+    threading::parallel_for(coords.index_range(), 512, [&](IndexRange range) {
+      for (const int i : range) {
+        BVHTreeNearest hit{};
+        hit.index = -1;
+        hit.dist_sq = limit * limit;
+        const int index = BLI_bvhtree_find_nearest(
+            tree.tree, coords[i], &hit, tree.nearest_callback, &tree);
+        error[i] = index == -1 ? -1.0f : std::sqrt(hit.dist_sq) / limit;
+      }
+    });
+    if (error.as_span().contains(-1.0f)) {
+      return reject("Layer projection exceeds two voxels. Reduce voxel size or adaptivity");
+    }
+
     Array<float3> delta(basis.size());
     for (const int id : order) {
       const IDProperty &item = *layer(stack, id);
@@ -708,7 +780,11 @@ static wmOperatorStatus copy_result(bContext *C,
     IDProperty &dest = *stack_of(*result);
     const Array<float3> new_basis(result->vert_positions());
     store(dest, "basis", new_basis.as_span().cast<float>());
+    store(dest, "topology", StringRefNull(topology_key(*result)));
     auto transferred = result->attributes_for_write();
+    auto quality = transferred.lookup_or_add_for_write_span<float>(metric, bke::AttrDomain::Point);
+    quality.span.copy_from(error);
+    quality.finish();
     for (const int id : order) {
       IDProperty &item = *layer(dest, id);
       const std::string name = ".bp_transfer_" + std::to_string(id);
@@ -845,10 +921,15 @@ static wmOperatorStatus execute(bContext *C, wmOperator *op)
     store(*stack, "basis", surface.current.cast<float>());
   }
   const auto data = IDP_group_lookup_float_array(*stack, "basis", 3 * count);
-  if (!data || integer(*stack, "version") != 1 || integer(*stack, "grid_area") != surface.area) {
+  if (!data || !topology_matches(mesh, *stack) || integer(*stack, "version") != 1 ||
+      integer(*stack, "grid_area") != surface.area)
+  {
     BKE_report(
         op->reports, RPT_ERROR, "Sculpt layer topology changed, restore it or bake the stack");
     return OPERATOR_CANCELLED;
+  }
+  if (!IDP_group_lookup_string(*stack, "topology")) {
+    store(*stack, "topology", StringRefNull(topology_key(mesh)));
   }
   const Span<float3> basis = data->cast<float3>();
   Vector<int> order(indices(*stack, "order"));
@@ -1084,6 +1165,17 @@ bool subdivide_sculpt_layers(Scene &scene,
   return layers::refine(scene, ob, modifier, mode, reports);
 }
 
+bool protect_sculpt_layers(const Object &object, ReportList *reports)
+{
+  if (object.type == OB_MESH && layers::stack_of(*id_cast<const Mesh *>(object.data))) {
+    BKE_report(reports,
+               RPT_ERROR,
+               "Bake sculpt layers or use an independent copy before changing topology");
+    return true;
+  }
+  return false;
+}
+
 bool has_sculpt_stack(const Mesh &mesh)
 {
   return layers::stack_of(mesh) != nullptr;
@@ -1101,8 +1193,9 @@ bool sculpt_layer_writable(const Object &object, ReportList *reports)
       CustomData_get_layer(&mesh.corner_data, CD_MDISPS));
   const bool on_grids = object.runtime->sculpt_session->subdiv_ccg != nullptr;
   const int64_t count = area ? int64_t(mesh.corners_num) * area : mesh.verts_num;
-  if (bool(area) != on_grids || count <= 0 || count > INT_MAX / 3 ||
-      layers::integer(*stack, "version") != 1 || (area && (!grids || grids[0].totdisp != area)) ||
+  if (!layers::topology_matches(mesh, *stack) || bool(area) != on_grids || count <= 0 ||
+      count > INT_MAX / 3 || layers::integer(*stack, "version") != 1 ||
+      (area && (!grids || grids[0].totdisp != area)) ||
       !IDP_group_lookup_float_array(*stack, "basis", int(3 * count)))
   {
     BKE_report(reports, RPT_ERROR, "Restore the original topology or bake the sculpt layers");

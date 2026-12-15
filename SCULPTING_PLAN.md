@@ -220,7 +220,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 14.5 Adaptive sizing
 - [ ] 14.6 Uniform triangles
 - [ ] 14.7 Attribute transfer
-- [ ] 14.8 Correspondence checks
+- [x] 14.8 Correspondence checks
 - [ ] 14.9 Multires transfer
 - [ ] 14.10 Projection error
 - [ ] 14.11 Quality overlays

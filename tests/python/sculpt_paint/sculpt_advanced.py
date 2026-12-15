@@ -277,9 +277,42 @@ def test_grid_refine():
     print("Multires refinement, independent layers, masks and reopen passed", flush=True)
 
 
+def test_topology():
+    from native_sculpt import test_copies
+    test_copies()
+    result = bpy.data.objects["Remeshed Layers"].data
+    values = np.empty(len(result.vertices), np.float32)
+    result.attributes["Sculpt Transfer Error"].data.foreach_get("value", values)
+    assert np.isfinite(values).all() and 0 < values.max() <= 1 and values.min() >= 0
+    assert "Sample" in result.attributes
+    assert result["_bp_sculpt_layers"]["topology"] != bpy.context.object.data["_bp_sculpt_layers"]["topology"]
+    print("Maximum projection error in voxels", 2*values.max(), flush=True)
+
+    def rejected(operation):
+        try:
+            operation()
+        except RuntimeError as err:
+            assert "topology" in str(err), err
+        else:
+            raise AssertionError("Invalid topology accepted")
+
+    rejected(bpy.ops.sculpt.symmetrize)
+    mesh = bpy.context.object.data
+    before = positions(mesh)
+    bpy.ops.sculpt.sculptmode_toggle()
+    mesh.flip_normals()
+    mesh.update()
+    bpy.ops.sculpt.sculptmode_toggle()
+    rejected(lambda: bpy.ops.sculpt.layer_edit(action='VISIBILITY'))
+    np.testing.assert_array_equal(before, positions(mesh))
+    assert bpy.ops.sculpt.layer_edit(action='BAKE') == {'FINISHED'}
+    print("Topology mismatch rejected, visible mesh preserved", flush=True)
+
+
 if __name__ == '__main__':
     test_dynamics()
     test_forms()
     test_surface()
     test_maps()
     test_grid_refine()
+    test_topology()

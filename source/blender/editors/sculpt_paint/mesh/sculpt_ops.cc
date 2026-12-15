@@ -56,6 +56,7 @@
 #include "ED_sculpt.hh"
 
 #include "../paint_intern.hh"
+#include "ED_sculpt_layers.hh"
 #include "mesh_brush_common.hh"
 #include "mesh_paint.hh"
 #include "paint_mask.hh"
@@ -221,6 +222,9 @@ static wmOperatorStatus symmetrize_exec(bContext *C, wmOperator *op)
   const Scene &scene = *CTX_data_scene(C);
   const Depsgraph &depsgraph = *CTX_data_depsgraph_pointer(C);
   Object &ob = *CTX_data_active_object(C);
+  if (protect_sculpt_layers(ob, op->reports)) {
+    return OPERATOR_CANCELLED;
+  }
   const Sculpt &sd = *CTX_data_tool_settings(C)->sculpt;
   SculptSession &ss = *ob.runtime->sculpt_session;
   const bke::pbvh::Tree *pbvh = bke::object::pbvh_get(ob);
