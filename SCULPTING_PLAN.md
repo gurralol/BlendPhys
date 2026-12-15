@@ -144,7 +144,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 9.5 Flesh Grab
 - [x] 9.6 Compress
 - [x] 9.7 Gather
-- [ ] 9.8 Fold
+- [x] 9.8 Fold
 - [ ] 9.9 Stretch
 - [ ] 9.10 Settle
 - [ ] 9.11 Contact
