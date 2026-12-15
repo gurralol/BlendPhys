@@ -167,7 +167,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 ## 11. Anatomy
 
-- [ ] 11.1 Muscle
+- [x] 11.1 Muscle
 - [ ] 11.2 Fat Pad
 - [ ] 11.3 Skin Tension
 - [ ] 11.4 Wrinkle profiles
