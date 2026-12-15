@@ -20,6 +20,9 @@ work around build failures. Record each step and its verification in the same co
   render, Automatic CPU fallback and replay. Native ZIP checks belong to step 5.
 - [x] 4. Automate manual builds, independent testing, and gated GitHub prereleases.
   Update the download instructions. Never publish from a partial build.
+- [x] 4.1. Use NEON loads for half conversion on ARM64. MSVC treats the
+  vector intrinsics as macros and splits braced initializer arguments.
+  CUDA 12.9.1 also compiled all nine legacy physics targets on Linux.
 - [ ] 5. Build and verify both Windows packages. Publish v5.3.1-beta.1 from the
   tested main commit and verify the downloads.
 - [ ] 6. Before stable, collect hardware validation for older CUDA, RTX 20/30,
