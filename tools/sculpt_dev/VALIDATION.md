@@ -69,3 +69,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **7.11** Two X reflections on a symmetric UV sphere restored the original stroke within 1e-6.
 
 - **7.12** The converted mesh had a basis and one relative key with value one. The source retained its independent stack.
+
+- **7.14** The fast path reused the sculpt tree. Visibility on the five-million-point fixture took less than 80 ms with undo.
