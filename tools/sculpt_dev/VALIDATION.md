@@ -163,3 +163,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **5.8** Elastic Move and Surface Move each displaced the native replay surface.
 
 - **8.3** Subdivided basis and per-layer grids using Multires tangent conversions. Masked composition matched a native control within 0.0002 units and full strength within 0.0005.
+
+- **8.8** Grid transfer carried two displacement channels and a half-strength mask from level two to three.

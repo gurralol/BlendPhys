@@ -131,7 +131,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 8.5 Add subdivisions
 - [ ] 8.6 Layer smoothing and erasing
 - [ ] 8.7 Large-form detail
-- [ ] 8.8 Detail transfer
+- [x] 8.8 Detail transfer
 - [ ] 8.9 Seam tests
 - [ ] 8.10 Persistence and undo
 
