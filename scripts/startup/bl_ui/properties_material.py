@@ -481,7 +481,7 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                 row = layout.row(align=True)
                 locked = getattr(layer, "lock_" + prop)
                 value = row.row(align=True)
-                value.enabled = not locked
+                value.enabled = not locked and not (prop == "color" and layer.pigment)
                 value.prop(layer, prop)
                 row.prop(layer, "lock_" + prop, text="", icon='LOCKED' if locked else 'UNLOCKED')
             layout.operator("material.paint_style", text="New Style Layer").create = True
@@ -507,6 +507,9 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                 row = layout.row()
                 row.operator("material.paint_style", text="Preview 25%").preview = True
                 row.operator("material.paint_refine", text="Refine Full Size")
+                layout.operator("material.paint_style_convert")
+            elif layer.pigment:
+                layout.prop(layer, "edit_color", toggle=True)
             layout.prop(layer, "fill")
             layout.prop(layer, "clip")
             layout.prop(layer, "group")

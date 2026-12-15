@@ -317,6 +317,7 @@ class MaterialPaintLayer(PropertyGroup):
     preview: PointerProperty(type=bpy.types.Image)
     pigment: PointerProperty(type=bpy.types.Image)
     is_filter: BoolProperty()
+    edit_color: BoolProperty(name="Paint Color Image", update=select_layer_target)
     group: StringProperty(name="Group", description="Enter a shared group name or clear to ungroup", update=assign_group)
     clip: BoolProperty(name="Clip to Layer Below", update=lambda layer, ctx: sync_clips(layer.id_data.paint_stack))
     exposure: FloatProperty(name="Exposure", min=-8, max=8, update=sync_layer)
@@ -432,6 +433,9 @@ class MATERIAL_OT_paint_stack_pack(bpy.types.Operator):
                     self.report({'WARNING'}, "Conflicting image connection on " + layer.name)
                     return {'CANCELLED'}
                 jobs.append((layer, role, image, dest, node))
+        for layer in stack.layers:
+            if layer.pigment and layer.pigment.is_dirty:
+                layer.pigment.pack()
         for layer, role, image, dest, node in jobs:
             if image.is_dirty or not image.packed_file:
                 image.pack()
@@ -444,6 +448,32 @@ class MATERIAL_OT_paint_stack_pack(bpy.types.Operator):
         context.view_layer.update()
         select_canvas(mat)
         self.report({'INFO'}, "Packed %d paint images" % len(jobs))
+        return {'FINISHED'}
+
+
+class MATERIAL_OT_paint_style_convert(bpy.types.Operator):
+    bl_idname = "material.paint_style_convert"
+    bl_label = "Convert Full Size to Paint"
+    bl_description = "Use the last full-size result as editable color. Duplicate the layer to keep a filter copy"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return MATERIAL_OT_paint_refine.poll(context)
+
+    def execute(self, context):
+        mat = context.object.active_material
+        layer = mat.paint_stack.active
+        node = next((node for node in mat.node_tree.nodes if node.get("paint_uid") == layer.uid
+                     and node.get("paint_role") == "pigment"), None)
+        if not node or not layer.pigment:
+            return {'CANCELLED'}
+        node.image = layer.pigment
+        layer.preview = None
+        layer.is_filter = False
+        layer.edit_mask = False
+        context.view_layer.update()
+        layer.edit_color = True
         return {'FINISHED'}
 
 
@@ -706,7 +736,9 @@ def principled(material):
 def select_canvas(material):
     tree = material.node_tree
     layer = material.paint_stack.active
-    target = layer.mask if layer.edit_mask and layer.mask else layer.coverage
+    target = layer.pigment if layer.edit_color and layer.pigment and not layer.is_filter else layer.coverage
+    if layer.edit_mask and layer.mask:
+        target = layer.mask
     node = next((node for node in tree.nodes if node.get("paint_uid") == layer.uid and
                  node.type == 'TEX_IMAGE' and node.image == target), None)
     if not node:
@@ -947,6 +979,7 @@ classes = (
     PaintStyle,
     MATERIAL_OT_paint_style,
     MATERIAL_OT_paint_refine,
+    MATERIAL_OT_paint_style_convert,
     MaterialPaintGroup,
     MaterialPaintLayer,
     PaintStencilState,

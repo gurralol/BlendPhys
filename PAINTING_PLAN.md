@@ -116,7 +116,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 9.8 Baked lighting
 - [x] 9.9 Surface finish
 - [x] 9.10 Quarter resolution preview and cancellable refinement
-- [ ] 9.11 Convert to paint
+- [x] 9.11 Convert to paint
 - [ ] 9.12 Six style presets
 
 ## 10. Production

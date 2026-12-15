@@ -482,6 +482,13 @@ def style():
     assert bpy.ops.material.paint_style() == {'FINISHED'}
 
 
+    assert bpy.ops.material.paint_style_convert() == {'FINISHED'}
+    assert not layer.is_filter and layer.edit_color
+    assert bpy.context.object.active_material.node_tree.nodes.active.image == layer.pigment
+    layer.edit_color = False
+    assert bpy.context.object.active_material.node_tree.nodes.active.image == layer.coverage
+
+
 if __name__ == '__main__':
     ownership()
     setup()
