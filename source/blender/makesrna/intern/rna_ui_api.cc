@@ -80,6 +80,7 @@ enum class TextAlignAnchor : int {
 #  include "ED_geometry.hh"
 #  include "ED_node.hh"
 #  include "ED_object.hh"
+#  include "ED_sculpt_layers.hh"
 
 #  include "WM_api.hh"
 
@@ -1165,6 +1166,11 @@ static void rna_uiLayout_template_node_operator_asset_menu_items(Layout *layout,
   ed::geometry::ui_template_node_operator_asset_menu_items(*layout, *C, StringRef(catalog_path));
 }
 
+static void rna_uiLayout_template_sculpt_layer_influence(Layout *layout, bContext *C, int layer)
+{
+  ed::sculpt_paint::ui_template_sculpt_layer_influence(*C, *layout, layer);
+}
+
 static void rna_uiLayout_template_modifier_asset_menu_items(Layout *layout,
                                                             bContext *C,
                                                             const char *catalog_path,
@@ -2228,6 +2234,14 @@ void RNA_api_ui_layout(StructRNA *srna)
   parm = RNA_def_pointer(func, "root", "ID", "", "ID-block from which path is evaluated from");
   RNA_def_parameter_flags(parm, PropertyFlag(0), PARM_REQUIRED | PARM_RNAPTR);
   api_ui_item_common_text(func);
+
+  func = RNA_def_function(srna,
+                          "template_sculpt_layer_influence",
+                          "rna_uiLayout_template_sculpt_layer_influence");
+  RNA_def_function_flag(func, FUNC_USE_CONTEXT);
+  RNA_def_function_ui_description(func, "Draw an interactive sculpt layer influence control");
+  parm = RNA_def_int(func, "layer", 1, 1, INT_MAX, "Layer", "Sculpt layer ID", 1, INT_MAX);
+  RNA_def_parameter_flags(parm, PropertyFlag(0), PARM_REQUIRED);
 
   func = RNA_def_function(srna, "template_modifiers", "template_modifiers");
   RNA_def_function_flag(func, FUNC_USE_CONTEXT);

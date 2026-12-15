@@ -2158,8 +2158,9 @@ void push_enter_sculpt_mode(const Scene & /*scene*/, Object &ob, const wmOperato
   /* Special case, we never read from this. */
   bContext *C = nullptr;
 
+  const char *name = op ? op->type->name : "Sculpt Layer Influence";
   SculptUndoStep *us = reinterpret_cast<SculptUndoStep *>(
-      BKE_undosys_step_push_init_with_type(ustack, C, op->type->name, BKE_UNDOSYS_TYPE_SCULPT));
+      BKE_undosys_step_push_init_with_type(ustack, C, name, BKE_UNDOSYS_TYPE_SCULPT));
   save_common_data(ob, us);
 }
 

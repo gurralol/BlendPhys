@@ -5178,8 +5178,9 @@ static int do_but_BUT(bContext *C, Button *but, HandleButtonData *data, const wm
       return WM_UI_HANDLER_BREAK;
     }
     if (event->type == LEFTMOUSE && event->val == KM_RELEASE && but->block->handle) {
-      /* regular buttons will be 'UI_SELECT', menu items 'UI_HOVER' */
-      if (!(but->flag & (UI_SELECT | UI_HOVER))) {
+      /* A release after cancelling a drag with Esc belongs to the cancelled interaction,
+       * even if the pointer has moved over another button in this popup. */
+      if (event->prev_press_type == EVT_ESCKEY || !(but->flag & (UI_SELECT | UI_HOVER))) {
         data->cancel = true;
       }
       button_activate_state(C, but, BUTTON_STATE_EXIT);

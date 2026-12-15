@@ -2,6 +2,7 @@
 """Foreground regression with --factory-startup --enable-event-simulate."""
 from pathlib import Path
 import sys
+import tempfile
 import traceback
 
 import bpy
@@ -10,6 +11,117 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 from native_sculpt import activate, positions, set_view3d_context_override
+
+
+def influence_drag(ctx, name, *, grids=False):
+    """Drive the percentage in the actual Ctrl Shift L popup while a stroke is pending."""
+    window, region = ctx['window'], ctx['region']
+    x, y = region.x + region.width // 2, region.y + region.height // 2
+    unit = round(20 * bpy.context.preferences.system.ui_scale)
+    # Leave the stroke visible beside the popup.
+    center = x
+    x += 12 * unit
+
+    def send(key, value='PRESS', dx=0, **kwargs):
+        window.event_simulate(type=key, value=value, x=x + dx, y=y, **kwargs)
+
+    def read():
+        obj = bpy.data.objects[name]
+        if not grids:
+            return positions(obj.data)
+        # In Sculpt Mode to_mesh() returns only the coarse cage. Sample the displayed
+        # grid surface in a small area around the stroke, away from the popup and cursor.
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "preview.png")
+            bpy.ops.screen.screenshot(filepath=path)
+            image = bpy.data.images.load(path)
+            try:
+                pixels = np.empty(len(image.pixels), dtype=np.float32)
+                image.pixels.foreach_get(pixels)
+                return pixels.reshape(image.size[1], image.size[0], 4)[
+                    y - 40:y + 40, center - 40:center + 40, :3].copy()
+            finally:
+                bpy.data.images.remove(image)
+
+    def layer():
+        return bpy.data.objects[name].data["_bp_sculpt_layers"]["layer_1"]
+
+    def history(operation):
+        with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
+            assert operation() == {'FINISHED'}
+        yield .3
+
+    def check_surface(expected):
+        if grids:
+            # Allow antialiasing differences between interactive and settled frames.
+            assert np.mean(np.abs(read() - expected)) < .006
+        else:
+            np.testing.assert_array_equal(read(), expected)
+
+    channels = tuple(layer().get("offsets", ()))
+    send('MOUSEMOVE', 'NOTHING')
+    yield .1
+    send('L', ctrl=True, shift=True)
+    yield .3
+    before = read()
+    x += 4 * unit
+    for cancel in (True, False):
+        send('MOUSEMOVE', 'NOTHING')
+        yield .1
+        send('LEFTMOUSE')
+        yield .1
+        for dx in (-12, -55, 25, -55):
+            send('MOUSEMOVE', 'NOTHING', dx)
+            yield .12
+            gain = layer()["influence"]
+            if dx == -12:
+                continue
+            assert (gain < 1 if dx < 0 else gain > 1), gain
+            preview = read()
+            if grids:
+                assert np.mean(np.abs(preview - before)) > .01
+            else:
+                assert np.any(preview != before)
+                basis = np.array(bpy.data.objects[name].data["_bp_sculpt_layers"]["basis"]).reshape(-1, 3)
+                np.testing.assert_allclose(preview, basis + gain * (before - basis), atol=1e-6)
+        if cancel:
+            send('ESC', dx=-55)
+            yield .1
+        send('LEFTMOUSE', 'RELEASE', -55)
+        yield .2
+        if cancel:
+            assert layer()["influence"] == 1
+            assert tuple(layer().get("offsets", ())) == channels
+            check_surface(before)
+    if not grids:
+        for value in (0, -50, 125):
+            send('MOUSEMOVE', 'NOTHING')
+            yield .1
+            send('LEFTMOUSE')
+            send('LEFTMOUSE', 'RELEASE')
+            yield .1
+            for char in str(value):
+                key = {'-': 'MINUS', '0': 'ZERO', '1': 'ONE', '2': 'TWO', '5': 'FIVE'}[char]
+                send(key, unicode=char)
+            send('RET')
+            yield .2
+            assert layer()["influence"] == value / 100, layer()["influence"]
+            np.testing.assert_allclose(read(), basis + (value / 100) * (before - basis), atol=1e-6)
+    send('ESC')
+    yield .2
+    if not grids:
+        for _ in range(3):
+            yield from history(bpy.ops.ed.undo)
+    assert layer()["influence"] == gain
+    check_surface(preview)
+    yield from history(bpy.ops.ed.undo)
+    assert layer()["influence"] == 1
+    check_surface(before)
+    yield from history(bpy.ops.ed.redo)
+    assert layer()["influence"] == gain
+    check_surface(preview)
+    yield from history(bpy.ops.ed.undo)
+    print("PASS live influence, cancel and undo/redo", "Multires" if grids else "mesh", flush=True)
 
 
 def test():
@@ -95,6 +207,7 @@ def test():
     np.testing.assert_array_equal(saved, positions(obj.data))
     np.testing.assert_array_equal(painted,coverage())
     print("Replay undo passed",flush=True)
+    yield from influence_drag(ctx, obj.name)
     name = obj.name
     with bpy.context.temp_override(window=window, area=ctx['area'], region=region):
         assert bpy.ops.ed.undo() == {'FINISHED'}
@@ -159,6 +272,8 @@ def test():
         yield .04
     send('LEFTMOUSE','RELEASE',40)
     yield .4
+
+    yield from influence_drag(ctx, grid_name, grids=True)
 
     def state():
         item = bpy.data.objects[grid_name].data["_bp_sculpt_layers"]["layer_1"]

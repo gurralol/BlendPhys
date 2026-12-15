@@ -964,11 +964,11 @@ class VIEW3D_PT_sculpt_layers(Panel, View3DPaintPanel):
             previous_group = group
             button(row, 'VISIBILITY', icon='HIDE_ON' if item.get("hidden") else 'HIDE_OFF', index=index)
             button(row, 'SELECT', item.get("name", "Layer"), index=index, selected=index == active)
-            influence = item.get("influence", 1.0)
-            op = button(row, 'EDIT', "%.0f%%" % (100 * influence), index=index)
+            row.template_sculpt_layer_influence(index)
+            op = button(row, 'EDIT', icon='PREFERENCES', index=index)
             op.name = item.get("name", "")
             op.group = group
-            op.influence = influence
+            op.influence = item.get("influence", 1.0)
             op.replace = bool(item.get("replace"))
             button(row, 'LOCK', icon='LOCKED' if item.get("locked") else 'UNLOCKED', index=index)
             button(row, 'SOLO', icon='SOLO_ON' if index == stack.get("solo") else 'SOLO_OFF', index=index)

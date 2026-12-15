@@ -72,6 +72,7 @@ const EnumPropertyItem rna_enum_uilist_layout_type_items[] = {
 #  include "BLI_string_utf8.hh"
 
 #  include "BKE_context.hh"
+#  include "BKE_idprop.hh"
 #  include "BKE_main.hh"
 #  include "BKE_report.hh"
 #  include "BKE_screen.hh"
@@ -84,6 +85,17 @@ const EnumPropertyItem rna_enum_uilist_layout_type_items[] = {
 namespace blender {
 
 using ui::Layout;
+
+/* The layer format stores signed gain, while the UI edits percentage points. */
+static float rna_SculptLayerInfluence_value_get(PointerRNA *ptr)
+{
+  return 100.0f * IDP_float_get(static_cast<IDProperty *>(ptr->data));
+}
+
+static void rna_SculptLayerInfluence_value_set(PointerRNA *ptr, float value)
+{
+  IDP_float_set(static_cast<IDProperty *>(ptr->data), value / 100.0f);
+}
 
 static ARegionType *region_type_find(ReportList *reports, int space_type, int region_type)
 {
@@ -1728,6 +1740,17 @@ static void rna_def_ui_layout(BlenderRNA *brna)
        "Draw with no emboss unless the button has a coloring status like an animation state"},
       {0, nullptr, 0, nullptr, nullptr},
   };
+
+  srna = RNA_def_struct(brna, "SculptLayerInfluence", nullptr);
+  RNA_def_struct_sdna(srna, "IDProperty");
+  RNA_def_struct_ui_text(srna, "Sculpt Layer Influence", "Signed sculpt layer contribution");
+  prop = RNA_def_property(srna, "value", PROP_FLOAT, PROP_PERCENTAGE);
+  RNA_def_property_float_funcs(
+      prop, "rna_SculptLayerInfluence_value_get", "rna_SculptLayerInfluence_value_set", nullptr);
+  RNA_def_property_range(prop, -200.0f, 200.0f);
+  RNA_def_property_ui_range(prop, -200.0f, 200.0f, 100, 1);
+  RNA_def_property_clear_flag(prop, PROP_ANIMATABLE);
+  RNA_def_property_ui_text(prop, "Influence", "Drag to preview layer influence, Esc to cancel");
 
   /* layout */
 

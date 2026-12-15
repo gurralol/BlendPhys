@@ -282,3 +282,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 18.8 Validation log
 - [x] 18.9 Reproducible Release
 - [x] 18.10 Deliver source executable and studies
+
+## 19. Sculpt layer interaction
+
+- [x] 19.1 Real-time sculpt layer influence

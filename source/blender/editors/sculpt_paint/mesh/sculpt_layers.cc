@@ -49,6 +49,10 @@
 #include "DEG_depsgraph_build.hh"
 #include "RNA_access.hh"
 #include "RNA_define.hh"
+#include "RNA_prototypes.hh"
+#include "UI_interface.hh"
+#include "UI_interface_c.hh"
+#include "UI_interface_layout.hh"
 #include "WM_api.hh"
 #include "WM_types.hh"
 
@@ -169,25 +173,35 @@ struct Surface {
 
   explicit Surface(Mesh &mesh) : mesh(mesh) {}
 
+  bool bind_grids()
+  {
+    grids = static_cast<MDisps *>(
+        CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
+    if (!grids || !mesh.corners_num || grids[0].totdisp <= 0) {
+      return false;
+    }
+    area = grids[0].totdisp;
+    if (int64_t(area) * mesh.corners_num > INT_MAX / 3) {
+      return false;
+    }
+    for (const int i : IndexRange(mesh.corners_num)) {
+      if (grids[i].totdisp != area || !grids[i].disps) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   bool read(Object &ob, Scene &scene, bool force_grids = false)
   {
     if (force_grids || BKE_sculpt_multires_active(&scene, &ob)) {
       multires_flush_sculpt_updates(&ob);
-      grids = static_cast<MDisps *>(
-          CustomData_get_layer_for_write(&mesh.corner_data, CD_MDISPS, mesh.corners_num));
-      if (!grids || !mesh.corners_num || grids[0].totdisp <= 0) {
-        return false;
-      }
-      area = grids[0].totdisp;
-      if (int64_t(area) * mesh.corners_num > INT_MAX / 3) {
+      if (!bind_grids()) {
         return false;
       }
       grid_storage.reinitialize(area * mesh.corners_num);
       current = grid_storage;
-      for (int i = 0; i < mesh.corners_num; i++) {
-        if (grids[i].totdisp != area || !grids[i].disps) {
-          return false;
-        }
+      for (const int i : IndexRange(mesh.corners_num)) {
         for (const int j : IndexRange(area)) {
           grid_storage[i * area + j] = float3(grids[i].disps[j]);
         }
@@ -433,8 +447,10 @@ static void decode(const IDProperty &item, MutableSpan<float3> delta)
 static void composite(const IDProperty &stack,
                       const Span<float3> basis,
                       const Span<int> order,
-                      MutableSpan<float3> result)
+                      MutableSpan<float3> result,
+                      const IDProperty *pending = nullptr)
 {
+  const int active = integer(stack, "active");
   result.copy_from(basis);
   for (const int id : order) {
     const float weight = gain(stack, id);
@@ -442,8 +458,10 @@ static void composite(const IDProperty &stack,
       continue;
     }
     const IDProperty &item = *layer(stack, id);
-    const Span<int> ids = indices(item, "indices");
-    const auto offsets = IDP_group_lookup_float_array(item, "offsets", int(3 * ids.size()));
+    const IDProperty &channel = pending && id == active ? *pending : item;
+    const Span<int> ids = indices(channel, "indices");
+    const auto offsets = IDP_group_lookup_float_array(channel, "offsets", int(3 * ids.size()));
+    const bool replace = integer(item, "replace");
     const auto mask = IDP_group_lookup_float_array(item, "mask", int(result.size()));
     if (!offsets) {
       continue;
@@ -455,7 +473,7 @@ static void composite(const IDProperty &stack,
       }
       const float factor = weight * (mask ? (*mask)[i] : 1.0f);
       const float3 delta(offsets->data() + 3 * j);
-      if (integer(item, "replace")) {
+      if (replace) {
         result[i] += (basis[i] - result[i]) * std::min(std::abs(factor), 1.0f);
       }
       result[i] += factor * delta;
@@ -467,7 +485,8 @@ static void capture(IDProperty &stack,
                     const Span<int> order,
                     const Span<float3> basis,
                     const Span<float3> current,
-                    MutableSpan<float3> scratch)
+                    MutableSpan<float3> scratch,
+                    IDProperty *pending = nullptr)
 {
   const int active = integer(stack, "active");
   const float weight = gain(stack, active);
@@ -525,8 +544,8 @@ static void capture(IDProperty &stack,
       }
     }
     if (changed) {
-      store(item, "indices", ids.as_span());
-      store(item, "offsets", values.as_span());
+      store(pending ? *pending : item, "indices", ids.as_span());
+      store(pending ? *pending : item, "offsets", values.as_span());
     }
     return;
   }
@@ -564,7 +583,7 @@ static void capture(IDProperty &stack,
       delta[i] += (current[i] - scratch[i]) / effective;
     }
   }
-  encode(item, delta);
+  encode(pending ? *pending : item, delta);
 }
 
 /* Sample the stored highest-level sculpt mask at a displacement grid point.
@@ -1028,6 +1047,150 @@ static bool poll(bContext *C)
          mesh.id.us == 1;
 }
 
+/* Numeric buttons write the percentage through RNA. Keep the pre-drag surface separate
+ * from the live mesh, including any stroke still waiting to be captured. */
+struct InfluenceDrag {
+  Object &object;
+  Mesh &mesh;
+  IDProperty &stack;
+  Vector<int> order;
+  Vector<float> initial;
+  Vector<float> last;
+  Array<float3> original;
+  Array<float3> result;
+  int area = 0;
+  std::unique_ptr<Change> change;
+  /* Capture into separate channels so cancellation leaves the stored stroke data intact. */
+  std::unique_ptr<IDProperty, bke::idprop::IDPropertyDeleter> pending;
+
+  InfluenceDrag(Object &ob, Mesh &mesh, IDProperty &stack)
+      : object(ob), mesh(mesh), stack(stack), order(indices(stack, "order"))
+  {
+  }
+
+  void begin(Scene &scene)
+  {
+    bool valid = true;
+    for (const int id : order) {
+      IDProperty *item = layer(stack, id);
+      valid &= item != nullptr;
+      initial.append(item ? IDP_group_lookup_float(*item, "influence").value_or(1.0f) : 0.0f);
+    }
+    last = initial;
+    Surface surface(mesh);
+    if (!valid || !surface.read(object, scene) || integer(stack, "grid_area") != surface.area ||
+        integer(stack, "version") != 1 || !topology_matches(mesh, stack) ||
+        !order.contains(integer(stack, "active")))
+    {
+      return;
+    }
+    const auto basis = IDP_group_lookup_float_array(stack, "basis", 3 * surface.current.size());
+    if (!basis) {
+      return;
+    }
+    area = surface.area;
+    original = area ? std::move(surface.grid_storage) : Array<float3>(surface.current);
+    result.reinitialize(original.size());
+    pending = bke::idprop::create_group("pending");
+    capture(stack, order, basis->cast<float3>(), original, result, pending.get());
+    if (!IDP_GetPropertyFromGroup(pending.get(), "indices")) {
+      pending.reset();
+    }
+    change = std::make_unique<Change>(&stack, false, true);
+  }
+
+  void update(bContext *C)
+  {
+    bool changed = false;
+    for (const int i : order.index_range()) {
+      IDProperty *item = layer(stack, order[i]);
+      IDProperty *prop = item ? IDP_GetPropertyTypeFromGroup(item, "influence", IDP_FLOAT) : nullptr;
+      if (!prop) {
+        continue;
+      }
+      /* Esc restores the UI percentage. Undo any float round-trip at the starting value. */
+      if (!change || IDP_float_get(prop) == initial[i] * 100.0f / 100.0f) {
+        IDP_float_set(prop, initial[i]);
+      }
+      changed |= last[i] != IDP_float_get(prop);
+      last[i] = IDP_float_get(prop);
+    }
+    if (!changed) {
+      return;
+    }
+    Surface surface(mesh);
+    if (area) {
+      if (!surface.bind_grids() || surface.area != area ||
+          mesh.corners_num * area != original.size())
+      {
+        return;
+      }
+    }
+    else {
+      surface.current = mesh.vert_positions();
+      if (surface.current.size() != original.size()) {
+        return;
+      }
+    }
+    if (last == initial) {
+      surface.publish(C, object, original);
+      return;
+    }
+    const auto basis = IDP_group_lookup_float_array(stack, "basis", 3 * original.size());
+    composite(stack, basis->cast<float3>(), order, result, pending.get());
+    surface.publish(C, object, result);
+  }
+
+  void finish(bContext *C)
+  {
+    update(C);
+    if (!change || last == initial) {
+      return;
+    }
+    if (pending) {
+      IDProperty &active = *layer(stack, integer(stack, "active"));
+      for (const char *name : {"indices", "offsets"}) {
+        IDProperty *channel = IDP_GetPropertyFromGroup(pending.get(), name);
+        IDP_RemoveFromGroup(pending.get(), channel);
+        IDP_ReplaceInGroup(&active, channel);
+      }
+    }
+    Surface before(mesh);
+    before.area = area;
+    before.current = original;
+    change->record(before, result);
+    undo::push_layer_change(*CTX_data_scene(C), object, nullptr, std::move(change));
+  }
+};
+
+static void *influence_begin(bContext *C, const ui::BlockInteraction_Params *params, void *arg)
+{
+  Object &ob = *static_cast<Object *>(arg);
+  Mesh &mesh = *id_cast<Mesh *>(ob.data);
+  IDProperty *stack = stack_of(mesh);
+  /* Other numeric buttons share the same panel block. Layer controls use negative IDs. */
+  if (!stack || !params->unique_retval_ids_len || params->unique_retval_ids[0] >= 0) {
+    return nullptr;
+  }
+  auto drag = std::make_unique<InfluenceDrag>(ob, mesh, *stack);
+  drag->begin(*CTX_data_scene(C));
+  return drag.release();
+}
+
+static void influence_update(bContext *C, const ui::BlockInteraction_Params *, void *, void *data)
+{
+  if (auto *drag = static_cast<InfluenceDrag *>(data)) {
+    drag->update(C);
+  }
+}
+
+static void influence_end(bContext *C, const ui::BlockInteraction_Params *, void *, void *data)
+{
+  if (std::unique_ptr<InfluenceDrag> drag{static_cast<InfluenceDrag *>(data)}) {
+    drag->finish(C);
+  }
+}
+
 static wmOperatorStatus execute(bContext *C, wmOperator *op)
 {
   Object &ob = *CTX_data_active_object(C);
@@ -1379,6 +1542,40 @@ static wmOperatorStatus invoke(bContext *C, wmOperator *op, const wmEvent *event
 
 }  // namespace layers
 
+void ui_template_sculpt_layer_influence(bContext &C, ui::Layout &layout, const int id)
+{
+  if (!layers::poll(&C)) {
+    return;
+  }
+  Object *ob = CTX_data_active_object(&C);
+  IDProperty *stack = layers::stack_of(*id_cast<Mesh *>(ob->data));
+  IDProperty *item = stack ? layers::layer(*stack, id) : nullptr;
+  IDProperty *value = item ? IDP_GetPropertyTypeFromGroup(item, "influence", IDP_FLOAT) : nullptr;
+  if (!value) {
+    return;
+  }
+  ui::Block *block = layout.block();
+  PointerRNA ptr = RNA_pointer_create_discrete(nullptr, RNA_SculptLayerInfluence, value);
+  ui::Button *but = ui::uiDefButR(block,
+                                  ui::ButtonType::Num,
+                                  "",
+                                  0,
+                                  0,
+                                  5 * UI_UNIT_X,
+                                  UI_UNIT_Y,
+                                  &ptr,
+                                  "value",
+                                  -1,
+                                  -200,
+                                  200,
+                                  std::nullopt);
+  ui::button_retval_set(but, -id);
+  ui::button_flag_disable(but, ui::BUT_UNDO);
+  ui::BlockInteraction_CallbackData callbacks{
+      layers::influence_begin, layers::influence_end, layers::influence_update, ob};
+  ui::block_interaction_set(block, &callbacks);
+}
+
 bool subdivide_sculpt_layers(Scene &scene,
                              Object &ob,
                              MultiresModifierData &modifier,
@@ -1498,7 +1695,8 @@ void SCULPT_OT_layer_edit(wmOperatorType *ot)
       PROP_HIDDEN);
   RNA_def_string(
       ot->srna, "group", nullptr, 64, "Group", "Layers with the same group share visibility");
-  RNA_def_float(ot->srna, "influence", 1, -2, 2, "Influence", "", -1, 1);
+  RNA_def_property_flag(
+      RNA_def_float(ot->srna, "influence", 1, -2, 2, "Influence", "", -1, 1), PROP_HIDDEN);
   RNA_def_boolean(
       ot->srna, "replace", false, "Replace", "Replace lower relief on affected points");
   RNA_def_property_flag(RNA_struct_type_find_property(ot->srna, "action"), PROP_HIDDEN);
