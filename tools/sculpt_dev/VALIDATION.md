@@ -285,3 +285,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **16.9** Repeated simulated pen strokes and repeated weighted smoothing produced the same positions within the numerical test tolerances.
 
 - **5.4** Pinch Edge moved only the front sheet. The disconnected sheet 0.04 units behind it was unchanged.
+
+- **5.10** Brow, cheek and smile strokes were run at portrait scale and reviewed on the Sunstone and Sienna renders.

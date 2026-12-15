@@ -87,7 +87,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 5.7 Grab detail transport
 - [x] 5.8 Elastic and surface move
 - [x] 5.9 Crossing and reversal tests
-- [ ] 5.10 Character tuning
+- [x] 5.10 Character tuning
 
 ## 6. Feedback
 
