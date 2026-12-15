@@ -175,3 +175,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **10.4** Hair Clump, Hair Groove and Ribbon each produced distinct peak displacement on the relief fixture.
 
 - **10.5** Stylized Fold produced a 0.126 peak in test_forms.
+
+- **10.7** Rake, bristle and broken footprints each reduced integrated Ribbon displacement without erasing it.
