@@ -284,6 +284,23 @@ def cache():
     assert len(cache.dirty) == 4
 
 
+def merge():
+    from bl_operators.paint_stack import composite
+    stack = bpy.context.object.active_material.paint_stack
+    stack.active_index = 1
+    for pair in (True, False):
+        assert bpy.ops.material.paint_stack_merge(pair=pair) == {'FINISHED'}
+        result = stack.results[-1]
+        for key in ('color', 'metallic', 'roughness', 'height'):
+            expected, alpha = composite(stack, key)
+            image = getattr(result, key)
+            assert image.packed_file
+            data = pixels(image).reshape(*alpha.shape[:2], 4)
+            np.testing.assert_allclose(data[:, :, :3], np.broadcast_to(expected, data[:, :, :3].shape))
+            np.testing.assert_allclose(data[:, :, 3:], alpha)
+    assert len(stack.layers) == 2 and len(stack.results) == 2
+
+
 if __name__ == '__main__':
     ownership()
     setup()
@@ -294,3 +311,4 @@ if __name__ == '__main__':
     masks()
     grouping()
     cache()
+    merge()

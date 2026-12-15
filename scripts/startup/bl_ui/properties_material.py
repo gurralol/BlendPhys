@@ -504,6 +504,15 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                     layout.label(text="Erase Alpha hides paint on a white mask")
             else:
                 layout.operator("material.paint_layer_mask")
+            header, panel = layout.panel("paint_stack_results", default_closed=True)
+            header.label(text="Merge to Packed Images")
+            if panel:
+                row = panel.row()
+                row.enabled = stack.active_index > 0
+                row.operator("material.paint_stack_merge", text="Merge with Below").pair = True
+                panel.operator("material.paint_stack_merge", text="Flatten All Paint").pair = False
+                if stack.results:
+                    panel.label(text=stack.results[-1].name, icon='IMAGE_DATA')
         else:
             layout.label(text="Unsupported or empty paint stack", icon='ERROR')
 

@@ -370,7 +370,69 @@ def activate_layer(stack, context):
             inspect_channel(stack, context)
 
 
+class MaterialPaintResult(PropertyGroup):
+    color: PointerProperty(type=bpy.types.Image)
+    metallic: PointerProperty(type=bpy.types.Image)
+    roughness: PointerProperty(type=bpy.types.Image)
+    height: PointerProperty(type=bpy.types.Image)
+
+
+class MATERIAL_OT_paint_stack_merge(bpy.types.Operator):
+    bl_idname = "material.paint_stack_merge"
+    bl_label = "Merge Paint to New Images"
+    bl_description = "Create four packed maps of the paint contribution, preserving the editable source layers"
+    bl_options = {'UNDO'}
+
+    pair: BoolProperty(name="Active Layer and Layer Below")
+
+    @classmethod
+    def poll(cls, context):
+        return MATERIAL_OT_paint_layer_edit.poll(context)
+
+    def execute(self, context):
+        import numpy as np
+        mat = context.object.active_material
+        stack = mat.paint_stack
+        selected = list(stack.layers)
+        if self.pair:
+            i = stack.active_index
+            if i == 0 or selected[i-1].clip:
+                self.report({'WARNING'}, "Select a pair independent of lower clipping")
+                return {'CANCELLED'}
+            selected = selected[i-1:i+1]
+        images = {}
+        try:
+            for channel, label in CHANNELS.items():
+                values, alpha = composite(stack, channel, layers=selected)
+                size = stack.resolution
+                image = bpy.data.images.new(mat.name + (" Merge " if self.pair else " Flat ") + label,
+                                            size, size, alpha=True, float_buffer=True)
+                images[channel] = image
+                if channel != 'color':
+                    image.colorspace_settings.name = 'Non-Color'
+                image.alpha_mode = 'PREMUL'
+                rgba = np.empty((size, size, 4), dtype=np.float32)
+                rgba[:, :, :3] = values
+                rgba[:, :, 3:] = alpha
+                image.pixels.foreach_set(rgba.ravel())
+                image.update()
+                image.pack()
+                del values, alpha, rgba
+        except (RuntimeError, ValueError, MemoryError) as error:
+            for image in images.values():
+                bpy.data.images.remove(image)
+            self.report({'ERROR'}, str(error))
+            return {'CANCELLED'}
+        result = stack.results.add()
+        result.name = images['color'].name
+        for channel, image in images.items():
+            setattr(result, channel, image)
+        self.report({'INFO'}, "Created four packed images in the Image Editor")
+        return {'FINISHED'}
+
+
 class MaterialPaintStack(PropertyGroup):
+    results: CollectionProperty(type=MaterialPaintResult)
     inspection: EnumProperty(
         name="Inspect", update=inspect_channel,
         items=[('MATERIAL', "Material", "Shaded surface"),
@@ -638,7 +700,9 @@ class MATERIAL_OT_paint_stack_preset(bpy.types.Operator):
 classes = (
     MaterialPaintGroup,
     MaterialPaintLayer,
+    MaterialPaintResult,
     MaterialPaintStack,
+    MATERIAL_OT_paint_stack_merge,
     MATERIAL_OT_paint_stack_setup,
     MATERIAL_OT_paint_stack_select,
     MATERIAL_OT_paint_layer_add,
