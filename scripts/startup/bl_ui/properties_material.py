@@ -483,6 +483,12 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                 value.prop(layer, prop)
                 row.prop(layer, "lock_" + prop, text="", icon='LOCKED' if locked else 'UNLOCKED')
             layout.prop(layer, "fill")
+            layout.prop(layer, "clip")
+            layout.prop(layer, "group")
+            if layer.group and layer.group in stack.groups:
+                group = stack.groups[layer.group]
+                layout.prop(group, "visible")
+                layout.prop(group, "opacity")
             layout.prop(layer, "opacity")
             layout.prop(layer, "visible")
             header, panel = layout.panel("paint_layer_adjustments", default_closed=True)

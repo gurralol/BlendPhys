@@ -33,6 +33,13 @@ def adjusted_value(layer, channel):
     return getattr(layer, channel)
 
 
+def effective_opacity(layer):
+    group = layer.id_data.paint_stack.groups.get(layer.group) if layer.group else None
+    if not layer.visible or (group and not group.visible):
+        return 0
+    return layer.opacity * (group.opacity if group else 1)
+
+
 def composite(stack, channel, base=None):
     """Return premultiplied scene-linear paint and alpha over an optional opaque base.
 
@@ -48,15 +55,19 @@ def composite(stack, channel, base=None):
     if base is not None:
         values[:] = base
         alpha.fill(1)
+    previous = None
     for layer in stack.layers:
-        if not layer.visible or layer.opacity == 0 or getattr(layer, "lock_" + channel):
-            continue
         weight = (np.ones((n, n, 1), dtype=np.float32) if layer.fill else
                   coverage_alpha(layer.coverage, n)[:, :, None])
         if layer.mask and layer.use_mask:
             mask = coverage_alpha(layer.mask, n)[:, :, None]
             weight *= 1 - mask if layer.invert_mask else mask
-        weight *= layer.opacity
+        weight *= effective_opacity(layer)
+        if layer.clip and previous is not None:
+            weight *= previous
+        previous = weight
+        if getattr(layer, "lock_" + channel):
+            continue
         np.clip(weight, 0, 1, out=weight)
         value = np.asarray(adjusted_value(layer, channel), dtype=np.float32)
         values *= 1 - weight
@@ -74,7 +85,7 @@ def sync_layer(layer, _context):
     for node in owned:
         role = node.get("paint_role")
         if role == "coverage":
-            node.inputs[1].default_value = layer.opacity if layer.visible else 0
+            node.inputs[1].default_value = effective_opacity(layer)
         elif role == "fill":
             node.inputs[1].default_value = float(layer.fill)
         elif role == "invert":
@@ -90,6 +101,40 @@ def sync_layer(layer, _context):
                 tree.links.new(coverage.outputs[0], factor)
             value = adjusted_value(layer, role)
             node.inputs[7 if role == "color" else 3].default_value = (*value, 1) if role == "color" else value
+
+
+def sync_clips(stack):
+    tree = stack.id_data.node_tree
+    nodes = {(n.get("paint_uid"), n.get("paint_role")): n for n in tree.nodes if n.get("paint_uid")}
+    previous = None
+    for layer in stack.layers:
+        node = nodes.get((layer.uid, "clip"))
+        if node:
+            socket = node.inputs[1]
+            if socket.is_linked:
+                tree.links.remove(socket.links[0])
+            socket.default_value = 1
+            if layer.clip and previous:
+                tree.links.new(previous.outputs[0], socket)
+        previous = nodes.get((layer.uid, "coverage"))
+
+
+def sync_group(group, context):
+    for layer in group.id_data.paint_stack.layers:
+        if layer.group == group.name:
+            sync_layer(layer, context)
+
+
+def assign_group(layer, context):
+    groups = layer.id_data.paint_stack.groups
+    if layer.group and layer.group not in groups:
+        groups.add().name = layer.group
+    sync_layer(layer, context)
+
+
+class MaterialPaintGroup(PropertyGroup):
+    visible: BoolProperty(name="Show Group", default=True, update=sync_group)
+    opacity: FloatProperty(name="Group Opacity", min=0, max=1, default=1, update=sync_group)
 
 
 def layer_node(tree, layer, kind, role, location):
@@ -108,7 +153,11 @@ def connect_channels(tree, shader, layer, canvas):
     fill = layer_node(tree, layer, "ShaderNodeMath", "fill", (x-680, y-180))
     fill.operation = 'MAXIMUM'
     tree.links.new(canvas.outputs["Alpha"], fill.inputs[0])
-    tree.links.new(fill.outputs[0], coverage.inputs[0])
+    clip = layer_node(tree, layer, "ShaderNodeMath", "clip", (x-680, y+20))
+    clip.operation = 'MULTIPLY'
+    clip.inputs[1].default_value = 1
+    tree.links.new(fill.outputs[0], clip.inputs[0])
+    tree.links.new(clip.outputs[0], coverage.inputs[0])
     for i, (role, channel) in enumerate(CHANNELS.items()):
         mix = layer_node(tree, layer, "ShaderNodeMix", role, (x-360, y-260*i))
         mix.data_type = 'RGBA' if role == "color" else 'FLOAT'
@@ -194,6 +243,8 @@ class MATERIAL_OT_paint_layer_mask(bpy.types.Operator):
 
 
 class MaterialPaintLayer(PropertyGroup):
+    group: StringProperty(name="Group", description="Enter a shared group name or clear to ungroup", update=assign_group)
+    clip: BoolProperty(name="Clip to Layer Below", update=lambda layer, ctx: sync_clips(layer.id_data.paint_stack))
     exposure: FloatProperty(name="Exposure", min=-8, max=8, update=sync_layer)
     saturation: FloatProperty(name="Saturation", min=0, max=2, default=1, update=sync_layer)
     roughness_offset: FloatProperty(name="Roughness Offset", min=-1, max=1, update=sync_layer)
@@ -290,6 +341,7 @@ class MaterialPaintStack(PropertyGroup):
     )
     version: IntProperty(default=0, options={'HIDDEN'})
     resolution: IntProperty(name="Resolution", default=2048, min=32, max=8192)
+    groups: CollectionProperty(type=MaterialPaintGroup)
     layers: CollectionProperty(type=MaterialPaintLayer)
     active_index: IntProperty(default=0, min=0, update=activate_layer)
 
@@ -419,6 +471,7 @@ def reorder_layers(mat, index, destination):
             source = node.outputs[2 if role == "color" else 0]
         target = shader.inputs[name] if role != "height" else shader.inputs["Normal"].links[0].from_node.inputs["Height"]
         tree.links.new(source, target)
+    sync_clips(stack)
     stack.active_index = destination if destination is not None else min(index, len(order)-1)
     return True
 
@@ -450,7 +503,7 @@ class MATERIAL_OT_paint_layer_edit(bpy.types.Operator):
             layer = stack.active
             source = stack.layers[index]
             layer.name = source.name + " Copy"
-            for key in (*CHANNELS, "opacity", "visible", "fill", "exposure", "saturation", "roughness_offset", *("lock_" + key for key in CHANNELS)):
+            for key in (*CHANNELS, "group", "clip", "opacity", "visible", "fill", "exposure", "saturation", "roughness_offset", *("lock_" + key for key in CHANNELS)):
                 setattr(layer, key, getattr(source, key))
             layer.coverage.pixels.foreach_set(data)
             layer.coverage.update()
@@ -541,6 +594,7 @@ class MATERIAL_OT_paint_stack_preset(bpy.types.Operator):
 
 
 classes = (
+    MaterialPaintGroup,
     MaterialPaintLayer,
     MaterialPaintStack,
     MATERIAL_OT_paint_stack_setup,

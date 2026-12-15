@@ -60,7 +60,7 @@ def setup():
     assert mixes[0].inputs[6].links[0].from_node == tex
     factor = mixes[0].inputs[0].links[0].from_node
     assert all(mix.inputs[0].links[0].from_node == factor for mix in mixes)
-    fill = factor.inputs[0].links[0].from_node
+    fill = factor.inputs[0].links[0].from_node.inputs[0].links[0].from_node
     assert fill.inputs[0].links[0].from_socket == tree.nodes.active.outputs["Alpha"]
     from bl_operators.paint_stack import composite
     layer.fill = True
@@ -137,7 +137,7 @@ def stroke():
         active = material.paint_stack.active
         nodes = [node for node in material.node_tree.nodes if node.get("paint_uid") == active.uid]
         coverage = next(node for node in nodes if node.get("paint_role") == "coverage")
-        fill = coverage.inputs[0].links[0].from_node
+        fill = coverage.inputs[0].links[0].from_node.inputs[0].links[0].from_node
         assert fill.inputs[0].links[0].from_node.image == active.coverage
         mixes = [node for node in nodes if node.type == 'MIX']
         assert len(mixes) == 4 and all(node.inputs[0].links[0].from_node == coverage for node in mixes)
@@ -246,6 +246,24 @@ def masks():
     assert mat.node_tree.nodes.active.image == layer.coverage
 
 
+def grouping():
+    from bl_operators.paint_stack import composite
+    stack = bpy.context.object.active_material.paint_stack
+    lower, upper = stack.layers
+    lower.group = upper.group = "Fabric"
+    assert len(stack.groups) == 1
+    group = stack.groups["Fabric"]
+    group.visible = False
+    assert not np.any(composite(stack, 'color')[1])
+    group.visible = True
+    group.opacity = .5
+    assert np.all(composite(stack, 'color')[1] == .4375)
+    group.opacity = 1
+    upper.clip = True
+    assert np.all(composite(stack, 'color')[1] == .625)
+    upper.clip = False
+
+
 if __name__ == '__main__':
     ownership()
     setup()
@@ -254,3 +272,4 @@ if __name__ == '__main__':
     compositing()
     edit()
     masks()
+    grouping()
