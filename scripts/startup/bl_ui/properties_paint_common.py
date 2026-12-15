@@ -235,6 +235,15 @@ def draw_texture_dynamics(layout, brush, mode):
         header.label(text=name)
         return panel
 
+    panel = section("coverage", "Stroke Coverage")
+    if panel:
+        panel.prop(settings, "use_build_up")
+        if settings.use_build_up and brush.stroke_method == 'SPACE':
+            panel.prop(settings, "use_spacing_compensation")
+        row = panel.row(align=True)
+        row.operator_context = 'INVOKE_REGION_WIN'
+        row.operator("paint.texture_brush_preview", text="Preview Stroke", icon='PREVIEW_RANGE')
+
     if brush.mask_texture and brush.mask_texture_slot.mask_map_mode == 'VIEW_PLANE':
         panel = section("tip", "Brush Tip")
         if panel:
@@ -265,9 +274,11 @@ def draw_texture_dynamics(layout, brush, mode):
 
     panel = section("scatter", "Scatter")
     if panel:
-        panel.prop(settings, "scatter_along")
-        panel.prop(settings, "scatter_across")
+        panel.prop(settings, "scatter_along", text="Along Stroke")
+        panel.prop(settings, "scatter_across", text="Across Stroke")
         panel.prop(settings, "extra_stamps")
+        if settings.extra_stamps and not (settings.scatter_along or settings.scatter_across):
+            panel.label(text="Stamps overlap at zero scatter", icon='INFO')
 
     panel = section("grain", "Grain")
     if panel:
@@ -1561,9 +1572,6 @@ def brush_settings_advanced(layout, context, settings, brush, popover=False):
             if deposition.use_deposition and not supports_paint_deposition(brush):
                 container.label(text="Use solid color with a texture mask for deposition", icon='INFO')
         if uses_paint_deposition(brush):
-            container.prop(deposition, "use_build_up")
-            if deposition.use_build_up and brush.stroke_method == 'SPACE':
-                container.prop(deposition, "use_spacing_compensation")
             draw_texture_dynamics(container, brush, mode)
         elif capabilities.has_accumulate:
             container.prop(brush, "use_accumulate")
