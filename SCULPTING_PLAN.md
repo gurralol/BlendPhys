@@ -26,7 +26,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 1.4 Replay mouse and pen
 - [ ] 1.5 Surface fixtures
 - [ ] 1.6 Anatomical fixtures
-- [ ] 1.7 100K through 10M vertex sweeps
+- [x] 1.7 100K through 10M vertex sweeps
 - [ ] 1.8 Capture displacement, volume, roughness and silhouette
 - [ ] 1.9 Measure latency, redraw, memory and undo
 - [ ] 1.10 Mesh, grids and BMesh references
