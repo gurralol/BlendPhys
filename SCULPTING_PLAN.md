@@ -204,7 +204,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 13.6 Mask to paint
 - [x] 13.7 Paint to mask
 - [x] 13.8 UDIM and slots
-- [ ] 13.9 Seams and padding
+- [x] 13.9 Seams and padding
 - [ ] 13.10 Staleness
 - [ ] 13.11 Refresh
 - [ ] 13.12 Combined strokes
