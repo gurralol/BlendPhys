@@ -341,3 +341,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **18.5** Factory comparisons loaded both separate executables. Clay, Draw and Inflate had identical measured peak and volume, with respective daily versus Dev medians of 67.46 vs 66.70, 57.74 vs 57.85 and 55.48 vs 55.81 ms.
 
 - **5.7** Form Grab translated a raised ridge sideways by more than 0.1 units while retaining its individual vertex heights within 2e-6.
+
+- **8.7** Sculpted Wrinkle at level three and Soft Clay at level one on independent layers. Hiding the coarse pass restored the detailed surface within 3e-5. Showing it restored the shaped result.
