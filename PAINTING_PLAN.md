@@ -110,7 +110,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 9.2 Color simplification
 - [x] 9.3 Orientation fields
 - [x] 9.4 Stroke synthesis
-- [ ] 9.5 Detail protection
+- [x] 9.5 Detail protection
 - [ ] 9.6 Palette control
 - [ ] 9.7 Edges and cavities
 - [ ] 9.8 Baked lighting

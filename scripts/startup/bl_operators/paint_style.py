@@ -90,6 +90,14 @@ def brushwork(rgb, alpha, angles, size, seed):
     return output
 
 
+def detail_mask(rgb, alpha):
+    """Preserve narrow lines, color edges and cutout boundaries."""
+    import numpy as np
+    diff = np.max(np.abs(rgb - box_blur(rgb, 1)), axis=2, keepdims=True)
+    boundary = np.abs(alpha - box_blur(alpha, 1))
+    return np.clip(np.maximum(diff, boundary)*8, 0, 1)
+
+
 def apply_filter(rgb, alpha, settings):
     import numpy as np
     # Contrast around linear middle gray.
@@ -102,6 +110,8 @@ def apply_filter(rgb, alpha, settings):
         angles = orientation(rgb, alpha, settings.direction)
         marks = brushwork(result, alpha, angles, settings.size, settings.seed)
         result += settings.strokes*(marks-result)
+    if settings.protect:
+        result += settings.protect*detail_mask(rgb, alpha)*(rgb-result)
     return result  # Style output
 
 

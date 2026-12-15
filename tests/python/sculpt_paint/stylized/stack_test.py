@@ -432,6 +432,12 @@ def style():
     assert np.count_nonzero(marks != brushwork(stripe, opaque, angles, 5, 4)) > 100
 
 
+
+    from bl_operators.paint_style import detail_mask
+    protection = detail_mask(stripe, opaque)
+    assert protection[10, 15, 0] == 1 and protection[10, 3, 0] == 0
+
+
 if __name__ == '__main__':
     ownership()
     setup()

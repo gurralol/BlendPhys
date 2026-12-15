@@ -493,6 +493,7 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                 layout.prop(layer.style, "strokes")
                 layout.prop(layer.style, "size")
                 layout.prop(layer.style, "seed")
+                layout.prop(layer.style, "protect")
                 layout.operator("material.paint_style")
             layout.prop(layer, "fill")
             layout.prop(layer, "clip")
