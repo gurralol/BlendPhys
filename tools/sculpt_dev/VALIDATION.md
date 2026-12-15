@@ -245,3 +245,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **14.13** test_isolation checks disconnected sheets and rejects motion on the disconnected surface.
 
 - **2.4** Sampled planes use angular rejection and distance based smoothing. Alternating jitter and crossed and reversing Ribbon strokes passed numerical replay checks.
+
+- **2.11** Ridge and cavity use incident edge directions against normals with valence normalization. The relief test found disjoint positive responses.
