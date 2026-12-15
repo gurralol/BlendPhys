@@ -132,7 +132,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 
 ## 11. Polish
 
-- [ ] 11.1 Profile pipeline
+- [x] 11.1 Profile pipeline
 - [ ] 11.2 CPU optimization
 - [ ] 11.3 GPU acceleration with fallback
 - [ ] 11.4 Cache budgets
@@ -199,3 +199,13 @@ were built and tested together. Taper and speed operate on Blender's existing
 distance-spaced input. The end taper buffers at most 1024 dabs and finishes on
 release. Tablet tests use simulated pressure and tilt, not hardware. Preview
 thumbnails are illustrative swatches. Live preview is the next milestone.
+
+11.1 — Release binary 27977931f9b3 with the installed scripts through 6153376ddcc.
+Run stack_benchmark.py and benchmark.py separately with factory startup, -b -t 4 -noaudio.
+Median milliseconds after warmup. The two-layer 2K color composite took 435.90 cold,
+169.01 unchanged. Quarter-size source extraction took 149.95 and styling 313.59
+(98.44 without stamps). Peak 544.6 MiB. A projected 65-event Gouache stroke into
+one 2K alpha image driving four shader channels took 7.32 ms excluding display.
+These figures do not establish interactive frame rates. The legacy 16/128/512 px
+diameter runs took 13.36/7.86/59.93 ms at 1K, 16.96/14.77/204.80 at 2K and
+24.20/34.76/808.97 at 4K. No measured legacy median exceeded baseline by 5%.
