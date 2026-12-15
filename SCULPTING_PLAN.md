@@ -81,7 +81,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 5.1 Clay family
 - [x] 5.2 Draw and Draw Sharp
 - [x] 5.3 Crease shoulders
-- [ ] 5.4 Topology-aware Pinch
+- [x] 5.4 Topology-aware Pinch
 - [x] 5.5 Inflate
 - [x] 5.6 Flatten Scrape Fill
 - [ ] 5.7 Grab detail transport
