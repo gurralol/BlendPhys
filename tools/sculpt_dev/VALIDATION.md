@@ -179,3 +179,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **10.7** Rake, bristle and broken footprints each reduced integrated Ribbon displacement without erasing it.
 
 - **11.3** Skin Tension modified the relief fixture with a 0.038 peak.
+
+- **11.5** Wrinkle branching at 0.9 differed from the unbranched control.
