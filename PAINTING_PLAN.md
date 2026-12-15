@@ -140,7 +140,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 11.6 UI polish
 - [x] 11.7 Finish three demos
 - [x] 11.8 Documentation
-- [ ] 11.9 Final regression suite
+- [x] 11.9 Final regression suite
 
 ## Findings
 
@@ -220,3 +220,13 @@ Same benchmark after optimization: 276.39 ms cold, 47.54 unchanged, 25.72 source
 both Image Editor and projected Texture Paint, including seeded repeatability and
 undo. Foreground mouse drags were simulated on the preview pad. Physical tablet
 drivers, tilt calibration and subjective feel remain unverified.
+
+11.9 — Rebuilt the sibling Release executable from 11caab331b8 and compared installed
+painting scripts and the brush library to the checkout. All 19 selected CTests passed
+in 40.79 seconds with two jobs. Selection included texture, stylized and stack tests,
+sculpt brushes and curves, Grease Pencil paint, vertex and weight brushes. Run
+`python3 tests/python/sculpt_paint/stylized/foreground_tests.py ../build_blendphys/bin/blender`
+with a working display. Four foreground tests passed, including compute comparison
+(maximum absolute error 3.25e-6) and simulated device failure. All three demo
+files reopened with two audited material stacks each. WITH_GTESTS was off.
+Frame-rate targets and physical tablet performance have not been verified.
