@@ -495,11 +495,19 @@ def style():
 
 
 def export():
+    from bl_operators.paint_export import tangent_normal
+    ramp = np.arange(64, dtype=np.float32).reshape(8, 8, 1)/64
+    gl = tangent_normal(ramp, 'OPENGL', 2)
+    dx = tangent_normal(ramp, 'DIRECTX', 2)
+    assert np.all(gl[:, :, 1] < .5) and np.all(dx[:, :, 1] > .5)
+    np.testing.assert_array_equal(gl[:, :, ::2], dx[:, :, ::2])
+    np.testing.assert_allclose(np.linalg.norm(gl*2-1, axis=2), 1, atol=1e-6)
     from bl_operators.paint_stack import composite
     stack = bpy.context.object.active_material.paint_stack
     with tempfile.TemporaryDirectory() as folder:
         assert bpy.ops.material.paint_export(directory=folder) == {'FINISHED'}
         directory, = list(Path(folder).iterdir())
+        assert (directory / "normal.exr").is_file()
         for key in ("color", "height", "metallic", "roughness"):
             image = bpy.data.images.load(str(directory / (key + ".exr")))
             assert image.file_format == "OPEN_EXR" and image.is_float

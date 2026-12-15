@@ -692,6 +692,9 @@ class MATERIAL_OT_paint_map_mask(bpy.types.Operator):
 
 
 class MaterialPaintStack(PropertyGroup):
+    normal_convention: EnumProperty(name="Normal Format", items=[
+        ('OPENGL', "OpenGL (+Y)", "Positive green axis"), ('DIRECTX', "DirectX (-Y)", "Negative green axis")])
+    normal_strength: FloatProperty(name="Normal Strength", min=0, max=128, default=4)
     light_direction: FloatVectorProperty(name="Light Direction", subtype='DIRECTION', size=3, default=(.36, -.48, .8))
     light_fill: FloatProperty(name="Ambient Fill", min=0, max=1, default=.23)
     light_wrap: FloatProperty(name="Wrap", min=0, max=1, default=.25)

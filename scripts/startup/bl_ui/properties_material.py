@@ -558,6 +558,8 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                     if entry.stale:
                         panel.label(text="Rebake after mesh changes", icon='ERROR')
             layout.operator("material.paint_stack_pack", icon='PACKAGE')
+            layout.prop(stack, "normal_convention")
+            layout.prop(stack, "normal_strength")
             layout.operator("material.paint_export", icon='EXPORT')
             header, panel = layout.panel("paint_stack_results", default_closed=True)
             header.label(text="Merge to Packed Images")

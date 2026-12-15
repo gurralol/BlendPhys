@@ -122,7 +122,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 ## 10. Production
 
 - [x] 10.1 Flattened maps
-- [ ] 10.2 Tangent conventions
+- [x] 10.2 Tangent conventions
 - [ ] 10.3 Export presets
 - [ ] 10.4 Color encoding
 - [ ] 10.5 UDIM stacks

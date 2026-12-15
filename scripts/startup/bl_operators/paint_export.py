@@ -31,6 +31,16 @@ def save_exr(path, values, alpha):
         bpy.data.scenes.remove(scene)
 
 
+def tangent_normal(height, convention, strength):
+    """UV height derivatives in Blender bottom-up image order. Encode unit vectors."""
+    import numpy as np
+    dy, dx = np.gradient(height[:, :, 0])
+    normal = np.stack((-dx*strength, dy*strength if convention == 'DIRECTX' else -dy*strength,
+                       np.ones_like(dx)), axis=2)
+    normal /= np.linalg.norm(normal, axis=2, keepdims=True)
+    return normal*.5 + .5
+
+
 def export_maps(material, parent):
     from .paint_stack import CHANNELS, composite
     stack = material.paint_stack
@@ -39,6 +49,9 @@ def export_maps(material, parent):
     for channel in CHANNELS:
         values, alpha = composite(stack, channel)
         save_exr(directory / (channel + ".exr"), values, alpha)
+        if channel == "height":
+            normal = tangent_normal(values, stack.normal_convention, stack.normal_strength)
+            save_exr(directory / "normal.exr", normal, alpha*0 + 1)
     return directory
 
 
