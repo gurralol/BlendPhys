@@ -6040,7 +6040,7 @@ static void paint_proj_stroke_ps(const bContext * /*C*/,
   Scene *scene = ps->scene;
 
   ps->brush_size = size;
-  ps->deposition = paint_deposition_get(*brush);
+  ps->deposition = paint_deposition_get(*brush, pressure);
   ps->deposition.enabled &= ps->brush_type == IMAGE_PAINT_BRUSH_TYPE_DRAW;
   ps->blend = brush->blend;
   if (eraser) {

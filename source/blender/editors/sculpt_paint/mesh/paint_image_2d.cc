@@ -1557,7 +1557,7 @@ void paint_2d_stroke(void *ps,
   ImagePaintState *s = static_cast<ImagePaintState *>(ps);
   BrushPainter *painter = s->painter;
 
-  s->deposition = paint_deposition_get(*s->brush);
+  s->deposition = paint_deposition_get(*s->brush, pressure);
   s->deposition.enabled &= s->brush_type == IMAGE_PAINT_BRUSH_TYPE_DRAW;
   s->blend = s->brush->blend;
   if (eraser) {

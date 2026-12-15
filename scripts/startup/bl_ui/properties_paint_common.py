@@ -211,10 +211,26 @@ def brush_asset_shelf_filter_draw(panel, context):
     layout.prop(prefs.view, "use_filter_brushes_by_tool", text="By Active Tool")
 
 
+def supports_paint_deposition(brush):
+    return brush.image_brush_type == 'DRAW' and brush.texture is None and brush.color_type == 'COLOR'
+
+
+def uses_paint_deposition(brush):
+    return supports_paint_deposition(brush) and brush.texture_paint_settings.use_deposition
+
+
+def draw_paint_deposition(layout, brush):
+    settings = brush.texture_paint_settings
+    for name in ("flow", "opacity"):
+        row = layout.row(align=True)
+        row.prop(settings, name, slider=True)
+        row.prop(settings, "use_" + name + "_pressure", text="", icon='STYLUS_PRESSURE')
+
+
 def show_experimental_texture_paint(brush):
     if not bpy.context.preferences.experimental.use_3d_texture_paint or not brush:
         return False
-    return brush.image_brush_type in {'DRAW', 'MASK'}
+    return not uses_paint_deposition(brush) and brush.image_brush_type in {'DRAW', 'MASK'}
 
 
 class UnifiedPaintPanel:
@@ -1355,7 +1371,12 @@ def brush_shared_settings(layout, context, brush, popover=False):
             layout.row().prop(size_owner, "use_locked_size", expand=True)
             layout.separator()
 
-    if strength:
+    if strength and mode in {'PAINT_TEXTURE', 'PAINT_2D'} and uses_paint_deposition(brush):
+        draw_paint_deposition(layout, brush)
+        if brush.texture_paint_settings.use_flow_pressure:
+            layout.template_curve_mapping(brush, "curve_strength", brush=True, show_presets=True)
+        layout.separator()
+    elif strength:
         pressure_name = "use_pressure_strength" if strength_pressure else None
         unified_row = UnifiedPaintPanel.prop_unified(
             layout,
@@ -1475,7 +1496,14 @@ def brush_settings_advanced(layout, context, settings, brush, popover=False):
         else:
             container.prop(brush, "use_alpha")
 
-        if capabilities.has_accumulate:
+        if brush.image_brush_type == 'DRAW':
+            deposition = brush.texture_paint_settings
+            container.prop(deposition, "use_deposition")
+            if deposition.use_deposition and not supports_paint_deposition(brush):
+                container.label(text="Use solid color with a texture mask for deposition", icon='INFO')
+        if uses_paint_deposition(brush):
+            container.prop(deposition, "use_build_up")
+        elif capabilities.has_accumulate:
             container.prop(brush, "use_accumulate")
 
         # Tool specific settings
@@ -1781,6 +1809,9 @@ def brush_basic_texpaint_settings(layout, context, brush, *, compact=False):
         text="Size",
         header=True,
     )
+    if UnifiedPaintPanel.get_brush_mode(context) in {'PAINT_TEXTURE', 'PAINT_2D'} and uses_paint_deposition(brush):
+        draw_paint_deposition(layout, brush)
+        return
     UnifiedPaintPanel.prop_unified(
         layout,
         context,

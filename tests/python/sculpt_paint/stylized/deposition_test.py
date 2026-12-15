@@ -55,8 +55,27 @@ def check(projected):
         np.testing.assert_allclose(saturated, .6, atol=.01)
         if not projected:
             np.testing.assert_allclose(built, .6*(1-.75**3), atol=.01)
+            half = coverage(1, pressure=.5, use_opacity_pressure=True)
+            np.testing.assert_allclose(half, .075, atol=.01)
+            flow = coverage(1, pressure=.5, use_flow_pressure=True)
+            assert 0 < flow < fixed, flow
+
+
+def check_transparent():
+    ctx, image, transform = setup(512, True, False, 96)
+    image.generated_color = (0, 0, 0, 0)
+    props = bpy.context.tool_settings.image_paint.brush.texture_paint_settings
+    props.use_deposition = True
+    props.flow = .5
+    props.opacity = .5
+    events = [samples(transform, 'line', 96)[32]]
+    paint(ctx, events)
+    np.testing.assert_allclose(pixels(image)[3::4].max(), .25, atol=.001)
+    paint(ctx, events)
+    np.testing.assert_allclose(pixels(image)[3::4].max(), .4375, atol=.001)
 
 
 if __name__ == '__main__':
     check(True)
     check(False)
+    check_transparent()

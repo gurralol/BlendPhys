@@ -153,7 +153,7 @@ void ImagePaintStroke::update_step(wmOperator *op, const StrokeStep &stroke_step
     return;
   }
 
-  if (BKE_brush_use_alpha_pressure(brush)) {
+  if (!paint_deposition_enabled(*brush) && BKE_brush_use_alpha_pressure(brush)) {
     pressure = BKE_curvemapping_evaluateF(brush->curve_strength, 0, pressure);
     BKE_brush_alpha_set(paint, brush, max_ff(0.0f, startalpha * pressure * alphafac));
   }
@@ -327,7 +327,7 @@ void TexturePaintStroke::update_step(wmOperator *op, const StrokeStep &stroke_st
     return;
   }
 
-  if (BKE_brush_use_alpha_pressure(brush)) {
+  if (!paint_deposition_enabled(*brush) && BKE_brush_use_alpha_pressure(brush)) {
     pressure = BKE_curvemapping_evaluateF(brush->curve_strength, 0, pressure);
     BKE_brush_alpha_set(paint, brush, max_ff(0.0f, startalpha * pressure * alphafac));
   }
