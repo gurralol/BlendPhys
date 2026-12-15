@@ -485,6 +485,11 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
             layout.prop(layer, "fill")
             layout.prop(layer, "opacity")
             layout.prop(layer, "visible")
+            header, panel = layout.panel("paint_layer_adjustments", default_closed=True)
+            header.label(text="Layer Adjustments")
+            if panel:
+                for prop in ("exposure", "saturation", "roughness_offset"):
+                    panel.prop(layer, prop)
             if layer.mask:
                 layout.prop(layer, "use_mask")
                 layout.prop(layer, "invert_mask")

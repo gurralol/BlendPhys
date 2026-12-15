@@ -195,6 +195,14 @@ def compositing():
     upper.visible = False
     color, alpha = composite(stack, 'color', (0, 1, 0))
     np.testing.assert_array_equal(color[0, 0], (.5, .5, 0))
+    lower.saturation = 0
+    lower.exposure = 1
+    lower.roughness_offset = 1
+    np.testing.assert_allclose(composite(stack, 'color')[0][0, 0], (.2126, .2126, .2126))
+    assert composite(stack, 'roughness')[0][0, 0, 0] == .5
+    assert lower.color[:] == (1, 0, 0)
+    lower.saturation = 1
+    lower.exposure = lower.roughness_offset = 0
     assert np.all(alpha == 1)
     upper.visible = True
 

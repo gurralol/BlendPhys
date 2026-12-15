@@ -23,6 +23,16 @@ def coverage_alpha(image, resolution):
     return values.reshape(resolution, resolution, 4)[:, :, 3].copy()
 
 
+def adjusted_value(layer, channel):
+    if channel == "color":
+        luminance = sum(c*w for c, w in zip(layer.color, (.2126, .7152, .0722)))
+        scale = 2 ** layer.exposure
+        return tuple(max(0, luminance + layer.saturation*(c - luminance))*scale for c in layer.color)
+    if channel == "roughness":
+        return min(1, max(0, layer.roughness + layer.roughness_offset))
+    return getattr(layer, channel)
+
+
 def composite(stack, channel, base=None):
     """Return premultiplied scene-linear paint and alpha over an optional opaque base.
 
@@ -48,7 +58,7 @@ def composite(stack, channel, base=None):
             weight *= 1 - mask if layer.invert_mask else mask
         weight *= layer.opacity
         np.clip(weight, 0, 1, out=weight)
-        value = np.asarray(getattr(layer, channel), dtype=np.float32)
+        value = np.asarray(adjusted_value(layer, channel), dtype=np.float32)
         values *= 1 - weight
         values += value * weight
         alpha += (1 - alpha) * weight
@@ -78,7 +88,7 @@ def sync_layer(layer, _context):
                 factor.default_value = 0
             elif not factor.is_linked and coverage:
                 tree.links.new(coverage.outputs[0], factor)
-            value = getattr(layer, role)
+            value = adjusted_value(layer, role)
             node.inputs[7 if role == "color" else 3].default_value = (*value, 1) if role == "color" else value
 
 
@@ -184,6 +194,9 @@ class MATERIAL_OT_paint_layer_mask(bpy.types.Operator):
 
 
 class MaterialPaintLayer(PropertyGroup):
+    exposure: FloatProperty(name="Exposure", min=-8, max=8, update=sync_layer)
+    saturation: FloatProperty(name="Saturation", min=0, max=2, default=1, update=sync_layer)
+    roughness_offset: FloatProperty(name="Roughness Offset", min=-1, max=1, update=sync_layer)
     fill: BoolProperty(name="Fill Layer", description="Cover the whole surface while retaining painted alpha", update=sync_layer)
     mask: PointerProperty(type=bpy.types.Image)
     use_mask: BoolProperty(name="Enable Mask", default=True, update=sync_layer)
@@ -437,7 +450,7 @@ class MATERIAL_OT_paint_layer_edit(bpy.types.Operator):
             layer = stack.active
             source = stack.layers[index]
             layer.name = source.name + " Copy"
-            for key in (*CHANNELS, "opacity", "visible", "fill", *("lock_" + key for key in CHANNELS)):
+            for key in (*CHANNELS, "opacity", "visible", "fill", "exposure", "saturation", "roughness_offset", *("lock_" + key for key in CHANNELS)):
                 setattr(layer, key, getattr(source, key))
             layer.coverage.pixels.foreach_set(data)
             layer.coverage.update()
