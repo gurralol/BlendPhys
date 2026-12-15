@@ -286,3 +286,92 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 ## 19. Sculpt layer interaction
 
 - [x] 19.1 Real-time sculpt layer influence
+
+## 20. Ten primary sculpt brushes
+
+- [x] 20.1 Map all 50 BlendPhys assets to ten primary brushes and two shared tools. Verify exact coverage against `tools/sculpt_dev/brushes.py`.
+- [ ] 20.2 Capture the current assets and stroke results as a regression baseline.
+- [ ] 20.3 Implement the family selector and variant switching behind an opt-in shelf.
+- [ ] 20.4 Connect the ten families to all 43 sculpt variants and verify stroke parity.
+- [ ] 20.5 Integrate the six smoothing variants and Soft Mask with temporary tools.
+- [ ] 20.6 Verify saved files, custom brushes, shortcuts and Essentials compatibility.
+- [ ] 20.7 Validate the workflow and performance in the daily build, then enable the shelf for fresh profiles and update the guide.
+
+### Shelf and controls
+
+Show one row of ten primary choices where space permits. Each starts with the default below.
+Selecting a primary again recalls its last variant. Show the active variant in the header
+and offer a one-click reset to the family default. Keep radius, strength and pressure
+accessible. Show relevant settings for the current variant and tuck specialist presets
+under the variant picker. Search by any original name. Keep a full library view available.
+
+| Primary | Default asset | Other variants |
+| --- | --- | --- |
+| Clay | Soft Clay | Thumb Smear, Fat Pad, Muscle, Hand Tendon |
+| Clay Buildup | Clay Buildup | Crisp Strips |
+| Draw | Round Draw | Fine Incision, Skin Pores, Fine Grain |
+| Crease | Sculpt Crease | Wrinkle, Lid Fold, Palm Crease, Hair Groove, Stylized Fold, Fold |
+| Pinch | Pinch Edge | Edge Define |
+| Grab | Form Grab | Elastic Move, Silhouette Grab, Surface Move, Flesh Grab, Stretch, Skin Tension |
+| Inflate | Form Inflate | |
+| Polish | Planar Polish | Surface Flatten, Plane Scrape, Hollow Fill, Cheek Plane |
+| Chisel | Chisel Cut | Soft Bevel, Hair Clump, Hair Rake, Ribbon |
+| Soft Tissue | Soft Tissue | Compress, Gather, Settle, Contact |
+
+| Shared tool | Suggested first choice | Other variants |
+| --- | --- | --- |
+| Smooth (Shift) | Edge Aware | Gentle Smooth, Volume Smooth, Directional Smooth, Surface Relax, Micro Polish |
+| Mask (M) | Soft Mask | |
+
+Group by intent. Hand Tendon uses a tapered Muscle profile. Draw offers procedural
+detail with the original grain and seed controls. Crease offers both a sculpted fold
+and a simulated fold. Label simulation variants explicitly and show Contact's target
+selection requirements. Keep direct access to every mode with a pen or mouse.
+
+### Implementation and acceptance checks
+
+**20.2** Record each original asset's full library reference, brush type, native profile,
+inherited settings, textures, tips and preview. Replay fixed strokes with controlled pressure,
+tilt and seeds on suitable flat, relief and character meshes. Include a selected target for
+Contact and measure mask weights for Soft Mask. Store reference results or reproducible
+fixtures with tolerances based on repeated baseline runs. Require a meaningful effect for
+each positive case. Extend `tests/python/sculpt_paint/native_sculpt.py` and `sculpt_advanced.py`.
+
+**20.3** Add one ordered mapping beside the asset definitions and generate the UI lookup
+from it. Check for duplicate, missing and unknown entries. Keep the 50 assets in
+`brushes/blendphys_sculpt.blend` with their original names and catalog IDs. Use family
+names as shelf labels only. Resolve by library and relative asset identifier so Clay,
+Draw and Grab can coexist with Essentials. Filter only the primary view. Leave the stock
+library and custom catalogs intact. Track variant choices per workspace across tool
+switches. Defer switching until stroke completion and preserve edited brush settings.
+
+**20.4** Activate the mapped brush through the existing asset system. Preserve the full
+brush type and settings when switching, including unified size and strength preferences.
+Keep native dispatch for geometry, XPBD, tips and procedural detail. Compare each picker
+selection with direct activation using 20.2 fixtures. Test transitions between different
+brush types within one family and back, including Ctrl inversion where supported.
+Check local physics leaves timeline caches untouched.
+
+**20.5** Retain existing Shift choices in `mesh/sculpt.cc` and asset resolution in
+`blenkernel/intern/paint.cc`. Extend them for Gentle Smooth and Micro Polish without
+renumbering saved modes. Keep standard Smooth, paint Blur and tool-specific overrides.
+Offer standalone smoothing for long strokes. Preserve the existing M toggle for Essentials
+Mask outside the new workflow. Within it, toggle Soft Mask and return to the exact previous
+variant. Respect custom keymaps. Test Shift release, cancellation, nested Shift while
+masking, radius restoration and switching away from the shelf.
+
+**20.6** Extend `native_sculpt_ui.py` and `brush_asset_test.py`. Open pre-change files
+and round-trip edited brushes, favorites, shortcuts and active assets. Check direct
+activation of all 50 original paths and the unchanged stock library. Keep custom brushes
+selected even when no family matches. Verify that disabling the primary view restores
+full browsing without converting files or losing edits.
+
+**20.7** Build and test in `~/Projects/build_blendphys`. Apply the targets at the top
+of this plan. Exercise layers, Multires, symmetry, masks, undo, redo, cancellation and
+reload. Run portrait and hand studies, stylized hair, cloth folds and contact strokes.
+Check narrow and HiDPI layouts, tablet input and keyboard-free access. Record results
+and any unverified hardware checks in `tools/sculpt_dev/VALIDATION.md`. Require ten
+primary entries, all 50 variants reachable, and no regression in existing sculpt, paint
+or physics tests before changing defaults. Start fresh profiles on Clay using Soft Clay.
+Preserve existing workspace choices. Document variant lookup, shortcuts and full library
+access in `tools/sculpt_dev/README.md`.
