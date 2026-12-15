@@ -116,3 +116,40 @@ def packed_map(name, rgba):
     image.update()
     image.pack()
     return image
+
+
+def fingerprint(mesh, slots, size):
+    """Include actual geometry, UVs and shading normals, independent of object transforms."""
+    from hashlib import blake2b
+    import numpy as np
+    digest = blake2b(digest_size=24)
+    digest.update(str((size, sorted(slots))).encode())
+
+    def add(collection, key, width, dtype=np.float32):
+        data = np.empty(len(collection)*width, dtype=dtype)
+        collection.foreach_get(key, data)
+        digest.update(data.tobytes())
+
+    add(mesh.vertices, "co", 3)
+    add(mesh.edges, "vertices", 2, np.int32)
+    add(mesh.loops, "vertex_index", 1, np.int32)
+    add(mesh.polygons, "loop_start", 1, np.int32)
+    add(mesh.polygons, "material_index", 1, np.int32)
+    add(mesh.corner_normals, "vector", 3)
+    if mesh.uv_layers.active:
+        add(mesh.uv_layers.active.uv, "vector", 2)
+    return digest.hexdigest()
+
+
+def validate_maps(context):
+    mat = context.object.active_material
+    stack = mat.paint_stack
+    obj = context.object.evaluated_get(context.evaluated_depsgraph_get())
+    slots = {i for i, slot in enumerate(obj.material_slots) if slot.material and slot.material.original == mat}
+    mesh = obj.to_mesh()
+    try:
+        current = fingerprint(mesh, slots, stack.resolution)
+    finally:
+        obj.to_mesh_clear()
+    for entry in stack.maps:
+        entry.stale = not entry.image or entry.signature != current

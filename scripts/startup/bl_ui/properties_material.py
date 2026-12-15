@@ -512,6 +512,9 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
                 entry = stack.maps.get(stack.map_type)
                 if entry and entry.image:
                     panel.label(text=entry.image.name, icon='IMAGE_DATA')
+                    panel.operator("material.paint_map_check")
+                    if entry.stale:
+                        panel.label(text="Rebake after mesh changes", icon='ERROR')
             layout.operator("material.paint_stack_pack", icon='PACKAGE')
             header, panel = layout.panel("paint_stack_results", default_closed=True)
             header.label(text="Merge to Packed Images")

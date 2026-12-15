@@ -485,7 +485,26 @@ MAPS = [('POSITION', "Position", "Object coordinates normalized to the bounding 
 
 
 class MaterialPaintMap(PropertyGroup):
+    signature: StringProperty()
+    stale: BoolProperty(default=True)
     image: PointerProperty(type=bpy.types.Image)
+
+
+class MATERIAL_OT_paint_map_check(bpy.types.Operator):
+    bl_idname = "material.paint_map_check"
+    bl_label = "Check Mesh Maps"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return MATERIAL_OT_paint_map_bake.poll(context)
+
+    def execute(self, context):
+        from .paint_maps import validate_maps
+        validate_maps(context)
+        count = sum(item.stale for item in context.object.active_material.paint_stack.maps)
+        self.report({'INFO'}, "%d maps need rebaking" % count)
+        return {'FINISHED'}
 
 
 class MATERIAL_OT_paint_map_bake(bpy.types.Operator):
@@ -498,7 +517,7 @@ class MATERIAL_OT_paint_map_bake(bpy.types.Operator):
         return MATERIAL_OT_paint_layer_edit.poll(context) and context.object.type == 'MESH'
 
     def execute(self, context):
-        from .paint_maps import packed_map, rasterize
+        from .paint_maps import fingerprint, packed_map, rasterize
         mat = context.object.active_material
         stack = mat.paint_stack
         obj = context.object.evaluated_get(context.evaluated_depsgraph_get())
@@ -506,6 +525,7 @@ class MATERIAL_OT_paint_map_bake(bpy.types.Operator):
         mesh = obj.to_mesh()
         try:
             rgba = rasterize(mesh, slots, stack.resolution, stack.map_type)
+            signature = fingerprint(mesh, slots, stack.resolution)
         except ValueError as error:
             self.report({'WARNING'}, str(error))
             return {'CANCELLED'}
@@ -515,6 +535,8 @@ class MATERIAL_OT_paint_map_bake(bpy.types.Operator):
         entry = stack.maps.get(stack.map_type) or stack.maps.add()
         entry.name = stack.map_type
         entry.image = image
+        entry.signature = signature
+        entry.stale = False
         return {'FINISHED'}
 
 
@@ -791,6 +813,7 @@ classes = (
     MaterialPaintLayer,
     MaterialPaintMap,
     MATERIAL_OT_paint_map_bake,
+    MATERIAL_OT_paint_map_check,
     MaterialPaintResult,
     MaterialPaintStack,
     MATERIAL_OT_paint_stack_merge,

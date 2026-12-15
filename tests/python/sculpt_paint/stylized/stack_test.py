@@ -352,6 +352,16 @@ def maps():
     mesh.update()
     assert np.all(vertex_curvature(mesh) < 0)
     bpy.data.meshes.remove(mesh)
+    mesh = bpy.context.object.data
+    original = mesh.uv_layers.active.uv[0].vector.copy()
+    mesh.uv_layers.active.uv[0].vector.x += .02
+    mesh.update()
+    assert bpy.ops.material.paint_map_check() == {'FINISHED'}
+    assert all(item.stale for item in stack.maps)
+    mesh.uv_layers.active.uv[0].vector = original
+    mesh.update()
+    bpy.ops.material.paint_map_check()
+    assert not any(item.stale for item in stack.maps)
 
 
 if __name__ == '__main__':
