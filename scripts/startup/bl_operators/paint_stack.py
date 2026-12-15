@@ -476,7 +476,10 @@ class MATERIAL_OT_paint_stack_merge(bpy.types.Operator):
         return {'FINISHED'}
 
 
-MAPS = [('CURVATURE', "Curvature", "Convex surfaces above gray, concave surfaces below"),
+MAPS = [('POSITION', "Position", "Object coordinates normalized to the bounding box"),
+        ('NORMAL', "Object Normal", "Object-space shading normal encoded as RGB"),
+        ('AO', "Ambient Occlusion", "Vertex visibility against this object, white is open"),
+        ('CURVATURE', "Curvature", "Convex surfaces above gray, concave surfaces below"),
         ('CAVITY', "Cavity", "Strength of concave bends"),
         ('COVERAGE', "UV Coverage", "Occupied texels of the selected material")]
 

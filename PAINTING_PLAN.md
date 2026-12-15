@@ -98,7 +98,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 
 - [x] 8.1 Bake interface
 - [x] 8.2 Curvature and cavity
-- [ ] 8.3 AO, position and normals
+- [x] 8.3 AO, position and normals
 - [ ] 8.4 Invalidation
 - [ ] 8.5 Generated masks
 - [ ] 8.6 Brush restrictions

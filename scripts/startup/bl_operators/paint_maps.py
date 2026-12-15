@@ -50,16 +50,56 @@ def vertex_curvature(mesh):
     return np.clip(total / np.maximum(count, 1), -1, 1)
 
 
+def vertex_ao(mesh, count=24):
+    """Deterministic cosine-weighted visibility against the evaluated mesh."""
+    import math
+    import numpy as np
+    from mathutils import Vector
+    from mathutils.bvhtree import BVHTree
+    coords = [v.co.copy() for v in mesh.vertices]
+    bvh = BVHTree.FromPolygons(coords, [t.vertices[:] for t in mesh.loop_triangles], all_triangles=True)
+    diagonal = float(np.linalg.norm(np.ptp(np.array(coords), axis=0)))
+    epsilon = max(1e-7, diagonal*1e-5)
+    directions = []
+    for i in range(count):
+        radius = math.sqrt((i+.5)/count)
+        angle = i*math.pi*(3-math.sqrt(5))
+        directions.append(Vector((radius*math.cos(angle), radius*math.sin(angle), math.sqrt(1-radius**2))))
+    values = np.ones(len(coords))
+    for vertex in mesh.vertices:
+        normal = vertex.normal
+        if not normal.length_squared:
+            continue
+        origin = vertex.co + normal*epsilon
+        rotation = Vector((0, 0, 1)).rotation_difference(normal)
+        hits = sum(bvh.ray_cast(origin, rotation @ ray, diagonal*.3)[0] is not None for ray in directions)
+        values[vertex.index] -= hits/count
+    return values
+
+
 def rasterize(mesh, slots, size, mode):
     import numpy as np
     rgba = np.zeros((size, size, 4), dtype=np.float32)
     if mode in {'CURVATURE', 'CAVITY'}:
         bend = vertex_curvature(mesh)
+    elif mode == 'POSITION':
+        points = np.array([v.co[:] for v in mesh.vertices])
+        points = (points - points.min(axis=0)) / np.maximum(np.ptp(points, axis=0), 1e-9)
+    elif mode == 'AO':
+        visibility = vertex_ao(mesh)
     for y, x, tri, weights in fragments(mesh, slots, size):
         if mode in {'CURVATURE', 'CAVITY'}:
             signed = weights @ bend[list(tri.vertices)]
             value = .5 + .5*signed if mode == 'CURVATURE' else np.maximum(-signed, 0)
             rgba[y, x, :3] = value[:, None]
+        elif mode == 'POSITION':
+            rgba[y, x, :3] = weights @ points[list(tri.vertices)]
+        elif mode == 'NORMAL':
+            normals = weights @ np.array([mesh.corner_normals[i].vector[:] for i in tri.loops])
+            normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-9)
+            rgba[y, x, :3] = normals*.5 + .5
+        elif mode == 'AO':
+            rgba[y, x, :3] = (weights @ visibility[list(tri.vertices)])[:, None]
         else:
             rgba[y, x, :3] = 1
         rgba[y, x, 3] = 1

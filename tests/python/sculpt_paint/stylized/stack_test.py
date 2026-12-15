@@ -336,6 +336,16 @@ def maps():
             assert np.all(values > .5)
         else:
             assert np.all(values == 0)
+    for mode in ('POSITION', 'NORMAL', 'AO'):
+        stack.map_type = mode
+        assert bpy.ops.material.paint_map_bake() == {'FINISHED'}
+        values = pixels(stack.maps[mode].image).reshape(-1, 4)[coverage > 0, :3]
+        if mode == 'NORMAL':
+            np.testing.assert_allclose(np.linalg.norm(2*values-1, axis=1), 1, atol=1e-6)
+        elif mode == 'POSITION':
+            assert np.all(np.ptp(values, axis=0) > .99)
+        else:
+            assert np.all(values == 1)
     from bl_operators.paint_maps import vertex_curvature
     mesh = bpy.context.object.data.copy()
     mesh.flip_normals()
