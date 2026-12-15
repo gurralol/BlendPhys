@@ -140,7 +140,9 @@ static float relief(const BrushSculptSettings &settings,
       return std::sqrt(std::max(0.0f, 1.0f - x * x - y * y));
     case SCULPT_FORM_WRINKLE: {
       const float line = x + 0.17f * std::sin(5.0f * y);
-      return -bell(2.0f * line) + settings.shoulder * bell(3.0f * (std::abs(line) - 0.8f));
+      const float fork = settings.branching * bell(3.0f * (y - .29f)) *
+                         bell(3.4f * (line - 1.65f * y));
+      return -bell(2.0f * line) + settings.shoulder * bell(3.0f * (std::abs(line) - 0.8f)) - fork;
     }
     case SCULPT_FORM_PORES: {
       /* Jittered object-space cells. Keep the point in the inner half of its cell
@@ -191,7 +193,20 @@ static void form_deposit(const Brush &brush,
     const float3 p = position(i);
     const float alpha = -std::expm1(-step * factors[i]) *
                         std::min(1.0f, (0.85f - std::abs(z)) * 3.0f);
-    const float target = settings.depth * relief(settings, xy[i], p, cache.initial_radius);
+    const float2 tip(xy[i].x / std::max(.03f, cache.clay.width), xy[i].y);
+    float pattern = 1.0f;
+    if (settings.tip_pattern == 1) {
+      pattern = .5f + .5f * std::cos(45.0f * tip.x);
+    }
+    else if (settings.tip_pattern == 2) {
+      pattern = math::square(std::max(0.0f, std::cos(12.0f * tip.x)));
+    }
+    else if (settings.tip_pattern == 3) {
+      pattern = .5f + .25f * (std::cos(37.0f * tip.x) + std::sin(91.0f * tip.x));
+    }
+    const float target = settings.depth * cache.clay.depth *
+                         math::interpolate(1.0f, pattern, settings.tip_grain) *
+                         relief(settings, tip, p, cache.initial_radius);
     const float correction = std::clamp(z + target, -0.35f, 0.35f);
     if (settings.profile == SCULPT_FORM_SKIN_TENSION) {
       const float3 v = p - cache.location_symm;

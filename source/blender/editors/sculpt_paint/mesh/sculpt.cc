@@ -3554,6 +3554,7 @@ static void do_brush_action(const Depsgraph &depsgraph,
           brushes::do_enhance_details_brush(depsgraph, sd, ob, node_mask);
         }
         else if (brush.sculpt_settings.edge > 0.0f || brush.sculpt_settings.volume > 0.0f ||
+                 brush.sculpt_settings.boundary > 0 || brush.sculpt_settings.smoothing_passes > 0 ||
                  ELEM(brush.sculpt_settings.profile, SCULPT_FORM_DIRECTIONAL, SCULPT_FORM_RELAX))
         {
           brushes::do_material_brush(depsgraph, sd, ob, node_mask, ss.cache->sculpt_normal_symm);
@@ -3942,6 +3943,14 @@ static void smooth_brush_toggle_on(Main *bmain,
 
   /* Switch to the smooth brush if possible. */
   const char *target_asset = brush_type_is_paint(cur_brush->sculpt_brush_type) ? "Blur" : "Smooth";
+  if (!brush_type_is_paint(cur_brush->sculpt_brush_type)) {
+    switch (cur_brush->sculpt_settings.shift_mode) {
+      case 1: target_asset = "Edge Aware"; break;
+      case 2: target_asset = "Volume Smooth"; break;
+      case 3: target_asset = "Directional Smooth"; break;
+      case 4: target_asset = "Surface Relax"; break;
+    }
+  }
   if (!BKE_paint_brush_set_essentials(bmain, paint, target_asset)) {
     BKE_paint_brush_set(paint, cur_brush);
     CLOG_WARN(&LOG, "Unable to switch to the '%s' essentials brush asset", target_asset);
@@ -5599,6 +5608,22 @@ static void stroke_cache_update(ViewContext &vc,
   }
 
   cache.tilt = stroke_step.tilt;
+  if (ELEM(brush.sculpt_brush_type, SCULPT_BRUSH_TYPE_CLAY, SCULPT_BRUSH_TYPE_CLAY_STRIPS)) {
+    const BrushSculptSettings &form = brush.sculpt_settings;
+    cache.clay.gain = stroke_step.sculpt_gain;
+    if (form.position_smoothing > 0 && cache.clay.valid && cache.radius > 0) {
+      const float distance = math::distance(cache.location, cache.clay.location) / cache.radius;
+      if (distance < 2.0f) {
+        cache.location = math::interpolate(cache.location, cache.clay.location,
+                                          std::exp(-distance / form.position_smoothing));
+      }
+    }
+    cache.clay.width = (1.0f - form.tilt_aspect * std::min(1.0f, math::length(cache.tilt))) *
+                        math::interpolate(1.0f, BKE_curvemapping_evaluateF(brush.curve_size, 0, cache.pressure),
+                                          form.width_pressure);
+    cache.clay.depth = math::interpolate(1.0f,
+        BKE_curvemapping_evaluateF(brush.curve_strength, 0, cache.pressure), form.depth_pressure);
+  }
 
   /* Truly temporary data that isn't stored in properties. */
   if (stroke_is_first_brush_step_of_symmetry_pass(*ss.cache)) {

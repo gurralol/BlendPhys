@@ -289,7 +289,7 @@ CursorSampleResult sample_surface(const Depsgraph &depsgraph,
     const float keep = restart || length <= 0.0f || strength == 0.0f ?
                            0.0f :
                            std::exp(-travel / length);
-    state.strength = math::interpolate(strength, state.strength, keep);
+    state.strength = math::interpolate(strength, state.strength, keep) * state.gain;
     state.valid = true;
     state.mouse = cache.mouse;
     state.location = cache.location;
