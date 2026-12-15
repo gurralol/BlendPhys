@@ -36,7 +36,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 2.1 Versioned BrushSculptSettings DNA and RNA
 - [x] 2.2 Extend stroke cache
 - [x] 2.3 Area sampling
-- [ ] 2.4 Stable surface frames
+- [x] 2.4 Stable surface frames
 - [x] 2.5 Backend neighborhoods
 - [x] 2.6 Distance deposition
 - [x] 2.7 Tip footprints and alpha

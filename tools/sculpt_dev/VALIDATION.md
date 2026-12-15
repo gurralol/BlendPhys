@@ -243,3 +243,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **14.10** test_topology checked the point-domain Sculpt Transfer Error metric. The largest distance was 0.0476 voxels on the sphere and the rejection threshold is two voxels.
 
 - **14.13** test_isolation checks disconnected sheets and rejects motion on the disconnected surface.
+
+- **2.4** Sampled planes use angular rejection and distance based smoothing. Alternating jitter and crossed and reversing Ribbon strokes passed numerical replay checks.
