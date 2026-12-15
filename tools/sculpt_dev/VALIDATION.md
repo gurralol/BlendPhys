@@ -203,3 +203,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **13.10** Stale map export was rejected after geometry changed.
 
 - **13.11** Refreshing kept the existing image references.
+
+- **13.14** Four packed maps with two tiles each exported eight EXRs.
