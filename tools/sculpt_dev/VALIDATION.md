@@ -115,3 +115,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **17.3** Each study has independent Original forms and Native strokes groups. Toggling the latter twice restored the saved mesh within 1e-6.
 
 - **17.8** Sunstone reopened with three editable paint layers and Sienna with four.
+
+- **17.9** Both study copies rendered as textured portraits and separate clay inspection images.
