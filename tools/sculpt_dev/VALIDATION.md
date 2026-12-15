@@ -181,3 +181,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **11.3** Skin Tension modified the relief fixture with a 0.038 peak.
 
 - **11.5** Wrinkle branching at 0.9 differed from the unbranched control.
+
+- **11.7** Fine Grain produced shallow measurable displacement on relief.
