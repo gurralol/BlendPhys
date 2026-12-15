@@ -22,7 +22,10 @@
 #include "xpbd_cuda_material.hh"
 #include "xpbd_cuda_rigid.hh"
 
-extern "C" const char datatoc_xpbd_kernel_ptx[];
+extern "C" const char datatoc_xpbd_kernel[];
+#ifdef WITH_XPBD_CUDA_LEGACY
+extern "C" const char datatoc_xpbd_kernel_legacy[];
+#endif
 
 namespace blender::xpbd {
 
@@ -563,12 +566,9 @@ class CudaSolver final : public DeviceSolver {
     cuDevicePrimaryCtxRelease(device);
   }
 
-  CUresult initialize()
+  CUresult initialize(const int ordinal)
   {
-    CUresult status = cuInit(0);
-    if (status == CUDA_SUCCESS) {
-      status = cuDeviceGet(&device, 0);
-    }
+    CUresult status = cuDeviceGet(&device, ordinal);
     if (status == CUDA_SUCCESS) {
       status = cuDevicePrimaryCtxRetain(&context, device);
     }
@@ -579,7 +579,12 @@ class CudaSolver final : public DeviceSolver {
     if (!current.active) {
       return CUDA_ERROR_INVALID_CONTEXT;
     }
-    status = cuModuleLoadData(&module, datatoc_xpbd_kernel_ptx);
+    status = cuModuleLoadData(&module, datatoc_xpbd_kernel);
+#ifdef WITH_XPBD_CUDA_LEGACY
+    if (status != CUDA_SUCCESS) {
+      status = cuModuleLoadData(&module, datatoc_xpbd_kernel_legacy);
+    }
+#endif
     if (status == CUDA_SUCCESS) {
       status = cuModuleGetFunction(&predict_kernel, module, "xpbd_predict");
     }
@@ -1614,15 +1619,24 @@ std::unique_ptr<DeviceSolver> create_cuda_solver(std::string &error)
     error = "CUDA driver unavailable";
     return nullptr;
   }
-  auto backend = std::make_unique<CudaSolver>();
-  const CUresult status = backend->initialize();
-  if (status != CUDA_SUCCESS) {
-    const char *description = nullptr;
-    cuGetErrorString(status, &description);
-    error = description ? description : "Could not initialize CUDA physics";
-    return nullptr;
+  int count = 0;
+  CUresult status = cuInit(0);
+  if (status == CUDA_SUCCESS) {
+    status = cuDeviceGetCount(&count);
   }
-  return backend;
+  /* A display adapter may precede the first usable compute device. Destroy each failed
+   * attempt (including its retained primary context) before trying the next one. */
+  for (int ordinal = 0; ordinal < count; ordinal++) {
+    auto backend = std::make_unique<CudaSolver>();
+    status = backend->initialize(ordinal);
+    if (status == CUDA_SUCCESS) {
+      return backend;
+    }
+  }
+  const char *description = nullptr;
+  cuGetErrorString(status == CUDA_SUCCESS ? CUDA_ERROR_NO_DEVICE : status, &description);
+  error = description ? description : "Could not initialize CUDA physics";
+  return nullptr;
 }
 
 }  // namespace blender::xpbd
