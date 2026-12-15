@@ -199,3 +199,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **13.8** Height only displaced vertices in the intended tile and material slot.
 
 - **13.9** Padding expanded two pixels without wrapping to the opposite border.
+
+- **13.10** Stale map export was rejected after geometry changed.
