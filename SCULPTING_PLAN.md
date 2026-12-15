@@ -229,7 +229,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 
 ## 15. Library
 
-- [ ] 15.1 Essentials catalog
+- [x] 15.1 Essentials catalog
 - [ ] 15.2 Rendered thumbnails
 - [ ] 15.3 Alphas
 - [ ] 15.4 Fresh profile default
