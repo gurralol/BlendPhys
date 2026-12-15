@@ -275,3 +275,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **12.6** Paint coverage and sculpt masks round trip in test_masks_and_paint, with tile and slot restrictions checked by test_maps.
 
 - **12.12** The Mask menu exposes geometric sources and saved point masks in VIEW3D_MT_surface_mask. Native mask storage, recall and deletion passed.
+
+- **16.2** Material strokes gather vertices and faces only from nodes intersecting the brush on mesh, Multires and BMesh. Disconnected-sheet and masked strokes passed.
