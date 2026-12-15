@@ -261,3 +261,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **6.11** Guided and unguided Ribbon replay were bit-identical. Foreground Hair Clump canceled and undid cleanly with guides on.
 
 - **7.2** Sorted sparse channels use block capture and changed positions are compacted into consecutive runs for undo. A two-layer 4225 point fixture used 64684 bytes of array payload.
+
+- **7.15** The layer panel reports basis, mask and sparse channel payload in MiB. The stack test checks array lengths and payload against dense storage.
