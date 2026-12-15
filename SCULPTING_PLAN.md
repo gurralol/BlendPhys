@@ -133,7 +133,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 8.7 Large-form detail
 - [x] 8.8 Detail transfer
 - [x] 8.9 Seam tests
-- [ ] 8.10 Persistence and undo
+- [x] 8.10 Persistence and undo
 
 ## 9. Material sculpting
 

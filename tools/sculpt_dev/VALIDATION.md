@@ -269,3 +269,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **8.4** test_grid_refine switched sculpt levels from three to one and back with a layered surface.
 
 - **8.9** After synchronizing Multires data the smoothing test checked exact equality on all four borders of every 5 by 5 grid.
+
+- **8.10** Saved and reopened a subdivided masked stack. Foreground undo, redo and a second undo preserved all grid offsets exactly.
