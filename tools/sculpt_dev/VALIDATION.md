@@ -329,3 +329,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **17.2** The gallery retains original forms in the sculpt stacks, plus brows, cheeks and a hand with a separately shaped thenar mass.
 
 - **17.4** Reopened the face studies with active paint stacks and reviewed front and three-quarter views after additional eyelid and cheek work.
+
+- **17.5** Applied Hair Clump, Hair Groove and Hair Rake on both fringe pieces, two Stylized Fold passes on the cape and a Chisel Cut on the brooch.
