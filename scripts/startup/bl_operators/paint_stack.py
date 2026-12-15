@@ -334,6 +334,7 @@ class MATERIAL_OT_paint_layer_mask(bpy.types.Operator):
 
 
 class PaintStyle(PropertyGroup):
+    use_gpu: BoolProperty(name="GPU Brushwork", description="Use a compute shader with a CPU fallback")
     finish: FloatProperty(name="Surface Grain", min=0, max=1)
     weave: FloatProperty(name="Canvas Weave", min=0, max=1)
     lighting: FloatProperty(name="Baked Light", min=0, max=1)

@@ -66,7 +66,7 @@ def brushwork(rgb, alpha, angles, size, seed):
     return finish(stamp_rows(rgb, alpha, angles, size, seed))
 
 
-def stamp_rows(rgb, alpha, angles, size, seed):
+def stamp_rows(rgb, alpha, angles, size, seed, use_gpu=False):
     """Stamp oriented broken ellipses on a jittered lattice in bounded row blocks."""
     import numpy as np
     rng = np.random.default_rng(seed)
@@ -80,6 +80,12 @@ def stamp_rows(rgb, alpha, angles, size, seed):
     cos, sin = np.cos(theta), np.sin(theta)
     tint = rng.uniform(.94, 1.06, gy.shape).astype(np.float32)
     pigment = rgb[cy, cx]*tint[:, :, None]
+    if use_gpu and not bpy.app.background:
+        from .paint_gpu import render_marks
+        try:
+            return render_marks(rgb, alpha, cx, cy, cos, sin, pigment, tint, size)
+        except (RuntimeError, ValueError, TypeError, AttributeError, MemoryError) as error:
+            print("Texture Paint GPU fallback:", error)
     valid = alpha[cy, cx, 0] > 0
     cx, cy = cx.astype(np.float32), cy.astype(np.float32)
     output = rgb.copy()
@@ -158,7 +164,7 @@ def filter_steps(rgb, alpha, settings, stride=1):
     yield
     if settings.strokes:
         angles = orientation(rgb, alpha, settings.direction)
-        marks = yield from stamp_rows(result, alpha, angles, max(2, settings.size//stride), settings.seed)
+        marks = yield from stamp_rows(result, alpha, angles, max(2, settings.size//stride), settings.seed, settings.use_gpu)
         result += settings.strokes*(marks-result)
     yield
     if settings.protect:
