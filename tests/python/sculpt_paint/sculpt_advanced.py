@@ -654,6 +654,80 @@ def test_transport():
     print("Lateral grab carried relief",flush=True)
 
 
+def test_rest():
+    mesh,basis,_,ctx=clay_compare.setup("Clay","relief",97)
+    obj=bpy.context.object
+    bpy.ops.sculpt.sculptmode_toggle()
+    modifier=obj.modifiers.new("Twist","SIMPLE_DEFORM")
+    modifier.deform_method='TWIST'
+    modifier.deform_axis='Y'
+    modifier.angle=1.2
+    bpy.context.view_layer.update()
+    bpy.ops.sculpt.sculptmode_toggle()
+    edit=bpy.ops.sculpt.layer_edit
+
+    def evaluated():
+        bpy.context.view_layer.update()
+        return positions(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
+
+    rest=positions(mesh)
+    deformed=evaluated()
+    assert np.max(abs(deformed-rest))>.1
+    edit(action="ADD")
+    line(activate("Ribbon"),ctx,scale=.35,y=.55)
+    shaped=positions(mesh)
+    final=evaluated()
+    assert np.any(shaped!=rest) and np.any(final!=deformed)
+    assert np.max(abs((shaped-rest)-(final-deformed)))>1e-4
+    edit(action="VISIBILITY")
+    np.testing.assert_allclose(positions(mesh),rest,atol=2e-6)
+    np.testing.assert_allclose(evaluated(),deformed,atol=2e-6)
+    edit(action="VISIBILITY")
+    np.testing.assert_allclose(positions(mesh),shaped,atol=2e-6)
+    np.testing.assert_allclose(evaluated(),final,atol=2e-6)
+    print("Inverse deformation and rest layers passed",flush=True)
+
+
+def test_large_form():
+    from native_sculpt import generate_monkey, BackendType
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.ed.undo_push()
+    generate_monkey(BackendType.MULTIRES)
+    obj=bpy.context.object
+    modifier=obj.modifiers["Multires"]
+    bpy.ops.object.multires_subdivide(modifier=modifier.name)
+    modifier.levels=modifier.sculpt_levels=3
+    toggle=bpy.ops.sculpt.sculptmode_toggle
+    edit=bpy.ops.sculpt.layer_edit
+
+    def high():
+        toggle()
+        bpy.context.view_layer.update()
+        xyz=positions(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data)
+        toggle()
+        return xyz
+
+    toggle()
+    ctx=bpy.context.copy()
+    set_view3d_context_override(ctx)
+    edit(action='ADD',name="Detail")
+    line(activate("Wrinkle"),ctx,scale=.29)
+    fine=high()
+    edit(action='ADD',name="Primary")
+    modifier.sculpt_levels=1
+    bpy.context.view_layer.update()
+    line(activate("Soft Clay"),ctx,scale=.65)
+    modifier.sculpt_levels=3
+    bpy.context.view_layer.update()
+    changed=high()
+    assert np.max(abs(changed-fine))>.001
+    edit(action="VISIBILITY")
+    np.testing.assert_allclose(high(),fine,atol=3e-5)
+    edit(action="VISIBILITY")
+    np.testing.assert_allclose(high(),changed,atol=3e-5)
+    print("Coarse shaping and independent fine detail passed",flush=True)
+
+
 if __name__ == '__main__':
     test_dynamics()
     test_forms()
@@ -670,3 +744,5 @@ if __name__ == '__main__':
     test_frames()
     test_transport()
     test_self_contact()
+    test_rest()
+    test_large_form()
