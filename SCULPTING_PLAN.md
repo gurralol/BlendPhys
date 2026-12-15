@@ -120,7 +120,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 7.13 Block undo
 - [x] 7.14 Dirty evaluation
 - [ ] 7.15 Memory reporting
-- [ ] 7.16 Persistence tests
+- [x] 7.16 Persistence tests
 
 ## 8. Multires
 
