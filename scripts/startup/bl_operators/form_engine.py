@@ -141,6 +141,20 @@ class Surface:
             delta = -height[:, None] * normal
         elif mode == 'Pinch':
             delta = -.25 * lateral
+        elif mode in {'Chisel', 'Ribbon', 'Hair Clump', 'Hair Groove', 'Edge Define', 'Stylized Fold'}:
+            if mode == 'Chisel':
+                profile = -.19 * np.maximum(0., 1 - 2 * abs(side))
+            elif mode == 'Ribbon':
+                profile = .13 * np.clip((.55 - abs(side)) * 14, 0, 1)
+            elif mode == 'Hair Clump':
+                profile = .22 * np.sqrt(np.maximum(0., 1 - side**2)) - .08 * np.cos(14 * side)
+            elif mode == 'Hair Groove':
+                profile = -.12 * np.exp(-100 * side**2)
+            elif mode == 'Edge Define':
+                profile = .12 * np.maximum(0., 1 - 4 * abs(side))
+            else:
+                profile = .16 * np.exp(-18 * side**2) - .11 * np.exp(-40 * (abs(side) - .42)**2)
+            delta = (radius * profile - height * np.sign(strength))[:, None] * normal
         elif mode == 'Crease':
             groove = np.exp(-50 * side**2)
             ridge = .26 * np.exp(-32 * (np.abs(side) - .33)**2)

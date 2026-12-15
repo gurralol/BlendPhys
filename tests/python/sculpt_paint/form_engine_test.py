@@ -10,6 +10,14 @@ import form_engine as engine
 
 
 class TestForm(unittest.TestCase):
+    def test_styles(self):
+        for mode in ('Chisel', 'Ribbon', 'Hair Clump', 'Hair Groove', 'Edge Define', 'Stylized Fold'):
+            s = self.surface()
+            s.xyz[:, 2] = 0.
+            self.dab(s, mode)
+            self.assertEqual(s.xyz[40, 2] < 0., mode in {'Chisel', 'Hair Groove'})
+            self.assertNotEqual(s.xyz[40, 2], 0.)
+
     def test_patch(self):
         for mode in ('Tissue', 'Compress', 'Gather', 'Fold', 'Stretch', 'Flesh Grab'):
             s = self.surface()
