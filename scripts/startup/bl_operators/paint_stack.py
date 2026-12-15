@@ -54,14 +54,17 @@ def connect_channels(tree, shader, layer, canvas):
         mix = layer_node(tree, layer, "ShaderNodeMix", role, (x-360, y-260*i))
         mix.data_type = 'RGBA' if role == "color" else 'FLOAT'
         if role == "height":
-            bump = layer_node(tree, layer, "ShaderNodeBump", "bump", (x-160, y-790))
-            bump.inputs["Distance"].default_value = .02
             normal = shader.inputs["Normal"]
-            if normal.is_linked:
-                tree.links.new(normal.links[0].from_socket, bump.inputs["Normal"])
-            tree.links.new(bump.outputs["Normal"], normal)
+            bump = normal.links[0].from_node if normal.is_linked else None
+            if not bump or bump.get("paint_role") != "bump":
+                bump = layer_node(tree, layer, "ShaderNodeBump", "bump", (x-160, y-790))
+                del bump["paint_uid"]
+                bump.inputs["Distance"].default_value = .02
+                if normal.is_linked:
+                    tree.links.new(normal.links[0].from_socket, bump.inputs["Normal"])
+                tree.links.new(bump.outputs["Normal"], normal)
+                bump.inputs["Height"].default_value = 0
             target = bump.inputs["Height"]
-            target.default_value = 0
         else:
             target = shader.inputs[channel]
         base = mix.inputs[6 if role == "color" else 2]
@@ -191,6 +194,52 @@ def select_canvas(material):
     return True
 
 
+def append_layer(mat, shader):
+    stack = mat.paint_stack
+    tree = mat.node_tree
+    for node in tree.nodes:
+        if node.get("paint_uid"):
+            node.location.x -= 1050
+    image = bpy.data.images.new(mat.name + " Coverage", stack.resolution, stack.resolution,
+                                alpha=True)
+    image.colorspace_settings.name = 'Non-Color'
+    image.generated_color = (0, 0, 0, 0)
+    image.pixels[0] = 0
+    image.update()
+    image.pack()
+    layer = stack.layers.add()
+    layer.name = "Paint " + str(len(stack.layers))
+    stack.active_index = len(stack.layers) - 1
+    layer.uid = uuid4().hex
+    layer.coverage = image
+    node = tree.nodes.new("ShaderNodeTexImage")
+    node["paint_uid"] = layer.uid
+    node["paint_role"] = "canvas"
+    node.label = layer.name + " Coverage"
+    node.image = image
+    node.location = shader.location.x - 1000, shader.location.y - 400
+    connect_channels(tree, shader, layer, node)
+
+
+class MATERIAL_OT_paint_layer_add(bpy.types.Operator):
+    bl_idname = "material.paint_layer_add"
+    bl_label = "Add Paint Layer"
+    bl_options = {'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        mat = getattr(context.object, "active_material", None)
+        return bool(mat and mat.is_editable and mat.paint_stack.version == 1 and
+                    mat.paint_stack.inspection == 'MATERIAL' and principled(mat))
+
+    def execute(self, context):
+        mat = context.object.active_material
+        append_layer(mat, principled(mat))
+        context.view_layer.update()
+        select_canvas(mat)
+        return {'FINISHED'}
+
+
 class MATERIAL_OT_paint_stack_setup(bpy.types.Operator):
     bl_idname = "material.paint_stack_setup"
     bl_label = "Set Up Material Painting"
@@ -205,25 +254,8 @@ class MATERIAL_OT_paint_stack_setup(bpy.types.Operator):
     def execute(self, context):
         mat = context.object.active_material
         stack = mat.paint_stack
-        tree = mat.node_tree
         shader = principled(mat)
-        image = bpy.data.images.new(mat.name + " Coverage", stack.resolution, stack.resolution,
-                                    alpha=True)
-        image.colorspace_settings.name = 'Non-Color'
-        image.generated_color = (0, 0, 0, 0)
-        image.pixels[0] = 0
-        image.update()
-        image.pack()
-        layer = stack.layers.add()
-        layer.name = "Paint"
-        layer.uid = uuid4().hex
-        layer.coverage = image
-        node = tree.nodes.new("ShaderNodeTexImage")
-        node["paint_uid"] = layer.uid
-        node.label = "Paint Coverage"
-        node.image = image
-        node.location = shader.location.x - 1000, shader.location.y - 400
-        connect_channels(tree, shader, layer, node)
+        append_layer(mat, shader)
         stack.version = 1
         context.view_layer.update()
         select_canvas(mat)
@@ -282,6 +314,7 @@ classes = (
     MaterialPaintStack,
     MATERIAL_OT_paint_stack_setup,
     MATERIAL_OT_paint_stack_select,
+    MATERIAL_OT_paint_layer_add,
     MATERIAL_OT_paint_stack_preset,
 )
 

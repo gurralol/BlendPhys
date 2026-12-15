@@ -142,7 +142,31 @@ def stroke():
     np.testing.assert_array_equal(snapshot(), after)
 
 
+def layers():
+    bpy.ops.paint.texture_paint_toggle()
+    mat = bpy.context.object.active_material
+    bottom = mat.paint_stack.active
+    bottom.coverage.pack()
+    old = pixels(bottom.coverage)
+    uid = bottom.uid
+    assert bpy.ops.material.paint_layer_add() == {'FINISHED'}
+    stack = mat.paint_stack
+    assert stack.active_index == 1 and stack.active.uid != uid
+    assert stack.active.coverage != stack.layers[0].coverage
+    assert max(stack.active.coverage.pixels[:][3::4]) == 0
+    assert mat.node_tree.nodes.active.image == stack.active.coverage
+    with tempfile.TemporaryDirectory() as folder:
+        path = str(Path(folder) / "layers.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        stack = bpy.context.object.active_material.paint_stack
+        assert stack.layers[0].uid == uid and stack.active_index == 1
+        np.testing.assert_array_equal(pixels(stack.layers[0].coverage), old)
+        assert stack.active.coverage.packed_file
+
+
 if __name__ == '__main__':
     ownership()
     setup()
     stroke()
+    layers()
