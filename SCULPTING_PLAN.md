@@ -255,7 +255,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 16.9 Deterministic CPU
 - [ ] 16.10 Stress tests
 - [x] 16.11 Diagnostic build
-- [ ] 16.12 Compare baselines
+- [x] 16.12 Compare baselines
 
 ## 17. Production
 
