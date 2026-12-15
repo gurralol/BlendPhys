@@ -770,6 +770,8 @@ class MaterialPaintStack(PropertyGroup):
     map_width: FloatProperty(name="Transition", min=0, max=1, default=.2)
     map_inverse: BoolProperty(name="Invert Selection")
     maps: CollectionProperty(type=MaterialPaintMap)
+    sculpt_maps: CollectionProperty(type=MaterialPaintMap)
+    sculpt_padding: IntProperty(name="Edge Padding", min=0, max=32, default=4)
     map_type: EnumProperty(name="Mesh Map", items=MAPS, default='COVERAGE')
     results: CollectionProperty(type=MaterialPaintResult)
     inspection: EnumProperty(
@@ -1116,6 +1118,11 @@ class MATERIAL_OT_paint_sculpt_transfer(bpy.types.Operator):
                               ('ROUGHNESS', "Roughness to Mask", ""),
                               ('METALLIC', "Metallic to Mask", ""),
                               ('MASK', "Sculpt Mask to Paint Layer Mask", "Add a new mask to the active paint layer"),
+                              ('TANGENT', "Tangent Normal", "Encode sculpt normals in the rest tangent frame"),
+                              ('CAVITY', "Cavity", "Bake concave relief"),
+                              ('WEAR', "Wear", "Bake convex relief"),
+                              ('CHECK', "Check Sculpt Maps", "Compare rest mesh, UVs and current geometry"),
+                              ('REFRESH', "Refresh Sculpt Maps", "Rebake changed maps in place"),
                               ('RELIEF', "Sculpt Relief to Image", "Pack signed displacement along the surface normal")))
     scale: FloatProperty(name="Height Scale", default=.05, soft_min=-1, soft_max=1)
 
@@ -1129,6 +1136,13 @@ class MATERIAL_OT_paint_sculpt_transfer(bpy.types.Operator):
         self.layout.prop(self, "mode")
         if self.mode == 'HEIGHT':
             self.layout.prop(self, "scale")
+        stack = context.sculpt_object.active_material.paint_stack
+        if self.mode in {'TANGENT', 'WEAR', 'CAVITY', 'RELIEF', 'REFRESH'}:
+            self.layout.prop(stack, "sculpt_padding")
+            if self.mode in {'TANGENT', 'REFRESH'}:
+                self.layout.prop(stack, "normal_convention")
+        for entry in stack.sculpt_maps:
+            self.layout.label(text=entry.name, icon='ERROR' if entry.stale else 'IMAGE_DATA')
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self)
@@ -1141,28 +1155,29 @@ class MATERIAL_OT_paint_sculpt_transfer(bpy.types.Operator):
         mat = obj.active_material
         stack = mat.paint_stack
         slots = {i for i, slot in enumerate(obj.material_slots) if slot.material == mat}
-        if self.mode in {'MASK', 'RELIEF'}:
-            if self.mode == 'MASK':
-                attr = mesh.attributes.get(".sculpt_mask")
-                if not attr or stack.active.mask:
-                    self.report({'ERROR'}, "Requires a sculpt mask and a paint layer without a mask")
-                    return {'CANCELLED'}
-                values = np.empty(len(mesh.vertices), np.float32)
-                attr.data.foreach_get("value", values)
-                add_mask(stack.active)
-                image = stack.active.mask
-            else:
-                layers = mesh.get("_bp_sculpt_layers", {})
-                if layers.get("grid_area") or len(layers.get("basis", ())) != 3*len(mesh.vertices):
-                    self.report({'ERROR'}, "Requires a matching sculpt stack")
-                    return {'CANCELLED'}
-                xyz = np.empty((len(mesh.vertices), 3), np.float32)
-                normals = np.empty_like(xyz)
-                mesh.vertices.foreach_get("co", xyz.ravel())
-                mesh.vertices.foreach_get("normal", normals.ravel())
-                values = np.sum((xyz - np.asarray(layers["basis"]).reshape(-1, 3))*normals, axis=1)
-                image = new_canvas(stack, mat.name + " Sculpt Relief", floating=True)
-                image.use_fake_user = True
+        if self.mode in {'TANGENT', 'WEAR', 'CAVITY', 'RELIEF', 'CHECK', 'REFRESH'}:
+            from .paint_maps import sculpt_bake, sculpt_refresh
+            try:
+                if self.mode in {'CHECK', 'REFRESH'}:
+                    count = sculpt_refresh(mesh, slots, stack, self.mode == 'REFRESH')
+                    label = " updated" if self.mode == 'REFRESH' else " need refresh"
+                    self.report({'INFO'}, str(count) + " sculpt maps" + label)
+                else:
+                    image = sculpt_bake(mesh, slots, stack, self.mode)
+                    self.report({'INFO'}, "Packed " + image.name)
+            except (ValueError, RuntimeError) as ex:
+                self.report({'ERROR'}, str(ex))
+                return {'CANCELLED'}
+            return {'FINISHED'}
+        if self.mode == 'MASK':
+            attr = mesh.attributes.get(".sculpt_mask")
+            if not attr or stack.active.mask:
+                self.report({'ERROR'}, "Requires a sculpt mask and a paint layer without a mask")
+                return {'CANCELLED'}
+            values = np.empty(len(mesh.vertices), np.float32)
+            attr.data.foreach_get("value", values)
+            add_mask(stack.active)
+            image = stack.active.mask
             n = stack.resolution
             for number in tile_numbers(stack):
                 rgba = np.zeros((n, n, 4), np.float32)

@@ -199,7 +199,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [ ] 13.1 Shared geometry maps
 - [x] 13.2 Height to layer
 - [x] 13.3 Displacement to image
-- [ ] 13.4 Tangent normals
+- [x] 13.4 Tangent normals
 - [ ] 13.5 Cavity and wear
 - [x] 13.6 Mask to paint
 - [x] 13.7 Paint to mask
