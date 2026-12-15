@@ -438,6 +438,13 @@ def style():
     assert protection[10, 15, 0] == 1 and protection[10, 3, 0] == 0
 
 
+
+    from bl_operators.paint_style import palette_map
+    palette = np.eye(3, dtype=np.float32)
+    values = np.repeat(np.array([0, .25, 1], dtype=np.float32)[None, :, None], 3, axis=2)
+    np.testing.assert_allclose(palette_map(values, *palette)[0], palette, atol=1e-6)
+
+
 if __name__ == '__main__':
     ownership()
     setup()

@@ -98,6 +98,13 @@ def detail_mask(rgb, alpha):
     return np.clip(np.maximum(diff, boundary)*8, 0, 1)
 
 
+def palette_map(rgb, shadow, middle, light):
+    import numpy as np
+    level = np.sqrt(np.clip(luminance(rgb), 0, 1))[:, :, None]*2
+    low, mid, high = (np.array(value, dtype=np.float32) for value in (shadow, middle, light))
+    return low + np.minimum(level, 1)*(mid-low) + np.maximum(level-1, 0)*(high-mid)
+
+
 def apply_filter(rgb, alpha, settings):
     import numpy as np
     # Contrast around linear middle gray.
@@ -112,6 +119,9 @@ def apply_filter(rgb, alpha, settings):
         result += settings.strokes*(marks-result)
     if settings.protect:
         result += settings.protect*detail_mask(rgb, alpha)*(rgb-result)
+    if settings.palette:
+        mapped = palette_map(result, settings.shadow, settings.middle, settings.light)
+        result += settings.palette*(mapped-result)
     return result  # Style output
 
 

@@ -291,6 +291,10 @@ class MATERIAL_OT_paint_layer_mask(bpy.types.Operator):
 
 
 class PaintStyle(PropertyGroup):
+    palette: FloatProperty(name="Palette Influence", min=0, max=1)
+    shadow: FloatVectorProperty(name="Shadows", size=3, subtype='COLOR', min=0, max=1, default=(.02, .03, .08))
+    middle: FloatVectorProperty(name="Midtones", size=3, subtype='COLOR', min=0, max=1, default=(.42, .18, .09))
+    light: FloatVectorProperty(name="Highlights", size=3, subtype='COLOR', min=0, max=1, default=(1, .84, .5))
     protect: FloatProperty(name="Protect Detail", min=0, max=1, default=.7)
     strokes: FloatProperty(name="Brushwork", min=0, max=1, default=.65)
     size: IntProperty(name="Stroke Width", min=2, max=96, default=9)
