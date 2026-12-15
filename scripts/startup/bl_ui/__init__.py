@@ -42,6 +42,7 @@ _modules = [
     "properties_material_gpencil",
     "properties_object",
     "properties_paint_common",
+    "sculpt_families",
     "properties_grease_pencil_common",
     "properties_particle",
     "properties_physics_cloth",

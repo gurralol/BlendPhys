@@ -559,6 +559,26 @@ int region_prefsizey()
   return asset_shelf_default_tile_height() + 2 * main_region_padding_y();
 }
 
+/* Only replace the docked shelf. The popup always browses the complete library. */
+static bool draw_primary_sculpt_shelf(const bContext *C,
+                                      const AssetShelf &shelf,
+                                      ui::Layout &layout,
+                                      const bool header)
+{
+  if (!STREQ(shelf.idname, "VIEW3D_AST_brush_sculpt")) {
+    return false;
+  }
+  MenuType *menu = WM_menutype_find(header ? "VIEW3D_MT_sculpt_primary_header" :
+                                             "VIEW3D_MT_sculpt_primary",
+                                    true);
+  bContext *context = const_cast<bContext *>(C);
+  if (!menu || !WM_menutype_poll(context, menu)) {
+    return false;
+  }
+  ui::menutype_draw(context, menu, &layout);
+  return true;
+}
+
 void region_layout(const bContext *C, ARegion *region)
 {
   RegionAssetShelf *shelf_regiondata = RegionAssetShelf::get_from_asset_shelf_region(*region);
@@ -588,7 +608,9 @@ void region_layout(const bContext *C, ARegion *region)
                                         0,
                                         style);
 
-  build_asset_view(layout, active_shelf->settings.asset_library_reference, *active_shelf, *C);
+  if (!draw_primary_sculpt_shelf(C, *active_shelf, layout, false)) {
+    build_asset_view(layout, active_shelf->settings.asset_library_reference, *active_shelf, *C);
+  }
 
   int layout_height = ui::block_layout_resolve(block).y;
   BLI_assert(layout_height <= 0);
@@ -895,14 +917,19 @@ static void asset_shelf_header_draw(const bContext *C, Header *header)
 
   list::storage_fetch(library_ref, C);
 
+  PointerRNA shelf_ptr = active_shelf_ptr_from_context(C);
+  AssetShelf *shelf = static_cast<AssetShelf *>(shelf_ptr.data);
+  if (shelf && draw_primary_sculpt_shelf(C, *shelf, layout, true)) {
+    return;
+  }
+
   block_emboss_set(block, ui::EmbossType::None);
   layout.popover(C, "ASSETSHELF_PT_catalog_selector", "", ICON_COLLAPSEMENU);
   block_emboss_set(block, ui::EmbossType::Emboss);
 
   layout.separator();
 
-  PointerRNA shelf_ptr = active_shelf_ptr_from_context(C);
-  if (AssetShelf *shelf = static_cast<AssetShelf *>(shelf_ptr.data)) {
+  if (shelf) {
     add_catalog_tabs(*shelf, layout);
   }
 

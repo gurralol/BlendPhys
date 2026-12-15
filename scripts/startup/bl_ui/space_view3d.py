@@ -278,7 +278,9 @@ class _draw_tool_settings_context_mode:
         paint = context.tool_settings.sculpt
         brush = paint.brush
 
-        BrushAssetShelf.draw_popup_selector(layout, context, brush)
+        from .sculpt_families import draw_selector
+        if not draw_selector(layout, context):
+            BrushAssetShelf.draw_popup_selector(layout, context, brush)
 
         if brush is None:
             return False
