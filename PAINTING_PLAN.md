@@ -79,7 +79,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 6.5 Signed height and derived normals
 - [x] 6.6 Inspection modes
 - [x] 6.7 Atomic undo
-- [ ] 6.8 Six material presets
+- [x] 6.8 Six material presets
 
 ## 7. Layers
 

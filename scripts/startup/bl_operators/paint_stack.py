@@ -247,11 +247,42 @@ class MATERIAL_OT_paint_stack_select(bpy.types.Operator):
         return {'FINISHED'}
 
 
+# Scene-linear reflectance, roughness, metallic and signed relief.
+PRESETS = {
+    'WOOD': ("Warm Wood", (.34, .135, .046), .62, 0, .08),
+    'LEATHER': ("Worn Leather", (.16, .052, .022), .48, 0, .04),
+    'BRASS': ("Brushed Brass", (.87, .55, .19), .32, 1, .12),
+    'STEEL': ("Cool Steel", (.5, .56, .65), .23, 1, .025),
+    'CERAMIC': ("Glazed Ceramic", (.08, .42, .37), .16, 0, .14),
+    'STONE': ("Chipped Stone", (.31, .29, .26), .89, 0, -.2),
+}
+
+
+class MATERIAL_OT_paint_stack_preset(bpy.types.Operator):
+    bl_idname = "material.paint_stack_preset"
+    bl_label = "Apply Material Preset"
+    bl_options = {'UNDO'}
+
+    preset: EnumProperty(items=[(key, values[0], "") for key, values in PRESETS.items()])
+
+    @classmethod
+    def poll(cls, context):
+        return MATERIAL_OT_paint_stack_select.poll(context)
+
+    def execute(self, context):
+        layer = context.object.active_material.paint_stack.active
+        for key, value in zip(CHANNELS, PRESETS[self.preset][1:]):
+            if not getattr(layer, "lock_" + key):
+                setattr(layer, key, value)
+        return {'FINISHED'}
+
+
 classes = (
     MaterialPaintLayer,
     MaterialPaintStack,
     MATERIAL_OT_paint_stack_setup,
     MATERIAL_OT_paint_stack_select,
+    MATERIAL_OT_paint_stack_preset,
 )
 
 

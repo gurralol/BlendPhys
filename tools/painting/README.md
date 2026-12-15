@@ -131,3 +131,25 @@ Non-Color images skip pigment mixing. In 2D each image tile has its own paint
 load. In projected painting, near triangle boundaries the closest valid texel
 in the sampling footprint is used. A triangle with no texel center in the
 footprint can leave a gap. These are color mixing controls, without a drying timer.
+
+## Material painting
+
+On a UV-mapped mesh with an editable material, connect a Principled BSDF directly
+to the main Material Output. In Material Properties → Material Painting choose a
+resolution and **Set Up Material Painting**. The setup preserves incoming shader
+links and creates a packed transparent coverage image. Choose a material preset
+or set the layer values, then enter Texture Paint in Material mode. Click
+**Select Paint Canvas** if another paint slot is active.
+
+Use a Draw brush with alpha painting enabled. Check the result in Material Preview
+or Rendered mode. The layer supplies color, roughness, metallic and signed height.
+The brush writes alpha coverage, so its RGB color does not change the material.
+Erase Alpha reveals the material underneath. One undo restores every channel.
+Positive height raises the apparent surface and negative height recesses it.
+A Bump node derives shading normals without displacing geometry.
+
+The lock beside a channel bypasses its contribution across the layer and prevents
+preset changes to that value. Unlocking restores the contribution, including
+coverage painted while locked. Inspect isolates channels using a temporary unlit
+output. Choose Material to return to the original shader before rendering.
+Save painted images along with the blend file.

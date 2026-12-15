@@ -84,6 +84,12 @@ def setup():
     layer.visible = False
     assert factor.inputs[1].default_value == 0
     layer.visible = True
+    layer.lock_height = True
+    for preset in ('WOOD', 'LEATHER', 'BRASS', 'STEEL', 'CERAMIC', 'STONE'):
+        assert bpy.ops.material.paint_stack_preset(preset=preset) == {'FINISHED'}
+        assert layer.metallic == (preset in {'BRASS', 'STEEL'})
+        assert layer.height == .5
+    layer.lock_height = False
     output = tree.get_output_node('ALL')
     count = len(tree.nodes)
     for mode in ('coverage', 'color', 'metallic', 'roughness', 'normal', 'height'):

@@ -460,6 +460,7 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
             layout.operator("material.paint_stack_select", icon='BRUSH_DATA')
             layout.prop(stack, "inspection")
             layout.label(text="Paint alpha to reveal the material")
+            layout.operator_menu_enum("material.paint_stack_preset", "preset", text="Material Presets")
             layer = stack.active
             for prop in ("color", "roughness", "metallic", "height"):
                 row = layout.row(align=True)
