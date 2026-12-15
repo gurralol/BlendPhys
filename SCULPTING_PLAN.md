@@ -281,4 +281,4 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 18.7 User guide
 - [x] 18.8 Validation log
 - [x] 18.9 Reproducible Release
-- [ ] 18.10 Deliver source executable and studies
+- [x] 18.10 Deliver source executable and studies

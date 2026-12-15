@@ -549,6 +549,22 @@ def test_combined():
         assert np.any(alpha[64:])
         assert not np.any(alpha[:64])
         assert not np.any(alpha[:,:64] if i else alpha[:,64:])
+    import tempfile
+    expected=[coverage(tile) for tile in layer.coverage.tiles]
+    expected_xyz=positions(mesh)
+    assert bpy.ops.material.paint_stack_pack()=={'FINISHED'}
+    with tempfile.TemporaryDirectory() as folder:
+        path=str(Path(folder)/"combined.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        bpy.ops.ed.undo_push()
+        obj=bpy.context.object
+        np.testing.assert_array_equal(expected_xyz,positions(obj.data))
+        active=obj.active_material.paint_stack.active
+        assert abs(active.sculpt_flow-.85)<1e-5
+        assert len(active.coverage.tiles)==2
+        for i,tile in enumerate(active.coverage.tiles):
+            np.testing.assert_allclose(coverage(tile),expected[i],atol=1/255)
     print("Combined paint slots and tiles passed", flush=True)
 
 

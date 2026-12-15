@@ -12,25 +12,47 @@ The benchmark uses a regular grid, a 0.11 radius on a four-unit surface and 43 e
 
 | Points | Brush | ms/sample | Hide ms | Show ms | Peak MiB |
 |---:|---|---:|---:|---:|---:|
-| 100,489 | Soft Clay | 0.222 | 0.85 | 0.76 | 393 |
-| 100,489 | Ribbon | 0.259 | 1.03 | 0.84 | 393 |
-| 100,489 | Soft Tissue | 0.958 | 1.21 | 0.96 | 393 |
-| 1,000,000 | Soft Clay | 0.397 | 8.12 | 6.76 | 1,339 |
-| 1,000,000 | Ribbon | 0.391 | 9.54 | 7.82 | 1,339 |
-| 1,000,000 | Soft Tissue | 6.657 | 16.81 | 13.04 | 1,339 |
-| 4,999,696 | Soft Clay | 0.513 | 72.64 | 54.77 | 5,457 |
-| 4,999,696 | Ribbon | 0.593 | 76.36 | 58.26 | 5,457 |
-| 4,999,696 | Soft Tissue | 15.303 | 77.80 | 60.55 | 5,457 |
+| 100,489 | Soft Clay | 0.279 | 1.1 | 0.99 | 394 |
+| 100,489 | Ribbon | 0.28 | 1.36 | 1.07 | 394 |
+| 100,489 | Soft Tissue | 0.962 | 1.12 | 1.22 | 394 |
+| 1,000,000 | Soft Clay | 0.437 | 14.06 | 7.48 | 1,340 |
+| 1,000,000 | Ribbon | 0.441 | 10.44 | 8.0 | 1,340 |
+| 1,000,000 | Soft Tissue | 6.675 | 18.42 | 14.15 | 1,340 |
+| 4,999,696 | Soft Clay | 0.791 | 80.17 | 59.29 | 4,975 |
+| 4,999,696 | Ribbon | 0.788 | 84.62 | 60.34 | 4,975 |
+| 4,999,696 | Soft Tissue | 16.662 | 88.89 | 67.08 | 4,975 |
+| 9,998,244 | Soft Clay | 0.984 | 160.9 | 124.28 | 9,580 |
+| 9,998,244 | Ribbon | 0.858 | 161.12 | 131.85 | 9,580 |
+| 9,998,244 | Soft Tissue | 27.413 | 172.83 | 146.2 | 9,580 |
 
-Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7,731 MiB peak process RSS. On that earlier build, five-million-point visibility took 274–362 ms. Rebuilding the entire tree dominated the layer cost. The current fast path retains the tree on undeformed meshes and tags changed leaves. Multires and deformed meshes can require a full refresh.
+These stress numbers come from the background run before dense connected clustering. The ten-million-point case is beyond the interactive acceptance range. It used swap on this workstation. Visibility includes residual capture, connectivity checks and undo. Normal mesh edits reuse the existing PBVH and tag changed leaves. Multires and deformed meshes can require a full refresh.
 
-## Limitations and remaining work
+## Foreground measurements
 
-- Some assets tune existing native brush engines. All 44 activate, with geometry tests on representative profiles. Many previews use the same planar fixture. Silhouette Grab needs a stronger silhouette example.
-- Local XPBD uses a transient surface membrane, bending and approximate rim redistribution. It has no self-contact solve, persistent volume mesh or GPU execution for these brushes. The scene solver remains independent. Contact projects toward selected surfaces.
-- Layer offsets are sparse. Capture and composition still inspect the surface at stack boundaries. Layer undo keeps changed positions and a metadata snapshot, including existing sparse offsets. The rest array is transferred across ordinary undo states. There is no live slider preview. Topology changes outside supported copy paths can invalidate the stack, including point reordering with unchanged count. Subdivision-count changes, full Multires transfer and destructive editing outside the brush path are not covered.
-- Height and mask transfers are explicit snapshots. Tangent-normal baking, coordinated live sculpt and paint strokes, seam padding and per-tile refresh remain open. Cross-tile faces need splitting for import.
-- Hardware tablet behavior, full end-to-end frame timing, quantitative volume preservation and legacy performance comparisons remain unverified. These studies adapt the existing source portraits. They do not constitute production sign-off.
+The foreground probe sends a 30-event stroke through the window manager and records the next draw callback for the test region. It verifies the geometry changed. These measurements include event handling, picking and redraw submission. They exclude hardware input sampling, GPU completion and display scanout. They are latency samples, not sustained FPS guarantees. The wide brush run below followed the dense local constraint change.
+
+| Points | Brush | Median ms | P95 ms | Undo ms | Redo ms |
+|---:|---|---:|---:|---:|---:|
+| 1,000,000 | Clay | 6.28 | 7.4 | 69.39 | 2.47 |
+| 1,000,000 | Soft Clay | 2.79 | 3.34 | 58.6 | 2.34 |
+| 1,000,000 | Ribbon | 6.07 | 7.05 | 55.04 | 2.37 |
+| 1,000,000 | Soft Tissue | 18.22 | 25.1 | 58.1 | 2.55 |
+| 4,999,696 | Clay | 10.48 | 11.35 | 400.83 | 12.48 |
+| 4,999,696 | Soft Clay | 9.28 | 10.51 | 309.09 | 13.23 |
+| 4,999,696 | Ribbon | 9.97 | 10.85 | 307.51 | 13.18 |
+| 4,999,696 | Soft Tissue | 60.32 | 85.24 | 309.51 | 13.01 |
+
+Legacy factory comparison used nine timed strokes per brush after warmup. Daily and Dev had matching peak height and integrated displacement on Clay, Draw and Inflate. The median time difference was under 1.2% on this fixture. The script is in legacy.py.
+
+## Limits
+
+- **Physical tablet verification is pending.** Scripted tilt, pressure and timing tests passed. Foreground mouse simulation at 100% and 165% UI scale exercised guides, Escape, replay, coordinated paint undo, layer visibility and Multires.
+- The guide models one cross-section on a flat sampled plane. Actual masked surface displacement, texture and local physics can differ. The replay buffer is tied to a single native undo entry and a matching view.
+- CPU constraints are local to the footprint. A dense patch can use a reduced surface of connected clusters. Self-contact uses full-resolution triangles. Five-million-point physics and large undo operations can exceed a frame budget.
+- Mesh array payload displayed by the layer controls excludes undo storage and allocator overhead. Visibility is a discrete change. A new stack records connectivity. Older projects acquire a signature on first edit. Changes outside supported paths can still invalidate correspondence.
+- Subdivision of additive Multires stacks transports each channel separately. The full-strength comparison against an independently subdivided control differed by at most 0.00035 model units on the test fixture. Transfer onto arbitrary unrelated Multires layouts is outside this workflow.
+- Combined paint uses non-fill byte coverage on regular meshes and commits at stroke end. Pack dirty images before saving. UV overlap shares pixels. Guide, stroke and transfer tests do not guarantee that all user materials, rigs or meshes will behave identically.
+- Sunstone and Sienna adapt the original portraits and preserve separate editable copies. Palm is a brush fixture. Visual review of individual strokes still benefits from artist feedback.
 
 ## Verified cases
 
@@ -110,7 +132,7 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 
 - **13.7** Composite paint coverage produced full sculpt protection on the test grid.
 
-- **15.5** Legacy Clay retained its standard profile and remained available alongside the 44 new assets.
+- **15.5** Legacy Clay retained its standard profile and remained available alongside the custom assets.
 
 - **17.3** Each study has independent Original forms and Native strokes groups. Toggling the latter twice restored the saved mesh within 1e-6.
 

@@ -91,7 +91,11 @@ struct CoveragePass {
       const int number = tile.number - 1001;
       const float2 origin(number % 10, number / 10);
       const float2 scale(tile.width, tile.height);
-      Map<int, float> opacity;
+      /* Lazily allocate 32x32 blocks. A large UV island should not
+       * require a hash-table entry for every single texel. */
+      constexpr int side = 32;
+      const int columns = (tile.width + side - 1) / side;
+      Map<int, Array<float, 0>> blocks;
       for (const int face : faces) {
         for (const int tri : bke::mesh::face_triangles_range(ranges, face)) {
           const int3 ids = tris[tri];
@@ -116,21 +120,35 @@ struct CoveragePass {
               const float2 p = float2(x + .5f, y + .5f) - a;
               const float u = cross(p, ac) / det, v = cross(ab, p) / det;
               if (u >= 0 && v >= 0 && u + v <= 1) {
-                float &alpha = opacity.lookup_or_add(y * tile.width + x, 0.0f);
+                const int key = (y / side) * columns + x / side;
+                auto &block = blocks.lookup_or_add_cb(
+                    key, []() { return Array<float, 0>(side * side, 0.0f); });
+                float &alpha = block[(y % side) * side + x % side];
                 alpha = std::max(alpha, (1 - u - v) * wa + u * wb + v * wc);
               }
             }
           }
         }
       }
-      uchar *pixels = buffer->byte_data_for_write();
-      for (auto item : opacity.items()) {
-        uchar &alpha = pixels[int64_t(item.key) * 4 + 3];
-        const uchar value = uchar(std::round(alpha + (255 - alpha) * std::min(item.value, 1.0f)));
-        if (value != alpha) {
-          tile.pixels.append(item.key);
-          tile.alpha.append(alpha);
-          alpha = value;
+      if (!blocks.is_empty()) {
+        uchar *pixels = buffer->byte_data_for_write();
+        for (auto block : blocks.items()) {
+          const int ox = (block.key % columns) * side;
+          const int oy = (block.key / columns) * side;
+          for (const int j : block.value.index_range()) {
+            const float factor = block.value[j];
+            if (factor <= 0) {
+              continue;
+            }
+            const int index = (oy + j / side) * tile.width + ox + j % side;
+            uchar &alpha = pixels[int64_t(index) * 4 + 3];
+            const uchar value = uchar(std::round(alpha + (255 - alpha) * std::min(factor, 1.0f)));
+            if (value != alpha) {
+              tile.pixels.append(index);
+              tile.alpha.append(alpha);
+              alpha = value;
+            }
+          }
         }
       }
       if (!tile.pixels.is_empty()) {
