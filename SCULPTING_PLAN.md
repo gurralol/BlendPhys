@@ -264,7 +264,7 @@ Use an optional independent sparse sculpt stack in rest space with signed influe
 - [x] 17.3 Layered secondary forms
 - [x] 17.4 Faces
 - [x] 17.5 Hair clothing accessories
-- [ ] 17.6 Tissue work
+- [x] 17.6 Tissue work
 - [ ] 17.7 Fine detail
 - [x] 17.8 Editable paint
 - [x] 17.9 Clay and texture renders
