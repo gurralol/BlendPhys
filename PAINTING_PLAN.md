@@ -68,7 +68,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 5.3 Pickup and persistence
 - [x] 5.4 Wet and dry mixing
 - [x] 5.5 Seam continuity
-- [ ] 5.6 Four mixer presets
+- [x] 5.6 Four mixer presets
 
 ## 6. Material painting
 

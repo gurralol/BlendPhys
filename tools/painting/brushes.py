@@ -19,7 +19,8 @@ CATALOGS = {
     "Detail": ("5b77541b-0ddd-5bcb-b492-8556a7fa1556",
               ['Chisel', 'Tapered Ink', 'Edge Highlight']),
     "Blend": ("ac7182e0-150f-5a46-88e3-39d2828aeb09",
-              ['Soft Glaze', 'Watercolor', 'Textured Smudge']),
+              ['Soft Glaze', 'Watercolor', 'Textured Smudge', 'Soft Blender',
+               'Wet Filbert', 'Loaded Bristle', 'Dry Scumble']),
 }
 CATEGORY = {name: key for key, (_, names) in CATALOGS.items() for name in names}
 
@@ -40,7 +41,20 @@ PRESETS = {
     'Crosshatch': (46, 85, .83, True, True, False, False, "Stamp diagonal groups of lines"),
     'Stipple': (48, 47, .86, False, True, False, True, "Build tonal patches from scattered dots"),
     'Speckle': (82, 62, .94, False, True, False, True, "Scatter fine flecks of wear"),
+    'Soft Blender': (62, 7, .38, False, True, False, False, "Feather boundaries with a soft round footprint"),
+    'Wet Filbert': (52, 9, .65, True, True, True, False, "Pull a long ribbon of wet paint around a form"),
+    'Loaded Bristle': (55, 11, .77, True, True, True, False, "Work fresh color into a wet edge with visible fibers"),
+    'Dry Scumble': (48, 19, .68, False, True, False, False, "Break a dry layer of color over underlying paint"),
     'Textured Smudge': (44, 8, .63, True, True, True, False, "Drag color through separated fibers"),
+}
+
+
+# Surface pickup, persistence, sample radius, dry pigment, grain strength, scale.
+MIXERS = {
+    'Soft Blender': (.48, .12, .38, 0, 0, .1),
+    'Wet Filbert': (.82, .89, .43, .06, .06, .25),
+    'Loaded Bristle': (.56, .64, .5, .42, .16, .08),
+    'Dry Scumble': (.24, .26, .33, .77, .68, .035),
 }
 
 
@@ -83,7 +97,7 @@ DYNAMICS = {
 def make_brush(name, tip):
     diameter, spacing, strength, size_pressure, alpha_pressure, rake, buildup, description = PRESETS[name]
     brush = bpy.data.brushes.new(name, mode='TEXTURE_PAINT')
-    brush.image_brush_type = 'SMEAR' if name == 'Textured Smudge' else 'DRAW'
+    brush.image_brush_type = 'SMEAR' if name in MIXERS or name == 'Textured Smudge' else 'DRAW'
     brush.size = diameter
     brush.spacing = spacing
     brush.strength = strength
@@ -98,6 +112,12 @@ def make_brush(name, tip):
         dep.use_spacing_compensation = dep.use_build_up
         for key, value in DYNAMICS[name].items():
             setattr(dep, key, value)
+    if name in MIXERS:
+        dep = brush.texture_paint_settings
+        dep.use_deposition = True
+        (brush.wet_mix, brush.wet_persistence, brush.wet_paint_radius_factor,
+         brush.flow, dep.grain_strength, dep.grain_scale) = MIXERS[name]
+        dep.grain_mapping = 'CANVAS'
     brush.stroke_method = 'SPACE'
 
     image = bpy.data.images.new(name + " Tip", tip.shape[1], tip.shape[0], alpha=False)
@@ -148,7 +168,12 @@ def write(path):
         category = CATEGORY[brush.name]
         assert brush.use_paint_image and brush.asset_data.catalog_id == CATALOGS[category][0]
         assert category in brush.asset_data.tags
-        assert brush.texture_paint_settings.use_deposition == (brush.name in DEPOSITION)
+        assert brush.texture_paint_settings.use_deposition == (brush.name in DEPOSITION or brush.name in MIXERS)
+        if brush.name in MIXERS:
+            assert brush.image_brush_type == 'SMEAR'
+            dep = brush.texture_paint_settings
+            np.testing.assert_allclose((brush.wet_mix, brush.wet_persistence, brush.wet_paint_radius_factor,
+                                        brush.flow, dep.grain_strength, dep.grain_scale), MIXERS[brush.name])
         for key, value in DYNAMICS.get(brush.name, {}).items():
             actual = getattr(brush.texture_paint_settings, key)
             assert actual == value if isinstance(value, str) else np.isclose(actual, value)

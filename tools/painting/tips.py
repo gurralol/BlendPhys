@@ -51,6 +51,10 @@ def tips(n=256):
         'Crosshatch': edge(block-.77)*edge(abs(np.sin(10*(x+.48*y)))-.26, .12),
         'Stipple': scatter(93, .018, .078),
         'Speckle': scatter(37, .007, .054),
+        'Soft Blender': edge(radius-.7, .55)*(.98-.15*radius),
+        'Wet Filbert': edge(oval-.85+noise*.3, .15)*(.72+.28*lines),
+        'Loaded Bristle': fibers*(.24+.76*lines),
+        'Dry Scumble': edge(block-.74+noise, .09)*(.51+.31*grain+.2*lines),
         'Textured Smudge': edge(oval-.86+noise, .22)*(.28+.72*lines),
     }
 
@@ -63,4 +67,4 @@ def masks():
 
 
 if __name__ == '__main__':
-    assert len({tip.tobytes() for _, tip in masks()}) == 16
+    assert len({tip.tobytes() for _, tip in masks()}) == 20

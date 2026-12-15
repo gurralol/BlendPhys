@@ -109,3 +109,25 @@ and check for `PASS preview isolation`.
 For advanced view-mapped masks, enable **Brush Tip → Show Tip Silhouette**
 to display the positive mask inside the usual radius ring. Adjust Silhouette
 Opacity separately from paint opacity. The cursor follows rake and tip compression.
+
+## Mixing on a painted surface
+
+Choose **Blend** and switch to Smear. Try **Soft Blender** on a hard color
+boundary, **Wet Filbert** to pull color along a curve, **Loaded Bristle** to
+introduce a new hue, or **Dry Scumble** for a broken top coat. The original
+**Textured Smudge** still uses ordinary Smear.
+
+In Advanced, **Mix Pigment** enables the following controls.
+
+- **Pickup** blends a sample of the surrounding paint into the dragged pixels.
+- **Persistence** keeps a fraction of the previous sample until the stroke ends.
+- **Sample Radius** spreads nine sample positions over a wider area.
+- **Dry Paint** replaces part of the wet mix with the selected paint color.
+  At full strength the brush carries only the chosen color.
+- **Smudge Grain** breaks up the mark independently of pigment pickup.
+
+The mixer works on existing color. To fill a transparent area, start with Draw.
+Non-Color images skip pigment mixing. In 2D each image tile has its own paint
+load. In projected painting, near triangle boundaries the closest valid texel
+in the sampling footprint is used. A triangle with no texel center in the
+footprint can leave a gap. These are color mixing controls, without a drying timer.

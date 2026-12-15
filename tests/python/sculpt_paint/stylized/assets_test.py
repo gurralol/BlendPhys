@@ -50,10 +50,10 @@ def main():
     source_file = Path(__file__).resolve().parents[4] / 'assets' / LIBRARY
     with bpy.data.libraries.load(str(source_file), assets_only=True) as (source, target):
         names = list(source.brushes)
-    assert len(names) == 16
+    assert len(names) == 20
     for name in names:
         ctx, image, transform = setup(512, False, True, 128)
-        if name == 'Textured Smudge':
+        if name in {'Textured Smudge', 'Wet Filbert', 'Loaded Bristle', 'Soft Blender', 'Dry Scumble'}:
             paint(ctx, samples(transform, 'line', 96))
         brush = activate(ctx, name)
         assert brush.preview.image_size[:] == (256, 256)
