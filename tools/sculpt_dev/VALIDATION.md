@@ -159,3 +159,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **5.5** Form Inflate displaced relief by up to 0.110 units.
 
 - **5.6** Surface Flatten, Plane Scrape and Hollow Fill each changed the relief geometry.
+
+- **5.8** Elastic Move and Surface Move each displaced the native replay surface.
