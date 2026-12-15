@@ -408,6 +408,13 @@ def style():
     np.testing.assert_array_equal(before, pixels(stack.layers[-2].coverage))
 
 
+
+    from bl_operators.paint_style import simplify
+    ramp = np.repeat(np.linspace(0, 1, 64, dtype=np.float32)[None, :, None], 3, axis=2)
+    bands = simplify(ramp, np.ones((1, 64, 1), np.float32), 5)
+    assert len(np.unique(np.round(bands, 4))) == 5
+
+
 if __name__ == '__main__':
     ownership()
     setup()

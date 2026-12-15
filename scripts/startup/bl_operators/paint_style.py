@@ -4,10 +4,42 @@
 import bpy
 
 
+def luminance(rgb):
+    return rgb[:, :, 0]*.2126 + rgb[:, :, 1]*.7152 + rgb[:, :, 2]*.0722
+
+
+def simplify(rgb, alpha, levels):
+    """Bilateral neighborhood followed by luminance bands in perceptual space."""
+    import numpy as np
+    total = rgb.copy()
+    weight = np.ones_like(alpha)
+    for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        for sign in (-1, 1):
+            sy, sx = sign*dy, sign*dx
+            shifted = np.roll(rgb, (sy, sx), axis=(0, 1))
+            w = np.roll(alpha, (sy, sx), axis=(0, 1))
+            if sy:
+                w[0 if sy > 0 else -1] = 0
+            if sx:
+                w[:, 0 if sx > 0 else -1] = 0
+            w *= np.exp(-14*np.sum((shifted-rgb)**2, axis=2, keepdims=True))
+            total += shifted*w
+            weight += w
+    color = total/weight
+    light = luminance(color)
+    steps = levels - 1
+    bands = (np.round(np.sqrt(light)*steps)/steps)**2
+    return color*(bands/np.maximum(light, 1e-6))[:, :, None]
+
+
 def apply_filter(rgb, alpha, settings):
     import numpy as np
     # Contrast around linear middle gray.
-    return np.maximum(0, .18 + (rgb - .18)*settings.contrast)
+    result = np.maximum(0, .18 + (rgb - .18)*settings.contrast)
+    if settings.simplify:
+        smooth = simplify(result, alpha, settings.levels)
+        result += settings.simplify*(smooth-result)
+    return result  # Style output
 
 
 def source_pixels(stack, index):

@@ -487,6 +487,8 @@ class MATERIAL_PT_paint_stack(MaterialButtonsPanel, Panel):
             layout.operator("material.paint_style", text="New Style Layer").create = True
             if layer.is_filter:
                 layout.prop(layer.style, "contrast")
+                layout.prop(layer.style, "simplify")
+                layout.prop(layer.style, "levels")
                 layout.operator("material.paint_style")
             layout.prop(layer, "fill")
             layout.prop(layer, "clip")

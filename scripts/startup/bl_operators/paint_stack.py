@@ -291,6 +291,8 @@ class MATERIAL_OT_paint_layer_mask(bpy.types.Operator):
 
 
 class PaintStyle(PropertyGroup):
+    simplify: FloatProperty(name="Simplify", min=0, max=1, default=.35)
+    levels: IntProperty(name="Tone Bands", min=2, max=64, default=12)
     contrast: FloatProperty(name="Contrast", min=0, max=3, default=1.1)
 
 
