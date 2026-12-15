@@ -1061,7 +1061,141 @@ class MATERIAL_OT_paint_stack_preset(bpy.types.Operator):
         return {'FINISHED'}
 
 
+def sculpt_samples(mesh, slots, stack, channel):
+    """Bilinear per-corner sampling with a single averaged value on shared UV seams."""
+    import numpy as np
+    count = len(mesh.vertices)
+    loops = len(mesh.loops)
+    uv = np.empty((loops, 2), np.float32)
+    mesh.uv_layers.active.uv.foreach_get('vector', uv.ravel())
+    vertices = np.empty(loops, np.int32)
+    mesh.loops.foreach_get('vertex_index', vertices)
+    materials = np.empty(len(mesh.polygons), np.int32)
+    lengths = np.empty_like(materials)
+    mesh.polygons.foreach_get('material_index', materials)
+    mesh.polygons.foreach_get('loop_total', lengths)
+    selected = np.repeat(np.isin(materials, list(slots)), lengths)
+    # Choose the tile from the face center for loops precisely on a tile edge.
+    starts = np.cumsum(lengths) - lengths
+    centers = np.add.reduceat(uv, starts, axis=0) / lengths[:, None]
+    tiles = np.repeat(np.floor(centers).astype(np.int32), lengths, axis=0)
+    local = uv - tiles
+    selected &= np.all((local >= -1e-5) & (local <= 1.00001), axis=1)
+    selected &= (tiles[:, 0] >= 0) & (tiles[:, 0] < 10) & (tiles[:, 1] >= 0)
+    ids = 1001 + tiles[:, 0] + 10 * tiles[:, 1]
+    result = np.zeros(count, np.float32)
+    weights = np.zeros(count, np.int32)
+    n = stack.resolution
+    for number in tile_numbers(stack):
+        use = selected & (ids == number)
+        if not use.any():
+            continue
+        values, alpha = composite(stack, channel if channel != 'coverage' else 'color', tile=number)
+        image = (alpha if channel == 'coverage' else values)[:, :, 0]
+        x, y = np.clip(local[use]*n - .5, 0, n-1).T
+        u, v = x.astype(int), y.astype(int)
+        a, b = np.minimum(u+1, n-1), np.minimum(v+1, n-1)
+        fx, fy = x-u, y-v
+        sample = ((1-fy)*((1-fx)*image[v, u] + fx*image[v, a]) +
+                  fy*((1-fx)*image[b, u] + fx*image[b, a]))
+        np.add.at(result, vertices[use], sample)
+        np.add.at(weights, vertices[use], 1)
+    if not weights.any() or not np.isfinite(result).all():
+        raise ValueError("Check UV tiles and paint values")
+    return result / np.maximum(weights, 1)
+
+
+class MATERIAL_OT_paint_sculpt_transfer(bpy.types.Operator):
+    """Transfer the active material's paint or sculpt a separate height layer"""
+    bl_idname = "material.paint_sculpt_transfer"
+    bl_label = "Transfer Sculpt and Paint"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    mode: EnumProperty(items=(('HEIGHT', "Height to Sculpt Layer", ""),
+                              ('COVERAGE', "Paint Coverage to Mask", ""),
+                              ('ROUGHNESS', "Roughness to Mask", ""),
+                              ('METALLIC', "Metallic to Mask", ""),
+                              ('MASK', "Sculpt Mask to Paint Layer Mask", "Add a new mask to the active paint layer"),
+                              ('RELIEF', "Sculpt Relief to Image", "Pack signed displacement along the surface normal")))
+    scale: FloatProperty(name="Height Scale", default=.05, soft_min=-1, soft_max=1)
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.sculpt_object
+        return bool(obj and obj.active_material and obj.active_material.paint_stack.active and
+                    obj.data.uv_layers.active and bpy.ops.sculpt.surface_mask.poll())
+
+    def draw(self, context):
+        self.layout.prop(self, "mode")
+        if self.mode == 'HEIGHT':
+            self.layout.prop(self, "scale")
+
+    def invoke(self, context, event):
+        return context.window_manager.invoke_props_dialog(self)
+
+    def execute(self, context):
+        import numpy as np
+        from .paint_maps import fragments
+        obj = context.sculpt_object
+        mesh = obj.data
+        mat = obj.active_material
+        stack = mat.paint_stack
+        slots = {i for i, slot in enumerate(obj.material_slots) if slot.material == mat}
+        if self.mode in {'MASK', 'RELIEF'}:
+            if self.mode == 'MASK':
+                attr = mesh.attributes.get(".sculpt_mask")
+                if not attr or stack.active.mask:
+                    self.report({'ERROR'}, "Requires a sculpt mask and a paint layer without a mask")
+                    return {'CANCELLED'}
+                values = np.empty(len(mesh.vertices), np.float32)
+                attr.data.foreach_get("value", values)
+                add_mask(stack.active)
+                image = stack.active.mask
+            else:
+                layers = mesh.get("_bp_sculpt_layers", {})
+                if layers.get("grid_area") or len(layers.get("basis", ())) != 3*len(mesh.vertices):
+                    self.report({'ERROR'}, "Requires a matching sculpt stack")
+                    return {'CANCELLED'}
+                xyz = np.empty((len(mesh.vertices), 3), np.float32)
+                normals = np.empty_like(xyz)
+                mesh.vertices.foreach_get("co", xyz.ravel())
+                mesh.vertices.foreach_get("normal", normals.ravel())
+                values = np.sum((xyz - np.asarray(layers["basis"]).reshape(-1, 3))*normals, axis=1)
+                image = new_canvas(stack, mat.name + " Sculpt Relief", floating=True)
+                image.use_fake_user = True
+            n = stack.resolution
+            for number in tile_numbers(stack):
+                rgba = np.zeros((n, n, 4), np.float32)
+                for y, x, tri, weights in fragments(mesh, slots, n, tile=number):
+                    samples = weights @ values[list(tri.vertices)]
+                    rgba[y, x, :3] = samples[:, None]
+                    rgba[y, x, 3] = samples if self.mode == 'MASK' else 1
+                tile_buffer(image, number).pixels.foreach_set(rgba.ravel())
+            image.update()
+            image.pack()
+            self.report({'INFO'}, "Packed " + image.name)
+            return {'FINISHED'}
+        if self.mode == 'HEIGHT' and not bpy.ops.sculpt.layer_edit.poll():
+            self.report({'ERROR'}, "Height needs a single-user mesh without shape keys")
+            return {'CANCELLED'}
+        try:
+            values = sculpt_samples(mesh, slots, stack, self.mode.lower())
+        except ValueError as ex:
+            self.report({'ERROR'}, str(ex))
+            return {'CANCELLED'}
+        attr = mesh.attributes.new(".paint_transfer", 'FLOAT', 'POINT')
+        try:
+            attr.data.foreach_set("value", values.astype(np.float32))
+            if self.mode == 'HEIGHT':
+                return bpy.ops.sculpt.layer_edit(action='HEIGHT', name="Paint Height", attribute=attr.name,
+                                                 height_scale=self.scale)
+            return bpy.ops.sculpt.surface_mask(source='ATTRIBUTE', name=attr.name)
+        finally:
+            mesh.attributes.remove(attr)
+
+
 classes = (
+    MATERIAL_OT_paint_sculpt_transfer,
     PaintStyle,
     MATERIAL_OT_paint_style,
     MATERIAL_OT_paint_export,

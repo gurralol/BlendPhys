@@ -4,7 +4,7 @@
 import bpy
 
 
-def fragments(mesh, slots, size):
+def fragments(mesh, slots, size, tile=1001):
     """Yield texel centers, triangle indices and barycentric coordinates in bounded blocks."""
     import numpy as np
     uv = mesh.uv_layers.active
@@ -14,6 +14,8 @@ def fragments(mesh, slots, size):
         if tri.material_index not in slots:
             continue
         coords = np.array([uv.uv[i].vector[:] for i in tri.loops]) * size - .5
+        if tile != 1001:
+            coords -= np.array([(tile-1001) % 10, (tile-1001) // 10]) * size
         a, b, c = coords
         u, v = b - a, c - a
         det = u[0]*v[1] - u[1]*v[0]
