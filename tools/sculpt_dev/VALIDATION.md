@@ -119,3 +119,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **17.9** Both study copies rendered as textured portraits and separate clay inspection images.
 
 - **18.1** The integrated native sculpt test passed alongside the existing sculpt suite.
+
+- **18.2** The 31-case selection passed, including texture, paint stack, remesh and eight tetrahedral soft-body cases.
