@@ -277,3 +277,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **12.12** The Mask menu exposes geometric sources and saved point masks in VIEW3D_MT_surface_mask. Native mask storage, recall and deletion passed.
 
 - **16.2** Material strokes gather vertices and faces only from nodes intersecting the brush on mesh, Multires and BMesh. Disconnected-sheet and masked strokes passed.
+
+- **16.4** Clay uses per-thread scratch vectors and node-local arrays on the three tested backends.
