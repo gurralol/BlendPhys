@@ -823,6 +823,40 @@ static bool project_paint_PickColor(
     y -= 0.5f;
   }
 
+  /* A bilinear tap beyond a UV island can pull padding or an unrelated material into
+   * the wet load. Keep the existing interpolation in the interior. At the boundary,
+   * use the closest texel center on this triangle, in unwrapped UV coordinates. */
+  if (interp && !ps->poly_to_loop_uv_single && ps->brush_type == IMAGE_PAINT_BRUSH_TYPE_SMEAR &&
+      ps->brush->texture_paint_settings.use_deposition &&
+      (ps->brush->wet_mix > 0 || ps->brush->flow > 0))
+  {
+    const float2 base = math::floor(float2(x, y));
+    const float2 size(ibuf->x, ibuf->y);
+    float2 closest(0);
+    float distance = FLT_MAX;
+    int valid = 0;
+    for (int i = 0; i < 4; i++) {
+      const float2 texel = base + float2(i & 1, i >> 1);
+      const float2 center = (texel + 0.5f) / size;
+      if (isect_point_tri_v2(center, UNPACK3(tri_uv))) {
+        valid++;
+        const float d = math::distance_squared(texel, float2(x, y));
+        if (d < distance) {
+          distance = d;
+          closest = texel;
+        }
+      }
+    }
+    if (!valid) {
+      BKE_image_release_ibuf(ima, ibuf, nullptr);
+      return false;
+    }
+    if (valid < 4) {
+      x = closest.x;
+      y = closest.y;
+    }
+  }
+
   if (linear && ibuf->colorspace_is_data()) {
     BKE_image_release_ibuf(ima, ibuf, nullptr);
     return false;
