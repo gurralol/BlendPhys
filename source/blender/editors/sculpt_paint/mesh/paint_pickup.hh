@@ -13,6 +13,7 @@ namespace blender {
 /* A stroke-local load of straight scene-linear pigment. Sample before workers start.
  * Transparent samples contribute proportionally and never supply hidden RGB. */
 struct PaintPickup {
+  float3 reservoir = float3(0);
   float3 pigment = float3(0);
   bool loaded = false;
   float amount = 0;
@@ -29,10 +30,17 @@ struct PaintPickup {
   }
 
   template<typename Sample>
-  void update(const Brush &brush, float radius, Sample sample)
+  void update(const Brush &brush, float radius, const float3 &color, Sample sample)
   {
     amount = 0;
-    if (!brush.texture_paint_settings.use_deposition || brush.wet_mix <= 0.0f) {
+    if (!brush.texture_paint_settings.use_deposition) {
+      return;
+    }
+    /* Dry pigment replaces part of the wet load without changing subsequent pickup. */
+    const float dry = brush.flow;
+    if (brush.wet_mix <= 0 || dry >= 1) {
+      amount = dry;
+      pigment = color;
       return;
     }
     const float step = std::max(1.0f, radius * brush.wet_paint_radius_factor * 0.7f);
@@ -44,11 +52,13 @@ struct PaintPickup {
     }
     if (sum.w > 1e-6f) {
       const float3 fresh = sum.xyz() / sum.w;
-      pigment = loaded ? math::interpolate(fresh, pigment, brush.wet_persistence) : fresh;
+      reservoir = loaded ? math::interpolate(fresh, reservoir, brush.wet_persistence) : fresh;
       loaded = true;
     }
-    if (loaded) {
-      amount = brush.wet_mix;
+    const float wet = loaded ? brush.wet_mix * (1.0f - dry) : 0.0f;
+    amount = wet + dry;
+    if (amount > 0) {
+      pigment = (reservoir * wet + color * dry) / amount;
     }
   }
 

@@ -1586,8 +1586,11 @@ def brush_settings_advanced(layout, context, settings, brush, popover=False):
 
         elif brush.image_brush_type == 'SMEAR':
             mixing = brush.texture_paint_settings
-            container.prop(mixing, "use_deposition", text="Pigment Pickup")
+            container.prop(mixing, "use_deposition", text="Mix Pigment")
             if mixing.use_deposition:
+                container.prop(brush, "flow", text="Dry Paint")
+                if brush.flow:
+                    UnifiedPaintPanel.prop_unified_color(container, context, brush, "color", text="Paint Color")
                 container.prop(brush, "wet_mix", text="Pickup")
                 container.prop(brush, "wet_persistence", text="Persistence")
                 container.prop(brush, "wet_paint_radius_factor", text="Sample Radius")

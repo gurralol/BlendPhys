@@ -5995,7 +5995,7 @@ static bool project_paint_op(void *state, const float lastpos[2], const float po
 
   const bool smear = ps->brush_type == IMAGE_PAINT_BRUSH_TYPE_SMEAR;
   if (smear) {
-    ps->pickup.update(*ps->brush, ps->brush_size, [&](const float2 offset) {
+    ps->pickup.update(*ps->brush, ps->brush_size, BKE_brush_color_get(ps->paint, ps->brush), [&](const float2 offset) {
       float4 sample(0);
       project_paint_PickColor(ps, float2(lastpos) + offset, nullptr, nullptr, true, &sample);
       return sample;
