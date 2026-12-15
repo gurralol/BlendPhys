@@ -1115,7 +1115,35 @@ def brush_settings(layout, context, brush, popover=False):
             layout.prop(brush, "clay_normal_limit")
             layout.prop(brush, "stabilize_normal")
             layout.prop(brush, "stabilize_plane", text="Stabilize Height")
-            layout.prop(brush, "clay_pressure_smoothing")
+            settings = brush.sculpt_settings
+            layout.menu("VIEW3D_MT_sculpt_form_profile",
+                        text=settings.bl_rna.properties["profile"].enum_items[settings.profile].name)
+            if settings.profile == 'STANDARD':
+                layout.prop(brush, "clay_pressure_smoothing")
+            else:
+                physics = settings.profile in {
+                    'TISSUE', 'FLESH_GRAB', 'COMPRESS', 'GATHER', 'FOLD', 'STRETCH', 'SETTLE', 'CONTACT',
+                }
+                layout.prop(settings, "depth")
+                if physics:
+                    layout.prop(settings, "material")
+                    if settings.material == 'CUSTOM':
+                        layout.prop(settings, "stiffness")
+                        layout.prop(settings, "bending")
+                        layout.prop(settings, "volume")
+                elif settings.profile == 'PORES':
+                    layout.prop(settings, "grain")
+                    layout.prop(settings, "seed")
+                elif settings.profile not in {'PLANAR_POLISH', 'SKIN_TENSION'}:
+                    layout.prop(settings, "width")
+                if settings.profile in {'STYLIZED_FOLD', 'SCULPT_CREASE', 'WRINKLE'}:
+                    layout.prop(settings, "shoulder")
+                if settings.profile == 'SCULPT_CREASE':
+                    layout.prop(brush, "crease_pinch_factor")
+                layout.prop(settings, "entry_taper")
+                layout.prop(settings, "pressure_smoothing")
+                layout.prop(settings, "heading_smoothing")
+                layout.prop(settings, "tilt")
 
         elif sculpt_brush_type == 'ELASTIC_DEFORM':
             layout.separator()
@@ -1236,6 +1264,12 @@ def brush_settings(layout, context, brush, popover=False):
         elif sculpt_brush_type == 'SMOOTH':
             col = layout.column()
             col.prop(brush, "smooth_deform_type")
+            if brush.smooth_deform_type == 'LAPLACIAN':
+                row = col.row(align=True)
+                for mode, name in (('STANDARD', "All"), ('DIRECTIONAL', "Directional"), ('RELAX', "Relax")):
+                    row.prop_enum(brush.sculpt_settings, "profile", mode, text=name)
+                col.prop(brush.sculpt_settings, "edge")
+                col.prop(brush.sculpt_settings, "volume")
             if brush.smooth_deform_type == 'SURFACE':
                 col.prop(brush, "surface_smooth_shape_preservation")
                 col.prop(brush, "surface_smooth_current_vertex")

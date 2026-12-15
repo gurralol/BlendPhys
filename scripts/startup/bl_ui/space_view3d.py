@@ -329,6 +329,13 @@ class _draw_tool_settings_context_mode:
         if capabilities.has_direction:
             layout.row().prop(brush, "direction", expand=True, text="")
 
+        obj = context.sculpt_object
+        if obj:
+            stack = obj.data.get("_bp_sculpt_layers", {})
+            active = stack.get("layer_%d" % stack.get("active", 0), {})
+            icon = 'LOCKED' if active.get("locked") else 'RENDERLAYERS'
+            layout.popover(panel="VIEW3D_PT_sculpt_layers", text=active.get("name", "Layers"), icon=icon)
+
         return True
 
     @staticmethod
@@ -4034,11 +4041,45 @@ class VIEW3D_MT_sculpt_curves(Menu):
         layout.template_node_operator_asset_menu_items(catalog_path="Curves")
 
 
+class VIEW3D_MT_sculpt_form_profile(Menu):
+    bl_label = "Form Profile"
+
+    def draw(self, context):
+        settings = context.tool_settings.sculpt.brush.sculpt_settings
+        for item in settings.bl_rna.properties["profile"].enum_items:
+            if item.identifier not in {'DIRECTIONAL', 'RELAX'}:
+                self.layout.prop_enum(settings, "profile", item.identifier)
+
+
+class VIEW3D_MT_surface_mask(Menu):
+    bl_label = "Surface and Saved Masks"
+
+    def draw(self, context):
+        layout = self.layout
+        for source, label in (('CAVITY', "Cavities"), ('RIDGE', "Ridges"), ('UP', "Upward Facing"),
+                              ('THIN', "Thin Areas"), ('MATERIAL', "Active Material"),
+                              ('FACE_SET', "Face Set"), ('ATTRIBUTE', "Attribute or Vertex Group")):
+            layout.operator("sculpt.surface_mask", text=label).source = source
+        layout.separator()
+        layout.operator("sculpt.surface_mask", text="Save Mask…", icon='ADD').source = 'STORE'
+        for attr in context.sculpt_object.data.attributes:
+            if attr.name.startswith("Sculpt Mask "):
+                name = attr.name.removeprefix("Sculpt Mask ")
+                row = layout.row(align=True)
+                load = row.operator("sculpt.surface_mask", text=name)
+                load.source, load.name = 'RESTORE', name
+                remove = row.operator("sculpt.surface_mask", text="", icon='X')
+                remove.source, remove.name = 'DELETE', name
+
+
 class VIEW3D_MT_mask(Menu):
     bl_label = "Mask"
 
     def draw(self, _context):
         layout = self.layout
+
+        layout.menu("VIEW3D_MT_surface_mask")
+        layout.separator()
 
         props = layout.operator("paint.mask_flood_fill", text="Fill Mask")
         props.mode = 'VALUE'
@@ -9479,6 +9520,8 @@ classes = (
     VIEW3D_MT_sculpt_transform,
     VIEW3D_MT_sculpt_showhide,
     VIEW3D_MT_sculpt_trim,
+    VIEW3D_MT_sculpt_form_profile,
+    VIEW3D_MT_surface_mask,
     VIEW3D_MT_mask,
     VIEW3D_MT_face_sets,
     VIEW3D_MT_face_sets_init,
