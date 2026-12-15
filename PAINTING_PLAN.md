@@ -17,7 +17,7 @@ Compare legacy timings within 5%. Profile CPU before GPU work.
 - [x] 0.2 Build geometry evaluation scene
 - [x] 0.3 Model character, chest and satchel
 - [x] 0.4 Replay deterministic strokes
-- [ ] 0.5 Measure latency, memory, undo, redraw and uploads
+- [x] 0.5 Measure latency, memory, undo, redraw and uploads
 - [ ] 0.6 Capture Essentials and model reference images
 
 ## 1. Brush library
@@ -157,3 +157,17 @@ The existing brush suite covers standard projection and conditionally exercises 
 - paint_image_3d.cc operates on PBVH pixels and an active canvas. Keep unsupported tools on
   projection. Do not reuse sculpt flow for texture deposition. Preserve ordinary Strength and
   Accumulate, including existing pressure and spacing behavior.
+
+0.5 — Run tests/python/sculpt_paint/stylized/benchmark.py with factory startup, -t 4,
+-noaudio, first in background, then in a disposable 960×720 foreground process.
+Release 2c93a80ac37e. Medians of three after one warm-up, milliseconds.
+Projected 65-event curve on Suzanne, byte image, 16/128/512 px brush diameters.
+RSS is process high-water MiB. Display costs measured separately in Image Editor
+using window draw/swap and full upload synchronized by one pixel readback.
+These are whole operators, not frame-rate measurements.
+
+| Size | Stroke | Undo | Peak RSS | Redraw | Upload |
+| --- | --- | --- | --- | --- | --- |
+| 1K | 12.58/6.24/6.26 | 6.05/6.06/6.13 | 337 | 3.19 | 0.71 |
+| 2K | 18.56/10.03/14.77 | 7.07/6.61/6.25 | 419 | 1.83 | 1.91 |
+| 4K | 25.58/19.90/38.94 | 6.67/7.57/7.51 | 725 | 16.67 | 39.32 |
