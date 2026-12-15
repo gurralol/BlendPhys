@@ -169,3 +169,5 @@ Before sparse undo and tree reuse, a 9,998,244-point stress run completed with 7
 - **9.13** Stretch differed between zero and full anisotropy on the same stroke.
 
 - **9.14** Soft Tissue on the second Multires layer could be hidden separately after subdivision and restored after reopening.
+
+- **10.3** Chisel Cut, Soft Bevel and Edge Define displaced relief in test_forms.
